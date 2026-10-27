@@ -5,7 +5,7 @@ export async function GET(request: NextRequest) {
   const requestUrl = new URL(request.url);
   const code = requestUrl.searchParams.get("code");
   const requestedNext = requestUrl.searchParams.get("next");
-  let destination = new URL("/account", requestUrl.origin);
+  let destination = new URL("/", requestUrl.origin);
 
   if (requestedNext) {
     try {

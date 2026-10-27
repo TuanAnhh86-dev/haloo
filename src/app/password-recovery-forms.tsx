@@ -5,9 +5,10 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { BrandMark } from "@/components/brand/brand-mark";
 
 const inputClassName =
-  "min-h-12 w-full rounded-xl border border-zinc-300 px-4 font-normal outline-none transition focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100";
+  "min-h-12 w-full rounded-xl border border-[#35313f] bg-[#08080b] px-4 font-normal text-white outline-none transition placeholder:text-[#777382] focus:border-indigo-500 focus:ring-4 focus:ring-[#211b32]";
 
 function FormFrame({
   title,
@@ -20,15 +21,12 @@ function FormFrame({
 }) {
   return (
     <main className="flex flex-1 items-center justify-center px-6 py-16">
-      <section className="w-full max-w-md rounded-3xl border border-zinc-200 bg-white p-8 shadow-sm sm:p-10">
-        <Link
-          className="text-sm font-semibold uppercase tracking-[0.2em] text-indigo-600"
-          href="/"
-        >
-          Haloo
+      <section className="w-full max-w-md rounded-3xl border border-[#24212e] bg-[#0b0b0e] p-8 shadow-[0_24px_90px_rgba(45,29,95,0.16)] sm:p-10">
+        <Link aria-label="Haloo - trang chủ" className="inline-block" href="/">
+          <BrandMark className="mb-2 size-[72px] object-contain" />
         </Link>
-        <h1 className="mt-5 text-2xl font-semibold tracking-tight text-zinc-950">{title}</h1>
-        <p className="mt-2 text-sm leading-6 text-zinc-600">{description}</p>
+        <h1 className="mt-1 text-2xl font-semibold tracking-tight text-white">{title}</h1>
+        <p className="mt-2 text-sm leading-6 text-[#aaa6b5]">{description}</p>
         {children}
       </section>
     </main>
@@ -79,7 +77,7 @@ export function PasswordResetRequestForm() {
       description="Nhập email đã đăng ký để nhận liên kết đặt lại mật khẩu."
     >
       <form className="mt-8 space-y-5" onSubmit={handleSubmit}>
-        <label className="block space-y-2 text-sm font-medium text-zinc-800">
+        <label className="block space-y-2 text-sm font-medium text-[#d6d2df]">
           Email
           <input
             autoComplete="email"
@@ -91,12 +89,12 @@ export function PasswordResetRequestForm() {
           />
         </label>
         {error ? (
-          <p className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
+          <p className="rounded-xl bg-[#351c24] px-4 py-3 text-sm text-[#ffc7d0]" role="alert">
             {error}
           </p>
         ) : null}
         {notice ? (
-          <p className="rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-800" role="status">
+          <p className="rounded-xl bg-[#142921] px-4 py-3 text-sm text-[#b5efd0]" role="status">
             {notice}
           </p>
         ) : null}
@@ -108,8 +106,8 @@ export function PasswordResetRequestForm() {
           {isSubmitting ? "Đang gửi…" : "Gửi liên kết đặt lại"}
         </button>
       </form>
-      <p className="mt-6 text-center text-sm text-zinc-600">
-        <Link className="font-medium text-indigo-700 hover:underline" href="/login">
+      <p className="mt-6 text-center text-sm text-[#aaa6b5]">
+        <Link className="font-medium text-[#b9a8ff] hover:underline" href="/login">
           Quay lại đăng nhập
         </Link>
       </p>
@@ -183,7 +181,7 @@ export function NewPasswordForm() {
   if (isCheckingSession) {
     return (
       <FormFrame title="Đặt mật khẩu mới" description="Đang xác thực liên kết đặt lại mật khẩu…">
-        <div aria-hidden="true" className="mt-8 h-12 animate-pulse rounded-xl bg-zinc-100" />
+        <div aria-hidden="true" className="mt-8 h-12 animate-pulse rounded-xl bg-[#1b1922]" />
       </FormFrame>
     );
   }
@@ -194,18 +192,18 @@ export function NewPasswordForm() {
       description="Chọn mật khẩu mới cho tài khoản của bạn."
     >
       {error ? (
-        <p className="mt-6 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
+        <p className="mt-6 rounded-xl bg-[#351c24] px-4 py-3 text-sm text-[#ffc7d0]" role="alert">
           {error}
         </p>
       ) : null}
       {notice ? (
-        <p className="mt-6 rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-800" role="status">
+        <p className="mt-6 rounded-xl bg-[#142921] px-4 py-3 text-sm text-[#b5efd0]" role="status">
           {notice}
         </p>
       ) : null}
       {hasSession && !notice ? (
         <form className="mt-8 space-y-5" onSubmit={handleSubmit}>
-          <label className="block space-y-2 text-sm font-medium text-zinc-800">
+          <label className="block space-y-2 text-sm font-medium text-[#d6d2df]">
             Mật khẩu mới
             <input
               autoComplete="new-password"
@@ -217,7 +215,7 @@ export function NewPasswordForm() {
               value={password}
             />
           </label>
-          <label className="block space-y-2 text-sm font-medium text-zinc-800">
+          <label className="block space-y-2 text-sm font-medium text-[#d6d2df]">
             Nhập lại mật khẩu mới
             <input
               autoComplete="new-password"
@@ -240,19 +238,19 @@ export function NewPasswordForm() {
       ) : null}
       {notice ? (
         <button
-          className="mt-5 inline-flex min-h-12 w-full items-center justify-center rounded-xl border border-zinc-300 px-5 font-medium text-zinc-800 transition hover:bg-zinc-50"
+          className="mt-5 inline-flex min-h-12 w-full items-center justify-center rounded-xl border border-[#35313f] px-5 font-medium text-[#e5e1ec] transition hover:bg-[#17151c]"
           onClick={() => {
-            router.replace("/account");
+            router.replace("/");
             router.refresh();
           }}
           type="button"
         >
-          Vào tài khoản
+          Về trang chủ Haloo
         </button>
       ) : null}
       {error && !notice ? (
-        <p className="mt-6 text-sm text-zinc-600">
-          <Link className="font-medium text-indigo-700 hover:underline" href="/forgot-password">
+        <p className="mt-6 text-sm text-[#aaa6b5]">
+          <Link className="font-medium text-[#b9a8ff] hover:underline" href="/forgot-password">
             Yêu cầu liên kết mới
           </Link>
         </p>

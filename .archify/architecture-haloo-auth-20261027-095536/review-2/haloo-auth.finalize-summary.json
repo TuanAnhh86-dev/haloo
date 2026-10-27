@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "command": "finalize",
+  "status": "pass",
+  "type": "architecture",
+  "quality": "showcase",
+  "specification": {
+    "path": "E:\\haloo\\.archify\\architecture-haloo-auth-20261027-095536\\candidate.json",
+    "sha256": "8b5dbe3423062aac685bce3620b7c21d44b6c80873dd9bc3aefd02aed6f0ad32",
+    "bytes": 4160
+  },
+  "artifact": {
+    "path": "E:\\haloo\\.archify\\architecture-haloo-auth-20261027-095536\\haloo-auth.html",
+    "sha256": "334e365e9187c245d2948f43b0390aa9d4d3a20f8673f9ec974516ac16aed922",
+    "bytes": 839634
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "pass"
+  },
+  "diagnostics": [],
+  "diagnosticSummary": {
+    "total": 0,
+    "shown": 0,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "E:\\haloo\\.archify\\architecture-haloo-auth-20261027-095536\\review-2\\haloo-auth.finalize.json",
+    "summaryReceipt": "E:\\haloo\\.archify\\architecture-haloo-auth-20261027-095536\\review-2\\haloo-auth.finalize-summary.json",
+    "browserCheckReceipt": "E:\\haloo\\.archify\\architecture-haloo-auth-20261027-095536\\review-2\\haloo-auth.browser-check.json"
+  },
+  "update": {
+    "status": "current",
+    "installedVersion": "3.2.0",
+    "availableVersion": "3.2.0",
+    "releaseNotes": null,
+    "checkedAt": "2026-10-27T02:57:38.542Z",
+    "source": "cache",
+    "noticeRequired": false,
+    "noticeText": null
+  },
+  "visualReview": "not-requested",
+  "durationMs": 2684,
+  "browserCheck": {
+    "requested": true,
+    "ran": true
+  }
+}

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
+import { BrandMark } from "@/components/brand/brand-mark";
 import { createClient } from "@/lib/supabase/server";
 import { signOut } from "./actions";
 
@@ -18,15 +19,13 @@ function AccountLoading() {
     <main className="flex flex-1 items-center justify-center px-6 py-16">
       <section
         aria-busy="true"
-        className="w-full max-w-xl rounded-3xl border border-zinc-200 bg-white p-8 shadow-sm sm:p-12"
+        className="w-full max-w-xl rounded-3xl border border-[#24212e] bg-[#0b0b0e] p-8 shadow-[0_24px_90px_rgba(45,29,95,0.16)] sm:p-12"
       >
-        <p className="text-sm font-semibold uppercase tracking-[0.2em] text-indigo-600">
-          Haloo
-        </p>
-        <h1 className="mt-4 text-3xl font-semibold tracking-tight text-zinc-950">
+        <BrandMark className="size-[88px] object-contain" />
+        <h1 className="mt-1 text-3xl font-semibold tracking-tight text-white">
           Tài khoản của bạn
         </h1>
-        <p className="mt-4 text-zinc-600">Đang tải tài khoản…</p>
+        <p className="mt-4 text-[#aaa6b5]">Đang tải tài khoản…</p>
       </section>
     </main>
   );
@@ -45,15 +44,13 @@ async function AccountContent() {
 
   return (
     <main className="flex flex-1 items-center justify-center px-6 py-16">
-      <section className="w-full max-w-xl rounded-3xl border border-zinc-200 bg-white p-8 shadow-sm sm:p-12">
-        <p className="text-sm font-semibold uppercase tracking-[0.2em] text-indigo-600">
-          Haloo
-        </p>
-        <h1 className="mt-4 text-3xl font-semibold tracking-tight text-zinc-950">
+      <section className="w-full max-w-xl rounded-3xl border border-[#24212e] bg-[#0b0b0e] p-8 shadow-[0_24px_90px_rgba(45,29,95,0.16)] sm:p-12">
+        <BrandMark className="size-[88px] object-contain" />
+        <h1 className="mt-1 text-3xl font-semibold tracking-tight text-white">
           Tài khoản của bạn
         </h1>
-        <p className="mt-4 text-zinc-600">Đang đăng nhập bằng:</p>
-        <p className="mt-1 break-all font-medium text-zinc-950">{user.email}</p>
+        <p className="mt-4 text-[#aaa6b5]">Đang đăng nhập bằng:</p>
+        <p className="mt-1 break-all font-medium text-[#f1eff7]">{user.email}</p>
         <div className="mt-8 flex flex-col gap-3 sm:flex-row">
           <form action={signOut}>
             <button
@@ -64,7 +61,7 @@ async function AccountContent() {
             </button>
           </form>
           <Link
-            className="inline-flex min-h-12 items-center justify-center rounded-xl border border-zinc-300 px-5 font-medium text-zinc-800 transition hover:bg-zinc-50"
+            className="inline-flex min-h-12 items-center justify-center rounded-xl border border-[#35313f] px-5 font-medium text-[#e5e1ec] transition hover:bg-[#17151c]"
             href="/"
           >
             Về trang chủ

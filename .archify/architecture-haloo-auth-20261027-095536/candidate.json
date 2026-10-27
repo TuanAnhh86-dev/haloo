@@ -1,0 +1,139 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Haloo: Xác thực và quản lý phiên",
+    "output": ".archify/architecture-haloo-auth-20261027-095536/haloo-auth.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/TuanAnhh86-dev/haloo.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "c5ade97f00144c14bd7f587c87c6b349ed051893"
+    }
+  },
+  "components": [
+    {
+      "id": "visitor",
+      "type": "external",
+      "label": "Người dùng",
+      "sublabel": "Trình duyệt",
+      "icon": "person",
+      "pos": [40, 55],
+      "size": [140, 72]
+    },
+    {
+      "id": "auth-ui",
+      "type": "frontend",
+      "label": "Giao diện xác thực",
+      "sublabel": "Đăng nhập · đăng ký · khôi phục mật khẩu",
+      "icon": "frontend",
+      "sources": [
+        { "path": "src/app/auth-form.tsx", "line": 13, "end_line": 75 },
+        { "path": "src/app/password-recovery-forms.tsx", "line": 45, "end_line": 171 },
+        { "path": "src/lib/supabase/client.ts", "line": 6, "end_line": 9 }
+      ],
+      "pos": [330, 40],
+      "size": [230, 105]
+    },
+    {
+      "id": "supabase-auth",
+      "type": "external",
+      "label": "Supabase Auth",
+      "sublabel": "Project URL + publishable key",
+      "icon": "security",
+      "sources": [
+        { "path": "src/lib/supabase/config.ts", "line": 1, "end_line": 13 },
+        { "path": "src/lib/supabase/client.ts", "line": 6, "end_line": 9 },
+        { "path": "src/lib/supabase/server.ts", "line": 5, "end_line": 24 }
+      ],
+      "pos": [770, 45],
+      "size": [190, 95]
+    },
+    {
+      "id": "session-proxy",
+      "type": "backend",
+      "label": "Next.js Proxy",
+      "sublabel": "Làm mới session cookie",
+      "icon": "backend",
+      "sources": [
+        { "path": "src/proxy.ts", "line": 5, "end_line": 31 }
+      ],
+      "pos": [330, 370],
+      "size": [230, 92]
+    },
+    {
+      "id": "auth-routes",
+      "type": "backend",
+      "label": "Next.js auth routes",
+      "sublabel": "Callback · kiểm tra tài khoản · đăng xuất",
+      "icon": "backend",
+      "sources": [
+        { "path": "src/app/auth/callback/route.ts", "line": 4, "end_line": 37 },
+        { "path": "src/app/account/page.tsx", "line": 6, "end_line": 13 },
+        { "path": "src/app/account/actions.ts", "line": 6, "end_line": 10 }
+      ],
+      "pos": [770, 370],
+      "size": [230, 100]
+    }
+  ],
+  "connections": [
+    {
+      "id": "visitor-to-ui",
+      "from": "visitor",
+      "to": "auth-ui",
+      "label": "Dùng form auth",
+      "variant": "emphasis"
+    },
+    {
+      "id": "ui-to-supabase",
+      "from": "auth-ui",
+      "to": "supabase-auth",
+      "label": "Email/password · khôi phục"
+    },
+    {
+      "id": "visitor-to-proxy",
+      "from": "visitor",
+      "to": "session-proxy",
+      "label": "Request web + cookie"
+    },
+    {
+      "id": "proxy-to-routes",
+      "from": "session-proxy",
+      "to": "auth-routes",
+      "label": "Chuyển tiếp request",
+      "variant": "dashed"
+    },
+    {
+      "id": "proxy-to-supabase",
+      "from": "session-proxy",
+      "to": "supabase-auth",
+      "label": "getClaims · cập nhật cookie",
+      "variant": "security"
+    },
+    {
+      "id": "routes-to-supabase",
+      "from": "auth-routes",
+      "to": "supabase-auth",
+      "label": "Exchange code · getUser · signOut"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "violet",
+      "title": "Xác nhận và khôi phục",
+      "items": [
+        "Đăng ký đặt callback về /auth/callback?next=/account; nếu chưa có session, giao diện yêu cầu kiểm tra email.",
+        "Khôi phục mật khẩu đi qua /auth/callback?next=/reset-password rồi gọi updateUser để đặt mật khẩu mới."
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "Session",
+      "items": [
+        "Proxy gọi getClaims() và đồng bộ cookie làm mới vào request lẫn response.",
+        "Trang tài khoản kiểm tra getUser() và chuyển người chưa đăng nhập về /login."
+      ]
+    }
+  ]
+}

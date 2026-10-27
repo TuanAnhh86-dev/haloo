@@ -14,7 +14,7 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: "Haloo",
-  description: "Đăng nhập và quản lý tài khoản Haloo.",
+  description: "Trò chuyện cùng Haloo.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
