@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
-import type { FormEvent, ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { BrandMark } from "@/components/brand/brand-mark";
+import { createClient } from "@/lib/supabase/client";
 
 type IconName =
   | "chat"
@@ -23,15 +24,15 @@ type IconName =
 
 type Conversation = {
   id: string;
-  title: string;
-  initial: string;
-  color: string;
-  messages: string[];
+  participant: UserProfile;
 };
 
-const initialConversations: Conversation[] = [
-  { id: "chat-1", title: "Đoạn chat", initial: "H", color: "from-[#2bcde0] to-[#825cff]", messages: [] },
-];
+type UserProfile = {
+  id: string;
+  username: string | null;
+  display_name: string;
+  avatar_url: string | null;
+};
 
 const icons: Record<IconName, ReactNode> = {
   chat: <><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l1.5-3A7.5 7.5 0 1 1 20 11.5Z" /><path d="M8.5 11h.01M12 11h.01M15.5 11h.01" /></>,
@@ -79,54 +80,208 @@ function RoundAction({ name, label }: { name: IconName; label: string }) {
   );
 }
 
+function ProfileAvatar({
+  profile,
+  className,
+}: {
+  profile: UserProfile;
+  className: string;
+}) {
+  const initial = profile.display_name.trim().charAt(0).toLocaleUpperCase("vi") || "H";
+
+  return (
+    <span className={`relative grid shrink-0 place-items-center overflow-hidden rounded-full bg-gradient-to-br from-[#2bcde0] to-[#825cff] font-semibold text-white ${className}`}>
+      {profile.avatar_url ? (
+        // User avatars may come from Supabase Storage or another host; load them directly.
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          alt=""
+          className="absolute inset-0 size-full object-cover"
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          src={profile.avatar_url}
+        />
+      ) : (
+        initial
+      )}
+    </span>
+  );
+}
+
 export function ChatHome() {
-  const [conversations, setConversations] = useState(initialConversations);
-  const [activeId, setActiveId] = useState(initialConversations[0].id);
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const [currentProfile, setCurrentProfile] = useState<UserProfile | null>(null);
+  const [isLoadingProfile, setIsLoadingProfile] = useState(true);
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
   const [isThreadOpen, setIsThreadOpen] = useState(false);
   const [search, setSearch] = useState("");
-  const [draft, setDraft] = useState("");
+  const [searchResults, setSearchResults] = useState<UserProfile[]>([]);
+  const [isSearching, setIsSearching] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [openingUserId, setOpeningUserId] = useState<string | null>(null);
+  const [conversationError, setConversationError] = useState<string | null>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const activeConversation =
-    conversations.find((conversation) => conversation.id === activeId) ?? conversations[0];
-  const temporaryMessages = activeConversation.messages;
-  const normalizedSearch = search.trim().toLocaleLowerCase("vi");
-  const filteredConversations = conversations.filter((conversation) =>
-    conversation.title.toLocaleLowerCase("vi").includes(normalizedSearch),
-  );
+    conversations.find((conversation) => conversation.id === activeId) ?? null;
+  const normalizedSearch = search.trim();
+
+  useEffect(() => {
+    let isActive = true;
+    const client = createClient();
+
+    async function loadCurrentProfile() {
+      const {
+        data: { user },
+        error: userError,
+      } = await client.auth.getUser();
+
+      if (!isActive) return;
+      if (userError || !user) {
+        setProfileError("Không tải được tài khoản. Hãy đăng nhập lại.");
+        setIsLoadingProfile(false);
+        return;
+      }
+
+      setCurrentUserId(user.id);
+      const { data, error } = await client
+        .from("profiles")
+        .select("id, username, display_name, avatar_url")
+        .eq("id", user.id)
+        .maybeSingle();
+
+      if (!isActive) return;
+      if (error) {
+        setProfileError("Không tải được hồ sơ. Kiểm tra migration và quyền truy cập profiles.");
+        setIsLoadingProfile(false);
+        return;
+      }
+
+      if (data) {
+        setCurrentProfile(data as UserProfile);
+        setProfileError(null);
+        setIsLoadingProfile(false);
+        return;
+      }
+
+      const metadataName = user.user_metadata?.display_name;
+      setCurrentProfile({
+        id: user.id,
+        username: null,
+        display_name:
+          typeof metadataName === "string" && metadataName.trim()
+            ? metadataName.trim()
+            : "Người dùng",
+        avatar_url: null,
+      });
+      setProfileError("Chưa tìm thấy hồ sơ trong database. Hãy kiểm tra migration tạo profiles.");
+      setIsLoadingProfile(false);
+    }
+
+    void loadCurrentProfile();
+    return () => {
+      isActive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const searchTerm = search.trim().replace(/[%_\\]/g, "\\$&");
+
+    if (!currentUserId || Array.from(searchTerm).length < 2) return;
+
+    let isActive = true;
+    const timeoutId = window.setTimeout(async () => {
+      const client = createClient();
+      setIsSearching(true);
+      setSearchError(null);
+      setSearchResults([]);
+
+      const pattern = `${searchTerm}%`;
+      const [nameResult, usernameResult] = await Promise.all([
+        client
+          .from("profiles")
+          .select("id, username, display_name, avatar_url")
+          .neq("id", currentUserId)
+          .ilike("display_name", pattern)
+          .order("display_name")
+          .limit(8),
+        client
+          .from("profiles")
+          .select("id, username, display_name, avatar_url")
+          .neq("id", currentUserId)
+          .ilike("username", pattern)
+          .order("username")
+          .limit(8),
+      ]);
+
+      if (!isActive) return;
+
+      if (nameResult.error || usernameResult.error) {
+        setSearchError("Không tìm kiếm được người dùng. Hãy kiểm tra bảng profiles và quyền RLS.");
+        setSearchResults([]);
+        setIsSearching(false);
+        return;
+      }
+
+      const uniqueProfiles = new Map<string, UserProfile>();
+      for (const profile of [...(nameResult.data ?? []), ...(usernameResult.data ?? [])]) {
+        uniqueProfiles.set(profile.id, profile as UserProfile);
+      }
+
+      setSearchResults([...uniqueProfiles.values()].slice(0, 12));
+      setIsSearching(false);
+    }, 250);
+
+    return () => {
+      isActive = false;
+      window.clearTimeout(timeoutId);
+    };
+  }, [currentUserId, search]);
 
   function openConversation(id: string) {
     setActiveId(id);
-    setDraft("");
+    setConversationError(null);
     setIsThreadOpen(true);
   }
 
   function startNewConversation() {
-    const conversation: Conversation = {
-      id: `chat-${crypto.randomUUID()}`,
-      title: `Đoạn chat mới ${conversations.length + 1}`,
-      initial: "+",
-      color: "from-[#ff71bd] to-[#8562ff]",
-      messages: [],
-    };
-
-    setConversations((current) => [conversation, ...current]);
-    setActiveId(conversation.id);
-    setDraft("");
     setSearch("");
-    setIsThreadOpen(true);
+    setConversationError(null);
+    setIsThreadOpen(false);
+    window.requestAnimationFrame(() => searchInputRef.current?.focus());
   }
 
-  function handleSend(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const message = draft.trim();
-    if (!message) return;
-    setConversations((current) =>
-      current.map((conversation) =>
-        conversation.id === activeId
-          ? { ...conversation, messages: [...conversation.messages, message] }
-          : conversation,
-      ),
-    );
-    setDraft("");
+  async function openDirectConversation(profile: UserProfile) {
+    setOpeningUserId(profile.id);
+    setConversationError(null);
+    const client = createClient();
+    const { data, error } = await client.rpc("get_or_create_direct_conversation", {
+      target_user_id: profile.id,
+    });
+
+    if (error || typeof data !== "string") {
+      setConversationError(
+        "Chưa tạo được đoạn chat. Kiểm tra RPC get_or_create_direct_conversation đã có trên Supabase.",
+      );
+      setOpeningUserId(null);
+      return;
+    }
+
+    const conversation: Conversation = {
+      id: data,
+      participant: profile,
+    };
+
+    setConversations((current) => [
+      conversation,
+      ...current.filter((item) => item.id !== data),
+    ]);
+    setActiveId(data);
+    setSearch("");
+    setSearchResults([]);
+    setIsThreadOpen(true);
+    setOpeningUserId(null);
   }
 
   return (
@@ -163,7 +318,11 @@ export function ChatHome() {
             className="grid size-10 place-items-center rounded-full border border-[#8064d9]/50 bg-[#29213f] text-xs font-semibold text-[#e6dcff]"
             href="/account"
           >
-            H
+            {currentProfile ? (
+              <ProfileAvatar className="size-10 text-xs" profile={currentProfile} />
+            ) : (
+              "…"
+            )}
           </Link>
         </aside>
 
@@ -194,69 +353,148 @@ export function ChatHome() {
             <label className="flex h-11 items-center gap-3 rounded-[15px] border border-[#414a6b] bg-[#222a46] px-3.5 text-[#c3c6d8] transition focus-within:border-[#a48cff] focus-within:ring-4 focus-within:ring-[#8d70ff]/25">
               <Icon className="size-[18px] shrink-0 text-[#65e6e2]" name="search" />
               <input
-                aria-label="Tìm đoạn chat"
+                ref={searchInputRef}
+                aria-label="Tìm người dùng"
                 className="min-w-0 flex-1 bg-transparent text-[13px] text-white outline-none placeholder:text-[#b9bdd2]"
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder="Tìm đoạn chat"
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setSearch(value);
+                  setConversationError(null);
+                  if (Array.from(value.trim()).length < 2) {
+                    setSearchResults([]);
+                    setSearchError(null);
+                    setIsSearching(false);
+                  }
+                }}
+                placeholder="Tìm người dùng theo tên hoặc @username"
                 value={search}
               />
             </label>
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3 sm:px-2.5">
-            <div className="mb-2 flex items-center justify-between px-3 pt-1">
-              <span className="text-[11px] font-semibold uppercase tracking-[0.13em] text-[#9293a4]">
-                Gần đây
-              </span>
-              <span className="rounded-md bg-[#29213f] px-1.5 py-0.5 text-[10px] text-[#d0bdff]">
-                {filteredConversations.length}
-              </span>
-            </div>
-            <div className="space-y-1">
-              {filteredConversations.map((conversation) => (
-                <button
-                  aria-pressed={activeId === conversation.id}
-                  className={`group relative flex min-h-[76px] w-full items-center gap-3 rounded-[17px] border px-3 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#b39aff] ${
-                    activeId === conversation.id
-                      ? "border-[#7561b4] bg-[#29213f]"
-                      : "border-transparent hover:border-[#493b70] hover:bg-[#211d32]"
-                  }`}
-                  key={conversation.id}
-                  onClick={() => openConversation(conversation.id)}
-                  type="button"
-                >
-                  <span className={`relative grid size-[48px] shrink-0 place-items-center rounded-full bg-gradient-to-br ${conversation.color} text-[14px] font-semibold text-white shadow-[0_5px_16px_rgba(70,60,150,0.28)]`}>
-                    {conversation.initial}
-                    <span className="absolute bottom-0 right-0 size-3 rounded-full border-[2.5px] border-[#211d31] bg-[#55dfba]" />
+            {normalizedSearch ? (
+              <>
+                <div className="mb-2 flex items-center justify-between px-3 pt-1">
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.13em] text-[#9293a4]">
+                    Người dùng
                   </span>
-                  <span className="min-w-0 flex-1 py-1">
-                    <span className="truncate text-[13px] font-semibold text-[#f2efff]">
-                      {conversation.title}
-                    </span>
-                    <span className="mt-1 block truncate text-[11px] text-[#b7b0c9]">
-                      {conversation.messages[conversation.messages.length - 1] ?? "Chưa có tin nhắn"}
-                    </span>
+                  <span className="rounded-md bg-[#29213f] px-1.5 py-0.5 text-[10px] text-[#d0bdff]">
+                    {searchResults.length}
                   </span>
-                </button>
-              ))}
-              {filteredConversations.length === 0 ? (
-                <p className="px-3 py-5 text-sm text-[#a9a8b8]">
-                  Không tìm thấy đoạn chat.
-                </p>
-              ) : null}
-            </div>
+                </div>
+                {Array.from(normalizedSearch).length < 2 ? (
+                  <p className="px-3 py-4 text-xs leading-5 text-[#a9a8b8]">
+                    Nhập ít nhất 2 ký tự để tìm người dùng.
+                  </p>
+                ) : null}
+                {Array.from(normalizedSearch).length >= 2 && isLoadingProfile ? (
+                  <p className="px-3 py-4 text-xs text-[#a9a8b8]">Đang tải tài khoản…</p>
+                ) : null}
+                {Array.from(normalizedSearch).length >= 2 && !isLoadingProfile && !currentUserId ? (
+                  <p className="px-3 py-4 text-xs leading-5 text-[#ffd2dc]" role="alert">
+                    {profileError ?? "Cần đăng nhập để tìm người dùng."}
+                  </p>
+                ) : null}
+                {isSearching ? (
+                  <p className="px-3 py-4 text-xs text-[#a9a8b8]">Đang tìm…</p>
+                ) : null}
+                {searchError ? (
+                  <p className="mx-2 my-3 rounded-xl border border-[#7f4a5a] bg-[#351f2a] px-3 py-2 text-xs leading-5 text-[#ffd2dc]" role="alert">
+                    {searchError}
+                  </p>
+                ) : null}
+                {currentUserId && !isSearching && !searchError && Array.from(normalizedSearch).length >= 2 && searchResults.length === 0 ? (
+                  <p className="px-3 py-4 text-xs leading-5 text-[#a9a8b8]">
+                    Không tìm thấy người dùng phù hợp.
+                  </p>
+                ) : null}
+                <div className="space-y-1">
+                  {searchResults.map((profile) => (
+                    <button
+                      className="flex min-h-[68px] w-full items-center gap-3 rounded-[17px] border border-transparent px-3 text-left transition hover:border-[#493b70] hover:bg-[#211d32] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#b39aff] disabled:cursor-wait disabled:opacity-60"
+                      disabled={openingUserId !== null}
+                      key={profile.id}
+                      onClick={() => void openDirectConversation(profile)}
+                      type="button"
+                    >
+                      <ProfileAvatar className="size-11 text-sm" profile={profile} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[13px] font-semibold text-[#f2efff]">
+                          {profile.display_name}
+                        </span>
+                        <span className="mt-1 block truncate text-[11px] text-[#b7b0c9]">
+                          {profile.username ? `@${profile.username}` : "Người dùng Haloo"}
+                        </span>
+                      </span>
+                      <span className="text-[10px] text-[#a9a2bd]">
+                        {openingUserId === profile.id ? "Đang mở…" : "Nhắn tin"}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="mb-2 flex items-center justify-between px-3 pt-1">
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.13em] text-[#9293a4]">
+                    Gần đây
+                  </span>
+                  <span className="rounded-md bg-[#29213f] px-1.5 py-0.5 text-[10px] text-[#d0bdff]">
+                    {conversations.length}
+                  </span>
+                </div>
+                <div className="space-y-1">
+                  {conversations.map((conversation) => (
+                    <button
+                      aria-pressed={activeId === conversation.id}
+                      className={`flex min-h-[70px] w-full items-center gap-3 rounded-[17px] border px-3 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#b39aff] ${
+                        activeId === conversation.id
+                          ? "border-[#7561b4] bg-[#29213f]"
+                          : "border-transparent hover:border-[#493b70] hover:bg-[#211d32]"
+                      }`}
+                      key={conversation.id}
+                      onClick={() => openConversation(conversation.id)}
+                      type="button"
+                    >
+                      <ProfileAvatar className="size-11 text-sm" profile={conversation.participant} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[13px] font-semibold text-[#f2efff]">
+                          {conversation.participant.display_name}
+                        </span>
+                        <span className="mt-1 block truncate text-[11px] text-[#b7b0c9]">
+                          {conversation.participant.username
+                            ? `@${conversation.participant.username}`
+                            : "Đoạn chat 1–1"}
+                        </span>
+                      </span>
+                    </button>
+                  ))}
+                  {conversations.length === 0 ? (
+                    <p className="px-3 py-5 text-xs leading-5 text-[#a9a8b8]">
+                      Chưa có đoạn chat. Tìm tên hoặc username để bắt đầu.
+                    </p>
+                  ) : null}
+                </div>
+              </>
+            )}
+            {conversationError ? (
+              <p className="mx-2 my-3 rounded-xl border border-[#7f4a5a] bg-[#351f2a] px-3 py-2 text-xs leading-5 text-[#ffd2dc]" role="alert">
+                {conversationError}
+              </p>
+            ) : null}
           </div>
 
           <footer className="flex items-center gap-2.5 border-t border-white/[0.06] px-5 py-3.5">
             <span className="size-1.5 rounded-full bg-[#4dded0]" />
             <p className="text-[10px] text-[#9892a6]">
-              {conversations.length} cuộc trò chuyện · Tạm thời trong phiên này
+              {profileError ?? (currentProfile ? `Đăng nhập: ${currentProfile.display_name}` : "Đang tải hồ sơ…")}
             </p>
           </footer>
         </section>
 
         <section
-          className={`${isThreadOpen ? "flex" : "hidden"} min-w-0 flex-1 flex-col overflow-hidden border border-[#494263] bg-[#12182a] shadow-[0_24px_80px_rgba(0,0,0,0.3)] md:rounded-[24px]`}
+          className={`${isThreadOpen ? "flex" : "hidden"} min-w-0 flex-1 flex-col overflow-hidden border border-[#494263] bg-[#12182a] shadow-[0_24px_80px_rgba(0,0,0,0.3)] md:flex md:rounded-[24px]`}
         >
           <header className="flex h-[76px] shrink-0 items-center justify-between border-b border-[#363957] bg-[#19213a] px-4 sm:px-6">
             <div className="flex min-w-0 items-center gap-3">
@@ -268,17 +506,23 @@ export function ChatHome() {
               >
                 <Icon className="size-5" name="back" />
               </button>
-              <span className={`relative grid size-11 shrink-0 place-items-center rounded-full bg-gradient-to-br ${activeConversation.color} text-[13px] font-semibold text-white ring-2 ring-[#4bded1]/40`}>
-                {activeConversation.initial}
-                <span className="absolute bottom-0 right-0 size-3 rounded-full border-[2.5px] border-[#141829] bg-[#55dfba]" />
-              </span>
+              {activeConversation ? (
+                <ProfileAvatar className="size-11 text-sm ring-2 ring-[#4bded1]/40" profile={activeConversation.participant} />
+              ) : (
+                <span className="grid size-11 shrink-0 place-items-center rounded-full bg-[#29213f] text-[#aaa8ba]">
+                  <Icon className="size-5" name="chat" />
+                </span>
+              )}
               <span className="min-w-0">
                 <span className="block truncate text-[14px] font-semibold text-[#f3f0ff] sm:text-[15px]">
-                  {activeConversation.title}
+                  {activeConversation?.participant.display_name ?? "Đoạn chat"}
                 </span>
-                <span className="mt-0.5 flex items-center gap-1.5 text-[10px] text-[#aaa8ba]">
-                  <span className="size-1.5 rounded-full bg-[#49dccc]" />
-                  Đang dùng dữ liệu mẫu
+                <span className="mt-0.5 block truncate text-[10px] text-[#aaa8ba]">
+                  {activeConversation?.participant.username
+                    ? `@${activeConversation.participant.username}`
+                    : activeConversation
+                      ? "Tài khoản Haloo"
+                      : "Tìm người dùng để bắt đầu trò chuyện"}
                 </span>
               </span>
             </div>
@@ -290,71 +534,42 @@ export function ChatHome() {
           </header>
 
           <div className="relative flex min-h-0 flex-1 flex-col justify-end overflow-y-auto bg-[radial-gradient(ellipse_at_16%_8%,rgba(129,83,246,0.26),transparent_38%),radial-gradient(ellipse_at_90%_88%,rgba(36,198,218,0.2),transparent_40%),linear-gradient(145deg,#151b32,#1b2743)] px-4 py-5 sm:px-8 sm:py-7">
-            {temporaryMessages.length === 0 ? (
-              <div className="absolute inset-0 grid place-items-center px-6 text-center">
-                <div className="max-w-sm">
-                  <div className="relative mx-auto grid size-[76px] place-items-center rounded-[25px] border border-[#8d78d6]/70 bg-[#302851] shadow-[0_12px_38px_rgba(0,0,0,0.28)]">
-                    <span className="absolute -right-2 -top-2 size-4 rounded-full bg-[#46dccc] ring-4 ring-[#46dccc]/10" />
-                    <Icon className="size-8 text-[#d0c0ff]" name="chat" />
-                  </div>
-                  <p className="mt-5 text-[15px] font-semibold tracking-[-0.02em] text-[#f1efff]">
-                    Chưa có tin nhắn
-                  </p>
-                  <p className="mt-2 text-[11px] leading-5 text-[#b1afc1]">
-                    Gửi lời chào đầu tiên nhé.
-                  </p>
+            <div className="absolute inset-0 grid place-items-center px-6 text-center">
+              <div className="max-w-sm">
+                <div className="relative mx-auto grid size-[76px] place-items-center rounded-[25px] border border-[#8d78d6]/70 bg-[#302851] shadow-[0_12px_38px_rgba(0,0,0,0.28)]">
+                  <Icon className="size-8 text-[#d0c0ff]" name="chat" />
                 </div>
+                <p className="mt-5 text-[15px] font-semibold tracking-[-0.02em] text-[#f1efff]">
+                  {activeConversation ? "Đã mở cuộc trò chuyện" : "Chọn người để bắt đầu"}
+                </p>
+                <p className="mt-2 text-[11px] leading-5 text-[#b1afc1]">
+                  {activeConversation
+                    ? `Bạn đang kết nối với ${activeConversation.participant.display_name}. Phần gửi và lưu tin nhắn sẽ được nối ở bước tiếp theo.`
+                    : "Tìm tên hoặc username ở cột bên trái."}
+                </p>
               </div>
-            ) : (
-              <div className="relative z-10 ml-auto flex max-w-[85%] flex-col items-end gap-2 sm:max-w-[70%]">
-                {temporaryMessages.map((message, index) => (
-                  <p
-                    className="rounded-[19px] rounded-br-md border border-[#bba8ff]/30 bg-gradient-to-r from-[#b8f3ed] to-[#d3c4ff] px-4 py-3 text-[13px] leading-6 text-[#191729] shadow-[0_8px_24px_rgba(0,0,0,0.2)]"
-                    key={`${index}-${message.slice(0, 12)}`}
-                  >
-                    {message}
-                  </p>
-                ))}
-                <span className="text-[9px] text-[#aaa7b5]">Bản xem trước · Chưa lưu</span>
-              </div>
-            )}
+            </div>
           </div>
 
           <div className="shrink-0 border-t border-[#363957] bg-[#19213a] px-3 pb-3 pt-3 sm:px-5 sm:pb-4">
-            <form
-              className="flex min-h-[56px] items-center gap-1.5 rounded-[19px] border border-[#495376] bg-[#252d4b] p-1.5 transition focus-within:border-[#ad96ff] focus-within:ring-4 focus-within:ring-[#8d70ff]/20 sm:gap-2 sm:rounded-full sm:px-2"
-              onSubmit={handleSend}
-            >
-              <button aria-label="Ghi âm" className="hidden size-9 shrink-0 place-items-center rounded-full text-[#a7a9be] transition hover:bg-white/[0.07] hover:text-[#54e0d2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#54e0d2] sm:grid" type="button">
-                <Icon className="size-[18px]" name="mic" />
-              </button>
-              <button aria-label="Thêm ảnh" className="hidden size-9 shrink-0 place-items-center rounded-full text-[#a7a9be] transition hover:bg-white/[0.07] hover:text-[#54e0d2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#54e0d2] sm:grid" type="button">
-                <Icon className="size-[18px]" name="image" />
-              </button>
-              <button aria-label="Thêm nhãn dán" className="hidden size-9 shrink-0 place-items-center rounded-full text-[#a7a9be] transition hover:bg-white/[0.07] hover:text-[#54e0d2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#54e0d2] sm:grid" type="button">
-                <Icon className="size-[18px]" name="sticker" />
-              </button>
+            <div className="flex min-h-[56px] items-center gap-1.5 rounded-[19px] border border-[#495376] bg-[#252d4b] p-1.5 opacity-70 sm:gap-2 sm:rounded-full sm:px-2">
               <input
                 aria-label="Soạn tin nhắn"
-                className="min-w-0 flex-1 bg-transparent px-2 text-[13px] text-white outline-none placeholder:text-[#a3a5ba]"
-                onChange={(event) => setDraft(event.target.value)}
-                placeholder="Viết tin nhắn..."
-                value={draft}
+                className="min-w-0 flex-1 bg-transparent px-3 text-[13px] text-white outline-none placeholder:text-[#a3a5ba]"
+                disabled
+                placeholder="Gửi tin nhắn sẽ có ở bước tiếp theo"
               />
-              <button aria-label="Biểu tượng cảm xúc" className="grid size-9 shrink-0 place-items-center rounded-full text-[#c3b3ff] transition hover:bg-white/[0.07] hover:text-[#58e2d5]" type="button">
-                <Icon className="size-[18px]" name="smile" />
-              </button>
               <button
                 aria-label="Gửi tin nhắn"
-                className="grid size-9 shrink-0 place-items-center rounded-[14px] bg-[#875fff] text-white transition hover:bg-[#9a7aff] disabled:cursor-not-allowed disabled:opacity-35 sm:rounded-full"
-                disabled={!draft.trim()}
-                type="submit"
+                className="grid size-9 shrink-0 place-items-center rounded-[14px] bg-[#875fff] text-white opacity-50 sm:rounded-full"
+                disabled
+                type="button"
               >
                 <Icon className="size-[17px]" name="send" />
               </button>
-            </form>
+            </div>
             <p className="mt-2 text-center text-[9px] text-[#9696a7]">
-              Tin nhắn mới chỉ hiển thị tạm trong phiên này
+              Chưa gửi tin nhắn nào
             </p>
           </div>
         </section>

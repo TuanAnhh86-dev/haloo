@@ -40,10 +40,16 @@ export async function updateAccountName(formData: FormData) {
 
   if (userError || !user) redirect("/login");
 
-  const { error } = await supabase.auth.updateUser({
-    data: { display_name: displayName },
-  });
+  const { data: updatedProfile, error: profileError } = await supabase
+    .from("profiles")
+    .update({ display_name: displayName })
+    .eq("id", user.id)
+    .select("id")
+    .maybeSingle();
 
-  if (error) redirect("/account?error=save-name");
+  if (profileError || !updatedProfile) redirect("/account?error=save-name");
+
+  // Keep Auth metadata as a fallback; profiles is the directory's source of truth.
+  await supabase.auth.updateUser({ data: { display_name: displayName } });
   redirect("/account?updated=1");
 }

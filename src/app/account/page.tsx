@@ -44,11 +44,18 @@ async function AccountContent({ searchParams }: AccountPageProps) {
 
   if (error || !user) redirect("/login");
 
+  const { data: profile } = await supabase
+    .from("profiles")
+    .select("display_name, avatar_url")
+    .eq("id", user.id)
+    .maybeSingle();
+
   const metadataName = user.user_metadata?.display_name;
   const accountName =
-    typeof metadataName === "string" && metadataName.trim()
+    profile?.display_name ??
+    (typeof metadataName === "string" && metadataName.trim()
       ? metadataName.trim()
-      : user.email?.split("@")[0] ?? "Người dùng";
+      : user.email?.split("@")[0] ?? "Người dùng");
   const accountInitial = accountName.trim().charAt(0).toLocaleUpperCase("vi") || "H";
 
   return (
@@ -66,7 +73,18 @@ async function AccountContent({ searchParams }: AccountPageProps) {
 
         <div className="mt-8 flex items-center gap-4">
           <span className="grid size-12 shrink-0 place-items-center rounded-full bg-[#292832] text-lg font-semibold text-[#e7e3ef]">
-            {accountInitial}
+            {profile?.avatar_url ? (
+              // User avatars may come from Supabase Storage or another host; load them directly.
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                alt=""
+                className="size-12 rounded-full object-cover"
+                referrerPolicy="no-referrer"
+                src={profile.avatar_url}
+              />
+            ) : (
+              accountInitial
+            )}
           </span>
           <div className="min-w-0">
             <p className="text-sm text-[#aaa6b5]">Tên người dùng</p>
