@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { FormEvent, ReactNode } from "react";
 import { BrandMark } from "@/components/brand/brand-mark";
 import { createClient } from "@/lib/supabase/client";
 
@@ -25,7 +25,19 @@ type IconName =
 type Conversation = {
   id: string;
   participant: UserProfile;
+  lastMessage: string;
+  lastMessageAt: string | null;
 };
+
+type ChatMessage = {
+  id: string;
+  conversation_id: string;
+  sender_id: string | null;
+  body: string;
+  created_at: string;
+};
+
+type SupabaseBrowserClient = ReturnType<typeof createClient>;
 
 type UserProfile = {
   id: string;
@@ -108,14 +120,95 @@ function ProfileAvatar({
   );
 }
 
+async function loadDirectConversations(
+  supabase: SupabaseBrowserClient,
+  currentUserId: string,
+): Promise<{ conversations: Conversation[]; error: boolean }> {
+  const { data: memberships, error: membershipError } = await supabase
+    .from("conversation_members")
+    .select("conversation_id")
+    .eq("user_id", currentUserId);
+
+  if (membershipError) return { conversations: [], error: true };
+
+  const conversationIds = [...new Set((memberships ?? []).map((row) => row.conversation_id))];
+  if (conversationIds.length === 0) return { conversations: [], error: false };
+
+  const [conversationResult, memberResult] = await Promise.all([
+    supabase
+      .from("conversations")
+      .select("id, last_message_at")
+      .eq("kind", "direct")
+      .in("id", conversationIds),
+    supabase
+      .from("conversation_members")
+      .select("conversation_id, user_id")
+      .in("conversation_id", conversationIds)
+      .neq("user_id", currentUserId),
+  ]);
+
+  if (conversationResult.error || memberResult.error) {
+    return { conversations: [], error: true };
+  }
+
+  const rows = conversationResult.data ?? [];
+  const counterpartByConversation = new Map<string, string>();
+  for (const member of memberResult.data ?? []) {
+    counterpartByConversation.set(member.conversation_id, member.user_id);
+  }
+
+  const counterpartIds = [...new Set(counterpartByConversation.values())];
+  if (rows.length === 0 || counterpartIds.length === 0) {
+    return { conversations: [], error: false };
+  }
+
+  const { data: profiles, error: profileQueryError } = await supabase
+    .from("profiles")
+    .select("id, username, display_name, avatar_url")
+    .in("id", counterpartIds);
+
+  if (profileQueryError) return { conversations: [], error: true };
+
+  const profileById = new Map(
+    (profiles ?? []).map((profile) => [profile.id, profile as UserProfile]),
+  );
+  const conversations = rows.flatMap((row) => {
+    const participantId = counterpartByConversation.get(row.id);
+    const participant = participantId ? profileById.get(participantId) : undefined;
+    if (!participant) return [];
+
+    return [{
+      id: row.id,
+      participant,
+      lastMessage: row.last_message_at ? "Mở để xem tin nhắn" : "Chưa có tin nhắn",
+      lastMessageAt: row.last_message_at,
+    }];
+  });
+
+  conversations.sort((a, b) => {
+    const aTime = a.lastMessageAt ?? "";
+    const bTime = b.lastMessageAt ?? "";
+    return bTime.localeCompare(aTime);
+  });
+
+  return { conversations, error: false };
+}
+
 export function ChatHome() {
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [currentProfile, setCurrentProfile] = useState<UserProfile | null>(null);
   const [isLoadingProfile, setIsLoadingProfile] = useState(true);
   const [profileError, setProfileError] = useState<string | null>(null);
   const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [isLoadingConversations, setIsLoadingConversations] = useState(true);
+  const [conversationListError, setConversationListError] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [isThreadOpen, setIsThreadOpen] = useState(false);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [isLoadingMessages, setIsLoadingMessages] = useState(false);
+  const [messageError, setMessageError] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
+  const [isSending, setIsSending] = useState(false);
   const [search, setSearch] = useState("");
   const [searchResults, setSearchResults] = useState<UserProfile[]>([]);
   const [isSearching, setIsSearching] = useState(false);
@@ -123,6 +216,8 @@ export function ChatHome() {
   const [openingUserId, setOpeningUserId] = useState<string | null>(null);
   const [conversationError, setConversationError] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const activeIdRef = useRef<string | null>(null);
   const activeConversation =
     conversations.find((conversation) => conversation.id === activeId) ?? null;
   const normalizedSearch = search.trim();
@@ -141,6 +236,7 @@ export function ChatHome() {
       if (userError || !user) {
         setProfileError("Không tải được tài khoản. Hãy đăng nhập lại.");
         setIsLoadingProfile(false);
+        setIsLoadingConversations(false);
         return;
       }
 
@@ -184,6 +280,32 @@ export function ChatHome() {
       isActive = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!currentUserId) return;
+
+    let isActive = true;
+    void loadDirectConversations(createClient(), currentUserId).then((result) => {
+      if (!isActive) return;
+      setConversations((current) => {
+        const merged = new Map(result.conversations.map((conversation) => [conversation.id, conversation]));
+        for (const conversation of current) {
+          if (!merged.has(conversation.id)) merged.set(conversation.id, conversation);
+        }
+        return [...merged.values()];
+      });
+      setConversationListError(
+        result.error
+          ? "Không tải được danh sách chat. Kiểm tra quyền thành viên và RLS."
+          : null,
+      );
+      setIsLoadingConversations(false);
+    });
+
+    return () => {
+      isActive = false;
+    };
+  }, [currentUserId]);
 
   useEffect(() => {
     const searchTerm = search.trim().replace(/[%_\\]/g, "\\$&");
@@ -239,9 +361,62 @@ export function ChatHome() {
     };
   }, [currentUserId, search]);
 
+  useEffect(() => {
+    if (!activeId || !currentUserId) return;
+
+    let isActive = true;
+    async function loadMessages() {
+      const client = createClient();
+      const { data, error } = await client
+        .from("messages")
+        .select("id, conversation_id, sender_id, body, created_at")
+        .eq("conversation_id", activeId)
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
+        .limit(100);
+
+      if (!isActive) return;
+
+      if (error) {
+        setMessageError("Không tải được lịch sử tin nhắn. Vui lòng thử mở lại đoạn chat.");
+        setMessages([]);
+        setIsLoadingMessages(false);
+        return;
+      }
+
+      setMessages((data ?? []).reverse() as ChatMessage[]);
+      setMessageError(null);
+      setIsLoadingMessages(false);
+
+      await client
+        .from("conversation_members")
+        .update({ last_read_at: new Date().toISOString() })
+        .eq("conversation_id", activeId)
+        .eq("user_id", currentUserId);
+    }
+
+    void loadMessages();
+    return () => {
+      isActive = false;
+    };
+  }, [activeId, currentUserId]);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [messages]);
+
   function openConversation(id: string) {
+    if (activeId === id) {
+      setIsThreadOpen(true);
+      return;
+    }
+    activeIdRef.current = id;
     setActiveId(id);
     setConversationError(null);
+    setMessageError(null);
+    setMessages([]);
+    setIsLoadingMessages(true);
+    setDraft("");
     setIsThreadOpen(true);
   }
 
@@ -271,17 +446,69 @@ export function ChatHome() {
     const conversation: Conversation = {
       id: data,
       participant: profile,
+      lastMessage: "Chưa có tin nhắn",
+      lastMessageAt: null,
     };
 
     setConversations((current) => [
       conversation,
       ...current.filter((item) => item.id !== data),
     ]);
-    setActiveId(data);
+    if (activeId !== data) {
+      activeIdRef.current = data;
+      setMessages([]);
+      setMessageError(null);
+      setIsLoadingMessages(true);
+      setDraft("");
+      setActiveId(data);
+    }
     setSearch("");
     setSearchResults([]);
     setIsThreadOpen(true);
     setOpeningUserId(null);
+  }
+
+  async function handleSend(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const body = draft.trim();
+    if (!activeId || !currentUserId || !body || isSending) return;
+    const conversationId = activeId;
+
+    setIsSending(true);
+    setMessageError(null);
+    const client = createClient();
+    const { data, error } = await client
+      .from("messages")
+      .insert({
+        conversation_id: conversationId,
+        sender_id: currentUserId,
+        body,
+      })
+      .select("id, conversation_id, sender_id, body, created_at")
+      .single();
+
+    if (error || !data) {
+      if (activeIdRef.current === conversationId) {
+        setMessageError("Tin nhắn chưa gửi được. Nội dung vẫn được giữ lại để bạn thử lại.");
+      }
+      setIsSending(false);
+      return;
+    }
+
+    const sentMessage = data as ChatMessage;
+    if (activeIdRef.current === conversationId) {
+      setMessages((current) => [...current, sentMessage]);
+      setDraft("");
+    }
+    setIsSending(false);
+    setConversations((current) => {
+      const existing = current.find((conversation) => conversation.id === conversationId);
+      if (!existing) return current;
+      return [
+        { ...existing, lastMessage: sentMessage.body, lastMessageAt: sentMessage.created_at },
+        ...current.filter((conversation) => conversation.id !== conversationId),
+      ];
+    });
   }
 
   return (
@@ -463,14 +690,22 @@ export function ChatHome() {
                           {conversation.participant.display_name}
                         </span>
                         <span className="mt-1 block truncate text-[11px] text-[#b7b0c9]">
-                          {conversation.participant.username
-                            ? `@${conversation.participant.username}`
-                            : "Đoạn chat 1–1"}
+                          {conversation.lastMessage}
                         </span>
                       </span>
                     </button>
                   ))}
-                  {conversations.length === 0 ? (
+                  {isLoadingConversations && conversations.length === 0 ? (
+                    <p className="px-3 py-5 text-xs leading-5 text-[#a9a8b8]">
+                      Đang tải đoạn chat…
+                    </p>
+                  ) : null}
+                  {conversationListError ? (
+                    <p className="mx-2 my-3 rounded-xl border border-[#7f4a5a] bg-[#351f2a] px-3 py-2 text-xs leading-5 text-[#ffd2dc]" role="alert">
+                      {conversationListError}
+                    </p>
+                  ) : null}
+                  {!isLoadingConversations && !conversationListError && conversations.length === 0 ? (
                     <p className="px-3 py-5 text-xs leading-5 text-[#a9a8b8]">
                       Chưa có đoạn chat. Tìm tên hoặc username để bắt đầu.
                     </p>
@@ -533,43 +768,91 @@ export function ChatHome() {
             </div>
           </header>
 
-          <div className="relative flex min-h-0 flex-1 flex-col justify-end overflow-y-auto bg-[radial-gradient(ellipse_at_16%_8%,rgba(129,83,246,0.26),transparent_38%),radial-gradient(ellipse_at_90%_88%,rgba(36,198,218,0.2),transparent_40%),linear-gradient(145deg,#151b32,#1b2743)] px-4 py-5 sm:px-8 sm:py-7">
-            <div className="absolute inset-0 grid place-items-center px-6 text-center">
-              <div className="max-w-sm">
-                <div className="relative mx-auto grid size-[76px] place-items-center rounded-[25px] border border-[#8d78d6]/70 bg-[#302851] shadow-[0_12px_38px_rgba(0,0,0,0.28)]">
-                  <Icon className="size-8 text-[#d0c0ff]" name="chat" />
+          <div className="relative flex min-h-0 flex-1 flex-col overflow-y-auto bg-[radial-gradient(ellipse_at_16%_8%,rgba(129,83,246,0.26),transparent_38%),radial-gradient(ellipse_at_90%_88%,rgba(36,198,218,0.2),transparent_40%),linear-gradient(145deg,#151b32,#1b2743)] px-4 py-5 sm:px-8 sm:py-7">
+            <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col justify-end gap-3">
+              {messageError ? (
+                <p className="mb-2 rounded-xl border border-[#7f4a5a] bg-[#351f2a] px-4 py-3 text-xs leading-5 text-[#ffd2dc]" role="alert">
+                  {messageError}
+                </p>
+              ) : null}
+              {isLoadingMessages ? (
+                <p className="my-auto text-center text-sm text-[#b1afc1]" role="status">
+                  Đang tải lịch sử tin nhắn…
+                </p>
+              ) : null}
+              {!isLoadingMessages && !messageError && messages.length === 0 ? (
+                <div className="my-auto grid place-items-center px-6 py-12 text-center">
+                  <div className="relative grid size-[68px] place-items-center rounded-[23px] border border-[#8d78d6]/70 bg-[#302851] shadow-[0_12px_38px_rgba(0,0,0,0.28)]">
+                    <Icon className="size-7 text-[#d0c0ff]" name="chat" />
+                  </div>
+                  <p className="mt-5 text-[15px] font-semibold tracking-[-0.02em] text-[#f1efff]">
+                    {activeConversation ? "Chưa có tin nhắn" : "Chọn người để bắt đầu"}
+                  </p>
+                  <p className="mt-2 text-[11px] leading-5 text-[#b1afc1]">
+                    {activeConversation
+                      ? "Gửi lời chào đầu tiên nhé. Tin nhắn sẽ được lưu vào cuộc trò chuyện này."
+                      : "Tìm tên hoặc username ở cột bên trái."}
+                  </p>
                 </div>
-                <p className="mt-5 text-[15px] font-semibold tracking-[-0.02em] text-[#f1efff]">
-                  {activeConversation ? "Đã mở cuộc trò chuyện" : "Chọn người để bắt đầu"}
-                </p>
-                <p className="mt-2 text-[11px] leading-5 text-[#b1afc1]">
-                  {activeConversation
-                    ? `Bạn đang kết nối với ${activeConversation.participant.display_name}. Phần gửi và lưu tin nhắn sẽ được nối ở bước tiếp theo.`
-                    : "Tìm tên hoặc username ở cột bên trái."}
-                </p>
-              </div>
+              ) : null}
+              {messages.map((message) => {
+                const isOwnMessage = message.sender_id === currentUserId;
+
+                return (
+                  <div
+                    className={`flex ${isOwnMessage ? "justify-end" : "justify-start"}`}
+                    key={message.id}
+                  >
+                    <div
+                      className={`max-w-[88%] rounded-[19px] px-4 py-3 shadow-[0_8px_24px_rgba(0,0,0,0.18)] sm:max-w-[75%] ${
+                        isOwnMessage
+                          ? "rounded-br-md bg-gradient-to-r from-[#b8f3ed] to-[#d3c4ff] text-[#191729]"
+                          : "rounded-bl-md border border-white/[0.08] bg-[#252d4b] text-[#f4f2f8]"
+                      }`}
+                    >
+                      <p className="whitespace-pre-wrap break-words text-[13px] leading-6">
+                        {message.body}
+                      </p>
+                      <p className={`mt-1 text-right text-[9px] ${isOwnMessage ? "text-[#55516c]" : "text-[#aaa8ba]"}`}>
+                        {new Date(message.created_at).toLocaleTimeString("vi-VN", {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
+                        {isOwnMessage ? " · Đã gửi" : ""}
+                      </p>
+                    </div>
+                  </div>
+                );
+              })}
+              <div ref={messagesEndRef} />
             </div>
           </div>
 
           <div className="shrink-0 border-t border-[#363957] bg-[#19213a] px-3 pb-3 pt-3 sm:px-5 sm:pb-4">
-            <div className="flex min-h-[56px] items-center gap-1.5 rounded-[19px] border border-[#495376] bg-[#252d4b] p-1.5 opacity-70 sm:gap-2 sm:rounded-full sm:px-2">
+            <form
+              className="flex min-h-[56px] items-center gap-1.5 rounded-[19px] border border-[#495376] bg-[#252d4b] p-1.5 transition focus-within:border-[#ad96ff] focus-within:ring-4 focus-within:ring-[#8d70ff]/20 sm:gap-2 sm:rounded-full sm:px-2"
+              onSubmit={(event) => void handleSend(event)}
+            >
               <input
                 aria-label="Soạn tin nhắn"
                 className="min-w-0 flex-1 bg-transparent px-3 text-[13px] text-white outline-none placeholder:text-[#a3a5ba]"
-                disabled
-                placeholder="Gửi tin nhắn sẽ có ở bước tiếp theo"
+                disabled={!activeConversation || isLoadingMessages || isSending}
+                maxLength={10000}
+                onChange={(event) => setDraft(event.target.value)}
+                placeholder={activeConversation ? "Viết tin nhắn..." : "Chọn người để bắt đầu"}
+                value={draft}
               />
               <button
                 aria-label="Gửi tin nhắn"
-                className="grid size-9 shrink-0 place-items-center rounded-[14px] bg-[#875fff] text-white opacity-50 sm:rounded-full"
-                disabled
-                type="button"
+                className="grid size-9 shrink-0 place-items-center rounded-[14px] bg-[#875fff] text-white transition hover:bg-[#9a7aff] disabled:cursor-not-allowed disabled:opacity-40 sm:rounded-full"
+                disabled={!draft.trim() || !activeConversation || isLoadingMessages || isSending}
+                type="submit"
               >
                 <Icon className="size-[17px]" name="send" />
               </button>
-            </div>
-            <p className="mt-2 text-center text-[9px] text-[#9696a7]">
-              Chưa gửi tin nhắn nào
+            </form>
+            <p className="mt-2 text-center text-[9px] text-[#9696a7]" aria-live="polite">
+              {isSending ? "Đang gửi tin nhắn…" : "Tin nhắn được lưu trong cuộc trò chuyện"}
             </p>
           </div>
         </section>

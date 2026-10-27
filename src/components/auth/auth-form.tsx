@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { BrandMark } from "@/components/brand/brand-mark";
@@ -11,12 +11,69 @@ type AuthFormProps = {
   mode: "login" | "signup";
   initialError?: string | null;
   initialNotice?: string | null;
+  prefillPendingEmail?: boolean;
 };
+
+const pendingSignupEmailKey = "haloo.pending-signup-email";
+const pendingSignupEmailMaxAge = 7 * 24 * 60 * 60 * 1000;
+
+function rememberSignupEmail(email: string) {
+  try {
+    localStorage.setItem(
+      pendingSignupEmailKey,
+      JSON.stringify({ email, savedAt: Date.now() }),
+    );
+  } catch {
+    // Prefilling is optional when browser storage is unavailable.
+  }
+}
+
+function getAuthErrorMessage(error: unknown, mode: AuthFormProps["mode"]) {
+  const details =
+    typeof error === "object" && error !== null
+      ? (error as { code?: unknown; message?: unknown })
+      : {};
+  const code = typeof details.code === "string" ? details.code.toLowerCase() : "";
+  const message = typeof details.message === "string" ? details.message.toLowerCase() : "";
+
+  if (code === "email_address_not_authorized" || message.includes("email address not authorized")) {
+    return "Supabase SMTP mặc định chỉ gửi tới email thuộc tổ chức. Hãy thêm email vào team hoặc cấu hình SMTP riêng trong Authentication → Emails.";
+  }
+
+  if (
+    code === "over_email_send_rate_limit" ||
+    message.includes("email rate limit") ||
+    message.includes("rate limit exceeded")
+  ) {
+    return "Supabase đang giới hạn số email xác nhận. Chờ rồi thử lại, hoặc cấu hình SMTP riêng trong Authentication → Emails.";
+  }
+
+  if (message.includes("error sending confirmation email")) {
+    return "Supabase Auth chưa gửi được email xác nhận. Kiểm tra Email Logs và SMTP trong Authentication → Emails trước khi thử lại.";
+  }
+
+  if (code === "email_not_confirmed") {
+    return "Email chưa được xác nhận. Mở email xác nhận Haloo rồi đăng nhập lại.";
+  }
+
+  if (code === "user_already_exists" || message.includes("user already registered")) {
+    return "Email này đã có tài khoản. Hãy đăng nhập hoặc dùng chức năng đặt lại mật khẩu.";
+  }
+
+  if (code === "weak_password" || message.includes("password should be at least")) {
+    return "Mật khẩu chưa đủ mạnh. Hãy chọn mật khẩu dài và khó đoán hơn.";
+  }
+
+  return mode === "signup"
+    ? "Chưa tạo được tài khoản. Kiểm tra email và cấu hình Auth trong Supabase rồi thử lại."
+    : "Chưa đăng nhập được. Kiểm tra email và mật khẩu rồi thử lại.";
+}
 
 export function AuthForm({
   mode,
   initialError = null,
   initialNotice = null,
+  prefillPendingEmail = false,
 }: AuthFormProps) {
   const router = useRouter();
   const isSignup = mode === "signup";
@@ -26,6 +83,32 @@ export function AuthForm({
   const [error, setError] = useState<string | null>(initialError);
   const [notice, setNotice] = useState<string | null>(initialNotice);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (mode !== "login" || !prefillPendingEmail) return;
+
+    const timeoutId = window.setTimeout(() => {
+      try {
+        const storedValue = localStorage.getItem(pendingSignupEmailKey);
+        localStorage.removeItem(pendingSignupEmailKey);
+        if (!storedValue) return;
+
+        const pending = JSON.parse(storedValue) as { email?: unknown; savedAt?: unknown };
+        if (
+          typeof pending.email === "string" &&
+          typeof pending.savedAt === "number" &&
+          Date.now() - pending.savedAt <= pendingSignupEmailMaxAge
+        ) {
+          setEmail(pending.email);
+          setPassword("");
+        }
+      } catch {
+        localStorage.removeItem(pendingSignupEmailKey);
+      }
+    }, 0);
+
+    return () => window.clearTimeout(timeoutId);
+  }, [mode, prefillPendingEmail]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -44,8 +127,9 @@ export function AuthForm({
       const supabase = createClient();
 
       if (isSignup) {
+        const normalizedEmail = email.trim();
         const { data, error: signUpError } = await supabase.auth.signUp({
-          email,
+          email: normalizedEmail,
           password,
           options: {
             data: { display_name: normalizedDisplayName },
@@ -58,6 +142,7 @@ export function AuthForm({
         });
 
         if (signUpError) throw signUpError;
+        rememberSignupEmail(normalizedEmail);
 
         if (data.session) {
           await supabase.auth.signOut({ scope: "local" });
@@ -68,7 +153,7 @@ export function AuthForm({
         }
       } else {
         const { error: signInError } = await supabase.auth.signInWithPassword({
-          email,
+          email: email.trim(),
           password,
         });
 
@@ -78,11 +163,7 @@ export function AuthForm({
         router.refresh();
       }
     } catch (caughtError) {
-      setError(
-        caughtError instanceof Error
-          ? caughtError.message
-          : "Đã xảy ra lỗi. Vui lòng thử lại.",
-      );
+      setError(getAuthErrorMessage(caughtError, mode));
     } finally {
       setIsSubmitting(false);
     }
@@ -123,7 +204,7 @@ export function AuthForm({
           <label className="block space-y-2 text-sm font-medium text-[#d6d2df]">
             Email
             <input
-              autoComplete="email"
+              autoComplete={isSignup ? "email" : "username"}
               className="min-h-12 w-full rounded-xl border border-[#35313f] bg-[#08080b] px-4 font-normal text-white outline-none transition placeholder:text-[#777382] focus:border-indigo-500 focus:ring-4 focus:ring-[#211b32]"
               onChange={(event) => setEmail(event.target.value)}
               required
@@ -134,7 +215,7 @@ export function AuthForm({
           <label className="block space-y-2 text-sm font-medium text-[#d6d2df]">
             Mật khẩu
             <input
-              autoComplete={isSignup ? "new-password" : "current-password"}
+              autoComplete={isSignup || prefillPendingEmail ? "new-password" : "current-password"}
               className="min-h-12 w-full rounded-xl border border-[#35313f] bg-[#08080b] px-4 font-normal text-white outline-none transition placeholder:text-[#777382] focus:border-indigo-500 focus:ring-4 focus:ring-[#211b32]"
               minLength={6}
               onChange={(event) => setPassword(event.target.value)}

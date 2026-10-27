@@ -42,6 +42,7 @@ async function LoginForm({
             : null
       }
       mode="login"
+      prefillPendingEmail={confirmed === "1" || registered === "1"}
     />
   );
 }
