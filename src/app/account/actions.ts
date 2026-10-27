@@ -1,10 +1,49 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { cookies } from "next/headers";
 import { createClient } from "@/lib/supabase/server";
 
 export async function signOut() {
+  const cookieStore = await cookies();
   const supabase = await createClient();
-  await supabase.auth.signOut({ scope: "local" });
+
+  try {
+    await supabase.auth.signOut({ scope: "local" });
+  } catch {
+    // Always clear this browser's session cookies, even if Supabase is unavailable.
+  }
+
+  for (const cookie of cookieStore.getAll()) {
+    if (/^sb-.+-auth-token(?:\.\d+)?$/.test(cookie.name)) {
+      cookieStore.delete(cookie.name);
+    }
+  }
+
   redirect("/login");
+}
+
+export async function updateAccountName(formData: FormData) {
+  const displayName = String(formData.get("display_name") ?? "")
+    .trim()
+    .replace(/\s+/g, " ");
+
+  if (displayName.length < 2 || displayName.length > 40) {
+    redirect("/account?error=invalid-name");
+  }
+
+  const supabase = await createClient();
+  const {
+    data: { user },
+    error: userError,
+  } = await supabase.auth.getUser();
+
+  if (userError || !user) redirect("/login");
+
+  const { error } = await supabase.auth.updateUser({
+    data: { display_name: displayName },
+  });
+
+  if (error) redirect("/account?error=save-name");
+  redirect("/account?updated=1");
 }

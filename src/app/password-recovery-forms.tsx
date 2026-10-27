@@ -33,17 +33,15 @@ function FormFrame({
   );
 }
 
-export function PasswordResetRequestForm() {
+export function PasswordResetRequestForm({
+  initialError = null,
+}: {
+  initialError?: string | null;
+}) {
   const [email, setEmail] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialError);
   const [notice, setNotice] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-
-  useEffect(() => {
-    if (new URLSearchParams(window.location.search).get("error") === "confirmation") {
-      setError("Liên kết đặt lại mật khẩu không hợp lệ hoặc đã hết hạn. Hãy yêu cầu liên kết mới.");
-    }
-  }, []);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

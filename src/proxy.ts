@@ -27,7 +27,41 @@ export async function proxy(request: NextRequest) {
     },
   });
 
-  await supabase.auth.getClaims();
+  const { data: claimData } = await supabase.auth.getClaims();
+  const pathname = request.nextUrl.pathname;
+  let isAuthenticated = Boolean(claimData?.claims?.sub);
+
+  if (pathname === "/" || pathname === "/login" || pathname === "/signup") {
+    const {
+      data: { user },
+      error,
+    } = await supabase.auth.getUser();
+    isAuthenticated = Boolean(user && !error);
+  }
+
+  function redirectWithAuthCookies(destination: URL) {
+    const response = NextResponse.redirect(destination);
+
+    for (const cookie of supabaseResponse.cookies.getAll()) {
+      response.cookies.set(cookie);
+    }
+
+    for (const headerName of ["cache-control", "expires", "pragma"]) {
+      const value = supabaseResponse.headers.get(headerName);
+      if (value) response.headers.set(headerName, value);
+    }
+
+    return response;
+  }
+
+  if (pathname === "/" && !isAuthenticated) {
+    return redirectWithAuthCookies(new URL("/login", request.url));
+  }
+
+  if ((pathname === "/login" || pathname === "/signup") && isAuthenticated) {
+    return redirectWithAuthCookies(new URL("/", request.url));
+  }
+
   return supabaseResponse;
 }
 

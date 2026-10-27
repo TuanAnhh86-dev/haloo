@@ -1,5 +1,47 @@
+import { Suspense } from "react";
 import { AuthForm } from "@/components/auth/auth-form";
 
-export default function LoginPage() {
-  return <AuthForm mode="login" />;
+type LoginPageProps = {
+  searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
+};
+
+export default function LoginPage({ searchParams }: LoginPageProps) {
+  return (
+    <Suspense
+      fallback={
+        <main
+          aria-busy="true"
+          className="flex min-h-dvh items-center justify-center bg-black text-sm text-[#aaa6b5]"
+        >
+          Đang tải…
+        </main>
+      }
+    >
+      <LoginForm searchParams={searchParams} />
+    </Suspense>
+  );
+}
+
+async function LoginForm({
+  searchParams,
+}: LoginPageProps) {
+  const { error, confirmed, registered } = await searchParams;
+
+  return (
+    <AuthForm
+      initialError={
+        error === "confirmation"
+          ? "Liên kết xác nhận không hợp lệ hoặc đã hết hạn. Hãy đăng nhập lại hoặc đăng ký lại."
+          : null
+      }
+      initialNotice={
+        confirmed === "1"
+          ? "Email đã xác nhận thành công. Đăng nhập để vào đoạn chat."
+          : registered === "1"
+            ? "Tài khoản đã tạo. Đăng nhập để bắt đầu trò chuyện."
+            : null
+      }
+      mode="login"
+    />
+  );
 }

@@ -2,36 +2,42 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { FormEvent } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { BrandMark } from "@/components/brand/brand-mark";
 
 type AuthFormProps = {
   mode: "login" | "signup";
+  initialError?: string | null;
+  initialNotice?: string | null;
 };
 
-export function AuthForm({ mode }: AuthFormProps) {
+export function AuthForm({
+  mode,
+  initialError = null,
+  initialNotice = null,
+}: AuthFormProps) {
   const router = useRouter();
   const isSignup = mode === "signup";
+  const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialError);
+  const [notice, setNotice] = useState<string | null>(initialNotice);
   const [isSubmitting, setIsSubmitting] = useState(false);
-
-  useEffect(() => {
-    if (new URLSearchParams(window.location.search).get("error") === "confirmation") {
-      setError(
-        "Liên kết xác nhận không hợp lệ hoặc đã hết hạn. Hãy đăng nhập lại hoặc đăng ký lại.",
-      );
-    }
-  }, []);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
     setNotice(null);
+
+    const normalizedDisplayName = displayName.trim().replace(/\s+/g, " ");
+    if (isSignup && (normalizedDisplayName.length < 2 || normalizedDisplayName.length > 40)) {
+      setError("Tên tài khoản cần từ 2 đến 40 ký tự.");
+      return;
+    }
+
     setIsSubmitting(true);
 
     try {
@@ -42,17 +48,23 @@ export function AuthForm({ mode }: AuthFormProps) {
           email,
           password,
           options: {
-            emailRedirectTo: `${window.location.origin}/auth/callback?next=/`,
+            data: { display_name: normalizedDisplayName },
+            emailRedirectTo: (() => {
+              const callbackUrl = new URL("/auth/callback", window.location.origin);
+              callbackUrl.searchParams.set("next", "/login?confirmed=1");
+              return callbackUrl.toString();
+            })(),
           },
         });
 
         if (signUpError) throw signUpError;
 
         if (data.session) {
-          router.replace("/");
+          await supabase.auth.signOut({ scope: "local" });
+          router.replace("/login?registered=1");
           router.refresh();
         } else {
-          setNotice("Kiểm tra email để xác nhận tài khoản rồi đăng nhập.");
+          setNotice("Mở email xác nhận Haloo. Sau khi xác nhận, bạn sẽ quay lại đăng nhập.");
         }
       } else {
         const { error: signInError } = await supabase.auth.signInWithPassword({
@@ -92,6 +104,22 @@ export function AuthForm({ mode }: AuthFormProps) {
         </p>
 
         <form className="mt-8 space-y-5" onSubmit={handleSubmit}>
+          {isSignup ? (
+            <label className="block space-y-2 text-sm font-medium text-[#d6d2df]">
+              Tên tài khoản
+              <input
+                autoComplete="nickname"
+                className="min-h-12 w-full rounded-xl border border-[#35313f] bg-[#08080b] px-4 font-normal text-white outline-none transition placeholder:text-[#777382] focus:border-indigo-500 focus:ring-4 focus:ring-[#211b32]"
+                maxLength={40}
+                minLength={2}
+                onChange={(event) => setDisplayName(event.target.value)}
+                required
+                type="text"
+                value={displayName}
+              />
+              
+            </label>
+          ) : null}
           <label className="block space-y-2 text-sm font-medium text-[#d6d2df]">
             Email
             <input
