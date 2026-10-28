@@ -37,6 +37,8 @@ type ChatMessage = {
   created_at: string;
 };
 
+type RealtimeStatus = "idle" | "connecting" | "connected" | "error";
+
 type SupabaseBrowserClient = ReturnType<typeof createClient>;
 
 type UserProfile = {
@@ -63,6 +65,83 @@ const icons: Record<IconName, ReactNode> = {
   back: <><path d="m15 18-6-6 6-6" /><path d="M9 12h11" /></>,
 };
 
+function sortMessages(messages: ChatMessage[]) {
+  return [...messages].sort(
+    (first, second) =>
+      first.created_at.localeCompare(second.created_at) || first.id.localeCompare(second.id),
+  );
+}
+
+function mergeConversationMessages(
+  current: ChatMessage[],
+  incoming: ChatMessage[],
+  conversationId: string,
+) {
+  const byId = new Map<string, ChatMessage>();
+
+  for (const message of current) {
+    if (message.conversation_id === conversationId) byId.set(message.id, message);
+  }
+  for (const message of incoming) {
+    if (message.conversation_id === conversationId) byId.set(message.id, message);
+  }
+
+  return sortMessages([...byId.values()]);
+}
+
+async function fetchRecentMessages(supabase: SupabaseBrowserClient, conversationId: string) {
+  const { data, error } = await supabase
+    .from("messages")
+    .select("id, conversation_id, sender_id, body, created_at")
+    .eq("conversation_id", conversationId)
+    .order("created_at", { ascending: false })
+    .order("id", { ascending: false })
+    .limit(100);
+
+  return {
+    messages: error ? [] : sortMessages((data ?? []) as ChatMessage[]),
+    error,
+  };
+}
+
+async function fetchDeliveredMessageIds(
+  supabase: SupabaseBrowserClient,
+  conversationId: string,
+  currentUserId: string,
+) {
+  const { data, error } = await supabase
+    .from("message_receipts")
+    .select("message_id")
+    .eq("conversation_id", conversationId)
+    .neq("user_id", currentUserId);
+
+  return {
+    messageIds: error ? [] : (data ?? []).map((receipt) => receipt.message_id as string),
+    error,
+  };
+}
+
+async function markMessagesDelivered(
+  supabase: SupabaseBrowserClient,
+  messages: ChatMessage[],
+  conversationId: string,
+  currentUserId: string,
+) {
+  const receipts = messages
+    .filter((message) => message.sender_id && message.sender_id !== currentUserId)
+    .map((message) => ({
+      message_id: message.id,
+      conversation_id: conversationId,
+      user_id: currentUserId,
+    }));
+
+  if (receipts.length === 0) return;
+
+  await supabase
+    .from("message_receipts")
+    .upsert(receipts, { onConflict: "message_id,user_id", ignoreDuplicates: true });
+}
+
 function Icon({ name, className = "" }: { name: IconName; className?: string }) {
   return (
     <svg
@@ -76,6 +155,32 @@ function Icon({ name, className = "" }: { name: IconName; className?: string }) 
       viewBox="0 0 24 24"
     >
       {icons[name]}
+    </svg>
+  );
+}
+
+function MessageDeliveryMark({ delivered }: { delivered: boolean }) {
+  return (
+    <svg
+      aria-label={delivered ? "Đã nhận" : "Đã gửi"}
+      className={`size-[15px] shrink-0 ${delivered ? "text-[#8ce7ff]" : "text-white/70"}`}
+      fill="none"
+      role="img"
+      stroke="currentColor"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      strokeWidth="2.2"
+      viewBox={delivered ? "0 0 21 15" : "0 0 15 15"}
+    >
+      <title>{delivered ? "Đã nhận" : "Đã gửi"}</title>
+      {delivered ? (
+        <>
+          <path d="m1.5 7.5 3.5 3.5 7-7" />
+          <path d="m8 7.5 3.5 3.5 8-8" />
+        </>
+      ) : (
+        <path d="m2 7.5 3.5 3.5 7-7" />
+      )}
     </svg>
   );
 }
@@ -207,8 +312,10 @@ export function ChatHome() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isLoadingMessages, setIsLoadingMessages] = useState(false);
   const [messageError, setMessageError] = useState<string | null>(null);
+  const [deliveredMessageIds, setDeliveredMessageIds] = useState<Set<string>>(() => new Set());
   const [draft, setDraft] = useState("");
   const [isSending, setIsSending] = useState(false);
+  const [realtimeStatus, setRealtimeStatus] = useState<RealtimeStatus>("idle");
   const [search, setSearch] = useState("");
   const [searchResults, setSearchResults] = useState<UserProfile[]>([]);
   const [isSearching, setIsSearching] = useState(false);
@@ -363,17 +470,13 @@ export function ChatHome() {
 
   useEffect(() => {
     if (!activeId || !currentUserId) return;
+    const conversationId = activeId;
+    const userId = currentUserId;
 
     let isActive = true;
     async function loadMessages() {
       const client = createClient();
-      const { data, error } = await client
-        .from("messages")
-        .select("id, conversation_id, sender_id, body, created_at")
-        .eq("conversation_id", activeId)
-        .order("created_at", { ascending: false })
-        .order("id", { ascending: false })
-        .limit(100);
+      const { messages: recentMessages, error } = await fetchRecentMessages(client, conversationId);
 
       if (!isActive) return;
 
@@ -384,20 +487,159 @@ export function ChatHome() {
         return;
       }
 
-      setMessages((data ?? []).reverse() as ChatMessage[]);
+      setMessages((current) =>
+        mergeConversationMessages(current, recentMessages, conversationId),
+      );
+      const { messageIds: deliveredIds } = await fetchDeliveredMessageIds(
+        client,
+        conversationId,
+        userId,
+      );
+      if (!isActive) return;
+      setDeliveredMessageIds((current) => new Set([...current, ...deliveredIds]));
+      void markMessagesDelivered(client, recentMessages, conversationId, userId);
       setMessageError(null);
       setIsLoadingMessages(false);
 
       await client
         .from("conversation_members")
         .update({ last_read_at: new Date().toISOString() })
-        .eq("conversation_id", activeId)
-        .eq("user_id", currentUserId);
+        .eq("conversation_id", conversationId)
+        .eq("user_id", userId);
     }
 
     void loadMessages();
     return () => {
       isActive = false;
+    };
+  }, [activeId, currentUserId]);
+
+  useEffect(() => {
+    if (!activeId || !currentUserId) return;
+    const conversationId = activeId;
+    const userId = currentUserId;
+
+    let isActive = true;
+    let hasSubscribed = false;
+    const client = createClient();
+
+    async function syncRecentMessages() {
+      const [messageResult, receiptResult] = await Promise.all([
+        fetchRecentMessages(client, conversationId),
+        fetchDeliveredMessageIds(client, conversationId, userId),
+      ]);
+      const { messages: recentMessages, error } = messageResult;
+      if (!isActive || error) return;
+      setMessages((current) =>
+        mergeConversationMessages(current, recentMessages, conversationId),
+      );
+      if (!receiptResult.error) {
+        setDeliveredMessageIds((current) =>
+          new Set([...current, ...receiptResult.messageIds]),
+        );
+      }
+      void markMessagesDelivered(client, recentMessages, conversationId, userId);
+    }
+
+    const channel = client
+      .channel(`conversation:${conversationId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "messages",
+          filter: `conversation_id=eq.${conversationId}`,
+        },
+        (payload) => {
+          if (!isActive) return;
+
+          const row = payload.new as Record<string, unknown>;
+          if (
+            typeof row.id !== "string" ||
+            row.conversation_id !== conversationId ||
+            typeof row.body !== "string" ||
+            typeof row.created_at !== "string" ||
+            (row.sender_id !== null && typeof row.sender_id !== "string")
+          ) {
+            return;
+          }
+
+          const incomingMessage: ChatMessage = {
+            id: row.id,
+            conversation_id: conversationId,
+            sender_id: row.sender_id as string | null,
+            body: row.body,
+            created_at: row.created_at,
+          };
+
+          setMessages((current) =>
+            mergeConversationMessages(current, [incomingMessage], conversationId),
+          );
+          setConversations((current) => {
+            const existing = current.find((conversation) => conversation.id === conversationId);
+            if (!existing) return current;
+
+            return [
+              {
+                ...existing,
+                lastMessage: incomingMessage.body,
+                lastMessageAt: incomingMessage.created_at,
+              },
+              ...current.filter((conversation) => conversation.id !== conversationId),
+            ];
+          });
+          if (incomingMessage.sender_id !== userId) {
+            void markMessagesDelivered(client, [incomingMessage], conversationId, userId);
+          }
+        },
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "message_receipts",
+          filter: `conversation_id=eq.${conversationId}`,
+        },
+        (payload) => {
+          if (!isActive) return;
+
+          const row = payload.new as Record<string, unknown>;
+          if (
+            row.conversation_id !== conversationId ||
+            row.user_id === userId ||
+            typeof row.message_id !== "string"
+          ) {
+            return;
+          }
+
+          setDeliveredMessageIds((current) => {
+            const next = new Set(current);
+            next.add(row.message_id as string);
+            return next;
+          });
+        },
+      )
+      .subscribe((status) => {
+        if (!isActive) return;
+
+        if (status === "SUBSCRIBED") {
+          if (hasSubscribed) void syncRecentMessages();
+          hasSubscribed = true;
+          setRealtimeStatus("connected");
+        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          setRealtimeStatus("error");
+        } else if (status === "CLOSED") {
+          setRealtimeStatus("idle");
+        } else {
+          setRealtimeStatus("connecting");
+        }
+      });
+
+    return () => {
+      isActive = false;
+      void client.removeChannel(channel);
     };
   }, [activeId, currentUserId]);
 
@@ -412,6 +654,8 @@ export function ChatHome() {
     }
     activeIdRef.current = id;
     setActiveId(id);
+    setDeliveredMessageIds(new Set());
+    setRealtimeStatus("connecting");
     setConversationError(null);
     setMessageError(null);
     setMessages([]);
@@ -457,9 +701,11 @@ export function ChatHome() {
     if (activeId !== data) {
       activeIdRef.current = data;
       setMessages([]);
+      setDeliveredMessageIds(new Set());
       setMessageError(null);
       setIsLoadingMessages(true);
       setDraft("");
+      setRealtimeStatus("connecting");
       setActiveId(data);
     }
     setSearch("");
@@ -497,7 +743,9 @@ export function ChatHome() {
 
     const sentMessage = data as ChatMessage;
     if (activeIdRef.current === conversationId) {
-      setMessages((current) => [...current, sentMessage]);
+      setMessages((current) =>
+        mergeConversationMessages(current, [sentMessage], conversationId),
+      );
       setDraft("");
     }
     setIsSending(false);
@@ -593,7 +841,7 @@ export function ChatHome() {
                     setIsSearching(false);
                   }
                 }}
-                placeholder="Tìm người dùng theo tên hoặc @username"
+                placeholder="Tìm kiếm người dùng "
                 value={search}
               />
             </label>
@@ -759,6 +1007,34 @@ export function ChatHome() {
                       ? "Tài khoản Haloo"
                       : "Tìm người dùng để bắt đầu trò chuyện"}
                 </span>
+                {activeConversation ? (
+                  <span
+                    className={`mt-1 flex items-center gap-1.5 text-[10px] ${
+                      realtimeStatus === "connected"
+                        ? "text-[#83e5c2]"
+                        : realtimeStatus === "error"
+                          ? "text-[#ffb2bd]"
+                          : "text-[#aaa8ba]"
+                    }`}
+                    role="status"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`size-1.5 rounded-full ${
+                        realtimeStatus === "connected"
+                          ? "bg-[#62d7ad]"
+                          : realtimeStatus === "error"
+                            ? "bg-[#f27b8e]"
+                            : "bg-[#aaa8ba]"
+                      }`}
+                    />
+                    {realtimeStatus === "connected"
+                      ? "Realtime đã kết nối"
+                      : realtimeStatus === "error"
+                        ? "Realtime bị ngắt kết nối"
+                        : "Đang kết nối Realtime…"}
+                  </span>
+                ) : null}
               </span>
             </div>
             <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
@@ -768,8 +1044,8 @@ export function ChatHome() {
             </div>
           </header>
 
-          <div className="relative flex min-h-0 flex-1 flex-col overflow-y-auto bg-[radial-gradient(ellipse_at_16%_8%,rgba(129,83,246,0.26),transparent_38%),radial-gradient(ellipse_at_90%_88%,rgba(36,198,218,0.2),transparent_40%),linear-gradient(145deg,#151b32,#1b2743)] px-4 py-5 sm:px-8 sm:py-7">
-            <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col justify-end gap-3">
+          <div className="relative flex min-h-0 flex-1 flex-col overflow-y-auto bg-[#1d1e20] px-4 py-5 sm:px-8 sm:py-7">
+            <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col justify-end gap-2.5">
               {messageError ? (
                 <p className="mb-2 rounded-xl border border-[#7f4a5a] bg-[#351f2a] px-4 py-3 text-xs leading-5 text-[#ffd2dc]" role="alert">
                   {messageError}
@@ -795,31 +1071,46 @@ export function ChatHome() {
                   </p>
                 </div>
               ) : null}
-              {messages.map((message) => {
+              {messages.map((message, index) => {
                 const isOwnMessage = message.sender_id === currentUserId;
+                const previousMessage = messages[index - 1];
+                const showIncomingAvatar =
+                  !isOwnMessage &&
+                  (index === 0 || previousMessage?.sender_id === currentUserId);
+                const wasDelivered = deliveredMessageIds.has(message.id);
 
                 return (
                   <div
-                    className={`flex ${isOwnMessage ? "justify-end" : "justify-start"}`}
+                    className={`flex w-full items-end gap-2 ${isOwnMessage ? "justify-end" : "justify-start"}`}
                     key={message.id}
                   >
+                    {!isOwnMessage && activeConversation ? (
+                      showIncomingAvatar ? (
+                        <ProfileAvatar
+                          className="mb-0.5 size-8 text-[10px] ring-1 ring-white/10"
+                          profile={activeConversation.participant}
+                        />
+                      ) : (
+                        <span aria-hidden="true" className="size-8 shrink-0" />
+                      )
+                    ) : null}
                     <div
-                      className={`max-w-[88%] rounded-[19px] px-4 py-3 shadow-[0_8px_24px_rgba(0,0,0,0.18)] sm:max-w-[75%] ${
+                      className={`max-w-[82%] rounded-[20px] px-4 py-2.5 sm:max-w-[72%] ${
                         isOwnMessage
-                          ? "rounded-br-md bg-gradient-to-r from-[#b8f3ed] to-[#d3c4ff] text-[#191729]"
-                          : "rounded-bl-md border border-white/[0.08] bg-[#252d4b] text-[#f4f2f8]"
+                          ? "rounded-br-[7px] bg-[#2864e8] text-white"
+                          : "rounded-bl-[7px] bg-[#383a3e] text-[#f4f4f5]"
                       }`}
                     >
-                      <p className="whitespace-pre-wrap break-words text-[13px] leading-6">
+                      <p className="whitespace-pre-wrap break-words text-[14px] leading-[1.45]">
                         {message.body}
                       </p>
-                      <p className={`mt-1 text-right text-[9px] ${isOwnMessage ? "text-[#55516c]" : "text-[#aaa8ba]"}`}>
+                      <div className={`mt-1.5 flex items-center justify-end gap-1.5 text-[10px] ${isOwnMessage ? "text-white/70" : "text-white/55"}`}>
                         {new Date(message.created_at).toLocaleTimeString("vi-VN", {
                           hour: "2-digit",
                           minute: "2-digit",
                         })}
-                        {isOwnMessage ? " · Đã gửi" : ""}
-                      </p>
+                        {isOwnMessage ? <MessageDeliveryMark delivered={wasDelivered} /> : null}
+                      </div>
                     </div>
                   </div>
                 );
