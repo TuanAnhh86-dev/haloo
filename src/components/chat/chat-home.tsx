@@ -1315,7 +1315,7 @@ export function ChatHome() {
                         ) : null}
                       </div>
                       {showMessageTime && isOwnMessage ? (
-                        <div className={`mt-1 flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] shadow-sm ${wasDelivered ? "border-[#b9f0df] bg-[#dcfff2] text-[#276254]" : "border-[#d4c6ff] bg-[#eee8ff] text-[#554485]"}`}>
+                        <div className="mt-1 flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.1] px-2.5 py-1 text-[10px] text-[#d7d7dc] shadow-sm">
                           <MessageDeliveryIcon delivered={wasDelivered} />
                           <span>{wasDelivered ? "Đã nhận" : "Đã gửi"}</span>
                         </div>
