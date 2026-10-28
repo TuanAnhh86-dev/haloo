@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { BrandMark } from "@/components/brand/brand-mark";
@@ -121,6 +122,24 @@ async function fetchDeliveredMessageIds(
   };
 }
 
+async function fetchRecipientReadAt(
+  supabase: SupabaseBrowserClient,
+  conversationId: string,
+  recipientId: string,
+) {
+  const { data, error } = await supabase
+    .from("conversation_members")
+    .select("last_read_at")
+    .eq("conversation_id", conversationId)
+    .eq("user_id", recipientId)
+    .maybeSingle();
+
+  return {
+    lastReadAt: error ? null : (data?.last_read_at as string | null | undefined) ?? null,
+    error,
+  };
+}
+
 async function markMessagesDelivered(
   supabase: SupabaseBrowserClient,
   messages: ChatMessage[],
@@ -159,30 +178,26 @@ function Icon({ name, className = "" }: { name: IconName; className?: string }) 
   );
 }
 
-function MessageDeliveryMark({ delivered }: { delivered: boolean }) {
+function MessageDeliveryIcon({ delivered }: { delivered: boolean }) {
   return (
-    <svg
-      aria-label={delivered ? "Đã nhận" : "Đã gửi"}
-      className={`size-[15px] shrink-0 ${delivered ? "text-[#8ce7ff]" : "text-white/70"}`}
-      fill="none"
-      role="img"
-      stroke="currentColor"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      strokeWidth="2.2"
-      viewBox={delivered ? "0 0 21 15" : "0 0 15 15"}
-    >
-      <title>{delivered ? "Đã nhận" : "Đã gửi"}</title>
-      {delivered ? (
-        <>
-          <path d="m1.5 7.5 3.5 3.5 7-7" />
-          <path d="m8 7.5 3.5 3.5 8-8" />
-        </>
-      ) : (
-        <path d="m2 7.5 3.5 3.5 7-7" />
-      )}
-    </svg>
+    <Image
+      alt={delivered ? "Đã nhận" : "Đã gửi"}
+      className="size-[17px] shrink-0 object-contain mix-blend-multiply"
+      height={20}
+      src={delivered ? "/status-double.png?v=2" : "/status-single.png?v=2"}
+      unoptimized
+      width={20}
+    />
   );
+}
+
+function shouldShowMessageTime(messages: ChatMessage[], index: number) {
+  const message = messages[index];
+  const nextMessage = messages[index + 1];
+  if (!nextMessage || nextMessage.sender_id !== message.sender_id) return true;
+
+  const gap = Date.parse(nextMessage.created_at) - Date.parse(message.created_at);
+  return gap >= 60 * 60 * 1000;
 }
 
 function RoundAction({ name, label }: { name: IconName; label: string }) {
@@ -313,6 +328,7 @@ export function ChatHome() {
   const [isLoadingMessages, setIsLoadingMessages] = useState(false);
   const [messageError, setMessageError] = useState<string | null>(null);
   const [deliveredMessageIds, setDeliveredMessageIds] = useState<Set<string>>(() => new Set());
+  const [recipientLastReadAt, setRecipientLastReadAt] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [isSending, setIsSending] = useState(false);
   const [realtimeStatus, setRealtimeStatus] = useState<RealtimeStatus>("idle");
@@ -323,10 +339,13 @@ export function ChatHome() {
   const [openingUserId, setOpeningUserId] = useState<string | null>(null);
   const [conversationError, setConversationError] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const messageInputRef = useRef<HTMLInputElement>(null);
+  const sendButtonRef = useRef<HTMLButtonElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const activeIdRef = useRef<string | null>(null);
   const activeConversation =
     conversations.find((conversation) => conversation.id === activeId) ?? null;
+  const activeRecipientId = activeConversation?.participant.id ?? null;
   const normalizedSearch = search.trim();
 
   useEffect(() => {
@@ -387,6 +406,77 @@ export function ChatHome() {
       isActive = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!currentUserId) return;
+
+    let isActive = true;
+    const userId = currentUserId;
+    const client = createClient();
+    const channel = client
+      .channel(`inbox-delivery:${userId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "messages",
+        },
+        (payload) => {
+          if (!isActive) return;
+
+          const row = payload.new as Record<string, unknown>;
+          if (
+            typeof row.id !== "string" ||
+            typeof row.conversation_id !== "string" ||
+            row.sender_id === userId ||
+            (row.sender_id !== null && typeof row.sender_id !== "string") ||
+            typeof row.body !== "string" ||
+            typeof row.created_at !== "string"
+          ) {
+            return;
+          }
+
+          const incomingMessage: ChatMessage = {
+            id: row.id,
+            conversation_id: row.conversation_id,
+            sender_id: row.sender_id as string | null,
+            body: row.body,
+            created_at: row.created_at,
+          };
+
+          void markMessagesDelivered(
+            client,
+            [incomingMessage],
+            incomingMessage.conversation_id,
+            userId,
+          );
+          setConversations((current) => {
+            const existing = current.find(
+              (conversation) => conversation.id === incomingMessage.conversation_id,
+            );
+            if (!existing) return current;
+
+            return [
+              {
+                ...existing,
+                lastMessage: incomingMessage.body,
+                lastMessageAt: incomingMessage.created_at,
+              },
+              ...current.filter(
+                (conversation) => conversation.id !== incomingMessage.conversation_id,
+              ),
+            ];
+          });
+        },
+      )
+      .subscribe();
+
+    return () => {
+      isActive = false;
+      void client.removeChannel(channel);
+    };
+  }, [currentUserId]);
 
   useEffect(() => {
     if (!currentUserId) return;
@@ -469,9 +559,10 @@ export function ChatHome() {
   }, [currentUserId, search]);
 
   useEffect(() => {
-    if (!activeId || !currentUserId) return;
+    if (!activeId || !currentUserId || !activeRecipientId) return;
     const conversationId = activeId;
     const userId = currentUserId;
+    const recipientId = activeRecipientId;
 
     let isActive = true;
     async function loadMessages() {
@@ -490,34 +581,40 @@ export function ChatHome() {
       setMessages((current) =>
         mergeConversationMessages(current, recentMessages, conversationId),
       );
-      const { messageIds: deliveredIds } = await fetchDeliveredMessageIds(
-        client,
-        conversationId,
-        userId,
-      );
+      const [receiptResult, readResult] = await Promise.all([
+        fetchDeliveredMessageIds(client, conversationId, userId),
+        fetchRecipientReadAt(client, conversationId, recipientId),
+      ]);
       if (!isActive) return;
-      setDeliveredMessageIds((current) => new Set([...current, ...deliveredIds]));
+      setDeliveredMessageIds((current) => new Set([...current, ...receiptResult.messageIds]));
+      setRecipientLastReadAt(readResult.lastReadAt);
       void markMessagesDelivered(client, recentMessages, conversationId, userId);
       setMessageError(null);
       setIsLoadingMessages(false);
 
-      await client
-        .from("conversation_members")
-        .update({ last_read_at: new Date().toISOString() })
-        .eq("conversation_id", conversationId)
-        .eq("user_id", userId);
+      if (isThreadOpen) {
+        await client
+          .from("conversation_members")
+          .update({
+            last_read_at:
+              recentMessages[recentMessages.length - 1]?.created_at ?? new Date().toISOString(),
+          })
+          .eq("conversation_id", conversationId)
+          .eq("user_id", userId);
+      }
     }
 
     void loadMessages();
     return () => {
       isActive = false;
     };
-  }, [activeId, currentUserId]);
+  }, [activeId, currentUserId, activeRecipientId, isThreadOpen]);
 
   useEffect(() => {
-    if (!activeId || !currentUserId) return;
+    if (!activeId || !currentUserId || !activeRecipientId) return;
     const conversationId = activeId;
     const userId = currentUserId;
+    const recipientId = activeRecipientId;
 
     let isActive = true;
     let hasSubscribed = false;
@@ -539,6 +636,16 @@ export function ChatHome() {
         );
       }
       void markMessagesDelivered(client, recentMessages, conversationId, userId);
+      if (isThreadOpen) {
+        void client
+          .from("conversation_members")
+          .update({
+            last_read_at:
+              recentMessages[recentMessages.length - 1]?.created_at ?? new Date().toISOString(),
+          })
+          .eq("conversation_id", conversationId)
+          .eq("user_id", userId);
+      }
     }
 
     const channel = client
@@ -591,6 +698,13 @@ export function ChatHome() {
           });
           if (incomingMessage.sender_id !== userId) {
             void markMessagesDelivered(client, [incomingMessage], conversationId, userId);
+            if (isThreadOpen) {
+              void client
+                .from("conversation_members")
+                .update({ last_read_at: incomingMessage.created_at })
+                .eq("conversation_id", conversationId)
+                .eq("user_id", userId);
+            }
           }
         },
       )
@@ -621,6 +735,25 @@ export function ChatHome() {
           });
         },
       )
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "conversation_members",
+          filter: `conversation_id=eq.${conversationId}`,
+        },
+        (payload) => {
+          if (!isActive) return;
+
+          const row = payload.new as Record<string, unknown>;
+          if (row.conversation_id !== conversationId || row.user_id !== recipientId) return;
+
+          setRecipientLastReadAt(
+            typeof row.last_read_at === "string" ? row.last_read_at : null,
+          );
+        },
+      )
       .subscribe((status) => {
         if (!isActive) return;
 
@@ -641,11 +774,15 @@ export function ChatHome() {
       isActive = false;
       void client.removeChannel(channel);
     };
-  }, [activeId, currentUserId]);
+  }, [activeId, currentUserId, activeRecipientId, isThreadOpen]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages]);
+
+  useEffect(() => {
+    if (activeId && isThreadOpen) messageInputRef.current?.focus();
+  }, [activeId, isThreadOpen]);
 
   function openConversation(id: string) {
     if (activeId === id) {
@@ -655,6 +792,7 @@ export function ChatHome() {
     activeIdRef.current = id;
     setActiveId(id);
     setDeliveredMessageIds(new Set());
+    setRecipientLastReadAt(null);
     setRealtimeStatus("connecting");
     setConversationError(null);
     setMessageError(null);
@@ -702,6 +840,7 @@ export function ChatHome() {
       activeIdRef.current = data;
       setMessages([]);
       setDeliveredMessageIds(new Set());
+      setRecipientLastReadAt(null);
       setMessageError(null);
       setIsLoadingMessages(true);
       setDraft("");
@@ -747,6 +886,11 @@ export function ChatHome() {
         mergeConversationMessages(current, [sentMessage], conversationId),
       );
       setDraft("");
+      window.requestAnimationFrame(() => {
+        if (activeIdRef.current !== conversationId) return;
+        messageInputRef.current?.blur();
+        sendButtonRef.current?.blur();
+      });
     }
     setIsSending(false);
     setConversations((current) => {
@@ -758,6 +902,19 @@ export function ChatHome() {
       ];
     });
   }
+
+  const recipientReadTimestamp = recipientLastReadAt
+    ? Date.parse(recipientLastReadAt)
+    : Number.NaN;
+  const seenMessageId = Number.isNaN(recipientReadTimestamp)
+    ? null
+    : [...messages]
+        .reverse()
+        .find(
+          (message) =>
+            message.sender_id === currentUserId &&
+            Date.parse(message.created_at) <= recipientReadTimestamp,
+        )?.id ?? null;
 
   return (
     <main className="relative isolate h-dvh overflow-hidden bg-[#0b0e18] p-0 text-[#f4f2f8] md:p-3 lg:p-4">
@@ -1004,7 +1161,7 @@ export function ChatHome() {
                   {activeConversation?.participant.username
                     ? `@${activeConversation.participant.username}`
                     : activeConversation
-                      ? "Tài khoản Haloo"
+                      ? " "
                       : "Tìm người dùng để bắt đầu trò chuyện"}
                 </span>
                 {activeConversation ? (
@@ -1029,10 +1186,10 @@ export function ChatHome() {
                       }`}
                     />
                     {realtimeStatus === "connected"
-                      ? "Realtime đã kết nối"
+                      ? "Đang hoạt động"
                       : realtimeStatus === "error"
-                        ? "Realtime bị ngắt kết nối"
-                        : "Đang kết nối Realtime…"}
+                        ? "Lỗi kết nối "
+                        : "Đang kết nối ..."}
                   </span>
                 ) : null}
               </span>
@@ -1044,8 +1201,8 @@ export function ChatHome() {
             </div>
           </header>
 
-          <div className="relative flex min-h-0 flex-1 flex-col overflow-y-auto bg-[#1d1e20] px-4 py-5 sm:px-8 sm:py-7">
-            <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col justify-end gap-2.5">
+          <div className="chat-scrollbar-hidden relative flex min-h-0 flex-1 flex-col overflow-y-auto bg-[#1d1e20] px-3 py-5 sm:px-6 sm:py-7">
+            <div className="mx-0 flex w-full flex-1 flex-col justify-end gap-1.5">
               {messageError ? (
                 <p className="mb-2 rounded-xl border border-[#7f4a5a] bg-[#351f2a] px-4 py-3 text-xs leading-5 text-[#ffd2dc]" role="alert">
                   {messageError}
@@ -1078,6 +1235,8 @@ export function ChatHome() {
                   !isOwnMessage &&
                   (index === 0 || previousMessage?.sender_id === currentUserId);
                 const wasDelivered = deliveredMessageIds.has(message.id);
+                const wasSeen = seenMessageId === message.id;
+                const showMessageTime = shouldShowMessageTime(messages, index);
 
                 return (
                   <div
@@ -1094,23 +1253,40 @@ export function ChatHome() {
                         <span aria-hidden="true" className="size-8 shrink-0" />
                       )
                     ) : null}
-                    <div
-                      className={`max-w-[82%] rounded-[20px] px-4 py-2.5 sm:max-w-[72%] ${
-                        isOwnMessage
-                          ? "rounded-br-[7px] bg-[#2864e8] text-white"
-                          : "rounded-bl-[7px] bg-[#383a3e] text-[#f4f4f5]"
-                      }`}
-                    >
-                      <p className="whitespace-pre-wrap break-words text-[14px] leading-[1.45]">
-                        {message.body}
-                      </p>
-                      <div className={`mt-1.5 flex items-center justify-end gap-1.5 text-[10px] ${isOwnMessage ? "text-white/70" : "text-white/55"}`}>
-                        {new Date(message.created_at).toLocaleTimeString("vi-VN", {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}
-                        {isOwnMessage ? <MessageDeliveryMark delivered={wasDelivered} /> : null}
+                    <div className={`flex min-w-0 max-w-[82%] flex-col sm:max-w-[72%] ${isOwnMessage ? "items-end" : "items-start"}`}>
+                      <div
+                        className={`rounded-[20px] px-4 py-2.5 ${
+                          isOwnMessage
+                            ? "rounded-br-[7px] bg-[#2864e8] text-white"
+                            : "rounded-bl-[7px] bg-[#383a3e] text-[#f4f4f5]"
+                        }`}
+                      >
+                        <p className="whitespace-pre-wrap break-words text-[14px] leading-[1.45]">
+                          {message.body}
+                        </p>
+                        {showMessageTime ? (
+                          <p className={`mt-1.5 text-left text-[12px] leading-4 ${isOwnMessage ? "text-white/70" : "text-white/60"}`}>
+                            {new Date(message.created_at).toLocaleTimeString("vi-VN", {
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}
+                          </p>
+                        ) : null}
                       </div>
+                      {showMessageTime && isOwnMessage ? (
+                        <div className={`mt-1 flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] shadow-sm ${wasDelivered ? "border-[#b9f0df] bg-[#dcfff2] text-[#276254]" : "border-[#d4c6ff] bg-[#eee8ff] text-[#554485]"}`}>
+                          <MessageDeliveryIcon delivered={wasDelivered} />
+                          <span>{wasDelivered ? "Đã nhận" : "Đã gửi"}</span>
+                        </div>
+                      ) : null}
+                      {wasSeen && activeConversation ? (
+                        <span aria-label="Đã xem" className="mr-1 mt-1" title="Đã xem">
+                          <ProfileAvatar
+                            className="size-[18px] text-[7px] ring-1 ring-white/20"
+                            profile={activeConversation.participant}
+                          />
+                        </span>
+                      ) : null}
                     </div>
                   </div>
                 );
@@ -1119,31 +1295,33 @@ export function ChatHome() {
             </div>
           </div>
 
-          <div className="shrink-0 border-t border-[#363957] bg-[#19213a] px-3 pb-3 pt-3 sm:px-5 sm:pb-4">
+          <div className="shrink-0 border-t border-[#363957] bg-[#19213a] px-3 pb-2 pt-2 sm:px-5 sm:pb-3">
             <form
-              className="flex min-h-[56px] items-center gap-1.5 rounded-[19px] border border-[#495376] bg-[#252d4b] p-1.5 transition focus-within:border-[#ad96ff] focus-within:ring-4 focus-within:ring-[#8d70ff]/20 sm:gap-2 sm:rounded-full sm:px-2"
+              className="flex min-h-[45px] items-center gap-1.5 rounded-[17px] border border-[#495376] bg-[#252d4b] p-1 transition focus-within:border-[#ad96ff] focus-within:ring-4 focus-within:ring-[#8d70ff]/20 sm:gap-2 sm:rounded-full sm:px-1.5"
               onSubmit={(event) => void handleSend(event)}
             >
               <input
+                ref={messageInputRef}
                 aria-label="Soạn tin nhắn"
-                className="min-w-0 flex-1 bg-transparent px-3 text-[13px] text-white outline-none placeholder:text-[#a3a5ba]"
+                className="min-w-0 flex-1 bg-transparent px-3 text-[12px] text-white outline-none placeholder:text-[#a3a5ba]"
                 disabled={!activeConversation || isLoadingMessages || isSending}
                 maxLength={10000}
                 onChange={(event) => setDraft(event.target.value)}
-                placeholder={activeConversation ? "Viết tin nhắn..." : "Chọn người để bắt đầu"}
+                placeholder="Aa"
                 value={draft}
               />
               <button
+                ref={sendButtonRef}
                 aria-label="Gửi tin nhắn"
-                className="grid size-9 shrink-0 place-items-center rounded-[14px] bg-[#875fff] text-white transition hover:bg-[#9a7aff] disabled:cursor-not-allowed disabled:opacity-40 sm:rounded-full"
+                className="grid size-[29px] shrink-0 place-items-center rounded-[12px] bg-[#875fff] text-white transition hover:bg-[#9a7aff] disabled:cursor-not-allowed disabled:opacity-40 sm:rounded-full"
                 disabled={!draft.trim() || !activeConversation || isLoadingMessages || isSending}
                 type="submit"
               >
-                <Icon className="size-[17px]" name="send" />
+                <Icon className="size-[14px]" name="send" />
               </button>
             </form>
-            <p className="mt-2 text-center text-[9px] text-[#9696a7]" aria-live="polite">
-              {isSending ? "Đang gửi tin nhắn…" : "Tin nhắn được lưu trong cuộc trò chuyện"}
+            <p className="mt-1 text-center text-[9px] text-[#9696a7]" aria-live="polite">
+              {isSending ? "Đang gửi tin nhắn…" : " "}
             </p>
           </div>
         </section>
