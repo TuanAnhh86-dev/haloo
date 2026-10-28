@@ -4,6 +4,9 @@ import { createBrowserClient } from "@supabase/ssr";
 import { getSupabaseConfig } from "./config";
 
 export function createClient() {
-  const { url, publishableKey } = getSupabaseConfig();
+  const config = getSupabaseConfig();
+  if (!config) return null;
+
+  const { url, publishableKey } = config;
   return createBrowserClient(url, publishableKey);
 }

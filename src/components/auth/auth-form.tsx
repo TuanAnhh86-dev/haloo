@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { SUPABASE_CONFIG_ERROR } from "@/lib/supabase/config";
 import { BrandMark } from "@/components/brand/brand-mark";
 
 type AuthFormProps = {
@@ -125,6 +126,10 @@ export function AuthForm({
 
     try {
       const supabase = createClient();
+      if (!supabase) {
+        setError(SUPABASE_CONFIG_ERROR);
+        return;
+      }
 
       if (isSignup) {
         const normalizedEmail = email.trim();

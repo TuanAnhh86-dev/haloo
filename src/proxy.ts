@@ -4,7 +4,10 @@ import { getSupabaseConfig } from "./lib/supabase/config";
 
 export async function proxy(request: NextRequest) {
   let supabaseResponse = NextResponse.next({ request });
-  const { url, publishableKey } = getSupabaseConfig();
+  const config = getSupabaseConfig();
+  if (!config) return supabaseResponse;
+
+  const { url, publishableKey } = config;
 
   const supabase = createServerClient(url, publishableKey, {
     cookies: {
@@ -27,16 +30,26 @@ export async function proxy(request: NextRequest) {
     },
   });
 
-  const { data: claimData } = await supabase.auth.getClaims();
   const pathname = request.nextUrl.pathname;
-  let isAuthenticated = Boolean(claimData?.claims?.sub);
+  let isAuthenticated = false;
+
+  try {
+    const { data: claimData } = await supabase.auth.getClaims();
+    isAuthenticated = Boolean(claimData?.claims?.sub);
+  } catch {
+    return supabaseResponse;
+  }
 
   if (pathname === "/" || pathname === "/login" || pathname === "/signup") {
-    const {
-      data: { user },
-      error,
-    } = await supabase.auth.getUser();
-    isAuthenticated = Boolean(user && !error);
+    try {
+      const {
+        data: { user },
+        error,
+      } = await supabase.auth.getUser();
+      isAuthenticated = Boolean(user && !error);
+    } catch {
+      isAuthenticated = false;
+    }
   }
 
   function redirectWithAuthCookies(destination: URL) {

@@ -37,6 +37,8 @@ async function AccountContent({ searchParams }: AccountPageProps) {
   const { error: formError, updated } = await searchParams;
 
   const supabase = await createClient();
+  if (!supabase) redirect("/login?error=supabase-config");
+
   const {
     data: { user },
     error,

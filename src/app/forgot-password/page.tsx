@@ -32,6 +32,8 @@ async function ResetRequestForm({
       initialError={
         error === "confirmation"
           ? "Liên kết đặt lại mật khẩu không hợp lệ hoặc đã hết hạn. Hãy yêu cầu liên kết mới."
+          : error === "supabase-config"
+            ? "Supabase chưa được cấu hình. Hãy đặt NEXT_PUBLIC_SUPABASE_URL và NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY rồi tải lại trang."
           : null
       }
     />

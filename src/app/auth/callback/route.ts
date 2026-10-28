@@ -1,6 +1,23 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { cookies } from "next/headers";
 import { createClient } from "@/lib/supabase/server";
+
+const authTokenCookiePattern = /^sb-.+-auth-token(?:\.\d+)?$/;
+
+function redirectWithoutCaching(destination: URL) {
+  const response = NextResponse.redirect(destination);
+  response.headers.set("Cache-Control", "private, no-store");
+  return response;
+}
+
+function clearAuthCookies(response: NextResponse, cookieNames: Iterable<string>) {
+  const names = new Set(cookieNames);
+  for (const cookie of response.cookies.getAll()) names.add(cookie.name);
+
+  for (const name of names) {
+    if (!authTokenCookiePattern.test(name)) continue;
+    response.cookies.set(name, "", { maxAge: 0, path: "/" });
+  }
+}
 
 export async function GET(request: NextRequest) {
   const requestUrl = new URL(request.url);
@@ -30,45 +47,33 @@ export async function GET(request: NextRequest) {
     destination = new URL("/login?confirmed=1", requestUrl.origin);
   }
 
-  if (code) {
-    const supabase = await createClient();
+  if (!code) return redirectWithoutCaching(failureDestination);
+
+  const response = redirectWithoutCaching(destination);
+  const supabase = await createClient(response);
+  if (!supabase) return redirectWithoutCaching(failureDestination);
+
+  try {
     const { error } = await supabase.auth.exchangeCodeForSession(code);
-
-    if (!error) {
-      const authCookieNames = new Set<string>();
-
-      if (isSignupConfirmation) {
-        const cookieStore = await cookies();
-        for (const cookie of cookieStore.getAll()) {
-          if (/^sb-.+-auth-token(?:\.\d+)?$/.test(cookie.name)) {
-            authCookieNames.add(cookie.name);
-          }
-        }
-
-        try {
-          await supabase.auth.signOut({ scope: "local" });
-        } catch {
-          // The confirmation flow must still return to login if remote sign-out fails.
-        }
-
-        for (const cookie of cookieStore.getAll()) {
-          if (/^sb-.+-auth-token(?:\.\d+)?$/.test(cookie.name)) {
-            cookieStore.delete(cookie.name);
-            authCookieNames.add(cookie.name);
-          }
-        }
-      }
-
-      const response = NextResponse.redirect(destination);
-      for (const name of authCookieNames) {
-        response.cookies.set(name, "", { maxAge: 0, path: "/" });
-      }
-      response.headers.set("Cache-Control", "private, no-store");
-      return response;
-    }
+    if (error) return redirectWithoutCaching(failureDestination);
+  } catch {
+    return redirectWithoutCaching(failureDestination);
   }
 
-  const response = NextResponse.redirect(failureDestination);
-  response.headers.set("Cache-Control", "private, no-store");
+  if (isSignupConfirmation) {
+    const existingAuthCookieNames = request.cookies
+      .getAll()
+      .map((cookie) => cookie.name)
+      .filter((name) => authTokenCookiePattern.test(name));
+
+    try {
+      await supabase.auth.signOut({ scope: "local" });
+    } catch {
+      // The confirmation flow must still return to login if remote sign-out fails.
+    }
+
+    clearAuthCookies(response, existingAuthCookieNames);
+  }
+
   return response;
 }

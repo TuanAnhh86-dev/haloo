@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { SUPABASE_CONFIG_ERROR } from "@/lib/supabase/config";
 import { BrandMark } from "@/components/brand/brand-mark";
 
 const inputClassName =
@@ -51,6 +52,11 @@ export function PasswordResetRequestForm({
 
     try {
       const supabase = createClient();
+      if (!supabase) {
+        setError(SUPABASE_CONFIG_ERROR);
+        return;
+      }
+
       const { error: resetError } = await supabase.auth.resetPasswordForEmail(email, {
         redirectTo: `${window.location.origin}/auth/callback?next=/reset-password`,
       });
@@ -125,22 +131,33 @@ export function NewPasswordForm() {
 
   useEffect(() => {
     let isMounted = true;
-    const supabase = createClient();
 
-    supabase.auth.getUser().then(({ data, error: sessionError }) => {
-      if (!isMounted) return;
-
-      if (sessionError || !data.user) {
-        setError("Liên kết không hợp lệ hoặc đã hết hạn. Hãy yêu cầu liên kết mới.");
-      } else {
-        setHasSession(true);
+    async function checkSession() {
+      const supabase = createClient();
+      if (!supabase) {
+        setError(SUPABASE_CONFIG_ERROR);
+        setIsCheckingSession(false);
+        return;
       }
-      setIsCheckingSession(false);
-    }).catch(() => {
-      if (!isMounted) return;
-      setError("Không thể xác thực liên kết. Hãy yêu cầu liên kết mới.");
-      setIsCheckingSession(false);
-    });
+
+      try {
+        const { data, error: sessionError } = await supabase.auth.getUser();
+        if (!isMounted) return;
+
+        if (sessionError || !data.user) {
+          setError("Liên kết không hợp lệ hoặc đã hết hạn. Hãy yêu cầu liên kết mới.");
+        } else {
+          setHasSession(true);
+        }
+      } catch {
+        if (!isMounted) return;
+        setError("Không thể xác thực liên kết. Hãy yêu cầu liên kết mới.");
+      } finally {
+        if (isMounted) setIsCheckingSession(false);
+      }
+    }
+
+    void checkSession();
 
     return () => {
       isMounted = false;
@@ -161,6 +178,11 @@ export function NewPasswordForm() {
 
     try {
       const supabase = createClient();
+      if (!supabase) {
+        setError(SUPABASE_CONFIG_ERROR);
+        return;
+      }
+
       const { error: updateError } = await supabase.auth.updateUser({ password });
 
       if (updateError) throw updateError;

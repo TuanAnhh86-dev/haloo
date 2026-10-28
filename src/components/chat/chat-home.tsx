@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { BrandMark } from "@/components/brand/brand-mark";
 import { createClient } from "@/lib/supabase/client";
+import { getSupabaseConfig, SUPABASE_CONFIG_ERROR } from "@/lib/supabase/config";
 
 type IconName =
   | "chat"
@@ -40,7 +41,7 @@ type ChatMessage = {
 
 type RealtimeStatus = "idle" | "connecting" | "connected" | "error";
 
-type SupabaseBrowserClient = ReturnType<typeof createClient>;
+type SupabaseBrowserClient = NonNullable<ReturnType<typeof createClient>>;
 
 type UserProfile = {
   id: string;
@@ -315,13 +316,18 @@ async function loadDirectConversations(
 }
 
 export function ChatHome() {
+  const supabaseConfigured = Boolean(getSupabaseConfig());
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [currentProfile, setCurrentProfile] = useState<UserProfile | null>(null);
-  const [isLoadingProfile, setIsLoadingProfile] = useState(true);
-  const [profileError, setProfileError] = useState<string | null>(null);
+  const [isLoadingProfile, setIsLoadingProfile] = useState(supabaseConfigured);
+  const [profileError, setProfileError] = useState<string | null>(
+    supabaseConfigured ? null : SUPABASE_CONFIG_ERROR,
+  );
   const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [isLoadingConversations, setIsLoadingConversations] = useState(true);
-  const [conversationListError, setConversationListError] = useState<string | null>(null);
+  const [isLoadingConversations, setIsLoadingConversations] = useState(supabaseConfigured);
+  const [conversationListError, setConversationListError] = useState<string | null>(
+    supabaseConfigured ? null : SUPABASE_CONFIG_ERROR,
+  );
   const [activeId, setActiveId] = useState<string | null>(null);
   const [isThreadOpen, setIsThreadOpen] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -349,8 +355,11 @@ export function ChatHome() {
   const normalizedSearch = search.trim();
 
   useEffect(() => {
+    const maybeClient = createClient();
+    if (!maybeClient) return;
+    const client: SupabaseBrowserClient = maybeClient;
+
     let isActive = true;
-    const client = createClient();
 
     async function loadCurrentProfile() {
       const {
@@ -360,7 +369,9 @@ export function ChatHome() {
 
       if (!isActive) return;
       if (userError || !user) {
-        setProfileError("Không tải được tài khoản. Hãy đăng nhập lại.");
+        const authError = "Không tải được tài khoản. Hãy đăng nhập lại.";
+        setProfileError(authError);
+        setConversationListError(authError);
         setIsLoadingProfile(false);
         setIsLoadingConversations(false);
         return;
@@ -413,6 +424,8 @@ export function ChatHome() {
     let isActive = true;
     const userId = currentUserId;
     const client = createClient();
+    if (!client) return;
+
     const channel = client
       .channel(`inbox-delivery:${userId}`)
       .on(
@@ -481,8 +494,12 @@ export function ChatHome() {
   useEffect(() => {
     if (!currentUserId) return;
 
+    const client = createClient();
+    if (!client) return;
+
     let isActive = true;
-    void loadDirectConversations(createClient(), currentUserId).then((result) => {
+
+    void loadDirectConversations(client, currentUserId).then((result) => {
       if (!isActive) return;
       setConversations((current) => {
         const merged = new Map(result.conversations.map((conversation) => [conversation.id, conversation]));
@@ -512,6 +529,12 @@ export function ChatHome() {
     let isActive = true;
     const timeoutId = window.setTimeout(async () => {
       const client = createClient();
+      if (!client) {
+        setSearchError(SUPABASE_CONFIG_ERROR);
+        setIsSearching(false);
+        return;
+      }
+
       setIsSearching(true);
       setSearchError(null);
       setSearchResults([]);
@@ -567,6 +590,14 @@ export function ChatHome() {
     let isActive = true;
     async function loadMessages() {
       const client = createClient();
+      if (!client) {
+        if (isActive) {
+          setMessageError(SUPABASE_CONFIG_ERROR);
+          setIsLoadingMessages(false);
+        }
+        return;
+      }
+
       const { messages: recentMessages, error } = await fetchRecentMessages(client, conversationId);
 
       if (!isActive) return;
@@ -617,8 +648,9 @@ export function ChatHome() {
     const recipientId = activeRecipientId;
 
     let isActive = true;
-    let hasSubscribed = false;
-    const client = createClient();
+    const maybeClient = createClient();
+    if (!maybeClient) return;
+    const client: SupabaseBrowserClient = maybeClient;
 
     async function syncRecentMessages() {
       const [messageResult, receiptResult] = await Promise.all([
@@ -758,8 +790,7 @@ export function ChatHome() {
         if (!isActive) return;
 
         if (status === "SUBSCRIBED") {
-          if (hasSubscribed) void syncRecentMessages();
-          hasSubscribed = true;
+          void syncRecentMessages();
           setRealtimeStatus("connected");
         } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
           setRealtimeStatus("error");
@@ -813,6 +844,12 @@ export function ChatHome() {
     setOpeningUserId(profile.id);
     setConversationError(null);
     const client = createClient();
+    if (!client) {
+      setConversationError(SUPABASE_CONFIG_ERROR);
+      setOpeningUserId(null);
+      return;
+    }
+
     const { data, error } = await client.rpc("get_or_create_direct_conversation", {
       target_user_id: profile.id,
     });
@@ -858,10 +895,14 @@ export function ChatHome() {
     const body = draft.trim();
     if (!activeId || !currentUserId || !body || isSending) return;
     const conversationId = activeId;
+    const client = createClient();
+    if (!client) {
+      setMessageError(SUPABASE_CONFIG_ERROR);
+      return;
+    }
 
     setIsSending(true);
     setMessageError(null);
-    const client = createClient();
     const { data, error } = await client
       .from("messages")
       .insert({

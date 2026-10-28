@@ -9,7 +9,7 @@ export async function signOut() {
   const supabase = await createClient();
 
   try {
-    await supabase.auth.signOut({ scope: "local" });
+    await supabase?.auth.signOut({ scope: "local" });
   } catch {
     // Always clear this browser's session cookies, even if Supabase is unavailable.
   }
@@ -33,6 +33,8 @@ export async function updateAccountName(formData: FormData) {
   }
 
   const supabase = await createClient();
+  if (!supabase) redirect("/login?error=supabase-config");
+
   const {
     data: { user },
     error: userError,
