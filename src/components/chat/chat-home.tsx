@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { BrandMark } from "@/components/brand/brand-mark";
 import { createClient } from "@/lib/supabase/client";
@@ -30,9 +30,37 @@ type ChatMessage = {
   id: string;
   conversation_id: string;
   sender_id: string | null;
+  client_message_id: string | null;
   body: string;
   created_at: string;
+  local_send_state?: "sending" | "failed";
 };
+
+type MessageCursor = Pick<ChatMessage, "created_at" | "id">;
+
+const MESSAGE_PAGE_SIZE = 50;
+
+function readMonotonicTime() {
+  return performance.now();
+}
+
+function readWallClockTime() {
+  return Date.now();
+}
+
+function describeSupabaseError(error: unknown) {
+  if (error && typeof error === "object") {
+    const value = error as Record<string, unknown>;
+    const fields = ["code", "message", "details", "hint"] as const;
+    const description = fields
+      .filter((field) => typeof value[field] === "string" && value[field] !== "")
+      .map((field) => `${field}=${value[field]}`)
+      .join(" | ");
+    if (description) return description;
+  }
+
+  return error instanceof Error ? error.message : String(error);
+}
 
 type RealtimeStatus = "idle" | "connecting" | "connected" | "error";
 
@@ -98,6 +126,16 @@ function formatConversationTime(value: string | null) {
   return date.toLocaleDateString("vi-VN", { day: "2-digit", month: "2-digit" });
 }
 
+function shouldKeepConversationPreview(conversation: Conversation, message: ChatMessage) {
+  if (!conversation.lastMessageAt) return false;
+  const existingTimestamp = Date.parse(conversation.lastMessageAt);
+  const incomingTimestamp = Date.parse(message.created_at);
+  return (
+    existingTimestamp > incomingTimestamp ||
+    (existingTimestamp === incomingTimestamp && conversation.lastMessage === message.body)
+  );
+}
+
 function formatMessageDate(value: string) {
   const date = new Date(value);
   const today = new Date();
@@ -120,38 +158,125 @@ function mergeConversationMessages(
   incoming: ChatMessage[],
   conversationId: string,
 ) {
-  const byId = new Map<string, ChatMessage>();
+  const byIdentity = new Map<string, ChatMessage>();
 
   for (const message of current) {
-    if (message.conversation_id === conversationId) byId.set(message.id, message);
+    if (message.conversation_id === conversationId) {
+      byIdentity.set(
+        message.client_message_id
+          ? `client:${message.client_message_id}`
+          : `server:${message.id}`,
+        message,
+      );
+    }
   }
   for (const message of incoming) {
-    if (message.conversation_id === conversationId) byId.set(message.id, message);
+    if (message.conversation_id === conversationId) {
+      byIdentity.set(
+        message.client_message_id
+          ? `client:${message.client_message_id}`
+          : `server:${message.id}`,
+        message,
+      );
+    }
   }
 
-  return sortMessages([...byId.values()]).slice(-100);
+  const merged = sortMessages([...byIdentity.values()]);
+  const isUnchanged =
+    current.length === merged.length &&
+    current.every((message, index) => {
+      const nextMessage = merged[index];
+      return (
+        message.id === nextMessage.id &&
+        message.conversation_id === nextMessage.conversation_id &&
+        message.sender_id === nextMessage.sender_id &&
+        message.client_message_id === nextMessage.client_message_id &&
+        message.body === nextMessage.body &&
+        message.created_at === nextMessage.created_at &&
+        message.local_send_state === nextMessage.local_send_state
+      );
+    });
+
+  return isUnchanged ? current : merged;
+}
+
+function mergeIds(current: Set<string>, incoming: string[]) {
+  const additions = incoming.filter((id) => !current.has(id));
+  if (additions.length === 0) return current;
+  return new Set([...current, ...additions]);
 }
 
 async function fetchRecentMessages(
   supabase: SupabaseBrowserClient,
   conversationId: string,
-  createdAtOrAfter: string | null = null,
 ) {
-  let query = supabase
+  const { data, error } = await supabase
     .from("messages")
-    .select("id, conversation_id, sender_id, body, created_at")
+    .select("id, conversation_id, sender_id, client_message_id, body, created_at")
     .eq("conversation_id", conversationId)
     .order("created_at", { ascending: false })
     .order("id", { ascending: false })
-    .limit(100);
-  if (createdAtOrAfter) query = query.gte("created_at", createdAtOrAfter);
-
-  const { data, error } = await query;
+    .limit(MESSAGE_PAGE_SIZE);
 
   return {
     messages: error ? [] : sortMessages((data ?? []) as ChatMessage[]),
+    hasMore: !error && (data ?? []).length === MESSAGE_PAGE_SIZE,
     error,
   };
+}
+
+async function fetchOlderMessages(
+  supabase: SupabaseBrowserClient,
+  conversationId: string,
+  cursor: MessageCursor,
+) {
+  const { data, error } = await supabase
+    .from("messages")
+    .select("id, conversation_id, sender_id, client_message_id, body, created_at")
+    .eq("conversation_id", conversationId)
+    .or(
+      `created_at.lt.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.lt.${cursor.id})`,
+    )
+    .order("created_at", { ascending: false })
+    .order("id", { ascending: false })
+    .limit(MESSAGE_PAGE_SIZE);
+
+  return {
+    messages: error ? [] : sortMessages((data ?? []) as ChatMessage[]),
+    hasMore: !error && (data ?? []).length === MESSAGE_PAGE_SIZE,
+    error,
+  };
+}
+
+async function fetchMessagesAfter(
+  supabase: SupabaseBrowserClient,
+  conversationId: string,
+  cursor: MessageCursor,
+) {
+  const messages: ChatMessage[] = [];
+  let nextCursor = cursor;
+
+  while (true) {
+    const { data, error } = await supabase
+      .from("messages")
+      .select("id, conversation_id, sender_id, client_message_id, body, created_at")
+      .eq("conversation_id", conversationId)
+      .or(
+        `created_at.gt.${nextCursor.created_at},and(created_at.eq.${nextCursor.created_at},id.gt.${nextCursor.id})`,
+      )
+      .order("created_at", { ascending: true })
+      .order("id", { ascending: true })
+      .limit(MESSAGE_PAGE_SIZE);
+
+    if (error) return { messages: [], error };
+
+    const page = (data ?? []) as ChatMessage[];
+    messages.push(...page);
+    if (page.length < MESSAGE_PAGE_SIZE) break;
+    nextCursor = page[page.length - 1];
+  }
+
+  return { messages, error: null };
 }
 
 async function fetchDeliveredMessageIds(
@@ -162,15 +287,28 @@ async function fetchDeliveredMessageIds(
 ) {
   if (messageIds.length === 0) return { messageIds: [], error: null };
 
-  const { data, error } = await supabase
-    .from("message_receipts")
-    .select("message_id")
-    .eq("conversation_id", conversationId)
-    .neq("user_id", currentUserId)
-    .in("message_id", messageIds);
+  const chunks: string[][] = [];
+  for (let index = 0; index < messageIds.length; index += MESSAGE_PAGE_SIZE) {
+    chunks.push(messageIds.slice(index, index + MESSAGE_PAGE_SIZE));
+  }
+  const results = await Promise.all(
+    chunks.map((chunk) =>
+      supabase
+        .from("message_receipts")
+        .select("message_id")
+        .eq("conversation_id", conversationId)
+        .neq("user_id", currentUserId)
+        .in("message_id", chunk),
+    ),
+  );
+  const error = results.find((result) => result.error)?.error ?? null;
 
   return {
-    messageIds: error ? [] : (data ?? []).map((receipt) => receipt.message_id as string),
+    messageIds: error
+      ? []
+      : results.flatMap((result) =>
+          (result.data ?? []).map((receipt) => receipt.message_id as string),
+        ),
     error,
   };
 }
@@ -207,11 +345,11 @@ async function markConversationRead(
       .eq("user_id", userId);
 
     if (error && process.env.NODE_ENV === "development") {
-      console.error("[chat] failed to update read marker", error);
+      console.error(`[chat] failed to update read marker: ${describeSupabaseError(error)}`);
     }
   } catch (error) {
     if (process.env.NODE_ENV === "development") {
-      console.error("[chat] failed to update read marker", error);
+      console.error(`[chat] failed to update read marker: ${describeSupabaseError(error)}`);
     }
   }
 }
@@ -229,6 +367,24 @@ async function markMessagesDelivered(
   if (messageIds.length === 0) return;
 
   try {
+    const candidateReceipts = messageIds.map((messageId) => ({
+      message_id: messageId,
+      conversation_id: conversationId,
+      user_id: currentUserId,
+    }));
+
+    // A live INSERT normally contains one new message. Try the immutable
+    // receipt directly and treat a concurrent duplicate as already delivered.
+    if (candidateReceipts.length === 1) {
+      const { error } = await supabase.from("message_receipts").insert(candidateReceipts);
+      if (error && error.code !== "23505" && process.env.NODE_ENV === "development") {
+        console.error(
+          `[chat] failed to mark message delivered: ${describeSupabaseError(error)}`,
+        );
+      }
+      return;
+    }
+
     // Receipts are immutable. Read existing ones first, then INSERT only the
     // missing rows so PostgREST does not need to run an UPSERT/UPDATE path.
     const { data: existingReceipts, error: lookupError } = await supabase
@@ -240,47 +396,44 @@ async function markMessagesDelivered(
 
     if (lookupError) {
       if (process.env.NODE_ENV === "development") {
-        console.error("[chat] failed to check delivery receipts", {
-          code: lookupError.code,
-          message: lookupError.message,
-          details: lookupError.details,
-          hint: lookupError.hint,
-        });
+        console.error(
+          `[chat] failed to check delivery receipts: ${describeSupabaseError(lookupError)}`,
+        );
       }
       return;
     }
 
     const existingIds = new Set((existingReceipts ?? []).map((receipt) => receipt.message_id));
-    const receipts = messageIds
-      .filter((messageId) => !existingIds.has(messageId))
-      .map((messageId) => ({
-        message_id: messageId,
-        conversation_id: conversationId,
-        user_id: currentUserId,
-      }));
+    const receipts = candidateReceipts
+      .filter((receipt) => !existingIds.has(receipt.message_id));
 
     if (receipts.length === 0) return;
 
     const { error } = await supabase.from("message_receipts").insert(receipts);
 
-    if (error && process.env.NODE_ENV === "development") {
-      // A second tab can insert the same receipt after the lookup. The primary
-      // key makes that harmless; all other errors need their details exposed.
-      if (error.code !== "23505") {
-        console.error("[chat] failed to mark messages delivered", {
-          code: error.code,
-          message: error.message,
-          details: error.details,
-          hint: error.hint,
-        });
+    if (error?.code === "23505") {
+      // A concurrent tab can win the lookup/insert race. Retry individually
+      // so one duplicate cannot roll back other receipts in this batch.
+      for (const receipt of receipts) {
+        const { error: retryError } = await supabase
+          .from("message_receipts")
+          .insert(receipt);
+        if (retryError && retryError.code !== "23505" && process.env.NODE_ENV === "development") {
+          console.error(
+            `[chat] failed to mark message delivered: ${describeSupabaseError(retryError)}`,
+          );
+        }
       }
+    } else if (error && process.env.NODE_ENV === "development") {
+      console.error(
+        `[chat] failed to mark messages delivered: ${describeSupabaseError(error)}`,
+      );
     }
   } catch (error) {
     if (process.env.NODE_ENV === "development") {
-      console.error("[chat] failed to mark messages delivered", {
-        message: error instanceof Error ? error.message : String(error),
-        error,
-      });
+      console.error(
+        `[chat] failed to mark messages delivered: ${describeSupabaseError(error)}`,
+      );
     }
   }
 }
@@ -471,10 +624,13 @@ export function ChatHome() {
   const [messageError, setMessageError] = useState<string | null>(null);
   const [isMessageLoadError, setIsMessageLoadError] = useState(false);
   const [messageReloadAttempt, setMessageReloadAttempt] = useState(0);
+  const [hasOlderMessages, setHasOlderMessages] = useState(false);
+  const [isLoadingOlderMessages, setIsLoadingOlderMessages] = useState(false);
+  const [olderMessagesError, setOlderMessagesError] = useState<string | null>(null);
   const [deliveredMessageIds, setDeliveredMessageIds] = useState<Set<string>>(() => new Set());
   const [recipientLastReadAt, setRecipientLastReadAt] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
-  const [isSending, setIsSending] = useState(false);
+  const [pendingSendCount, setPendingSendCount] = useState(0);
   const [realtimeStatus, setRealtimeStatus] = useState<RealtimeStatus>("idle");
   const [search, setSearch] = useState("");
   const [searchResults, setSearchResults] = useState<UserProfile[]>([]);
@@ -488,17 +644,58 @@ export function ChatHome() {
   const messagesScrollRef = useRef<HTMLDivElement>(null);
   const shouldScrollToLatestRef = useRef(true);
   const pendingScrollRestoreRef = useRef<number | null>(null);
+  const pendingPrependScrollRestoreRef = useRef<{ scrollTop: number; scrollHeight: number } | null>(null);
   const conversationScrollPositionsRef = useRef(
     new Map<string, { scrollTop: number; isNearBottom: boolean }>(),
   );
   const copyFeedbackTimeoutRef = useRef<number | null>(null);
   const activeIdRef = useRef<string | null>(null);
   const loadedMessagesRef = useRef<ChatMessage[] | null>(null);
+  const pendingMessagesRef = useRef(new Map<string, ChatMessage[]>());
+  const sendQueuesRef = useRef(new Map<string, Promise<void>>());
+  const queuedSendIdsRef = useRef(new Set<string>());
+  const optimisticTimestampRef = useRef(0);
+  const loadingOlderRef = useRef(false);
+  const syncRecentMessagesRef = useRef<(() => Promise<void>) | null>(null);
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   const activeConversation =
     conversations.find((conversation) => conversation.id === activeId) ?? null;
   const activeRecipientId = activeConversation?.participant.id ?? null;
   const normalizedSearch = search.trim();
+
+  const savePendingMessage = useCallback((message: ChatMessage) => {
+    const conversationMessages = pendingMessagesRef.current.get(message.conversation_id) ?? [];
+    const nextMessages = conversationMessages.filter(
+      (item) => item.client_message_id !== message.client_message_id,
+    );
+    nextMessages.push(message);
+    pendingMessagesRef.current.set(
+      message.conversation_id,
+      sortMessages(nextMessages),
+    );
+    if (activeIdRef.current === message.conversation_id) {
+      setMessages((current) =>
+        mergeConversationMessages(current, [message], message.conversation_id),
+      );
+    }
+  }, []);
+
+  const removePendingMessage = useCallback((conversationId: string, clientMessageId: string) => {
+    const conversationMessages = pendingMessagesRef.current.get(conversationId) ?? [];
+    const nextMessages = conversationMessages.filter(
+      (message) => message.client_message_id !== clientMessageId,
+    );
+    if (nextMessages.length === 0) pendingMessagesRef.current.delete(conversationId);
+    else pendingMessagesRef.current.set(conversationId, nextMessages);
+  }, []);
+
+  const reconcilePendingMessages = useCallback((conversationId: string, confirmedMessages: ChatMessage[]) => {
+    for (const message of confirmedMessages) {
+      if (message.client_message_id) {
+        removePendingMessage(conversationId, message.client_message_id);
+      }
+    }
+  }, [removePendingMessage]);
 
   useEffect(() => {
     const maybeClient = createClient();
@@ -591,7 +788,8 @@ export function ChatHome() {
             row.sender_id === userId ||
             (row.sender_id !== null && typeof row.sender_id !== "string") ||
             typeof row.body !== "string" ||
-            typeof row.created_at !== "string"
+            typeof row.created_at !== "string" ||
+            (row.client_message_id !== null && typeof row.client_message_id !== "string")
           ) {
             return;
           }
@@ -600,6 +798,8 @@ export function ChatHome() {
             id: row.id,
             conversation_id: row.conversation_id,
             sender_id: row.sender_id as string | null,
+            client_message_id:
+              typeof row.client_message_id === "string" ? row.client_message_id : null,
             body: row.body,
             created_at: row.created_at,
           };
@@ -615,6 +815,7 @@ export function ChatHome() {
               (conversation) => conversation.id === incomingMessage.conversation_id,
             );
             if (!existing) return current;
+            if (shouldKeepConversationPreview(existing, incomingMessage)) return current;
 
             return [
               {
@@ -744,24 +945,32 @@ export function ChatHome() {
         return;
       }
 
-      const { messages: recentMessages, error } = await fetchRecentMessages(client, conversationId);
+      const { messages: recentMessages, hasMore, error } = await fetchRecentMessages(
+        client,
+        conversationId,
+      );
 
       if (!isActive) return;
 
       if (error) {
         setMessageError("Không tải được lịch sử tin nhắn.");
         setIsMessageLoadError(true);
-        setMessages([]);
+        setMessages(pendingMessagesRef.current.get(conversationId) ?? []);
         loadedMessagesRef.current = [];
+        setHasOlderMessages(false);
         setIsLoadingMessages(false);
+        void syncRecentMessagesRef.current?.();
         return;
       }
 
+      reconcilePendingMessages(conversationId, recentMessages);
       loadedMessagesRef.current = mergeConversationMessages(
         loadedMessagesRef.current ?? [],
         recentMessages,
         conversationId,
       );
+      setHasOlderMessages(hasMore);
+      setOlderMessagesError(null);
       setMessages((current) =>
         mergeConversationMessages(current, recentMessages, conversationId),
       );
@@ -784,20 +993,23 @@ export function ChatHome() {
           client,
           conversationId,
           userId,
-          loadedMessagesRef.current.map((message) => message.id),
+          recentMessages
+            .filter((message) => message.sender_id === userId)
+            .map((message) => message.id),
         ),
         fetchRecipientReadAt(client, conversationId, recipientId),
       ]);
       if (!isActive) return;
-      setDeliveredMessageIds((current) => new Set([...current, ...receiptResult.messageIds]));
+      setDeliveredMessageIds((current) => mergeIds(current, receiptResult.messageIds));
       setRecipientLastReadAt(readResult.lastReadAt);
+      void syncRecentMessagesRef.current?.();
     }
 
     void loadMessages();
     return () => {
       isActive = false;
     };
-  }, [activeId, currentUserId, activeRecipientId, isThreadOpen, messageReloadAttempt]);
+  }, [activeId, currentUserId, activeRecipientId, isThreadOpen, messageReloadAttempt, reconcilePendingMessages]);
 
   useEffect(() => {
     if (!activeId || !currentUserId || !activeRecipientId) return;
@@ -809,59 +1021,77 @@ export function ChatHome() {
     const maybeClient = createClient();
     if (!maybeClient) return;
     const client: SupabaseBrowserClient = maybeClient;
+    let syncInFlight = false;
 
     async function syncRecentMessages() {
+      if (syncInFlight) return;
       const latestLoadedMessage = loadedMessagesRef.current?.at(-1) ?? null;
-      const { messages: recentMessages, error } = await fetchRecentMessages(
-        client,
-        conversationId,
-        latestLoadedMessage?.created_at ?? null,
-      );
-      if (!isActive || error) return;
 
-      const knownMessageIds = new Set(
-        (loadedMessagesRef.current ?? []).map((message) => message.id),
-      );
-      const newMessages = recentMessages.filter((message) => !knownMessageIds.has(message.id));
-      loadedMessagesRef.current = mergeConversationMessages(
-        loadedMessagesRef.current ?? [],
-        recentMessages,
-        conversationId,
-      );
-      if (newMessages.length > 0 && !shouldScrollToLatestRef.current) {
-        setShowJumpToLatest(true);
-      }
-      setMessages((current) =>
-        mergeConversationMessages(current, recentMessages, conversationId),
-      );
-      void markMessagesDelivered(client, newMessages, conversationId, userId);
-      const latestMessage = recentMessages[recentMessages.length - 1];
-      if (isThreadOpen && latestMessage) {
-        void markConversationRead(
-          client,
-          conversationId,
-          userId,
-          latestMessage.created_at,
-        );
-      }
+      syncInFlight = true;
+      try {
+        const catchupResult = latestLoadedMessage
+          ? await fetchMessagesAfter(client, conversationId, latestLoadedMessage)
+          : await fetchRecentMessages(client, conversationId);
+        const recentMessages = catchupResult.messages;
+        const error = catchupResult.error;
+        if (!isActive || error) return;
 
-      const [receiptResult, readResult] = await Promise.all([
-        fetchDeliveredMessageIds(
-          client,
-          conversationId,
-          userId,
+        if (!latestLoadedMessage && "hasMore" in catchupResult) {
+          setHasOlderMessages(catchupResult.hasMore);
+        }
+        setMessageError(null);
+        setIsMessageLoadError(false);
+        reconcilePendingMessages(conversationId, recentMessages);
+        const knownMessageIds = new Set(
           (loadedMessagesRef.current ?? []).map((message) => message.id),
-        ),
-        fetchRecipientReadAt(client, conversationId, recipientId),
-      ]);
-      if (!isActive) return;
-      if (!receiptResult.error) {
-        setDeliveredMessageIds((current) =>
-          new Set([...current, ...receiptResult.messageIds]),
         );
+        const newMessages = recentMessages.filter((message) => !knownMessageIds.has(message.id));
+        loadedMessagesRef.current = mergeConversationMessages(
+          loadedMessagesRef.current ?? [],
+          recentMessages,
+          conversationId,
+        );
+        if (newMessages.length > 0 && !shouldScrollToLatestRef.current) {
+          setShowJumpToLatest(true);
+        }
+        setMessages((current) =>
+          mergeConversationMessages(current, recentMessages, conversationId),
+        );
+        void markMessagesDelivered(client, newMessages, conversationId, userId);
+        const latestMessage = recentMessages[recentMessages.length - 1];
+        if (isThreadOpen && latestMessage) {
+          void markConversationRead(
+            client,
+            conversationId,
+            userId,
+            latestMessage.created_at,
+          );
+        }
+
+        const ownLoadedMessageIds = (loadedMessagesRef.current ?? [])
+          .filter((message) => message.sender_id === userId)
+          .map((message) => message.id);
+        const [receiptResult, readResult] = await Promise.all([
+          fetchDeliveredMessageIds(client, conversationId, userId, ownLoadedMessageIds),
+          fetchRecipientReadAt(client, conversationId, recipientId),
+        ]);
+        if (!isActive) return;
+        if (!receiptResult.error) {
+          setDeliveredMessageIds((current) =>
+            mergeIds(current, receiptResult.messageIds),
+          );
+        }
+        if (!readResult.error) setRecipientLastReadAt(readResult.lastReadAt);
+      } catch (error) {
+        if (process.env.NODE_ENV === "development") {
+          console.warn("[chat] realtime catch-up failed", error);
+        }
+      } finally {
+        syncInFlight = false;
       }
-      if (!readResult.error) setRecipientLastReadAt(readResult.lastReadAt);
     }
+
+    syncRecentMessagesRef.current = syncRecentMessages;
 
     const channel = client
       .channel(`conversation:${conversationId}`)
@@ -882,7 +1112,8 @@ export function ChatHome() {
             row.conversation_id !== conversationId ||
             typeof row.body !== "string" ||
             typeof row.created_at !== "string" ||
-            (row.sender_id !== null && typeof row.sender_id !== "string")
+            (row.sender_id !== null && typeof row.sender_id !== "string") ||
+            (row.client_message_id !== null && typeof row.client_message_id !== "string")
           ) {
             return;
           }
@@ -891,13 +1122,21 @@ export function ChatHome() {
             id: row.id,
             conversation_id: conversationId,
             sender_id: row.sender_id as string | null,
+            client_message_id:
+              typeof row.client_message_id === "string" ? row.client_message_id : null,
             body: row.body,
             created_at: row.created_at,
           };
 
           const isNewMessage = !loadedMessagesRef.current?.some(
-            (message) => message.id === incomingMessage.id,
+            (message) =>
+              message.id === incomingMessage.id ||
+              (incomingMessage.client_message_id !== null &&
+                message.client_message_id === incomingMessage.client_message_id),
           );
+          if (incomingMessage.client_message_id) {
+            removePendingMessage(conversationId, incomingMessage.client_message_id);
+          }
           loadedMessagesRef.current = mergeConversationMessages(
             loadedMessagesRef.current ?? [],
             [incomingMessage],
@@ -912,6 +1151,7 @@ export function ChatHome() {
           setConversations((current) => {
             const existing = current.find((conversation) => conversation.id === conversationId);
             if (!existing) return current;
+            if (shouldKeepConversationPreview(existing, incomingMessage)) return current;
 
             return [
               {
@@ -923,7 +1163,6 @@ export function ChatHome() {
             ];
           });
           if (incomingMessage.sender_id !== userId) {
-            void markMessagesDelivered(client, [incomingMessage], conversationId, userId);
             if (isThreadOpen) {
               void markConversationRead(
                 client,
@@ -956,9 +1195,7 @@ export function ChatHome() {
           }
 
           setDeliveredMessageIds((current) => {
-            const next = new Set(current);
-            next.add(row.message_id as string);
-            return next;
+            return mergeIds(current, [row.message_id as string]);
           });
         },
       )
@@ -985,7 +1222,9 @@ export function ChatHome() {
         if (!isActive) return;
 
         if (status === "SUBSCRIBED") {
-          void syncRecentMessages();
+          if (loadedMessagesRef.current !== null) {
+            void syncRecentMessages();
+          }
           setRealtimeStatus("connected");
         } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
           setRealtimeStatus("error");
@@ -998,14 +1237,25 @@ export function ChatHome() {
 
     return () => {
       isActive = false;
+      if (syncRecentMessagesRef.current === syncRecentMessages) {
+        syncRecentMessagesRef.current = null;
+      }
       void client.removeChannel(channel);
     };
-  }, [activeId, currentUserId, activeRecipientId, isThreadOpen]);
+  }, [activeId, currentUserId, activeRecipientId, isThreadOpen, reconcilePendingMessages, removePendingMessage]);
 
   useEffect(() => {
     if (isLoadingMessages) return;
 
     const scrollContainer = messagesScrollRef.current;
+    const prependRestore = pendingPrependScrollRestoreRef.current;
+    if (scrollContainer && prependRestore) {
+      scrollContainer.scrollTop =
+        prependRestore.scrollTop + (scrollContainer.scrollHeight - prependRestore.scrollHeight);
+      pendingPrependScrollRestoreRef.current = null;
+      return;
+    }
+
     const savedScrollTop = pendingScrollRestoreRef.current;
     if (scrollContainer && savedScrollTop !== null) {
       scrollContainer.scrollTop = savedScrollTop;
@@ -1057,7 +1307,12 @@ export function ChatHome() {
     setConversationError(null);
     setMessageError(null);
     setIsMessageLoadError(false);
-    setMessages([]);
+    setHasOlderMessages(false);
+    setOlderMessagesError(null);
+    setIsLoadingOlderMessages(false);
+    loadingOlderRef.current = false;
+    pendingPrependScrollRestoreRef.current = null;
+    setMessages(pendingMessagesRef.current.get(id) ?? []);
     setIsLoadingMessages(true);
     setDraft("");
     setIsThreadOpen(true);
@@ -1100,6 +1355,225 @@ export function ChatHome() {
     setIsMessageLoadError(false);
     setMessageError(null);
     setMessageReloadAttempt((attempt) => attempt + 1);
+  }
+
+  async function loadOlderMessages() {
+    const conversationId = activeIdRef.current;
+    const serverMessages = loadedMessagesRef.current ?? [];
+    const oldestMessage = serverMessages[0];
+    if (
+      !conversationId ||
+      !oldestMessage ||
+      !hasOlderMessages ||
+      loadingOlderRef.current
+    ) {
+      return;
+    }
+
+    const client = createClient();
+    if (!client) {
+      setOlderMessagesError(SUPABASE_CONFIG_ERROR);
+      return;
+    }
+
+    loadingOlderRef.current = true;
+    setIsLoadingOlderMessages(true);
+    setOlderMessagesError(null);
+    const scrollContainer = messagesScrollRef.current;
+    if (scrollContainer) {
+      pendingPrependScrollRestoreRef.current = {
+        scrollTop: scrollContainer.scrollTop,
+        scrollHeight: scrollContainer.scrollHeight,
+      };
+    }
+
+    try {
+      const { messages: olderMessages, hasMore, error } = await fetchOlderMessages(
+        client,
+        conversationId,
+        oldestMessage,
+      );
+      if (activeIdRef.current !== conversationId) return;
+      if (error) {
+        pendingPrependScrollRestoreRef.current = null;
+        setOlderMessagesError("Không tải được tin nhắn cũ hơn. Hãy thử lại.");
+        return;
+      }
+
+      loadedMessagesRef.current = mergeConversationMessages(
+        loadedMessagesRef.current ?? [],
+        olderMessages,
+        conversationId,
+      );
+      reconcilePendingMessages(conversationId, olderMessages);
+      setMessages((current) =>
+        mergeConversationMessages(current, olderMessages, conversationId),
+      );
+      setHasOlderMessages(hasMore);
+      if (currentUserId) {
+        void markMessagesDelivered(client, olderMessages, conversationId, currentUserId);
+        const ownMessageIds = olderMessages
+          .filter((message) => message.sender_id === currentUserId)
+          .map((message) => message.id);
+        const receiptResult = await fetchDeliveredMessageIds(
+          client,
+          conversationId,
+          currentUserId,
+          ownMessageIds,
+        );
+        if (activeIdRef.current === conversationId && !receiptResult.error) {
+          setDeliveredMessageIds((current) =>
+            mergeIds(current, receiptResult.messageIds),
+          );
+        }
+      }
+    } catch {
+      if (activeIdRef.current === conversationId) {
+        pendingPrependScrollRestoreRef.current = null;
+        setOlderMessagesError("Không tải được tin nhắn cũ hơn. Hãy thử lại.");
+      }
+    } finally {
+      if (activeIdRef.current === conversationId) {
+        loadingOlderRef.current = false;
+        setIsLoadingOlderMessages(false);
+      }
+    }
+  }
+
+  async function persistPendingMessage(message: ChatMessage) {
+    const client = createClient();
+    if (!client || !currentUserId || !message.client_message_id) {
+      savePendingMessage({ ...message, local_send_state: "failed" });
+      return;
+    }
+
+    const requestStartedAt = readMonotonicTime();
+    let savedMessage: ChatMessage | null = null;
+    let sendError: { code?: string; message?: string; details?: string | null; hint?: string | null } | null = null;
+
+    try {
+      const { data, error } = await client
+        .from("messages")
+        .insert({
+          conversation_id: message.conversation_id,
+          sender_id: currentUserId,
+          client_message_id: message.client_message_id,
+          body: message.body,
+        })
+        .select("id, conversation_id, sender_id, client_message_id, body, created_at")
+        .single();
+
+      if (error) {
+        sendError = error;
+      } else if (data) {
+        savedMessage = data as ChatMessage;
+      }
+
+      // A duplicate key means an earlier attempt reached Postgres but its
+      // response was lost. Read the existing row and confirm that same send.
+      if (!savedMessage && error?.code === "23505") {
+        const { data: existingMessage, error: lookupError } = await client
+          .from("messages")
+          .select("id, conversation_id, sender_id, client_message_id, body, created_at")
+          .eq("conversation_id", message.conversation_id)
+          .eq("sender_id", currentUserId)
+          .eq("client_message_id", message.client_message_id)
+          .maybeSingle();
+        if (!lookupError && existingMessage) {
+          savedMessage = existingMessage as ChatMessage;
+          sendError = null;
+        } else if (lookupError) {
+          sendError = lookupError;
+        }
+      }
+    } catch (caughtError) {
+      sendError = {
+        message: caughtError instanceof Error ? caughtError.message : String(caughtError),
+      };
+    }
+
+    if (!savedMessage) {
+      const stillPending = (pendingMessagesRef.current.get(message.conversation_id) ?? []).some(
+        (pendingMessage) => pendingMessage.client_message_id === message.client_message_id,
+      );
+      if (!stillPending) return;
+
+      if (process.env.NODE_ENV === "development") {
+        const errorDescription = sendError
+          ? describeSupabaseError(sendError)
+          : "Supabase không trả về tin nhắn đã lưu.";
+        console.error(
+          `[chat] message insert failed: ${errorDescription} | clientMessageId=${message.client_message_id}`,
+        );
+      }
+      savePendingMessage({ ...message, local_send_state: "failed" });
+      return;
+    }
+
+    const confirmedMessage = savedMessage;
+    reconcilePendingMessages(message.conversation_id, [confirmedMessage]);
+    if (activeIdRef.current === message.conversation_id) {
+      loadedMessagesRef.current = mergeConversationMessages(
+        loadedMessagesRef.current ?? [],
+        [confirmedMessage],
+        message.conversation_id,
+      );
+      setMessages((current) =>
+        mergeConversationMessages(current, [confirmedMessage], message.conversation_id),
+      );
+    }
+    setConversations((current) => {
+      const existing = current.find((conversation) => conversation.id === message.conversation_id);
+      if (!existing) return current;
+      if (shouldKeepConversationPreview(existing, confirmedMessage)) return current;
+      return [
+        {
+          ...existing,
+          lastMessage: confirmedMessage.body,
+          lastMessageAt: confirmedMessage.created_at,
+        },
+        ...current.filter((conversation) => conversation.id !== message.conversation_id),
+      ];
+    });
+
+    if (process.env.NODE_ENV === "development") {
+      console.info("[chat] message confirmed", {
+        clientMessageId: message.client_message_id,
+        insertResponseMs: Math.round(readMonotonicTime() - requestStartedAt),
+      });
+    }
+  }
+
+  function enqueueMessage(message: ChatMessage) {
+    const clientMessageId = message.client_message_id;
+    if (!clientMessageId || queuedSendIdsRef.current.has(clientMessageId)) return;
+
+    queuedSendIdsRef.current.add(clientMessageId);
+    savePendingMessage({ ...message, local_send_state: "sending" });
+    setPendingSendCount((count) => count + 1);
+
+    const previousTask = sendQueuesRef.current.get(message.conversation_id) ?? Promise.resolve();
+    const nextTask = previousTask
+      .catch(() => undefined)
+      .then(() => persistPendingMessage(message))
+      .catch((error) => {
+        const stillPending = (pendingMessagesRef.current.get(message.conversation_id) ?? []).some(
+          (pendingMessage) => pendingMessage.client_message_id === clientMessageId,
+        );
+        if (stillPending) savePendingMessage({ ...message, local_send_state: "failed" });
+        if (process.env.NODE_ENV === "development") {
+          console.error("[chat] message send queue failed", error);
+        }
+      });
+    sendQueuesRef.current.set(message.conversation_id, nextTask);
+
+    void nextTask.then(() => {
+      queuedSendIdsRef.current.delete(clientMessageId);
+      setPendingSendCount((count) => Math.max(0, count - 1));
+      if (sendQueuesRef.current.get(message.conversation_id) === nextTask) {
+        sendQueuesRef.current.delete(message.conversation_id);
+      }
+    });
   }
 
   async function copyMessage(message: ChatMessage) {
@@ -1164,7 +1638,12 @@ export function ChatHome() {
       setShowJumpToLatest(false);
       activeIdRef.current = data;
       loadedMessagesRef.current = null;
-      setMessages([]);
+      setHasOlderMessages(false);
+      setOlderMessagesError(null);
+      setIsLoadingOlderMessages(false);
+      loadingOlderRef.current = false;
+      pendingPrependScrollRestoreRef.current = null;
+      setMessages(pendingMessagesRef.current.get(data) ?? []);
       setDeliveredMessageIds(new Set());
       setRecipientLastReadAt(null);
       setMessageError(null);
@@ -1180,91 +1659,40 @@ export function ChatHome() {
     setOpeningUserId(null);
   }
 
-  async function handleSend(event: FormEvent<HTMLFormElement>) {
+  function handleSend(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const body = draft.trim();
-    if (!activeId || !currentUserId || !body || isSending) return;
-    const conversationId = activeId;
-    const client = createClient();
-    if (!client) {
+    if (!activeId || !currentUserId || !body) return;
+    if (!createClient()) {
       setMessageError(SUPABASE_CONFIG_ERROR);
       return;
     }
 
-    setIsSending(true);
+    const clientMessageId = crypto.randomUUID();
+    const now = readWallClockTime();
+    const latestLoadedTimestamp = Date.parse(loadedMessagesRef.current?.at(-1)?.created_at ?? "");
+    optimisticTimestampRef.current = Math.max(
+      now,
+      optimisticTimestampRef.current + 1,
+      Number.isNaN(latestLoadedTimestamp) ? 0 : latestLoadedTimestamp + 1,
+    );
+    const optimisticMessage: ChatMessage = {
+      id: `pending:${clientMessageId}`,
+      conversation_id: activeId,
+      sender_id: currentUserId,
+      client_message_id: clientMessageId,
+      body,
+      created_at: new Date(optimisticTimestampRef.current).toISOString(),
+      local_send_state: "sending",
+    };
+
     setMessageError(null);
     setIsMessageLoadError(false);
     shouldScrollToLatestRef.current = true;
     setShowJumpToLatest(false);
-    try {
-      const { data, error } = await client
-        .from("messages")
-        .insert({
-          conversation_id: conversationId,
-          sender_id: currentUserId,
-          body,
-        })
-        .select("id, conversation_id, sender_id, body, created_at")
-        .single();
-
-      if (error || !data) {
-        const detail = error
-          ? `${error.code}: ${error.message}`
-          : "Supabase không trả về tin nhắn sau khi gửi.";
-        if (process.env.NODE_ENV === "development") {
-          console.error("[chat] message insert failed", {
-            code: error?.code ?? null,
-            message: error?.message ?? detail,
-            details: error?.details ?? null,
-            hint: error?.hint ?? null,
-          });
-        }
-        if (activeIdRef.current === conversationId) {
-          setMessageError(
-            process.env.NODE_ENV === "development"
-              ? `Tin nhắn chưa gửi được. ${detail}`
-              : "Tin nhắn chưa gửi được. Nội dung vẫn được giữ lại để bạn thử lại.",
-          );
-        }
-        return;
-      }
-
-      const sentMessage = data as ChatMessage;
-      if (activeIdRef.current === conversationId) {
-        loadedMessagesRef.current = mergeConversationMessages(
-          loadedMessagesRef.current ?? [],
-          [sentMessage],
-          conversationId,
-        );
-        setMessages((current) =>
-          mergeConversationMessages(current, [sentMessage], conversationId),
-        );
-        setDraft("");
-      }
-      setConversations((current) => {
-        const existing = current.find((conversation) => conversation.id === conversationId);
-        if (!existing) return current;
-        return [
-          { ...existing, lastMessage: sentMessage.body, lastMessageAt: sentMessage.created_at },
-          ...current.filter((conversation) => conversation.id !== conversationId),
-        ];
-      });
-    } catch (caughtError) {
-      const detail =
-        caughtError instanceof Error ? caughtError.message : "Lỗi mạng không xác định.";
-      if (process.env.NODE_ENV === "development") {
-        console.error("[chat] message request threw", caughtError);
-      }
-      if (activeIdRef.current === conversationId) {
-        setMessageError(
-          process.env.NODE_ENV === "development"
-            ? `Tin nhắn chưa gửi được. ${detail}`
-            : "Tin nhắn chưa gửi được. Nội dung vẫn được giữ lại để bạn thử lại.",
-        );
-      }
-    } finally {
-      setIsSending(false);
-    }
+    setDraft("");
+    enqueueMessage(optimisticMessage);
+    messageInputRef.current?.focus({ preventScroll: true });
   }
 
   const recipientReadTimestamp = recipientLastReadAt
@@ -1276,6 +1704,7 @@ export function ChatHome() {
         .reverse()
         .find(
           (message) =>
+            !message.local_send_state &&
             message.sender_id === currentUserId &&
             Date.parse(message.created_at) <= recipientReadTimestamp,
         )?.id ?? null;
@@ -1572,6 +2001,13 @@ export function ChatHome() {
             className="chat-scrollbar relative flex min-h-0 flex-1 flex-col overflow-y-auto bg-[var(--chat-canvas)] px-3 py-4 sm:px-6 sm:py-6"
             onScroll={(event) => {
               const element = event.currentTarget;
+              if (
+                element.scrollTop < 72 &&
+                hasOlderMessages &&
+                !loadingOlderRef.current
+              ) {
+                void loadOlderMessages();
+              }
               const isNearBottom =
                 element.scrollHeight - element.scrollTop - element.clientHeight < 120;
               shouldScrollToLatestRef.current = isNearBottom;
@@ -1587,6 +2023,22 @@ export function ChatHome() {
             role="region"
           >
             <div className="mx-0 flex w-full flex-1 flex-col justify-end gap-1">
+              {hasOlderMessages || isLoadingOlderMessages || olderMessagesError ? (
+                <div className="flex min-h-10 items-center justify-center gap-3 py-2">
+                  {hasOlderMessages || olderMessagesError ? (
+                    <button
+                      className="min-h-10 rounded-lg px-3 text-sm font-medium text-[var(--text-secondary)] underline underline-offset-4 hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:opacity-60"
+                      disabled={isLoadingOlderMessages}
+                      onClick={() => void loadOlderMessages()}
+                      type="button"
+                    >
+                      {isLoadingOlderMessages
+                        ? "Đang tải tin cũ…"
+                        : olderMessagesError ?? "Tải tin nhắn cũ hơn"}
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
               {messageError ? (
                 <div className="mb-2 border-l-2 border-[#ffb4ab] bg-[var(--surface-elevated)] px-4 py-3 text-sm leading-5 text-[#ffb4ab]" role="alert">
                   <p>{messageError}</p>
@@ -1634,12 +2086,12 @@ export function ChatHome() {
                   !isOwnMessage &&
                   (startsNewGroup || previousMessage?.sender_id === currentUserId);
                 const wasDelivered = deliveredMessageIds.has(message.id);
-                const wasSeen = seenMessageId === message.id;
+                const wasSeen = !message.local_send_state && seenMessageId === message.id;
                 const showMessageTime = shouldShowMessageTime(messages, index);
                 const formattedMessageTime = formatMessageTime(message.created_at);
 
                 return (
-                  <div className={`flex w-full flex-col ${!endsGroup ? "gap-0.5" : "gap-1.5"}`} key={message.id}>
+                  <div className={`flex w-full flex-col ${!endsGroup ? "gap-0.5" : "gap-1.5"}`} key={message.client_message_id ?? message.id}>
                     {startsNewDay ? (
                       <div
                         aria-label={formatMessageDate(message.created_at)}
@@ -1693,7 +2145,7 @@ export function ChatHome() {
                             <p className="min-w-0 whitespace-pre-wrap break-words text-[15px] leading-relaxed sm:text-base">
                               {message.body}
                             </p>
-                            {isOwnMessage ? (
+                            {isOwnMessage && !message.local_send_state ? (
                               <MessageDeliveryIcon delivered={wasDelivered} />
                             ) : null}
                           </div>
@@ -1703,6 +2155,24 @@ export function ChatHome() {
                             </p>
                           ) : null}
                         </div>
+                        {message.local_send_state === "sending" ? (
+                          <span className="mr-1 mt-1 text-xs text-[var(--text-secondary)]" role="status">
+                            Đang gửi…
+                          </span>
+                        ) : null}
+                        {message.local_send_state === "failed" ? (
+                          <div className="mr-1 mt-1 flex items-center gap-2 text-xs text-[#ffb4ab]">
+                            <span role="status">Chưa gửi được</span>
+                            <button
+                              aria-label="Gửi lại tin nhắn"
+                              className="min-h-8 rounded-md px-2 font-semibold underline underline-offset-2 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                              onClick={() => enqueueMessage(message)}
+                              type="button"
+                            >
+                              Thử lại
+                            </button>
+                          </div>
+                        ) : null}
                         <button
                           aria-label={
                             copiedMessageId === message.id
@@ -1778,7 +2248,7 @@ export function ChatHome() {
                 ref={messageInputRef}
                 aria-label="Soạn tin nhắn"
                 className="max-h-32 min-h-11 min-w-0 flex-1 resize-none overflow-y-auto bg-transparent px-3 py-2.5 text-base leading-5 text-[var(--foreground)] outline-none placeholder:text-[var(--text-secondary)]"
-                disabled={!activeConversation || isLoadingMessages || isSending}
+                disabled={!activeConversation}
                 maxLength={10000}
                 onChange={(event) => setDraft(event.target.value)}
                 onKeyDown={(event) => {
@@ -1794,7 +2264,8 @@ export function ChatHome() {
               <button
                 aria-label="Gửi tin nhắn"
                 className="grid size-11 shrink-0 place-items-center rounded-full bg-[var(--accent)] text-white transition-colors hover:bg-[#1f75ff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:cursor-not-allowed disabled:bg-[#3b3b3b] disabled:text-[#929292]"
-                disabled={!draft.trim() || !activeConversation || isLoadingMessages || isSending}
+                disabled={!draft.trim() || !activeConversation}
+                onMouseDown={(event) => event.preventDefault()}
                 type="submit"
               >
                 <Icon className="size-[18px]" name="send" />
@@ -1803,12 +2274,14 @@ export function ChatHome() {
             <p
               aria-live="polite"
               className={
-                isSending || copyStatus
+                pendingSendCount > 0 || copyStatus
                   ? "pt-1 text-center text-xs text-[var(--text-secondary)]"
                   : "sr-only"
               }
             >
-              {isSending ? "Đang gửi tin nhắn…" : copyStatus ?? ""}
+              {pendingSendCount > 0
+                ? `Đang gửi ${pendingSendCount} tin nhắn…`
+                : copyStatus ?? ""}
             </p>
           </div>
         </section>
