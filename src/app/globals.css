@@ -1,8 +1,19 @@
 @import "tailwindcss";
 
 :root {
-  --background: #000000;
-  --foreground: #f1eff7;
+  --background: #181818;
+  --foreground: #e4e6eb;
+  --surface-panel: #202020;
+  --surface-elevated: #292929;
+  --surface-input: #383838;
+  --chat-canvas: #1b1b1b;
+  --active-surface: #252f3d;
+  --message-incoming: #444444;
+  --message-outgoing: #0866ff;
+  --text-secondary: #a8adb4;
+  --border-subtle: #303030;
+  --accent: #0866ff;
+  --avatar-fallback: #35404a;
 }
 
 @theme inline {
@@ -18,16 +29,46 @@ body {
   font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
 }
 
-.chat-scrollbar-hidden {
-  scrollbar-width: none !important;
-  -ms-overflow-style: none !important;
+a,
+button:not(:disabled) {
+  cursor: pointer;
 }
 
-.chat-scrollbar-hidden::-webkit-scrollbar,
-.chat-scrollbar-hidden::-webkit-scrollbar-track,
-.chat-scrollbar-hidden::-webkit-scrollbar-thumb {
-  display: none !important;
-  width: 0 !important;
-  height: 0 !important;
-  background: transparent !important;
+button:disabled {
+  cursor: not-allowed;
+}
+
+.chat-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: #555555 transparent;
+}
+
+.chat-scrollbar::-webkit-scrollbar {
+  width: 8px;
+}
+
+.chat-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.chat-scrollbar::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: #555555;
+  background-clip: padding-box;
+}
+
+.chat-composer-safe-area {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
