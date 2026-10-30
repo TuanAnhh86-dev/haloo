@@ -11,6 +11,7 @@ type IconName =
   | "chat"
   | "search"
   | "compose"
+  | "plus"
   | "mic"
   | "image"
   | "sticker"
@@ -39,6 +40,10 @@ type ChatMessage = {
 type MessageCursor = Pick<ChatMessage, "created_at" | "id">;
 
 const MESSAGE_PAGE_SIZE = 50;
+const COMPOSER_EMOJIS = [
+  "😀", "😃", "😄", "😁", "😊", "😍", "🥰", "😘", "😂", "🤣", "😉", "😎",
+  "😭", "🥹", "😅", "🤔", "👍", "👎", "👏", "🙏", "❤️", "🎉", "🔥", "✨",
+];
 
 function readMonotonicTime() {
   return performance.now();
@@ -82,6 +87,7 @@ const icons: Record<IconName, ReactNode> = {
   chat: <><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l1.5-3A7.5 7.5 0 1 1 20 11.5Z" /><path d="M8.5 11h.01M12 11h.01M15.5 11h.01" /></>,
   search: <><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 4.5 4.5" /></>,
   compose: <><path d="M13 5H5v14h14v-8" /><path d="m11 13 8.5-8.5a2.1 2.1 0 0 1 3 3L14 16l-4 1 1-4Z" /></>,
+  plus: <><path d="M12 5v14M5 12h14" /></>,
   mic: <><rect x="9" y="3" width="6" height="12" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6" /></>,
   image: <><rect x="3" y="4" width="18" height="16" rx="3" /><circle cx="8.5" cy="9" r="1.5" /><path d="m21 15-5-5L5 20" /></>,
   sticker: <><rect x="3" y="3" width="18" height="18" rx="5" /><path d="M14 21v-5a2 2 0 0 1 2-2h5M8 10h.01M12 10h.01" /></>,
@@ -630,6 +636,8 @@ export function ChatHome() {
   const [deliveredMessageIds, setDeliveredMessageIds] = useState<Set<string>>(() => new Set());
   const [recipientLastReadAt, setRecipientLastReadAt] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
+  const [isEmojiPickerOpen, setIsEmojiPickerOpen] = useState(false);
+  const [isAttachmentMenuOpen, setIsAttachmentMenuOpen] = useState(false);
   const [pendingSendCount, setPendingSendCount] = useState(0);
   const [realtimeStatus, setRealtimeStatus] = useState<RealtimeStatus>("idle");
   const [search, setSearch] = useState("");
@@ -1315,6 +1323,8 @@ export function ChatHome() {
     setMessages(pendingMessagesRef.current.get(id) ?? []);
     setIsLoadingMessages(true);
     setDraft("");
+    setIsEmojiPickerOpen(false);
+    setIsAttachmentMenuOpen(false);
     setIsThreadOpen(true);
   }
 
@@ -1691,6 +1701,8 @@ export function ChatHome() {
     shouldScrollToLatestRef.current = true;
     setShowJumpToLatest(false);
     setDraft("");
+    setIsEmojiPickerOpen(false);
+    setIsAttachmentMenuOpen(false);
     enqueueMessage(optimisticMessage);
     messageInputRef.current?.focus({ preventScroll: true });
   }
@@ -2239,37 +2251,111 @@ export function ChatHome() {
             </div>
           </div>
 
-          <div className="chat-composer-safe-area shrink-0 border-t border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 pt-3 sm:px-5">
+          <div className="chat-composer-safe-area shrink-0 bg-[var(--surface-panel)] px-3 pt-2.5 sm:px-5 sm:pt-3">
             <form
-              className="flex min-h-14 items-end gap-2 rounded-[30px] border border-[var(--border-subtle)] bg-[var(--surface-input)] p-1.5 transition-colors focus-within:border-[var(--accent)]"
+              className="flex min-w-0 items-end gap-2"
               onSubmit={(event) => void handleSend(event)}
             >
-              <textarea
-                ref={messageInputRef}
-                aria-label="Soạn tin nhắn"
-                className="max-h-32 min-h-11 min-w-0 flex-1 resize-none overflow-y-auto bg-transparent px-3 py-2.5 text-base leading-5 text-[var(--foreground)] outline-none placeholder:text-[var(--text-secondary)]"
-                disabled={!activeConversation}
-                maxLength={10000}
-                onChange={(event) => setDraft(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-                    event.preventDefault();
-                    event.currentTarget.form?.requestSubmit();
-                  }
-                }}
-                placeholder="Aa"
-                rows={1}
-                value={draft}
-              />
-              <button
-                aria-label="Gửi tin nhắn"
-                className="grid size-11 shrink-0 place-items-center rounded-full bg-[var(--accent)] text-white transition-colors hover:bg-[#1f75ff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:cursor-not-allowed disabled:bg-[#3b3b3b] disabled:text-[#929292]"
-                disabled={!draft.trim() || !activeConversation}
-                onMouseDown={(event) => event.preventDefault()}
-                type="submit"
-              >
-                <Icon className="size-[18px]" name="send" />
-              </button>
+              <div className="relative shrink-0 pb-0.5">
+                <button
+                  aria-expanded={isAttachmentMenuOpen}
+                  aria-label="Mở tùy chọn đính kèm"
+                  className="grid size-10 place-items-center rounded-full bg-[var(--surface-elevated)] text-[var(--text-secondary)] transition-colors hover:bg-[#343434] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] sm:size-11"
+                  disabled={!activeConversation}
+                  onClick={() => {
+                    setIsAttachmentMenuOpen((open) => !open);
+                    setIsEmojiPickerOpen(false);
+                  }}
+                  type="button"
+                >
+                  <Icon className="size-5" name="plus" />
+                </button>
+                {isAttachmentMenuOpen ? (
+                  <div
+                    aria-label="Tùy chọn đính kèm"
+                    className="absolute bottom-[calc(100%+0.6rem)] left-0 z-20 w-[min(16rem,calc(100vw-1.5rem))] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-3 text-sm text-[var(--text-secondary)] shadow-md"
+                    role="status"
+                  >
+                    Gửi ảnh và tệp chưa được hỗ trợ trong cuộc trò chuyện này.
+                  </div>
+                ) : null}
+              </div>
+              <div className="relative flex min-h-12 min-w-0 flex-1 items-end rounded-[26px] bg-[var(--surface-input)] px-1.5 py-1 sm:min-h-[50px] sm:px-2">
+                {isEmojiPickerOpen ? (
+                  <div
+                    aria-label="Chọn biểu tượng cảm xúc"
+                    className="absolute bottom-[calc(100%+0.65rem)] left-0 z-20 grid w-[min(19rem,calc(100vw-5rem))] grid-cols-5 gap-1 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-2 shadow-md sm:grid-cols-6"
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape") {
+                        setIsEmojiPickerOpen(false);
+                        messageInputRef.current?.focus({ preventScroll: true });
+                      }
+                    }}
+                    role="dialog"
+                  >
+                    {COMPOSER_EMOJIS.map((emoji) => (
+                      <button
+                        aria-label={`Chèn ${emoji}`}
+                        className="grid size-9 place-items-center rounded-lg text-xl transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] sm:size-10"
+                        key={emoji}
+                        onClick={() => {
+                          setDraft((current) => `${current}${emoji}`);
+                          setIsEmojiPickerOpen(false);
+                          messageInputRef.current?.focus({ preventScroll: true });
+                        }}
+                        type="button"
+                      >
+                        {emoji}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+                <button
+                  aria-expanded={isEmojiPickerOpen}
+                  aria-label="Chọn biểu tượng cảm xúc"
+                  className="mb-0.5 grid size-9 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-white/10 hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                  disabled={!activeConversation}
+                  onClick={() => {
+                    setIsEmojiPickerOpen((open) => !open);
+                    setIsAttachmentMenuOpen(false);
+                  }}
+                  type="button"
+                >
+                  <Icon className="size-[21px]" name="smile" />
+                </button>
+                <textarea
+                  ref={messageInputRef}
+                  aria-label="Soạn tin nhắn"
+                  className="max-h-32 min-h-10 min-w-0 flex-1 resize-none overflow-y-auto bg-transparent px-2 py-2.5 text-base leading-5 text-[var(--foreground)] outline-none placeholder:text-[var(--text-secondary)] sm:px-2.5"
+                  disabled={!activeConversation}
+                  maxLength={10000}
+                  onChange={(event) => setDraft(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") {
+                      setIsEmojiPickerOpen(false);
+                      setIsAttachmentMenuOpen(false);
+                    }
+                    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                      event.preventDefault();
+                      event.currentTarget.form?.requestSubmit();
+                    }
+                  }}
+                  placeholder="Tin nhắn..."
+                  rows={1}
+                  value={draft}
+                />
+                {draft.trim() ? (
+                  <button
+                    aria-label="Gửi tin nhắn"
+                    className="mb-0.5 grid size-9 shrink-0 place-items-center rounded-full bg-[var(--accent)] text-white transition-colors hover:bg-[#1f75ff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:cursor-not-allowed disabled:bg-[#3b3b3b] disabled:text-[#929292] sm:size-10"
+                    disabled={!activeConversation}
+                    onMouseDown={(event) => event.preventDefault()}
+                    type="submit"
+                  >
+                    <Icon className="size-[17px]" name="send" />
+                  </button>
+                ) : null}
+              </div>
             </form>
             <p
               aria-live="polite"
