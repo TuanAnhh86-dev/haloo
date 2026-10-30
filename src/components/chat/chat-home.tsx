@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useChatController } from "@/hooks/chat/use-chat-controller";
 import { Icon } from "@/components/chat/shared/chat-icons";
 import { ProfileAvatar } from "@/components/chat/shared/user-avatar";
-import { ChatAttachmentView, AttachmentLightbox } from "@/components/chat/messages/attachment-view";
+import { ChatAttachmentView, AttachmentLightbox, FolderAttachmentView } from "@/components/chat/messages/attachment-view";
 import { MessageDeliveryIcon } from "@/components/chat/messages/message-status";
 import { BrandMark } from "@/components/brand/brand-mark";
 import {
@@ -14,6 +14,7 @@ import {
   formatFileSize,
   formatMessageDate,
   formatMessageTime,
+  groupFolderAttachments,
   getLocalDateKey,
   scrollElementToLatest,
   shouldShowMessageTime,
@@ -27,7 +28,7 @@ export function ChatHome() {
     draft, attachmentNotice, lightboxAttachment, isEmojiPickerOpen,
     isAttachmentMenuOpen, pendingSendCount, realtimeStatus, search, searchResults,
     isSearching, searchError, openingUserId, conversationError, searchInputRef,
-    messageInputRef, mediaFileInputRef, documentFileInputRef, messagesEndRef,
+    messageInputRef, mediaFileInputRef, folderFileInputRef, messagesEndRef,
     messagesScrollRef, shouldScrollToLatestRef, activeIdRef, loadingOlderRef,
     conversationScrollPositionsRef, showJumpToLatest, activeConversation, normalizedSearch,
     selectedAttachments, seenMessageId, setIsThreadOpen, setActiveMessageActionsId,
@@ -35,8 +36,10 @@ export function ChatHome() {
     setIsEmojiPickerOpen, setSearch, setConversationError, setSearchResults,
     setSearchError, setIsSearching, setDraft, startNewConversation, openConversation,
     retryConversationLoad, retryMessageLoad, loadOlderMessages, copyMessage, enqueueMessage,
-    openDirectConversation, queueSelectedFiles, removeSelectedFile, handleSend,
+    openDirectConversation, queueSelectedFiles, removeSelectedFile, removeSelectedFolder, handleSend,
   } = useChatController();
+  const { folders: selectedFolders, files: selectedStandaloneFiles } =
+    groupFolderAttachments(selectedAttachments);
 
   return (
     <main className="h-dvh overflow-hidden bg-[var(--background)] p-0 text-[var(--foreground)] md:p-2 lg:p-5">
@@ -418,6 +421,7 @@ export function ChatHome() {
                 const wasSeen = !message.local_send_state && seenMessageId === message.id;
                 const showMessageTime = shouldShowMessageTime(messages, index);
                 const formattedMessageTime = formatMessageTime(message.created_at);
+                const { folders, files } = groupFolderAttachments(message.attachments ?? []);
 
                 return (
                   <div className={`flex w-full flex-col ${!endsGroup ? "gap-0.5" : "gap-1.5"}`} key={message.client_message_id ?? message.id}>
@@ -480,7 +484,15 @@ export function ChatHome() {
                               ) : null}
                             </div>
                           ) : null}
-                          {message.attachments?.map((attachment) => (
+                          {folders.map(([folderName, folderFiles]) => (
+                            <FolderAttachmentView
+                              attachments={folderFiles}
+                              sendState={message.local_send_state}
+                              key={`folder:${folderName}`}
+                              onOpenImage={setLightboxAttachment}
+                            />
+                          ))}
+                          {files.map((attachment) => (
                             <ChatAttachmentView
                               attachment={attachment}
                               isPending={Boolean(message.local_send_state)}
@@ -604,13 +616,18 @@ export function ChatHome() {
                 type="file"
               />
               <input
+                aria-label="Chọn thư mục cần gửi"
                 className="sr-only"
                 multiple
                 onChange={(event) => {
-                  queueSelectedFiles(event.currentTarget.files);
+                  queueSelectedFiles(event.currentTarget.files, true);
                   event.currentTarget.value = "";
                 }}
-                ref={documentFileInputRef}
+                ref={(input) => {
+                  folderFileInputRef.current = input;
+                  input?.setAttribute("webkitdirectory", "");
+                  input?.setAttribute("directory", "");
+                }}
                 tabIndex={-1}
                 type="file"
               />
@@ -645,12 +662,12 @@ export function ChatHome() {
                     </button>
                     <button
                       className="flex min-h-12 w-full items-center gap-3 rounded-lg px-3 text-left text-sm text-[var(--foreground)] hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-                      onClick={() => documentFileInputRef.current?.click()}
+                      onClick={() => folderFileInputRef.current?.click()}
                       role="menuitem"
                       type="button"
                     >
-                      <span aria-hidden="true" className="grid size-5 place-items-center text-[10px] font-bold text-[var(--text-secondary)]">PDF</span>
-                      <span>Tệp tài liệu và loại khác</span>
+                      <Icon className="size-5 text-[var(--text-secondary)]" name="folder" />
+                      <span>Thư mục</span>
                     </button>
                   </div>
                 ) : null}
@@ -733,8 +750,51 @@ export function ChatHome() {
               </div>
             </form>
             {selectedAttachments.length > 0 ? (
-              <div aria-label="Tệp chờ gửi" className="mt-2 flex flex-wrap gap-2" role="list">
-                {selectedAttachments.map((attachment) => (
+              <div aria-label="Tệp chờ gửi" className="mt-2 space-y-2" role="list">
+                {selectedFolders.map(([folderName, folderFiles]) => (
+                  <section
+                    aria-label={`Thư mục ${folderName} đã chọn`}
+                    className="overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)]"
+                    key={`selected-folder:${folderName}`}
+                  >
+                    <header className="flex items-center gap-2 px-3 py-2">
+                      <Icon className="size-4 shrink-0 text-[var(--text-secondary)]" name="folder" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-xs font-semibold text-[var(--foreground)]">{folderName}</span>
+                        <span className="block text-[10px] text-[var(--text-secondary)]">
+                          {folderFiles.length} tệp · {formatFileSize(folderFiles.reduce((total, item) => total + item.file_size, 0))}
+                        </span>
+                      </span>
+                      <button
+                        aria-label={`Bỏ thư mục ${folderName}`}
+                        className="min-h-8 rounded-md px-2 text-xs text-[var(--text-secondary)] hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                        onClick={() => removeSelectedFolder(folderName)}
+                        type="button"
+                      >
+                        Hủy
+                      </button>
+                    </header>
+                    <div className="max-h-36 space-y-1 overflow-y-auto border-t border-[var(--border-subtle)] px-3 py-2">
+                      {folderFiles.map((attachment) => (
+                        <div className="flex min-w-0 items-center gap-2 text-[10px]" key={attachment.id}>
+                          <span className="min-w-0 flex-1 truncate text-[var(--foreground)]" title={attachment.relative_path ?? attachment.file_name}>
+                            {attachment.relative_path ?? attachment.file_name}
+                          </span>
+                          <span className="shrink-0 text-[var(--text-secondary)]">{formatFileSize(attachment.file_size)}</span>
+                          <button
+                            aria-label={`Bỏ ${attachment.relative_path ?? attachment.file_name}`}
+                            className="grid size-7 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                            onClick={() => removeSelectedFile(attachment.id)}
+                            type="button"
+                          >
+                            ×
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                ))}
+                {selectedStandaloneFiles.map((attachment) => (
                   <div
                     className="flex min-w-0 max-w-full items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-2.5 py-1.5"
                     key={attachment.id}

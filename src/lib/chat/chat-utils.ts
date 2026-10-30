@@ -1,5 +1,6 @@
 import type {
   AttachmentKind,
+  ChatAttachment,
   ChatMessage,
   Conversation,
 } from "@/types/chat";
@@ -226,6 +227,21 @@ export function formatFileSize(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function groupFolderAttachments(attachments: ChatAttachment[]) {
+  const folders = new Map<string, ChatAttachment[]>();
+  const files: ChatAttachment[] = [];
+  for (const attachment of attachments) {
+    if (!attachment.folder_name) {
+      files.push(attachment);
+      continue;
+    }
+    const folderFiles = folders.get(attachment.folder_name) ?? [];
+    folderFiles.push(attachment);
+    folders.set(attachment.folder_name, folderFiles);
+  }
+  return { folders: [...folders.entries()], files };
 }
 
 export function areMessagesInSameGroup(first: ChatMessage, second: ChatMessage) {

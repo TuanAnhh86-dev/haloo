@@ -84,7 +84,7 @@ export function useChatController() {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const messageInputRef = useRef<HTMLTextAreaElement>(null);
   const mediaFileInputRef = useRef<HTMLInputElement>(null);
-  const documentFileInputRef = useRef<HTMLInputElement>(null);
+  const folderFileInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messagesScrollRef = useRef<HTMLDivElement>(null);
   const shouldScrollToLatestRef = useRef(true);
@@ -991,6 +991,8 @@ export function useChatController() {
         mime_type: attachment.mime_type,
         storage_path: attachment.storage_path,
         file_kind: attachment.file_kind,
+        folder_name: attachment.folder_name ?? null,
+        relative_path: attachment.relative_path ?? null,
       }));
       const { data, error } = await client.rpc("create_message_with_attachments", {
         p_conversation_id: message.conversation_id,
@@ -1311,13 +1313,21 @@ export function useChatController() {
     setOpeningUserId(null);
   }
 
-  function queueSelectedFiles(fileList: FileList | null) {
-    if (!activeId || !currentUserId || !fileList?.length) return;
+  function queueSelectedFiles(fileList: FileList | null, folderSelection = false) {
+    if (!activeId || !currentUserId || !fileList) return;
+    if (fileList.length === 0) {
+      if (folderSelection) setAttachmentNotice("The selected folder does not contain any files.");
+      return;
+    }
     const existing = selectedAttachmentsByConversation[activeId] ?? [];
     const next = [...existing];
     const errors: string[] = [];
 
     for (const file of Array.from(fileList)) {
+      const relativeFilePath = folderSelection ? file.webkitRelativePath : "";
+      const pathParts = relativeFilePath.split("/").filter(Boolean);
+      const folderName = pathParts.length > 1 ? pathParts[0] : null;
+      const relativePath = pathParts.length > 1 ? pathParts.slice(1).join("/") : null;
       const mimeType = resolveAttachmentMimeType(file);
       if (!mimeType || !ATTACHMENT_MIME_TYPES.has(mimeType)) {
         errors.push(`${file.name}: định dạng chưa được hỗ trợ`);
@@ -1327,7 +1337,7 @@ export function useChatController() {
         errors.push(`${file.name}: dung lượng tối đa là 25 MB`);
         continue;
       }
-      if (file.name.length > 255) {
+      if (file.name.length > 255 || (folderName?.length ?? 0) > 255 || (relativePath?.length ?? 0) > 1024) {
         errors.push(`${file.name}: tên tệp quá dài`);
         continue;
       }
@@ -1338,6 +1348,21 @@ export function useChatController() {
       const totalSize = next.reduce((total, attachment) => total + attachment.file_size, 0);
       if (totalSize + file.size > MAX_ATTACHMENT_TOTAL_SIZE) {
         errors.push("Tổng dung lượng tệp trong một tin nhắn tối đa là 50 MB");
+        continue;
+      }
+
+      if (folderSelection && !folderName) {
+        errors.push(`${file.name}: directory selection is unavailable in this browser`);
+        continue;
+      }
+      if (
+        folderName &&
+        next.some(
+          (attachment) =>
+            attachment.folder_name === folderName && attachment.relative_path === relativePath,
+        )
+      ) {
+        errors.push(`${folderName}/${relativePath}: already selected`);
         continue;
       }
 
@@ -1352,6 +1377,8 @@ export function useChatController() {
         mime_type: mimeType,
         storage_path: "",
         file_kind: getAttachmentKind(mimeType),
+        folder_name: folderName,
+        relative_path: relativePath,
         local_file: file,
         local_send_state: "selected",
       });
@@ -1370,6 +1397,16 @@ export function useChatController() {
     setSelectedAttachmentsByConversation((current) => ({
       ...current,
       [activeId]: (current[activeId] ?? []).filter((attachment) => attachment.id !== attachmentId),
+    }));
+  }
+
+  function removeSelectedFolder(folderName: string) {
+    if (!activeId) return;
+    setSelectedAttachmentsByConversation((current) => ({
+      ...current,
+      [activeId]: (current[activeId] ?? []).filter(
+        (attachment) => attachment.folder_name !== folderName,
+      ),
     }));
   }
 
@@ -1449,7 +1486,7 @@ export function useChatController() {
     lightboxAttachment, isEmojiPickerOpen, isAttachmentMenuOpen,
     pendingSendCount, realtimeStatus, search, searchResults, isSearching,
     searchError, openingUserId, conversationError,
-    searchInputRef, messageInputRef, mediaFileInputRef, documentFileInputRef,
+    searchInputRef, messageInputRef, mediaFileInputRef, folderFileInputRef,
     messagesEndRef, messagesScrollRef, shouldScrollToLatestRef, activeIdRef,
     loadingOlderRef, conversationScrollPositionsRef, showJumpToLatest,
     activeConversation, normalizedSearch, selectedAttachments, seenMessageId,
@@ -1459,7 +1496,7 @@ export function useChatController() {
     setIsSearching, setDraft,
     startNewConversation, openConversation, retryConversationLoad,
     retryMessageLoad, loadOlderMessages, copyMessage, enqueueMessage,
-    openDirectConversation, queueSelectedFiles, removeSelectedFile, handleSend,
+    openDirectConversation, queueSelectedFiles, removeSelectedFile, removeSelectedFolder, handleSend,
   };
 }
 

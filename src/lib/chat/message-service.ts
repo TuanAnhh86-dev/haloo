@@ -11,7 +11,7 @@ export async function fetchMessageAttachments(
 
   const { data, error } = await supabase
     .from("message_attachments")
-    .select("id, conversation_id, message_id, sender_id, sort_order, file_name, file_size, mime_type, storage_path, file_kind, created_at")
+    .select("id, conversation_id, message_id, sender_id, sort_order, file_name, file_size, mime_type, storage_path, file_kind, folder_name, relative_path, created_at")
     .eq("conversation_id", conversationId)
     .in("message_id", messageIds)
     .order("sort_order", { ascending: true });
