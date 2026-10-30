@@ -10,3 +10,5 @@ export function createClient() {
   const { url, publishableKey } = config;
   return createBrowserClient(url, publishableKey);
 }
+
+export type SupabaseBrowserClient = NonNullable<ReturnType<typeof createClient>>;

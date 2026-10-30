@@ -1,0 +1,48 @@
+export type UserProfile = {
+  id: string;
+  username: string | null;
+  display_name: string;
+  avatar_url: string | null;
+};
+
+export type Conversation = {
+  id: string;
+  participant: UserProfile;
+  lastMessage: string;
+  lastMessageAt: string | null;
+};
+
+export type AttachmentKind = "image" | "video" | "document" | "file";
+export type AttachmentSendState = "selected" | "uploading" | "uploaded" | "failed";
+
+export type ChatAttachment = {
+  id: string;
+  conversation_id: string;
+  message_id: string | null;
+  sender_id: string | null;
+  sort_order: number;
+  file_name: string;
+  file_size: number;
+  mime_type: string;
+  storage_path: string;
+  file_kind: AttachmentKind;
+  created_at?: string;
+  local_file?: File;
+  local_send_state?: AttachmentSendState;
+  local_error?: string;
+};
+
+export type ChatMessage = {
+  id: string;
+  conversation_id: string;
+  sender_id: string | null;
+  client_message_id: string | null;
+  body: string;
+  created_at: string;
+  attachments?: ChatAttachment[];
+  local_send_state?: "sending" | "failed";
+  local_error?: string;
+};
+
+export type MessageCursor = Pick<ChatMessage, "created_at" | "id">;
+export type RealtimeStatus = "idle" | "connecting" | "connected" | "error";

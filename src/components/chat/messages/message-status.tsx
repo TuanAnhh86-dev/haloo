@@ -1,0 +1,22 @@
+export function MessageDeliveryIcon({ delivered }: { delivered: boolean }) {
+  return (
+    <svg
+      aria-label={delivered ? "Đã nhận" : "Đã gửi"}
+      className="size-[19px] shrink-0 text-white"
+      fill="none"
+      role="img"
+      stroke="currentColor"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      strokeWidth="2"
+      viewBox="0 0 23 16"
+    >
+      {delivered ? (
+        <path d="m1 8 4.3 4.3L14 3m-6 5 4.3 4.3L21 3" />
+      ) : (
+        <path d="m3 8 4.3 4.3L16 3" />
+      )}
+    </svg>
+  );
+}
+
