@@ -14,6 +14,7 @@ import { ReactionEmoji } from "@/components/chat/messages/reaction-emoji";
 import { EMOJI_CATALOG } from "@/lib/chat/reaction-emoji-catalog";
 import { SelectedImageAttachment } from "@/components/chat/messages/selected-image-attachment";
 import { MessageForwardDialog } from "@/components/chat/messages/message-forward-dialog";
+import { CreateGroupDialog } from "@/components/chat/create-group-dialog";
 import { BrandMark } from "@/components/brand/brand-mark";
 import { AccountMenu } from "@/components/account/account-menu";
 import type { ChatMessage } from "@/types/chat";
@@ -31,6 +32,7 @@ export function ChatHome() {
   const [isForwardingMessage, setIsForwardingMessage] = useState(false);
   const [forwardError, setForwardError] = useState<string | null>(null);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [isCreateGroupOpen, setIsCreateGroupOpen] = useState(false);
   const [expandedPinnedConversationId, setExpandedPinnedConversationId] = useState<string | null>(null);
   const hoveredMessageInteractionRef = useRef<HTMLElement | null>(null);
   const {
@@ -50,7 +52,7 @@ export function ChatHome() {
     selectedForwardMessages, selectMessageForForward, startForwardSelectedMessages,
     setShowJumpToLatest, setLightboxAttachment, setIsAttachmentMenuOpen,
     setIsEmojiPickerOpen, setSearch, setConversationError, setSearchResults,
-    setSearchError, setIsSearching, setDraft, startNewConversation, openConversation,
+    setSearchError, setIsSearching, setDraft, openConversation,
     retryConversationLoad, retryMessageLoad, loadOlderMessages, copyMessage, enqueueMessage,
     openDirectConversation, queueSelectedFiles, removeSelectedFile, removeSelectedFolder, handleSend,
     setReplyTarget, setForwardTarget, reactToMessage, updateQuickReactionEmojis, resetQuickReactionEmojis,
@@ -179,13 +181,13 @@ export function ChatHome() {
                 <Icon className="size-[18px]" name="sidebar" />
               </button>
               <button
-                aria-label="Tạo chat mới"
+                aria-label="Tạo nhóm chat mới"
                 className="grid size-9 place-items-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-                onClick={startNewConversation}
-                title="Tạo chat mới"
+                onClick={() => setIsCreateGroupOpen(true)}
+                title="Tạo nhóm chat mới"
                 type="button"
               >
-                <Icon className="size-[18px]" name="compose" />
+                <Icon className="size-[18px]" name="users" />
               </button>
             </div>
           </header>
@@ -378,7 +380,11 @@ export function ChatHome() {
                 <span className="block truncate text-base font-semibold text-[var(--foreground)] sm:text-lg">
                   {activeConversation?.participant.display_name ?? "Đoạn chat"}
                 </span>
-                {activeConversation?.participant.username ? (
+                {activeConversation?.kind === "group" ? (
+                  <span className="mt-0.5 block truncate text-xs text-[var(--text-secondary)]">
+                    
+                  </span>
+                ) : activeConversation?.participant.username ? (
                   <span className="mt-0.5 block truncate text-xs text-[var(--text-secondary)]">
                     @{activeConversation.participant.username}
                   </span>
@@ -1147,6 +1153,18 @@ export function ChatHome() {
             void forwardMessageToConversations(forwardTarget, conversationIds).catch((error: unknown) => {
               setForwardError(error instanceof Error ? error.message : String(error));
             }).finally(() => setIsForwardingMessage(false));
+          }}
+        />
+      ) : null}
+      {isCreateGroupOpen ? (
+        <CreateGroupDialog
+          conversations={conversations}
+          currentUserId={currentUserId}
+          isOpen={isCreateGroupOpen}
+          onClose={() => setIsCreateGroupOpen(false)}
+          onGroupCreated={(newConversationId) => {
+            retryConversationLoad();
+            openConversation(newConversationId);
           }}
         />
       ) : null}

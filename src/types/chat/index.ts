@@ -7,6 +7,9 @@ export type UserProfile = {
 
 export type Conversation = {
   id: string;
+  kind?: "direct" | "group";
+  title?: string | null;
+  avatar_url?: string | null;
   participant: UserProfile;
   lastMessage: string;
   lastMessageAt: string | null;
