@@ -7,12 +7,14 @@ import type { FormEvent } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { SUPABASE_CONFIG_ERROR } from "@/lib/supabase/config";
 import { BrandMark } from "@/components/brand/brand-mark";
+import { forgetAuthAccount, rememberAuthSession } from "@/lib/auth/account-vault";
 
 type AuthFormProps = {
   mode: "login" | "signup";
   initialError?: string | null;
   initialNotice?: string | null;
   prefillPendingEmail?: boolean;
+  addAccount?: boolean;
 };
 
 const pendingSignupEmailKey = "haloo.pending-signup-email";
@@ -75,6 +77,7 @@ export function AuthForm({
   initialError = null,
   initialNotice = null,
   prefillPendingEmail = false,
+  addAccount = false,
 }: AuthFormProps) {
   const router = useRouter();
   const isSignup = mode === "signup";
@@ -132,6 +135,8 @@ export function AuthForm({
       }
 
       if (isSignup) {
+        const currentSession = addAccount ? (await supabase.auth.getSession()).data.session : null;
+        if (currentSession) rememberAuthSession(currentSession);
         const normalizedEmail = email.trim();
         const { data, error: signUpError } = await supabase.auth.signUp({
           email: normalizedEmail,
@@ -150,11 +155,28 @@ export function AuthForm({
         rememberSignupEmail(normalizedEmail);
 
         if (data.session) {
-          await supabase.auth.signOut({ scope: "local" });
-          router.replace("/login?registered=1");
+          rememberAuthSession(data.session);
+          if (addAccount) {
+            if (currentSession) {
+              const { error: restoreError } = await supabase.auth.setSession({
+                access_token: currentSession.access_token,
+                refresh_token: currentSession.refresh_token,
+              });
+              if (restoreError) {
+                setNotice("Tài khoản mới đã tạo. Phiên cũ vẫn được lưu trong danh sách chuyển đổi tài khoản.");
+              }
+            }
+            router.replace("/");
+          } else {
+            await supabase.auth.signOut({ scope: "local" });
+            forgetAuthAccount(data.session.user.id);
+            router.replace("/login?registered=1");
+          }
           router.refresh();
         } else {
-          setNotice("Mở email xác nhận Haloo. Sau khi xác nhận, bạn sẽ quay lại đăng nhập.");
+          setNotice(addAccount
+            ? "Mở email xác nhận Haloo để hoàn tất thêm tài khoản. Tài khoản hiện tại vẫn được lưu trên thiết bị."
+            : "Mở email xác nhận Haloo. Sau khi xác nhận, bạn sẽ quay lại đăng nhập.");
         }
       } else {
         const { error: signInError } = await supabase.auth.signInWithPassword({
@@ -163,6 +185,9 @@ export function AuthForm({
         });
 
         if (signInError) throw signInError;
+
+        const { data: signedInSession } = await supabase.auth.getSession();
+        if (signedInSession.session) rememberAuthSession(signedInSession.session);
 
         router.replace("/");
         router.refresh();
@@ -181,12 +206,14 @@ export function AuthForm({
           <BrandMark className="mb-2 size-[72px] object-contain" />
         </Link>
         <h1 className="mt-1 text-2xl font-semibold tracking-tight text-[var(--foreground)]">
-          {isSignup ? "Tạo tài khoản" : "Đăng nhập"}
+          {isSignup ? "Tạo tài khoản" : addAccount ? "Thêm tài khoản" : "Đăng nhập"}
         </h1>
         <p className="mt-2 text-sm leading-6 text-[var(--text-secondary)]">
           {isSignup
             ? "Dùng email và mật khẩu để đăng ký."
-            : "Nhập thông tin tài khoản của bạn."}
+            : addAccount
+              ? "Đăng nhập hoặc tạo tài khoản khác. Tài khoản hiện tại vẫn được lưu trên thiết bị này."
+              : "Nhập thông tin tài khoản của bạn."}
         </p>
 
         <form className="mt-8 space-y-5" onSubmit={handleSubmit}>
@@ -264,7 +291,7 @@ export function AuthForm({
           {isSignup ? "Đã có tài khoản? " : "Chưa có tài khoản? "}
           <Link
             className="font-medium text-[var(--accent)] underline-offset-4 hover:underline"
-            href={isSignup ? "/login" : "/signup"}
+            href={isSignup ? (addAccount ? "/login?add-account=1" : "/login") : (addAccount ? "/signup?add-account=1" : "/signup")}
           >
             {isSignup ? "Đăng nhập" : "Đăng ký"}
           </Link>

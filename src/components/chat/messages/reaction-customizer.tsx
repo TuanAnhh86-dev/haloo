@@ -11,12 +11,14 @@ export function ReactionCustomizer({
   error,
   onChange,
   onReset,
+  layout = "popover",
 }: {
   quickReactions: string[];
   isSaving: boolean;
   error: string | null;
   onChange: (emojis: string[]) => void;
   onReset: () => void;
+  layout?: "popover" | "page";
 }) {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<EmojiCategoryId | "All">("All");
@@ -51,9 +53,11 @@ export function ReactionCustomizer({
   return (
     <section
       aria-label="Tùy chỉnh thanh reaction"
-      className="flex max-h-[min(36rem,75dvh)] w-[min(23rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-3 shadow-2xl"
-      data-message-emoji-picker="true"
-      role="dialog"
+      className={layout === "page"
+        ? "flex max-h-[min(44rem,75dvh)] w-full flex-col overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-4 sm:p-5"
+        : "flex max-h-[min(36rem,75dvh)] w-[min(23rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-3 shadow-2xl"}
+      data-message-emoji-picker={layout === "popover" ? "true" : undefined}
+      role={layout === "popover" ? "dialog" : undefined}
     >
       <header className="flex items-start gap-3">
         <div className="min-w-0 flex-1">

@@ -15,6 +15,7 @@ import { EMOJI_CATALOG } from "@/lib/chat/reaction-emoji-catalog";
 import { SelectedImageAttachment } from "@/components/chat/messages/selected-image-attachment";
 import { MessageForwardDialog } from "@/components/chat/messages/message-forward-dialog";
 import { BrandMark } from "@/components/brand/brand-mark";
+import { AccountMenu } from "@/components/account/account-menu";
 import type { ChatMessage } from "@/types/chat";
 import {
   areMessagesInSameGroup,
@@ -138,7 +139,7 @@ export function ChatHome() {
   return (
     <main className="h-dvh overflow-hidden bg-[var(--background)] text-[var(--foreground)]">
       <div className="flex h-full w-full">
-        <aside className={`${isSidebarCollapsed ? "hidden lg:flex" : "hidden"} w-14 shrink-0 flex-col items-center justify-between border-r border-[var(--border-subtle)] bg-[var(--surface-panel)] py-4`}>
+        <aside className={`${isSidebarCollapsed ? "hidden lg:flex" : "hidden"} relative w-14 shrink-0 flex-col items-center justify-between border-r border-[var(--border-subtle)] bg-[var(--surface-panel)] py-4`}>
           <nav aria-label="Điều hướng chính" className="flex flex-col items-center gap-3">
             <Link aria-label="Haloo trang chủ" className="mb-1 block rounded-lg p-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]" href="/">
               <BrandMark className="size-8 object-contain" />
@@ -157,22 +158,11 @@ export function ChatHome() {
             </Link>
           </nav>
 
-          <Link
-            aria-label="Tài khoản"
-            className="grid size-10 place-items-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-xs font-semibold text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-            href="/account"
-            title="Tài khoản"
-          >
-            {currentProfile ? (
-              <ProfileAvatar className="size-10 text-xs" profile={currentProfile} />
-            ) : (
-              "…"
-            )}
-          </Link>
+          <AccountMenu compact profile={currentProfile} />
         </aside>
 
         <section
-          className={`${isThreadOpen ? "hidden" : "flex"} ${isSidebarCollapsed ? "lg:hidden" : ""} w-full min-w-0 shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--surface-panel)] md:flex md:w-[260px] lg:w-[320px] xl:w-[360px] 2xl:w-[400px]`}
+          className={`${isThreadOpen ? "hidden" : "flex"} ${isSidebarCollapsed ? "lg:hidden" : ""} relative w-full min-w-0 shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--surface-panel)] md:flex md:w-[260px] lg:w-[320px] xl:w-[360px] 2xl:w-[400px]`}
         >
           <header className="flex h-[76px] shrink-0 items-center justify-between gap-3 px-4 sm:px-5">
             <div className="flex min-w-0 items-center gap-3">
@@ -359,14 +349,7 @@ export function ChatHome() {
           </div>
 
           <footer className="shrink-0 border-t border-[var(--border-subtle)] p-3">
-            <Link aria-label="Mở tài khoản" className="flex min-w-0 items-center gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" href="/account">
-              {currentProfile ? <ProfileAvatar className="size-8 text-[10px]" profile={currentProfile} /> : <span aria-hidden="true" className="size-8 rounded-full bg-[var(--surface-elevated)]" />}
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-medium text-[var(--foreground)]">{currentProfile?.display_name ?? "Tài khoản"}</span>
-                <span className="block truncate text-xs text-[var(--text-muted)]">{profileError ?? "Hồ sơ Haloo"}</span>
-              </span>
-              <Icon className="size-4 shrink-0 text-[var(--text-muted)]" name="more" />
-            </Link>
+            <AccountMenu profile={currentProfile} />
           </footer>
         </section>
 

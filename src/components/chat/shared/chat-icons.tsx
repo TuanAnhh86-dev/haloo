@@ -20,7 +20,19 @@ export type IconName =
   | "check"
   | "back"
   | "sidebar"
-  | "down";
+  | "down"
+  | "account"
+  | "switch-account"
+  | "settings"
+  | "lock"
+  | "sync"
+  | "database"
+  | "appearance"
+  | "bell"
+  | "phone"
+  | "sliders"
+  | "shield"
+  | "logout";
 
 const icons: Record<IconName, ReactNode> = {
   chat: <><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l1.5-3A7.5 7.5 0 1 1 20 11.5Z" /><path d="M8.5 11h.01M12 11h.01M15.5 11h.01" /></>,
@@ -43,6 +55,18 @@ const icons: Record<IconName, ReactNode> = {
   back: <><path d="m15 18-6-6 6-6" /><path d="M9 12h11" /></>,
   sidebar: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" /></>,
   down: <><path d="M12 4v15" /><path d="m6 13 6 6 6-6" /></>,
+  account: <><circle cx="12" cy="8" r="3.5" /><path d="M5 20a7 7 0 0 1 14 0" /></>,
+  "switch-account": <><circle cx="9" cy="8" r="3" /><path d="M3.5 19a5.5 5.5 0 0 1 11 0M17 8h4m-2-2v4" /></>,
+  settings: <><path d="M12 8.4a3.6 3.6 0 1 0 0 7.2 3.6 3.6 0 0 0 0-7.2Z" /><path d="m19.4 13.5 2-1.5-2-3.5-2.4.8a7.7 7.7 0 0 0-2.6-1.5L14 5h-4l-.4 2.8A7.7 7.7 0 0 0 7 9.3l-2.4-.8-2 3.5 2 1.5a7.7 7.7 0 0 0 0 3l-2 1.5 2 3.5 2.4-.8a7.7 7.7 0 0 0 2.6 1.5L10 25h4l.4-2.8a7.7 7.7 0 0 0 2.6-1.5l2.4.8 2-3.5-2-1.5a7.7 7.7 0 0 0 0-3Z" transform="translate(0 -3)" /></>,
+  lock: <><rect x="4" y="10" width="16" height="11" rx="2" /><path d="M8 10V7a4 4 0 1 1 8 0v3M12 14v3" /></>,
+  sync: <><path d="M20 7v5h-5M4 17v-5h5" /><path d="M5.5 9A7 7 0 0 1 18 6l2 2M4 16l2 2a7 7 0 0 0 12.5-3" /></>,
+  database: <><ellipse cx="12" cy="5" rx="8" ry="3" /><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3" /></>,
+  appearance: <><path d="M12 3a9 9 0 1 0 0 18h1.2a2 2 0 0 0 1.4-3.4 1.8 1.8 0 0 1 1.3-3.1H18a3 3 0 0 0 3-3c0-4.7-4-8.5-9-8.5Z" /><path d="M7.5 10h.01M11 7h.01M15.5 8.5h.01" /></>,
+  bell: <><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9ZM10 21h4" /></>,
+  phone: <><path d="M7 3H4a1 1 0 0 0-1 1c0 9.4 7.6 17 17 17a1 1 0 0 0 1-1v-3l-5-2-2 3a14 14 0 0 1-7-7l3-2-2-5Z" /></>,
+  sliders: <><path d="M4 7h9m4 0h3M4 17h3m4 0h9" /><circle cx="15" cy="7" r="2" /><circle cx="9" cy="17" r="2" /></>,
+  shield: <><path d="M12 3 20 6v5c0 5-3.4 8.5-8 10-4.6-1.5-8-5-8-10V6l8-3Z" /><path d="m9 12 2 2 4-4" /></>,
+  logout: <><path d="M10 4H5v16h5M14 8l4 4-4 4M8 12h10" /></>,
 };
 
 export function Icon({ name, className = "" }: { name: IconName; className?: string }) {

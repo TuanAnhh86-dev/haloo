@@ -1,0 +1,220 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { Icon } from "@/components/chat/shared/chat-icons";
+import { ProfilePhotoEditor } from "@/components/account/profile-photo-editor";
+import { createClient } from "@/lib/supabase/client";
+import { describeSupabaseError } from "@/lib/chat/chat-utils";
+import type { UserProfile } from "@/types/chat";
+
+type Details = { bio: string; gender: string; birth_date: string; phone_number: string; cover_url: string | null };
+const EMPTY_DETAILS: Details = { bio: "", gender: "", birth_date: "", phone_number: "", cover_url: null };
+const IMAGE_TYPES: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
+
+function normalizeStoredPhoneNumber(value: string) {
+  let digits = value.replace(/\D/g, "");
+  if (value.trimStart().startsWith("+") && digits.startsWith("84") && digits.length === 11) {
+    digits = `0${digits.slice(2)}`;
+  }
+  return digits;
+}
+
+function formatVietnamesePhoneNumber(value: string) {
+  const digits = value.replace(/\D/g, "").slice(0, 10);
+  if (digits.length <= 4) return digits;
+  if (digits.length <= 7) return `${digits.slice(0, 4)} ${digits.slice(4)}`;
+  return `${digits.slice(0, 4)} ${digits.slice(4, 7)} ${digits.slice(7)}`;
+}
+
+function isValidPhoneNumber(value: string) {
+  if (!value.trim()) return true;
+  return /^0\d{9}$/.test(value.replace(/\D/g, ""));
+}
+
+export function AccountProfileDialog({ profile, onClose }: { profile: UserProfile | null; onClose: () => void }) {
+  const [details, setDetails] = useState(EMPTY_DETAILS);
+  const [isLoadingDetails, setIsLoadingDetails] = useState(Boolean(profile));
+  const [isEditing, setIsEditing] = useState(false);
+  const [isEditingName, setIsEditingName] = useState(false);
+  const [displayName, setDisplayName] = useState(profile?.display_name ?? "");
+  const [email, setEmail] = useState("");
+  const [nameDraft, setNameDraft] = useState(profile?.display_name ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [phoneError, setPhoneError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const coverInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const client = createClient();
+    if (!client || !profile) return;
+    let alive = true;
+    void (async () => {
+      const [sessionResult, detailsResult, coverResult] = await Promise.all([
+        client.auth.getSession(),
+        client.from("user_private_profiles")
+          .select("bio, gender, birth_date, phone_number")
+          .eq("user_id", profile.id)
+          .maybeSingle(),
+        client.from("user_private_profiles")
+          .select("cover_url")
+          .eq("user_id", profile.id)
+          .maybeSingle(),
+      ]);
+      if (!alive) return;
+      setEmail(sessionResult.data.session?.user.email ?? "");
+      const { data, error: loadError } = detailsResult;
+      if (data) setDetails((current) => ({
+        ...current,
+        ...data,
+        birth_date: data.birth_date ?? "",
+        phone_number: normalizeStoredPhoneNumber(data.phone_number ?? ""),
+      }));
+      if (loadError) {
+        setError("Không tải được thông tin cá nhân. Hãy kiểm tra migration hồ sơ mới nhất.");
+        setIsLoadingDetails(false);
+        return;
+      }
+
+      // Cover images were added after the original private profile table. Keep
+      // the personal details usable while an existing database is being migrated.
+      const { data: coverData, error: coverError } = coverResult;
+      if (coverData?.cover_url) setDetails((current) => ({ ...current, cover_url: coverData.cover_url }));
+      if (coverError && coverError.code !== "PGRST204") {
+        setError("Chưa tải được ảnh bìa. Bạn vẫn có thể xem và sửa thông tin cá nhân.");
+      }
+      setIsLoadingDetails(false);
+    })();
+    return () => { alive = false; };
+  }, [profile]);
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") onClose();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
+  async function uploadCover(file: File) {
+    if (!profile) return;
+    const extension = IMAGE_TYPES[file.type];
+    if (!extension || file.size > 5 * 1024 * 1024) {
+      setError("Chọn ảnh JPG, PNG hoặc WebP nhỏ hơn 5 MB.");
+      return;
+    }
+    const client = createClient();
+    if (!client) { setError("Chưa kết nối được Supabase."); return; }
+    setBusy(true); setError(null); setNotice(null);
+    const path = `${profile.id}/covers/${crypto.randomUUID()}.${extension}`;
+    try {
+      const { error: uploadError } = await client.storage.from("haloo-profile-avatars").upload(path, file, { contentType: file.type, cacheControl: "3600", upsert: false });
+      if (uploadError) throw uploadError;
+      const { data: { publicUrl } } = client.storage.from("haloo-profile-avatars").getPublicUrl(path);
+      const { error: saveError } = await client.from("user_private_profiles").upsert({ user_id: profile.id, cover_url: publicUrl }, { onConflict: "user_id" });
+      if (saveError) {
+        await client.storage.from("haloo-profile-avatars").remove([path]);
+        if (saveError.code === "PGRST204") {
+          throw new Error("Database chưa có cột cover_url. Hãy áp dụng migration 20261031000300_private_profile_cover.sql rồi tải lại trang.");
+        }
+        throw saveError;
+      }
+      setDetails((value) => ({ ...value, cover_url: publicUrl }));
+      setNotice("Đã cập nhật ảnh bìa.");
+    } catch (caughtError) { setError(describeSupabaseError(caughtError)); }
+    finally { setBusy(false); if (coverInputRef.current) coverInputRef.current.value = ""; }
+  }
+
+  async function saveName(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const nextName = nameDraft.trim().replace(/\s+/g, " ");
+    if (nextName.length < 2 || nextName.length > 40) { setError("Tên cần có từ 2 đến 40 ký tự."); return; }
+    const client = createClient();
+    if (!client || !profile) { setError("Chưa kết nối được Supabase."); return; }
+    setBusy(true); setError(null); setNotice(null);
+    const { data, error: saveError } = await client.from("profiles").update({ display_name: nextName }).eq("id", profile.id).select("id").maybeSingle();
+    if (saveError || !data) { setError(saveError ? describeSupabaseError(saveError) : "Chưa lưu được tên. Vui lòng thử lại."); setBusy(false); return; }
+    await client.auth.updateUser({ data: { display_name: nextName } });
+    setDisplayName(nextName); setNameDraft(nextName); setIsEditingName(false); setNotice("Đã cập nhật tên hiển thị."); setBusy(false);
+  }
+
+  async function saveDetails(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!profile) return;
+    if (!isValidPhoneNumber(details.phone_number)) {
+      setPhoneError("Số điện thoại phải bắt đầu bằng 0 và gồm đúng 10 chữ số, ví dụ 0912 345 678.");
+      return;
+    }
+    setPhoneError(null);
+    const client = createClient();
+    if (!client) { setError("Chưa kết nối được Supabase."); return; }
+    setBusy(true); setError(null); setNotice(null);
+    const { error: saveError } = await client.from("user_private_profiles").upsert({ user_id: profile.id, bio: details.bio.trim(), gender: details.gender, birth_date: details.birth_date || null, phone_number: details.phone_number.trim(), ...(details.cover_url ? { cover_url: details.cover_url } : {}) }, { onConflict: "user_id" });
+    if (saveError) { setError(describeSupabaseError(saveError)); setBusy(false); return; }
+    setIsEditing(false); setNotice("Đã cập nhật thông tin cá nhân."); setBusy(false);
+  }
+
+  const loadingLabel = isLoadingDetails ? "Đang tải…" : "Chưa cập nhật";
+  const dateLabel = details.birth_date
+    ? new Intl.DateTimeFormat("vi-VN", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${details.birth_date}T00:00:00Z`))
+    : loadingLabel;
+
+  return (
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/65 p-2 sm:p-5" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <section aria-labelledby="profile-dialog-heading" aria-modal="true" className="account-profile-dialog flex h-[min(92dvh,980px)] w-full max-w-[460px] flex-col overflow-hidden rounded-lg border border-white/5 bg-[var(--surface-panel)] text-[var(--foreground)] shadow-2xl" role="dialog">
+        <header className="account-profile-dialog-header flex h-16 shrink-0 items-center justify-between bg-[var(--surface-elevated)] px-5 sm:h-20 sm:px-6">
+          <h2 className="text-lg font-semibold sm:text-2xl" id="profile-dialog-heading">Thông tin tài khoản</h2>
+          <button aria-label="Đóng thông tin tài khoản" className="grid size-10 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-white/5 hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={onClose} type="button"><span aria-hidden="true" className="text-4xl font-light leading-none">×</span></button>
+        </header>
+
+        <div className="account-profile-dialog-scroll min-h-0 flex-1 overflow-y-auto">
+          <div className="account-profile-dialog-cover group relative h-36 bg-cover bg-center sm:h-[17.5rem]" role="img" aria-label="Ảnh bìa hồ sơ" style={{ backgroundImage: `url('${details.cover_url || "/account-cover.svg"}')` }}>
+            <input accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={(event) => { const file = event.currentTarget.files?.[0]; if (file) void uploadCover(file); }} ref={coverInputRef} type="file" />
+            <button aria-label="Đổi ảnh bìa" className="absolute bottom-3 right-3 inline-flex min-h-10 items-center gap-2 rounded-lg bg-black/65 px-3 text-sm font-medium opacity-100 transition hover:bg-black/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100" disabled={busy} onClick={() => coverInputRef.current?.click()} type="button">
+              <Icon className="size-4" name="image" />{busy ? "Đang lưu…" : "Đổi ảnh bìa"}
+            </button>
+          </div>
+
+          <section className="account-profile-dialog-identity flex min-h-[116px] items-center gap-4 bg-[var(--surface-elevated)] px-5 pb-4 sm:min-h-[142px] sm:gap-6 sm:px-7">
+            {profile ? <ProfilePhotoEditor profile={{ ...profile, display_name: displayName }} /> : <div className="-mt-14 size-24 rounded-full bg-[var(--surface-panel)] sm:size-32" />}
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2">
+              <h3 className="break-words text-xl font-semibold sm:text-3xl">{displayName || "Người dùng"}</h3>
+              <button aria-label="Đổi tên hiển thị" className="grid size-9 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-white/5 hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => { setNameDraft(displayName); setIsEditingName((value) => !value); setError(null); }} type="button"><Icon className="size-5" name="compose" /></button>
+              {isEditingName ? <form className="mt-2 flex w-full gap-2" onSubmit={(event) => void saveName(event)}><input aria-label="Tên hiển thị" autoFocus className="min-h-10 min-w-0 flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-input)] px-3 outline-none focus:border-[var(--focus-ring)]" maxLength={40} minLength={2} onChange={(event) => setNameDraft(event.target.value)} value={nameDraft} /><button className="rounded-lg bg-[var(--accent)] px-3 text-sm font-medium text-[#101010] disabled:opacity-50" disabled={busy} type="submit">Lưu tên</button></form> : null}
+            </div>
+          </section>
+
+            <section aria-busy={isLoadingDetails} className="account-profile-dialog-content px-5 pb-5 pt-5 sm:px-7 sm:pb-7 sm:pt-6">
+            <h3 className="text-lg font-semibold sm:text-2xl">Thông tin cá nhân</h3>
+            {isEditing ? (
+              <form className="mt-4 space-y-3" noValidate onSubmit={(event) => void saveDetails(event)}>
+                <label className="block text-sm font-medium">Bio<textarea className="mt-1.5 min-h-20 w-full resize-y rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-input)] px-3 py-2 text-base font-normal outline-none focus:border-[var(--focus-ring)]" maxLength={280} onChange={(event) => setDetails((value) => ({ ...value, bio: event.target.value }))} value={details.bio} /></label>
+                <label className="block text-sm font-medium">Giới tính<select className="mt-1.5 min-h-10 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-input)] px-3 text-base font-normal outline-none focus:border-[var(--focus-ring)]" onChange={(event) => setDetails((value) => ({ ...value, gender: event.target.value }))} value={details.gender}><option value="">Chưa cập nhật</option><option>Nam</option><option>Nữ</option><option>Khác</option><option>Không muốn tiết lộ</option></select></label>
+                <label className="block text-sm font-medium">Ngày sinh<input className="mt-1.5 min-h-10 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-input)] px-3 text-base font-normal outline-none focus:border-[var(--focus-ring)]" onChange={(event) => setDetails((value) => ({ ...value, birth_date: event.target.value }))} type="date" value={details.birth_date} /></label>
+                <label className="block text-sm font-medium">Điện thoại<input aria-describedby={phoneError ? "profile-phone-error" : undefined} aria-invalid={Boolean(phoneError)} autoComplete="tel" className="mt-1.5 min-h-10 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-input)] px-3 text-base font-normal outline-none focus:border-[var(--focus-ring)] aria-[invalid=true]:border-[var(--status-error)]" inputMode="numeric" maxLength={12} onBlur={(event) => setDetails((value) => ({ ...value, phone_number: formatVietnamesePhoneNumber(event.target.value) }))} onChange={(event) => { const digits = event.target.value.replace(/\D/g, "").slice(0, 10); setDetails((value) => ({ ...value, phone_number: digits })); setPhoneError(digits && !digits.startsWith("0") ? "Số điện thoại phải bắt đầu bằng số 0." : null); }} pattern="0[0-9]{9}" placeholder="0912 345 678" value={details.phone_number} /></label>
+                {phoneError ? <p className="-mt-2 text-sm text-[var(--status-error)]" id="profile-phone-error" role="alert">{phoneError}</p> : null}
+                <div className="flex justify-end gap-2 pt-1"><button className="min-h-10 rounded-lg px-4 text-sm hover:bg-white/5" onClick={() => setIsEditing(false)} type="button">Hủy</button><button className="min-h-10 rounded-lg bg-[var(--accent)] px-4 text-sm font-medium text-[#101010] disabled:opacity-50" disabled={busy} type="submit">{busy ? "Đang lưu…" : "Lưu thông tin"}</button></div>
+              </form>
+            ) : (
+              <dl className="mt-4 space-y-3 text-base sm:mt-5 sm:space-y-4 sm:text-lg">
+                <Detail label="Bio" value={details.bio || loadingLabel} />
+                <Detail label="Email" value={email || loadingLabel} />
+                <Detail label="Giới tính" value={details.gender || loadingLabel} />
+                <Detail label="Ngày sinh" value={dateLabel} />
+                <Detail label="Điện thoại" value={details.phone_number || loadingLabel} />
+              </dl>
+            )}
+            <p className="mt-4 text-sm leading-6 text-[var(--text-secondary)] sm:mt-5 sm:text-base">Chỉ bạn bè có lưu số của bạn trong danh bạ máy xem được số này.</p>
+            {error ? <p className="mt-3 text-sm text-[var(--status-error)]" role="alert">{error}</p> : null}
+            {notice ? <p className="mt-3 text-sm text-[var(--status-success)]" role="status">{notice}</p> : null}
+            {!isEditing ? <div className="mt-5 border-t border-[var(--border-subtle)] pt-4 sm:mt-6 sm:pt-5"><button className="flex min-h-12 w-full items-center justify-center gap-2 rounded-lg text-lg font-semibold transition hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-wait disabled:opacity-60 sm:text-xl" disabled={isLoadingDetails} onClick={() => { setIsEditing(true); setError(null); setNotice(null); }} type="button"><Icon className="size-6" name="compose" />{isLoadingDetails ? "Đang tải…" : "Cập nhật"}</button></div> : null}
+          </section>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function Detail({ label, value }: { label: string; value: string }) {
+  return <div className="grid grid-cols-[7rem_minmax(0,1fr)] gap-3 sm:grid-cols-[9rem_minmax(0,1fr)] sm:gap-5"><dt className="text-[var(--text-secondary)]">{label}</dt><dd className="min-w-0 break-words">{value}</dd></div>;
+}

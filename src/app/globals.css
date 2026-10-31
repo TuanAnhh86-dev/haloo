@@ -1,6 +1,7 @@
 @import "tailwindcss";
 
 :root {
+  color-scheme: dark;
   --background: #191919;
   --foreground: #eaeaea;
   --surface-panel: #202020;
@@ -23,6 +24,32 @@
   --status-success-surface: #26342b;
   --presence-color: #80b4ff;
   --avatar-fallback: #343434;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --background: #f1f3f6;
+  --foreground: #20242a;
+  --surface-panel: #ffffff;
+  --surface-elevated: #e6e9ee;
+  --surface-input: #f8f9fb;
+  --chat-canvas: #f5f6f8;
+  --active-surface: #dce7f5;
+  --message-incoming: #e6e9ee;
+  --message-outgoing: #3979c6;
+  --text-secondary: #59616c;
+  --text-muted: #737b85;
+  --border-subtle: #d1d6dd;
+  --accent: #3979c6;
+  --accent-strong: #285f9e;
+  --surface-hover: #dfe3e8;
+  --focus-ring: #3979c6;
+  --status-error: #a93232;
+  --status-error-surface: #f8e4e4;
+  --status-success: #267044;
+  --status-success-surface: #e0f1e6;
+  --presence-color: #3979c6;
+  --avatar-fallback: #70819a;
 }
 
 @theme inline {
@@ -62,6 +89,94 @@ button:disabled {
   overflow-x: clip;
   scrollbar-width: thin;
   scrollbar-color: #505050 transparent;
+}
+
+.account-profile-dialog-scroll {
+  scrollbar-width: none;
+  overscroll-behavior: contain;
+}
+
+.account-profile-dialog-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.account-profile-dialog-cover {
+  height: clamp(7.5rem, 18dvh, 17.5rem);
+}
+
+.account-profile-dialog-identity {
+  min-height: clamp(7rem, 14dvh, 8.875rem);
+}
+
+@media (max-height: 760px) {
+  .account-profile-dialog-header {
+    height: 3rem;
+  }
+
+  .account-profile-dialog-cover {
+    height: clamp(10rem, 26dvh, 10.625rem);
+  }
+
+  .account-profile-dialog-identity {
+    min-height: 5.5rem;
+    padding-bottom: 0.5rem;
+  }
+
+  .account-profile-dialog-identity h3 {
+    font-size: 1.25rem;
+  }
+
+  .account-profile-dialog-identity > div:first-child {
+    margin-top: -1rem;
+  }
+
+  .account-profile-dialog-identity > div:first-child > span:first-child {
+    width: 5rem;
+    height: 5rem;
+  }
+
+  .account-profile-dialog-identity > div:first-child > button {
+    width: 2rem;
+    height: 2rem;
+  }
+
+  .account-profile-dialog-header h2 {
+    font-size: 1rem;
+  }
+
+  .account-profile-dialog-content {
+    padding: 0.75rem 1.25rem;
+  }
+
+  .account-profile-dialog-content > h3 {
+    font-size: 1.25rem;
+  }
+
+  .account-profile-dialog-content dl {
+    margin-top: 0.75rem;
+    font-size: 0.9375rem;
+    line-height: 1.35rem;
+  }
+
+  .account-profile-dialog-content dl > div {
+    gap: 0.5rem;
+  }
+
+  .account-profile-dialog-content > p {
+    margin-top: 0.75rem;
+    font-size: 0.8125rem;
+    line-height: 1.125rem;
+  }
+
+  .account-profile-dialog-content > div {
+    margin-top: 0.75rem;
+    padding-top: 0.5rem;
+  }
+
+  .account-profile-dialog-content > div > button {
+    min-height: 2.5rem;
+    font-size: 1rem;
+  }
 }
 
 [data-message-interaction][data-hovered="true"] [data-message-hover-control] {

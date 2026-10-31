@@ -1,27 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { cookies } from "next/headers";
 import { createClient } from "@/lib/supabase/server";
-
-export async function signOut() {
-  const cookieStore = await cookies();
-  const supabase = await createClient();
-
-  try {
-    await supabase?.auth.signOut({ scope: "local" });
-  } catch {
-    // Always clear this browser's session cookies, even if Supabase is unavailable.
-  }
-
-  for (const cookie of cookieStore.getAll()) {
-    if (/^sb-.+-auth-token(?:\.\d+)?$/.test(cookie.name)) {
-      cookieStore.delete(cookie.name);
-    }
-  }
-
-  redirect("/login");
-}
 
 export async function updateAccountName(formData: FormData) {
   const displayName = String(formData.get("display_name") ?? "")
@@ -54,4 +34,38 @@ export async function updateAccountName(formData: FormData) {
   // Keep Auth metadata as a fallback; profiles is the directory's source of truth.
   await supabase.auth.updateUser({ data: { display_name: displayName } });
   redirect("/account?updated=1");
+}
+
+export async function updatePersonalDetails(formData: FormData) {
+  const bio = String(formData.get("bio") ?? "").trim().slice(0, 280);
+  const gender = String(formData.get("gender") ?? "");
+  const birthDate = String(formData.get("birth_date") ?? "");
+  const phoneNumber = String(formData.get("phone_number") ?? "").trim();
+  const validGenders = new Set(["", "Nam", "Nữ", "Khác", "Không muốn tiết lộ"]);
+  const validDate = !birthDate || /^\d{4}-\d{2}-\d{2}$/.test(birthDate);
+  const validPhone = !phoneNumber || /^[+0-9() -]{7,24}$/.test(phoneNumber);
+
+  if (!validGenders.has(gender) || !validDate || !validPhone) {
+    redirect("/account?error=invalid-details");
+  }
+
+  const supabase = await createClient();
+  if (!supabase) redirect("/login?error=supabase-config");
+
+  const { data: { user }, error: userError } = await supabase.auth.getUser();
+  if (userError || !user) redirect("/login");
+
+  const { error } = await supabase.from("user_private_profiles").upsert(
+    {
+      user_id: user.id,
+      bio,
+      gender,
+      birth_date: birthDate || null,
+      phone_number: phoneNumber,
+    },
+    { onConflict: "user_id" },
+  );
+  if (error) redirect("/account?error=save-details");
+
+  redirect("/account?updated=details");
 }

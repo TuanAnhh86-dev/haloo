@@ -25,7 +25,7 @@ export default function LoginPage({ searchParams }: LoginPageProps) {
 async function LoginForm({
   searchParams,
 }: LoginPageProps) {
-  const { error, confirmed, registered } = await searchParams;
+  const { error, confirmed, registered, "add-account": addAccount } = await searchParams;
 
   return (
     <AuthForm
@@ -45,6 +45,7 @@ async function LoginForm({
       }
       mode="login"
       prefillPendingEmail={confirmed === "1" || registered === "1"}
+      addAccount={addAccount === "1"}
     />
   );
 }

@@ -71,7 +71,10 @@ export async function proxy(request: NextRequest) {
     return redirectWithAuthCookies(new URL("/login", request.url));
   }
 
-  if ((pathname === "/login" || pathname === "/signup") && isAuthenticated) {
+  const isAddingAccount =
+    (pathname === "/login" || pathname === "/signup") &&
+    request.nextUrl.searchParams.get("add-account") === "1";
+  if ((pathname === "/login" || pathname === "/signup") && isAuthenticated && !isAddingAccount) {
     return redirectWithAuthCookies(new URL("/", request.url));
   }
 

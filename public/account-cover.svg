@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 600" fill="none">
+  <defs>
+    <linearGradient id="sky" x1="160" y1="20" x2="1200" y2="600" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#547e9a"/>
+      <stop offset=".42" stop-color="#d08b73"/>
+      <stop offset=".72" stop-color="#f3b35f"/>
+      <stop offset="1" stop-color="#f8d47c"/>
+    </linearGradient>
+    <linearGradient id="cloud" x1="300" y1="170" x2="980" y2="480" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#132c43"/>
+      <stop offset=".55" stop-color="#28485c"/>
+      <stop offset="1" stop-color="#755869"/>
+    </linearGradient>
+    <linearGradient id="cloudLight" x1="270" y1="270" x2="880" y2="390" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#f5ae75"/>
+      <stop offset=".45" stop-color="#d98d74"/>
+      <stop offset="1" stop-color="#647687"/>
+    </linearGradient>
+    <linearGradient id="land" x1="700" y1="410" x2="700" y2="600" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#273944"/>
+      <stop offset="1" stop-color="#18252d"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h1400v600H0z"/>
+  <circle cx="1170" cy="294" r="145" fill="#ffe19a" fill-opacity=".82"/>
+  <path fill="url(#cloudLight)" d="M0 211c88-37 150-31 220-3 57 23 91 15 136-17 59-41 124-40 177-8 38 23 75 21 121-5 58-33 120-25 159 8 31 26 60 25 101 0 68-41 126-25 171 7 39 28 82 28 136 3 54-24 116-15 179 18v139H0V211Z"/>
+  <path fill="url(#cloud)" d="M0 246c84-48 167-50 237-20 48 20 89 13 132-12 56-33 115-30 159 1 41 29 78 27 126-5 54-35 114-30 160 5 38 29 75 25 121-5 62-39 124-33 172 3 37 29 78 31 130 3 57-31 111-22 163 10v134H0V246Z"/>
+  <path fill="#172c3e" fill-opacity=".78" d="M0 321c105-43 190-43 267-10 55 23 101 21 157-8 55-28 103-18 142 9 39 28 80 23 127-5 55-32 109-22 151 10 45 35 85 30 137-2 58-36 117-20 158 9 39 28 78 27 125 4 45-22 91-21 136 0v110H0V321Z"/>
+  <path fill="url(#land)" d="m0 475 129-57 132 21 119-43 121 39 117-59 122 48 136-64 121 46 128-48 121 37 123-51v256H0V475Z"/>
+  <path fill="#d9a879" fill-opacity=".45" d="m0 431 105-29 122 16 115-36 137 31 105-41 124 35 112-39 126 26 117-28 129 23 108-31v12l-112 38-126-20-119 30-127-25-113 44-121-34-107 42-137-31-116 35-126-18L0 459v-28Z"/>
+  <path fill="#17232c" fill-opacity=".88" d="M0 535c102-18 185-19 270-2 76 15 139 14 220-3 80-17 150-20 231-1 75 17 148 17 228-2 85-20 160-17 239 2 79 18 150 19 212 5v66H0v-65Z"/>
+</svg>
