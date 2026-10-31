@@ -1,0 +1,298 @@
+"use client";
+
+import Image from "next/image";
+import {
+  useCallback,
+  forwardRef,
+  useLayoutEffect,
+  useRef,
+  type ClipboardEvent,
+  type CompositionEvent,
+  type DragEvent,
+  type FormEvent,
+  type KeyboardEvent,
+  type SyntheticEvent,
+} from "react";
+import { EMOJI_CATALOG } from "@/lib/chat/reaction-emoji-catalog";
+import { getOpenMojiCode, normalizeEmoji } from "@/lib/chat/openmoji";
+
+const catalogByEmoji = new Map(
+  EMOJI_CATALOG.map((entry) => [normalizeEmoji(entry.emoji), entry]),
+);
+const emojiSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+const MAX_MESSAGE_LENGTH = 10000;
+
+function getNodeText(node: Node): string {
+  if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? "";
+  if (!(node instanceof HTMLElement)) return "";
+  if (node.tagName === "IMG") return node.dataset.emoji ?? "";
+  if (node.tagName === "BR") return "\n";
+  return Array.from(node.childNodes, getNodeText).join("");
+}
+
+function renderComposerText(element: HTMLDivElement, text: string) {
+  const fragment = document.createDocumentFragment();
+  for (const { segment } of emojiSegmenter.segment(text)) {
+    const emoji = catalogByEmoji.get(normalizeEmoji(segment));
+    if (!emoji) {
+      fragment.append(document.createTextNode(segment));
+      continue;
+    }
+
+    const image = document.createElement("img");
+    image.alt = emoji.name;
+    image.className = "inline-block select-none align-[-0.15em]";
+    image.contentEditable = "false";
+    image.dataset.emoji = segment;
+    image.draggable = false;
+    image.height = 20;
+    image.src = `/openmoji/${getOpenMojiCode(emoji.emoji)}.svg`;
+    image.title = emoji.name;
+    image.width = 20;
+    image.style.width = "1.2em";
+    image.style.height = "1.2em";
+    fragment.append(image);
+  }
+  element.replaceChildren(fragment);
+}
+
+function getNodeLength(node: Node): number {
+  if (node.nodeType === Node.TEXT_NODE) return node.textContent?.length ?? 0;
+  if (!(node instanceof HTMLElement)) return 0;
+  if (node.tagName === "IMG") return node.dataset.emoji?.length ?? 0;
+  if (node.tagName === "BR") return 1;
+  return Array.from(node.childNodes, getNodeLength).reduce((total, length) => total + length, 0);
+}
+
+function findCaretPosition(
+  node: Node,
+  targetOffset: number,
+  parent: Node | null = null,
+  childIndex = 0,
+): { node: Node; offset: number } | null {
+  if (node.nodeType === Node.TEXT_NODE) {
+    const length = node.textContent?.length ?? 0;
+    return targetOffset <= length ? { node, offset: targetOffset } : null;
+  }
+  if (node instanceof HTMLElement && (node.tagName === "IMG" || node.tagName === "BR")) {
+    if (!parent) return null;
+    return targetOffset === 0
+      ? { node: parent, offset: childIndex }
+      : targetOffset <= getNodeLength(node)
+        ? { node: parent, offset: childIndex + 1 }
+        : null;
+  }
+
+  let remaining = targetOffset;
+  for (let index = 0; index < node.childNodes.length; index += 1) {
+    const child = node.childNodes[index];
+    const position = findCaretPosition(child, remaining, node, index);
+    if (position) return position;
+    remaining -= getNodeLength(child);
+  }
+  return remaining === 0 ? { node, offset: node.childNodes.length } : null;
+}
+
+function restoreCaret(element: HTMLDivElement, offset: number) {
+  const position = findCaretPosition(element, offset);
+  if (!position) return;
+  const selection = window.getSelection();
+  if (!selection) return;
+  const range = document.createRange();
+  range.setStart(position.node, position.offset);
+  range.collapse(true);
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+
+function insertPlainText(element: HTMLDivElement, text: string) {
+  const selection = window.getSelection();
+  const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+  if (!range || !element.contains(range.startContainer)) {
+    element.append(document.createTextNode(text));
+    return;
+  }
+  range.deleteContents();
+  const textNode = document.createTextNode(text);
+  range.insertNode(textNode);
+  range.setStartAfter(textNode);
+  range.collapse(true);
+  selection?.removeAllRanges();
+  selection?.addRange(range);
+}
+
+function limitMessageLength(text: string) {
+  if (text.length <= MAX_MESSAGE_LENGTH) return text;
+  let result = "";
+  for (const { segment } of emojiSegmenter.segment(text)) {
+    if (result.length + segment.length > MAX_MESSAGE_LENGTH) break;
+    result += segment;
+  }
+  return result;
+}
+
+export const OpenMojiComposerInput = forwardRef<
+  HTMLDivElement,
+  {
+    draft: string;
+    disabled: boolean;
+    onDraftChange: (draft: string) => void;
+    onEscape: () => void;
+  }
+>(function OpenMojiComposerInput(
+  { draft, disabled, onDraftChange, onEscape },
+  forwardedRef,
+) {
+  const localRef = useRef<HTMLDivElement | null>(null);
+  const isComposingRef = useRef(false);
+
+  const setElement = useCallback((element: HTMLDivElement | null) => {
+    localRef.current = element;
+    if (typeof forwardedRef === "function") forwardedRef(element);
+    else if (forwardedRef) forwardedRef.current = element;
+  }, [forwardedRef]);
+
+  function commitInput(event: SyntheticEvent<HTMLDivElement>) {
+    const element = event.currentTarget;
+    const selection = window.getSelection();
+    const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+    const caretOffset = range && element.contains(range.startContainer)
+      ? getNodeTextBefore(element, range.startContainer, range.startOffset).length
+      : getNodeText(element).length;
+    const nextDraft = limitMessageLength(getNodeText(element));
+    renderComposerText(element, nextDraft);
+    restoreCaret(element, Math.min(caretOffset, nextDraft.length));
+    onDraftChange(nextDraft);
+  }
+
+  useLayoutEffect(() => {
+    const element = localRef.current;
+    if (!element || getNodeText(element) === draft) return;
+    renderComposerText(element, draft);
+    restoreCaret(element, draft.length);
+  }, [draft]);
+
+  function handleInput(event: FormEvent<HTMLDivElement>) {
+    if (isComposingRef.current) {
+      onDraftChange(getNodeText(event.currentTarget));
+      return;
+    }
+    commitInput(event);
+  }
+
+  function handleCompositionEnd(event: CompositionEvent<HTMLDivElement>) {
+    isComposingRef.current = false;
+    commitInput(event);
+  }
+
+  function handlePaste(event: ClipboardEvent<HTMLDivElement>) {
+    event.preventDefault();
+    const element = event.currentTarget;
+    insertPlainText(element, event.clipboardData.getData("text/plain"));
+    commitInput(event);
+  }
+
+  function handleDrop(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    const element = event.currentTarget;
+    insertPlainText(element, event.dataTransfer.getData("text/plain"));
+    commitInput(event);
+  }
+
+  function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key === "Escape") onEscape();
+    if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    if (event.shiftKey) {
+      insertPlainText(event.currentTarget, "\n");
+      commitInput(event);
+      return;
+    }
+    event.currentTarget.closest("form")?.requestSubmit();
+  }
+
+  return (
+    <div
+      ref={setElement}
+      aria-label="Soạn tin nhắn"
+      aria-multiline="true"
+      aria-placeholder="Tin nhắn..."
+      className="max-h-32 min-h-10 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words bg-transparent px-2 py-2.5 text-base leading-5 text-[var(--foreground)] outline-none empty:before:content-[attr(data-placeholder)] empty:before:text-[var(--text-secondary)] sm:px-2.5"
+      contentEditable={!disabled}
+      data-placeholder="Tin nhắn..."
+      onCompositionEnd={handleCompositionEnd}
+      onCompositionStart={() => {
+        isComposingRef.current = true;
+      }}
+      onDragOver={(event) => event.preventDefault()}
+      onDrop={handleDrop}
+      onInput={handleInput}
+      onKeyDown={handleKeyDown}
+      onPaste={handlePaste}
+      role="textbox"
+      suppressContentEditableWarning
+      spellCheck
+    />
+  );
+});
+
+function getNodeTextBefore(root: Node, target: Node, targetOffset: number): string {
+  let result = "";
+  let found = false;
+
+  function visit(node: Node): void {
+    if (found) return;
+    if (node === target) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        result += node.textContent?.slice(0, targetOffset) ?? "";
+      } else {
+        for (let index = 0; index < Math.min(targetOffset, node.childNodes.length); index += 1) {
+          result += getNodeText(node.childNodes[index]);
+        }
+      }
+      found = true;
+      return;
+    }
+    if (node.nodeType === Node.TEXT_NODE) {
+      result += node.textContent ?? "";
+      return;
+    }
+    if (node instanceof HTMLElement && node.tagName === "IMG") {
+      result += node.dataset.emoji ?? "";
+      return;
+    }
+    if (node instanceof HTMLElement && node.tagName === "BR") {
+      result += "\n";
+      return;
+    }
+    for (const child of node.childNodes) {
+      visit(child);
+      if (found) return;
+    }
+  }
+
+  visit(root);
+  return result;
+}
+
+export function OpenMojiText({ text }: { text: string }) {
+  return Array.from(emojiSegmenter.segment(text), ({ segment }, index) => {
+    const emoji = catalogByEmoji.get(normalizeEmoji(segment));
+    if (!emoji) return segment;
+
+    return (
+      <Image
+        alt={segment}
+        className="inline-block select-none align-[-0.15em]"
+        draggable={false}
+        key={`${index}:${emoji.emoji}`}
+        src={`/openmoji/${getOpenMojiCode(emoji.emoji)}.svg`}
+        title={emoji.name}
+        unoptimized
+        width={20}
+        height={20}
+        style={{ width: "1.2em", height: "1.2em" }}
+      />
+    );
+  });
+}

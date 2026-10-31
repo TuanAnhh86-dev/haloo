@@ -102,7 +102,7 @@ export function useChatController() {
   const [openingUserId, setOpeningUserId] = useState<string | null>(null);
   const [conversationError, setConversationError] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const messageInputRef = useRef<HTMLTextAreaElement>(null);
+  const messageInputRef = useRef<HTMLDivElement>(null);
   const mediaFileInputRef = useRef<HTMLInputElement>(null);
   const folderFileInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -1965,4 +1965,3 @@ export function useChatController() {
     selectMessageForForward, startForwardSelectedMessages,
   };
 }
-

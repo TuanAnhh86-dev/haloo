@@ -221,12 +221,16 @@ export function CreateGroupDialog({
       // Default group name if left empty
       let finalGroupName = groupName.trim();
       if (!finalGroupName) {
-        const selectedProfiles = [...recentContacts, ...allProfiles].filter((p) =>
-          selectedUserIds.includes(p.id),
+        const profilesById = new Map(
+          [...recentContacts, ...allProfiles].map((profile) => [profile.id, profile]),
         );
-        finalGroupName = selectedProfiles.slice(0, 3).map((p) => p.display_name).join(", ");
-        if (selectedProfiles.length > 3) {
-          finalGroupName += `, và ${selectedProfiles.length - 3} người khác`;
+        const selectedNames = selectedUserIds
+          .map((userId) => profilesById.get(userId)?.display_name)
+          .filter((name): name is string => Boolean(name));
+        const visibleNames = selectedNames.slice(0, 3);
+        finalGroupName = ["Bạn", ...visibleNames].join(", ");
+        if (selectedNames.length > visibleNames.length) {
+          finalGroupName += ` và ${selectedNames.length - visibleNames.length} người khác`;
         }
       }
       

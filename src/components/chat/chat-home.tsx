@@ -14,6 +14,7 @@ import { ReactionEmoji } from "@/components/chat/messages/reaction-emoji";
 import { EMOJI_CATALOG } from "@/lib/chat/reaction-emoji-catalog";
 import { SelectedImageAttachment } from "@/components/chat/messages/selected-image-attachment";
 import { MessageForwardDialog } from "@/components/chat/messages/message-forward-dialog";
+import { OpenMojiComposerInput, OpenMojiText } from "@/components/chat/messages/openmoji-text";
 import { CreateGroupDialog } from "@/components/chat/create-group-dialog";
 import { BrandMark } from "@/components/brand/brand-mark";
 import { AccountMenu } from "@/components/account/account-menu";
@@ -35,6 +36,8 @@ export function ChatHome() {
   const [isCreateGroupOpen, setIsCreateGroupOpen] = useState(false);
   const [expandedPinnedConversationId, setExpandedPinnedConversationId] = useState<string | null>(null);
   const hoveredMessageInteractionRef = useRef<HTMLElement | null>(null);
+  const emojiPickerRef = useRef<HTMLDivElement>(null);
+  const emojiPickerButtonRef = useRef<HTMLButtonElement>(null);
   const {
     currentUserId, currentProfile, isLoadingProfile, profileError, conversations, isLoadingConversations,
     conversationListError, activeId, isThreadOpen, messages, activeMessageActionsId,
@@ -69,6 +72,23 @@ export function ChatHome() {
     return !message?.recalled_at;
   });
   const isPinnedPanelOpen = expandedPinnedConversationId === activeId;
+
+  useEffect(() => {
+    if (!isEmojiPickerOpen) return;
+
+    function closePickerOnOutsideClick(event: PointerEvent) {
+      const target = event.target as Node;
+      if (
+        !emojiPickerRef.current?.contains(target) &&
+        !emojiPickerButtonRef.current?.contains(target)
+      ) {
+        setIsEmojiPickerOpen(false);
+      }
+    }
+
+    document.addEventListener("pointerdown", closePickerOnOutsideClick);
+    return () => document.removeEventListener("pointerdown", closePickerOnOutsideClick);
+  }, [isEmojiPickerOpen, setIsEmojiPickerOpen]);
 
   useEffect(() => {
     const scrollContainer = messagesScrollRef.current;
@@ -311,7 +331,7 @@ export function ChatHome() {
                           </time>
                         </span>
                         <span className="mt-1 block truncate text-sm text-[var(--text-secondary)]">
-                          {conversation.lastMessage}
+                          <OpenMojiText text={conversation.lastMessage} />
                         </span>
                       </span>
                     </button>
@@ -435,12 +455,12 @@ export function ChatHome() {
                 <span className="min-w-0 flex-1">
                   <span className="block text-[10px] font-semibold uppercase tracking-wide text-[var(--text-secondary)]">Tin nhắn ghim mới nhất</span>
                   <span className="block truncate text-xs text-[var(--foreground)]">
-                    {(() => {
+                    <OpenMojiText text={(() => {
                       const pin = visiblePins[0];
                       const message = messages.find((item) => item.id === pin.message_id) ?? pin.message;
                       const folder = message?.attachments?.find((attachment) => attachment.folder_name)?.folder_name;
                       return folder ? `Thư mục: ${folder}` : message?.body || message?.attachments?.[0]?.file_name || "Tệp đính kèm";
-                    })()}
+                    })()} />
                   </span>
                 </span>
                 <span className="shrink-0 text-[10px] text-[var(--text-secondary)]">{visiblePins.length} ghim</span>
@@ -474,7 +494,7 @@ export function ChatHome() {
                             title={preview}
                             type="button"
                           >
-                            <span className="block truncate text-xs text-[var(--foreground)]">{preview}</span>
+                            <span className="block truncate text-xs text-[var(--foreground)]"><OpenMojiText text={preview} /></span>
                             <span className="mt-0.5 block text-[10px] text-[var(--text-secondary)]">{senderName} · {formatMessageTime(pin.created_at)}</span>
                           </button>
                           {pin.pinned_by === currentUserId ? (
@@ -716,13 +736,13 @@ export function ChatHome() {
                           {replyMessage && !replyMessage.recalled_at ? (
                             <button className="mb-2 block max-w-full rounded-md border-l-2 border-white/60 bg-black/15 px-2 py-1 text-left text-xs text-white/80" onClick={() => navigateToMessage(replyMessage.id)} type="button">
                               <span className="block font-semibold">Trả lời tin nhắn</span>
-                              <span className="block max-w-56 truncate">{replyMessage.body || replyMessage.attachments?.[0]?.file_name || "Tệp đính kèm"}</span>
+                              <span className="block max-w-56 truncate"><OpenMojiText text={replyMessage.body || replyMessage.attachments?.[0]?.file_name || "Tệp đính kèm"} /></span>
                             </button>
                           ) : message.reply_to_message_id ? <p className="mb-2 text-xs italic text-white/70">Tin nhắn gốc không còn hiển thị</p> : null}
                           {message.body ? (
                             <div className={isOwnMessage ? "flex items-end gap-3" : ""}>
                               <p className="min-w-0 whitespace-pre-wrap break-words text-[15px] leading-relaxed sm:text-base">
-                                {message.body}
+                                <OpenMojiText text={message.body} />
                               </p>
                               {isOwnMessage && !message.local_send_state ? (
                                 <MessageDeliveryIcon delivered={wasDelivered} />
@@ -942,14 +962,9 @@ export function ChatHome() {
               <div className="relative flex min-h-12 min-w-0 flex-1 items-end rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-input)] px-1.5 py-1 sm:min-h-[50px] sm:px-2">
                 {isEmojiPickerOpen ? (
                   <div
+                    ref={emojiPickerRef}
                     aria-label="Chọn biểu tượng cảm xúc"
                     className="absolute bottom-[calc(100%+0.65rem)] left-0 z-20 grid max-h-[min(20rem,50dvh)] w-[min(19rem,calc(100vw-5rem))] grid-cols-5 gap-1 overflow-y-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-2 shadow-md sm:grid-cols-6"
-                    onKeyDown={(event) => {
-                      if (event.key === "Escape") {
-                        setIsEmojiPickerOpen(false);
-                        messageInputRef.current?.focus({ preventScroll: true });
-                      }
-                    }}
                     role="dialog"
                   >
                     {EMOJI_CATALOG.map(({ emoji, name }) => (
@@ -959,7 +974,6 @@ export function ChatHome() {
                         key={emoji}
                         onClick={() => {
                           setDraft((current) => `${current}${emoji}`);
-                          setIsEmojiPickerOpen(false);
                           messageInputRef.current?.focus({ preventScroll: true });
                         }}
                         type="button"
@@ -970,38 +984,27 @@ export function ChatHome() {
                   </div>
                 ) : null}
                 <button
+                  ref={emojiPickerButtonRef}
                   aria-expanded={isEmojiPickerOpen}
                   aria-label="Chọn biểu tượng cảm xúc"
                   className="mb-0.5 grid size-9 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-white/10 hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                   disabled={!activeConversation}
                   onClick={() => {
-                    setIsEmojiPickerOpen((open) => !open);
+                    setIsEmojiPickerOpen(true);
                     setIsAttachmentMenuOpen(false);
                   }}
                   type="button"
                 >
                   <Icon className="size-[21px]" name="smile" />
                 </button>
-                <textarea
+                <OpenMojiComposerInput
                   ref={messageInputRef}
-                  aria-label="Soạn tin nhắn"
-                  className="max-h-32 min-h-10 min-w-0 flex-1 resize-none overflow-y-auto bg-transparent px-2 py-2.5 text-base leading-5 text-[var(--foreground)] outline-none placeholder:text-[var(--text-secondary)] sm:px-2.5"
                   disabled={!activeConversation}
-                  maxLength={10000}
-                  onChange={(event) => setDraft(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Escape") {
-                      setIsEmojiPickerOpen(false);
-                      setIsAttachmentMenuOpen(false);
-                    }
-                    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-                      event.preventDefault();
-                      event.currentTarget.form?.requestSubmit();
-                    }
+                  draft={draft}
+                  onDraftChange={setDraft}
+                  onEscape={() => {
+                    setIsAttachmentMenuOpen(false);
                   }}
-                  placeholder="Tin nhắn..."
-                  rows={1}
-                  value={draft}
                 />
                 {draft.trim() || selectedAttachments.length > 0 ? (
                   <button
