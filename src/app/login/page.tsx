@@ -11,7 +11,7 @@ export default function LoginPage({ searchParams }: LoginPageProps) {
       fallback={
         <main
           aria-busy="true"
-          className="flex min-h-dvh items-center justify-center bg-black text-sm text-[#aaa6b5]"
+          className="flex min-h-dvh items-center justify-center bg-[var(--background)] text-sm text-[var(--text-secondary)]"
         >
           Đang tải…
         </main>

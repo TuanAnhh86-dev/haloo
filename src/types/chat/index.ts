@@ -41,6 +41,9 @@ export type ChatMessage = {
   client_message_id: string | null;
   body: string;
   created_at: string;
+  reply_to_message_id?: string | null;
+  forwarded_from_message_id?: string | null;
+  recalled_at?: string | null;
   attachments?: ChatAttachment[];
   local_send_state?: "sending" | "failed";
   local_error?: string;

@@ -1,19 +1,28 @@
 @import "tailwindcss";
 
 :root {
-  --background: #181818;
-  --foreground: #e4e6eb;
+  --background: #191919;
+  --foreground: #eaeaea;
   --surface-panel: #202020;
-  --surface-elevated: #292929;
-  --surface-input: #383838;
-  --chat-canvas: #1b1b1b;
-  --active-surface: #252f3d;
-  --message-incoming: #444444;
-  --message-outgoing: #0866ff;
-  --text-secondary: #a8adb4;
-  --border-subtle: #303030;
-  --accent: #0866ff;
-  --avatar-fallback: #35404a;
+  --surface-elevated: #2c2c2c;
+  --surface-input: #252525;
+  --chat-canvas: #191919;
+  --active-surface: #303030;
+  --message-incoming: #282828;
+  --message-outgoing: #285b90;
+  --text-secondary: #a3a3a3;
+  --text-muted: #777777;
+  --border-subtle: #353535;
+  --accent: #5d9bff;
+  --accent-strong: #316fb3;
+  --surface-hover: #333333;
+  --focus-ring: #80b4ff;
+  --status-error: #ffb4ab;
+  --status-error-surface: #3b2828;
+  --status-success: #b5d8c2;
+  --status-success-surface: #26342b;
+  --presence-color: #80b4ff;
+  --avatar-fallback: #343434;
 }
 
 @theme inline {
@@ -21,12 +30,23 @@
   --color-foreground: var(--foreground);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
+  --radius-xl: 0.625rem;
+  --radius-2xl: 0.75rem;
+  --radius-3xl: 0.875rem;
+  --shadow-md: 0 4px 12px rgb(0 0 0 / 0.16);
+  --shadow-lg: 0 6px 18px rgb(0 0 0 / 0.2);
+  --shadow-xl: 0 8px 24px rgb(0 0 0 / 0.24);
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
+  font-family: Inter, var(--font-geist-sans), Arial, Helvetica, sans-serif;
+}
+
+::selection {
+  background: rgb(93 155 255 / 0.3);
+  color: var(--foreground);
 }
 
 a,
@@ -39,8 +59,79 @@ button:disabled {
 }
 
 .chat-scrollbar {
+  overflow-x: clip;
   scrollbar-width: thin;
-  scrollbar-color: #555555 transparent;
+  scrollbar-color: #505050 transparent;
+}
+
+[data-message-interaction][data-hovered="true"] [data-message-hover-control] {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+[data-message-interaction][data-reaction-hovered="true"] [data-message-action-toolbar] {
+  opacity: 0;
+  pointer-events: none;
+}
+
+[data-message-interaction][data-reaction-hovered="true"] [data-message-reaction-bar] {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: none) {
+  [data-message-interaction][data-actions-open="true"] [data-message-reaction-bar] {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+[data-message-interaction][data-hovered="true"] {
+  z-index: 40;
+}
+
+[data-message-interaction][data-reaction-placement="below"] [data-message-reaction-bar] {
+  top: calc(100% + 0.5rem);
+  bottom: auto;
+  margin: 0;
+}
+
+[data-message-interaction][data-menu-placement="above"] [data-message-action-menu] {
+  top: auto;
+  bottom: calc(100% + 0.25rem);
+  margin-top: 0;
+}
+
+[data-message-interaction][data-emoji-placement="below"] [data-message-emoji-picker] {
+  top: calc(100% + 0.5rem);
+  bottom: auto;
+  margin-bottom: 0;
+}
+
+.reaction-firework {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  opacity: 0;
+  animation: message-reaction-firework 620ms cubic-bezier(0.16, 0.75, 0.3, 1) both;
+}
+
+.reaction-firework-1 { --spark-x: -24px; --spark-y: -23px; }
+.reaction-firework-2 { --spark-x: 0px; --spark-y: -30px; animation-delay: 25ms; }
+.reaction-firework-3 { --spark-x: 24px; --spark-y: -22px; animation-delay: 50ms; }
+.reaction-firework-4 { --spark-x: -26px; --spark-y: 8px; animation-delay: 75ms; }
+.reaction-firework-5 { --spark-x: 25px; --spark-y: 9px; animation-delay: 100ms; }
+.reaction-firework-6 { --spark-x: 0px; --spark-y: 27px; animation-delay: 125ms; }
+
+@keyframes message-reaction-firework {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(0.2) rotate(-18deg); }
+  18% { opacity: 1; }
+  75% { opacity: 1; }
+  100% { opacity: 0; transform: translate(calc(-50% + var(--spark-x)), calc(-50% + var(--spark-y))) scale(0.75) rotate(18deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reaction-firework { animation-duration: 1ms; }
 }
 
 .chat-scrollbar::-webkit-scrollbar {
@@ -54,7 +145,7 @@ button:disabled {
 .chat-scrollbar::-webkit-scrollbar-thumb {
   border: 2px solid transparent;
   border-radius: 999px;
-  background: #555555;
+  background: #505050;
   background-clip: padding-box;
 }
 

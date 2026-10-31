@@ -2,6 +2,23 @@ import { describeSupabaseError, MESSAGE_PAGE_SIZE, sortMessages } from "@/lib/ch
 import type { SupabaseBrowserClient } from "@/lib/supabase/client";
 import type { ChatAttachment, ChatMessage, MessageCursor } from "@/types/chat";
 
+const MESSAGE_FIELDS = "id, conversation_id, sender_id, client_message_id, body, created_at, reply_to_message_id, forwarded_from_message_id, recalled_at";
+const LEGACY_MESSAGE_FIELDS = "id, conversation_id, sender_id, client_message_id, body, created_at";
+
+function hasMissingInteractionColumns(error: { code?: string; message?: string } | null) {
+  return (error?.code === "42703" || error?.code === "PGRST204") &&
+    /reply_to_message_id|forwarded_from_message_id|recalled_at/.test(error.message ?? "");
+}
+
+function normalizeMessageRows(rows: unknown[] | null) {
+  return (rows ?? []).map((row) => ({
+    ...(row as ChatMessage),
+    reply_to_message_id: (row as ChatMessage).reply_to_message_id ?? null,
+    forwarded_from_message_id: (row as ChatMessage).forwarded_from_message_id ?? null,
+    recalled_at: (row as ChatMessage).recalled_at ?? null,
+  }));
+}
+
 export async function fetchMessageAttachments(
   supabase: SupabaseBrowserClient,
   conversationId: string,
@@ -37,12 +54,18 @@ export async function attachMessageFiles(
   conversationId: string,
   messages: ChatMessage[],
 ) {
+  const hiddenResult = await supabase
+    .from("message_hidden_for_users")
+    .select("message_id")
+    .eq("conversation_id", conversationId);
+  const hiddenIds = new Set((hiddenResult.data ?? []).map((row) => row.message_id as string));
+  const visibleMessages = messages.filter((message) => !hiddenIds.has(message.id));
   const attachmentMap = await fetchMessageAttachments(
     supabase,
     conversationId,
-    messages.map((message) => message.id),
+    visibleMessages.map((message) => message.id),
   );
-  return messages.map((message) => ({
+  return visibleMessages.map((message) => ({
     ...message,
     attachments: attachmentMap.get(message.id) ?? [],
   }));
@@ -52,14 +75,25 @@ export async function fetchRecentMessages(
   supabase: SupabaseBrowserClient,
   conversationId: string,
 ) {
-  const { data, error } = await supabase
+  let { data, error } = await supabase
     .from("messages")
-    .select("id, conversation_id, sender_id, client_message_id, body, created_at")
+    .select(MESSAGE_FIELDS)
     .eq("conversation_id", conversationId)
     .order("created_at", { ascending: false })
     .order("id", { ascending: false })
     .limit(MESSAGE_PAGE_SIZE);
-  const messages = error ? [] : sortMessages((data ?? []) as ChatMessage[]);
+  if (hasMissingInteractionColumns(error)) {
+    const fallback = await supabase
+      .from("messages")
+      .select(LEGACY_MESSAGE_FIELDS)
+      .eq("conversation_id", conversationId)
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .limit(MESSAGE_PAGE_SIZE);
+    data = fallback.data as typeof data;
+    error = fallback.error;
+  }
+  const messages = error ? [] : sortMessages(normalizeMessageRows(data as unknown[] | null));
 
   return {
     messages: error ? [] : await attachMessageFiles(supabase, conversationId, messages),
@@ -73,9 +107,9 @@ export async function fetchOlderMessages(
   conversationId: string,
   cursor: MessageCursor,
 ) {
-  const { data, error } = await supabase
+  let { data, error } = await supabase
     .from("messages")
-    .select("id, conversation_id, sender_id, client_message_id, body, created_at")
+    .select(MESSAGE_FIELDS)
     .eq("conversation_id", conversationId)
     .or(
       `created_at.lt.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.lt.${cursor.id})`,
@@ -83,7 +117,21 @@ export async function fetchOlderMessages(
     .order("created_at", { ascending: false })
     .order("id", { ascending: false })
     .limit(MESSAGE_PAGE_SIZE);
-  const messages = error ? [] : sortMessages((data ?? []) as ChatMessage[]);
+  if (hasMissingInteractionColumns(error)) {
+    const fallback = await supabase
+      .from("messages")
+      .select(LEGACY_MESSAGE_FIELDS)
+      .eq("conversation_id", conversationId)
+      .or(
+        `created_at.lt.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.lt.${cursor.id})`,
+      )
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .limit(MESSAGE_PAGE_SIZE);
+    data = fallback.data as typeof data;
+    error = fallback.error;
+  }
+  const messages = error ? [] : sortMessages(normalizeMessageRows(data as unknown[] | null));
 
   return {
     messages: error ? [] : await attachMessageFiles(supabase, conversationId, messages),
@@ -101,9 +149,9 @@ export async function fetchMessagesAfter(
   let nextCursor = cursor;
 
   while (true) {
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from("messages")
-      .select("id, conversation_id, sender_id, client_message_id, body, created_at")
+      .select(MESSAGE_FIELDS)
       .eq("conversation_id", conversationId)
       .or(
         `created_at.gt.${nextCursor.created_at},and(created_at.eq.${nextCursor.created_at},id.gt.${nextCursor.id})`,
@@ -112,9 +160,24 @@ export async function fetchMessagesAfter(
       .order("id", { ascending: true })
       .limit(MESSAGE_PAGE_SIZE);
 
+    if (hasMissingInteractionColumns(error)) {
+      const fallback = await supabase
+        .from("messages")
+        .select(LEGACY_MESSAGE_FIELDS)
+        .eq("conversation_id", conversationId)
+        .or(
+          `created_at.gt.${nextCursor.created_at},and(created_at.eq.${nextCursor.created_at},id.gt.${nextCursor.id})`,
+        )
+        .order("created_at", { ascending: true })
+        .order("id", { ascending: true })
+        .limit(MESSAGE_PAGE_SIZE);
+      data = fallback.data as typeof data;
+      error = fallback.error;
+    }
+
     if (error) return { messages: [], error };
 
-    const page = (data ?? []) as ChatMessage[];
+    const page = normalizeMessageRows(data as unknown[] | null);
     messages.push(...page);
     if (page.length < MESSAGE_PAGE_SIZE) break;
     nextCursor = page[page.length - 1];
@@ -185,11 +248,17 @@ export async function markConversationRead(
   readAt: string,
 ) {
   try {
+    const { data: authData, error: authError } = await supabase.auth.getUser();
+    if (authError || !authData.user) return;
+    const authenticatedUserId = authData.user.id;
+    if (authenticatedUserId !== userId && process.env.NODE_ENV === "development") {
+      console.warn("[chat] read marker used the current Supabase user instead of stale chat state");
+    }
     const { error } = await supabase
       .from("conversation_members")
       .update({ last_read_at: readAt })
       .eq("conversation_id", conversationId)
-      .eq("user_id", userId);
+      .eq("user_id", authenticatedUserId);
 
     if (error && process.env.NODE_ENV === "development") {
       console.error(`[chat] failed to update read marker: ${describeSupabaseError(error)}`);
@@ -207,73 +276,62 @@ export async function markMessagesDelivered(
   conversationId: string,
   currentUserId: string,
 ) {
+  const { data: authData, error: authError } = await supabase.auth.getUser();
+  if (authError || !authData.user) return;
+  const authenticatedUserId = authData.user.id;
+  if (authenticatedUserId !== currentUserId && process.env.NODE_ENV === "development") {
+    console.warn("[chat] delivery receipt used the current Supabase user instead of stale chat state");
+  }
+
   const messageIds = messages
-    .filter((message) => message.sender_id && message.sender_id !== currentUserId)
+    .filter((message) =>
+      message.conversation_id === conversationId &&
+      message.sender_id &&
+      message.sender_id !== authenticatedUserId &&
+      !message.local_send_state
+    )
     .map((message) => message.id);
 
   if (messageIds.length === 0) return;
 
   try {
-    const candidateReceipts = messageIds.map((messageId) => ({
+    // Avoid issuing an insert that RLS must reject when this session no longer
+    // has membership in the conversation (for example, after an auth switch).
+    const { data: membership, error: membershipError } = await supabase
+      .from("conversation_members")
+      .select("conversation_id")
+      .eq("conversation_id", conversationId)
+      .eq("user_id", authenticatedUserId)
+      .maybeSingle();
+    if (membershipError || !membership) {
+      if (process.env.NODE_ENV === "development") {
+        console.warn("[chat] delivery receipt skipped: current user is not a visible conversation member", {
+          conversationId,
+          userId: authenticatedUserId,
+        });
+      }
+      return;
+    }
+
+    const receipts = messageIds.map((messageId) => ({
       message_id: messageId,
       conversation_id: conversationId,
-      user_id: currentUserId,
+      user_id: authenticatedUserId,
     }));
 
-    // A live INSERT normally contains one new message. Try the immutable
-    // receipt directly and treat a concurrent duplicate as already delivered.
-    if (candidateReceipts.length === 1) {
-      const { error } = await supabase.from("message_receipts").insert(candidateReceipts);
-      if (error && error.code !== "23505" && process.env.NODE_ENV === "development") {
-        console.error(
-          `[chat] failed to mark message delivered: ${describeSupabaseError(error)}`,
-        );
-      }
-      return;
-    }
-
-    // Receipts are immutable. Read existing ones first, then INSERT only the
-    // missing rows so PostgREST does not need to run an UPSERT/UPDATE path.
-    const { data: existingReceipts, error: lookupError } = await supabase
+    // The primary key is (message_id, user_id). DO NOTHING keeps receipts
+    // immutable and makes repeated delivery events safe without UPDATE grants.
+    const { error } = await supabase
       .from("message_receipts")
-      .select("message_id")
-      .eq("conversation_id", conversationId)
-      .eq("user_id", currentUserId)
-      .in("message_id", messageIds);
+      .upsert(receipts, {
+        onConflict: "message_id,user_id",
+        ignoreDuplicates: true,
+      });
 
-    if (lookupError) {
-      if (process.env.NODE_ENV === "development") {
-        console.error(
-          `[chat] failed to check delivery receipts: ${describeSupabaseError(lookupError)}`,
-        );
-      }
-      return;
-    }
-
-    const existingIds = new Set((existingReceipts ?? []).map((receipt) => receipt.message_id));
-    const receipts = candidateReceipts
-      .filter((receipt) => !existingIds.has(receipt.message_id));
-
-    if (receipts.length === 0) return;
-
-    const { error } = await supabase.from("message_receipts").insert(receipts);
-
-    if (error?.code === "23505") {
-      // A concurrent tab can win the lookup/insert race. Retry individually
-      // so one duplicate cannot roll back other receipts in this batch.
-      for (const receipt of receipts) {
-        const { error: retryError } = await supabase
-          .from("message_receipts")
-          .insert(receipt);
-        if (retryError && retryError.code !== "23505" && process.env.NODE_ENV === "development") {
-          console.error(
-            `[chat] failed to mark message delivered: ${describeSupabaseError(retryError)}`,
-          );
-        }
-      }
-    } else if (error && process.env.NODE_ENV === "development") {
+    if (error && process.env.NODE_ENV === "development") {
       console.error(
         `[chat] failed to mark messages delivered: ${describeSupabaseError(error)}`,
+        { conversationId, messageIds, userId: authenticatedUserId },
       );
     }
   } catch (error) {

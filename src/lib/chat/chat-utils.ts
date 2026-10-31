@@ -29,11 +29,6 @@ export const ATTACHMENT_MIME_TYPES = new Set([
   "text/plain", "text/csv", "application/zip", "application/octet-stream",
 ]);
 
-export const COMPOSER_EMOJIS = [
-  "😀", "😃", "😄", "😁", "😊", "😍", "🥰", "😘", "😂", "🤣", "😉", "😎",
-  "😭", "🥹", "😅", "🤔", "👍", "👎", "👏", "🙏", "❤️", "🎉", "🔥", "✨",
-];
-
 const messageTimeFormatter = new Intl.DateTimeFormat("vi-VN", {
   hour: "2-digit",
   minute: "2-digit",
@@ -163,6 +158,9 @@ export function mergeConversationMessages(
         message.client_message_id === next.client_message_id &&
         message.body === next.body &&
         message.created_at === next.created_at &&
+        message.reply_to_message_id === next.reply_to_message_id &&
+        message.forwarded_from_message_id === next.forwarded_from_message_id &&
+        message.recalled_at === next.recalled_at &&
         message.attachments === next.attachments &&
         message.local_send_state === next.local_send_state &&
         message.local_error === next.local_error
@@ -259,8 +257,6 @@ export function shouldShowMessageTime(messages: ChatMessage[], index: number) {
 
 export function scrollElementToLatest(element: HTMLDivElement | null) {
   if (!element) return;
-  const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    ? "auto"
-    : "smooth";
-  element.scrollIntoView({ behavior, block: "end" });
+  element.scrollIntoView({ behavior: "auto", block: "end" });
 }
+

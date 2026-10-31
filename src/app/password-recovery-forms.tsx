@@ -9,7 +9,7 @@ import { SUPABASE_CONFIG_ERROR } from "@/lib/supabase/config";
 import { BrandMark } from "@/components/brand/brand-mark";
 
 const inputClassName =
-  "min-h-12 w-full rounded-xl border border-[#35313f] bg-[#08080b] px-4 font-normal text-white outline-none transition placeholder:text-[#777382] focus:border-indigo-500 focus:ring-4 focus:ring-[#211b32]";
+  "min-h-11 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-input)] px-4 font-normal text-[var(--foreground)] outline-none transition placeholder:text-[var(--text-muted)] focus:border-[var(--focus-ring)] focus:ring-2 focus:ring-[var(--focus-ring)]/20";
 
 function FormFrame({
   title,
@@ -22,12 +22,12 @@ function FormFrame({
 }) {
   return (
     <main className="flex flex-1 items-center justify-center px-6 py-16">
-      <section className="w-full max-w-md rounded-3xl border border-[#24212e] bg-[#0b0b0e] p-8 shadow-[0_24px_90px_rgba(45,29,95,0.16)] sm:p-10">
+      <section className="w-full max-w-md rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-8 sm:p-10">
         <Link aria-label="Haloo - trang chủ" className="inline-block" href="/">
           <BrandMark className="mb-2 size-[72px] object-contain" />
         </Link>
-        <h1 className="mt-1 text-2xl font-semibold tracking-tight text-white">{title}</h1>
-        <p className="mt-2 text-sm leading-6 text-[#aaa6b5]">{description}</p>
+        <h1 className="mt-1 text-2xl font-semibold tracking-tight text-[var(--foreground)]">{title}</h1>
+        <p className="mt-2 text-sm leading-6 text-[var(--text-secondary)]">{description}</p>
         {children}
       </section>
     </main>
@@ -81,7 +81,7 @@ export function PasswordResetRequestForm({
       description="Nhập email đã đăng ký để nhận liên kết đặt lại mật khẩu."
     >
       <form className="mt-8 space-y-5" onSubmit={handleSubmit}>
-        <label className="block space-y-2 text-sm font-medium text-[#d6d2df]">
+        <label className="block space-y-2 text-sm font-medium text-[var(--foreground)]">
           Email
           <input
             autoComplete="email"
@@ -93,25 +93,25 @@ export function PasswordResetRequestForm({
           />
         </label>
         {error ? (
-          <p className="rounded-xl bg-[#351c24] px-4 py-3 text-sm text-[#ffc7d0]" role="alert">
+          <p className="rounded-lg bg-[var(--status-error-surface)] px-4 py-3 text-sm text-[var(--status-error)]" role="alert">
             {error}
           </p>
         ) : null}
         {notice ? (
-          <p className="rounded-xl bg-[#142921] px-4 py-3 text-sm text-[#b5efd0]" role="status">
+          <p className="rounded-lg bg-[var(--status-success-surface)] px-4 py-3 text-sm text-[var(--status-success)]" role="status">
             {notice}
           </p>
         ) : null}
         <button
-          className="inline-flex min-h-12 w-full items-center justify-center rounded-xl bg-indigo-600 px-5 font-medium text-white transition hover:bg-indigo-500 disabled:cursor-wait disabled:opacity-60"
+          className="inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-[var(--accent)] px-5 font-medium text-[#101010] transition hover:brightness-110 disabled:cursor-wait disabled:opacity-60"
           disabled={isSubmitting}
           type="submit"
         >
           {isSubmitting ? "Đang gửi…" : "Gửi liên kết đặt lại"}
         </button>
       </form>
-      <p className="mt-6 text-center text-sm text-[#aaa6b5]">
-        <Link className="font-medium text-[#b9a8ff] hover:underline" href="/login">
+      <p className="mt-6 text-center text-sm text-[var(--text-secondary)]">
+        <Link className="font-medium text-[var(--accent)] hover:underline" href="/login">
           Quay lại đăng nhập
         </Link>
       </p>
@@ -201,7 +201,7 @@ export function NewPasswordForm() {
   if (isCheckingSession) {
     return (
       <FormFrame title="Đặt mật khẩu mới" description="Đang xác thực liên kết đặt lại mật khẩu…">
-        <div aria-hidden="true" className="mt-8 h-12 animate-pulse rounded-xl bg-[#1b1922]" />
+      <div aria-hidden="true" className="mt-8 h-11 animate-pulse rounded-lg bg-[var(--surface-elevated)]" />
       </FormFrame>
     );
   }
@@ -212,18 +212,18 @@ export function NewPasswordForm() {
       description="Chọn mật khẩu mới cho tài khoản của bạn."
     >
       {error ? (
-        <p className="mt-6 rounded-xl bg-[#351c24] px-4 py-3 text-sm text-[#ffc7d0]" role="alert">
+        <p className="mt-6 rounded-lg bg-[var(--status-error-surface)] px-4 py-3 text-sm text-[var(--status-error)]" role="alert">
           {error}
         </p>
       ) : null}
       {notice ? (
-        <p className="mt-6 rounded-xl bg-[#142921] px-4 py-3 text-sm text-[#b5efd0]" role="status">
+        <p className="mt-6 rounded-lg bg-[var(--status-success-surface)] px-4 py-3 text-sm text-[var(--status-success)]" role="status">
           {notice}
         </p>
       ) : null}
       {hasSession && !notice ? (
         <form className="mt-8 space-y-5" onSubmit={handleSubmit}>
-          <label className="block space-y-2 text-sm font-medium text-[#d6d2df]">
+        <label className="block space-y-2 text-sm font-medium text-[var(--foreground)]">
             Mật khẩu mới
             <input
               autoComplete="new-password"
@@ -235,7 +235,7 @@ export function NewPasswordForm() {
               value={password}
             />
           </label>
-          <label className="block space-y-2 text-sm font-medium text-[#d6d2df]">
+        <label className="block space-y-2 text-sm font-medium text-[var(--foreground)]">
             Nhập lại mật khẩu mới
             <input
               autoComplete="new-password"
@@ -248,7 +248,7 @@ export function NewPasswordForm() {
             />
           </label>
           <button
-            className="inline-flex min-h-12 w-full items-center justify-center rounded-xl bg-indigo-600 px-5 font-medium text-white transition hover:bg-indigo-500 disabled:cursor-wait disabled:opacity-60"
+          className="inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-[var(--accent)] px-5 font-medium text-[#101010] transition hover:brightness-110 disabled:cursor-wait disabled:opacity-60"
             disabled={isSubmitting}
             type="submit"
           >
@@ -258,7 +258,7 @@ export function NewPasswordForm() {
       ) : null}
       {notice ? (
         <button
-          className="mt-5 inline-flex min-h-12 w-full items-center justify-center rounded-xl border border-[#35313f] px-5 font-medium text-[#e5e1ec] transition hover:bg-[#17151c]"
+          className="mt-5 inline-flex min-h-11 w-full items-center justify-center rounded-lg border border-[var(--border-subtle)] px-5 font-medium text-[var(--foreground)] transition hover:bg-[var(--surface-elevated)]"
           onClick={() => {
             router.replace("/");
             router.refresh();
@@ -269,8 +269,8 @@ export function NewPasswordForm() {
         </button>
       ) : null}
       {error && !notice ? (
-        <p className="mt-6 text-sm text-[#aaa6b5]">
-          <Link className="font-medium text-[#b9a8ff] hover:underline" href="/forgot-password">
+        <p className="mt-6 text-sm text-[var(--text-secondary)]">
+          <Link className="font-medium text-[var(--accent)] hover:underline" href="/forgot-password">
             Yêu cầu liên kết mới
           </Link>
         </p>

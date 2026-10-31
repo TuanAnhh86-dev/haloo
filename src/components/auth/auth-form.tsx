@@ -176,14 +176,14 @@ export function AuthForm({
 
   return (
     <main className="flex flex-1 items-center justify-center px-6 py-16">
-      <section className="w-full max-w-md rounded-3xl border border-[#24212e] bg-[#0b0b0e] p-8 shadow-[0_24px_90px_rgba(45,29,95,0.16)] sm:p-10">
+      <section className="w-full max-w-md rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-8 sm:p-10">
         <Link aria-label="Haloo - trang chủ" className="inline-block" href="/">
           <BrandMark className="mb-2 size-[72px] object-contain" />
         </Link>
-        <h1 className="mt-1 text-2xl font-semibold tracking-tight text-white">
+        <h1 className="mt-1 text-2xl font-semibold tracking-tight text-[var(--foreground)]">
           {isSignup ? "Tạo tài khoản" : "Đăng nhập"}
         </h1>
-        <p className="mt-2 text-sm leading-6 text-[#aaa6b5]">
+        <p className="mt-2 text-sm leading-6 text-[var(--text-secondary)]">
           {isSignup
             ? "Dùng email và mật khẩu để đăng ký."
             : "Nhập thông tin tài khoản của bạn."}
@@ -191,11 +191,11 @@ export function AuthForm({
 
         <form className="mt-8 space-y-5" onSubmit={handleSubmit}>
           {isSignup ? (
-            <label className="block space-y-2 text-sm font-medium text-[#d6d2df]">
+            <label className="block space-y-2 text-sm font-medium text-[var(--foreground)]">
               Tên tài khoản
               <input
                 autoComplete="nickname"
-                className="min-h-12 w-full rounded-xl border border-[#35313f] bg-[#08080b] px-4 font-normal text-white outline-none transition placeholder:text-[#777382] focus:border-indigo-500 focus:ring-4 focus:ring-[#211b32]"
+                className="min-h-11 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-input)] px-4 font-normal text-[var(--foreground)] outline-none transition placeholder:text-[var(--text-muted)] focus:border-[var(--focus-ring)] focus:ring-2 focus:ring-[var(--focus-ring)]/20"
                 maxLength={40}
                 minLength={2}
                 onChange={(event) => setDisplayName(event.target.value)}
@@ -206,22 +206,22 @@ export function AuthForm({
               
             </label>
           ) : null}
-          <label className="block space-y-2 text-sm font-medium text-[#d6d2df]">
+          <label className="block space-y-2 text-sm font-medium text-[var(--foreground)]">
             Email
             <input
               autoComplete={isSignup ? "email" : "username"}
-              className="min-h-12 w-full rounded-xl border border-[#35313f] bg-[#08080b] px-4 font-normal text-white outline-none transition placeholder:text-[#777382] focus:border-indigo-500 focus:ring-4 focus:ring-[#211b32]"
+              className="min-h-11 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-input)] px-4 font-normal text-[var(--foreground)] outline-none transition placeholder:text-[var(--text-muted)] focus:border-[var(--focus-ring)] focus:ring-2 focus:ring-[var(--focus-ring)]/20"
               onChange={(event) => setEmail(event.target.value)}
               required
               type="email"
               value={email}
             />
           </label>
-          <label className="block space-y-2 text-sm font-medium text-[#d6d2df]">
+          <label className="block space-y-2 text-sm font-medium text-[var(--foreground)]">
             Mật khẩu
             <input
               autoComplete={isSignup || prefillPendingEmail ? "new-password" : "current-password"}
-              className="min-h-12 w-full rounded-xl border border-[#35313f] bg-[#08080b] px-4 font-normal text-white outline-none transition placeholder:text-[#777382] focus:border-indigo-500 focus:ring-4 focus:ring-[#211b32]"
+              className="min-h-11 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-input)] px-4 font-normal text-[var(--foreground)] outline-none transition placeholder:text-[var(--text-muted)] focus:border-[var(--focus-ring)] focus:ring-2 focus:ring-[var(--focus-ring)]/20"
               minLength={6}
               onChange={(event) => setPassword(event.target.value)}
               required
@@ -232,7 +232,7 @@ export function AuthForm({
           {!isSignup ? (
             <div className="-mt-2 text-right">
               <Link
-                className="text-sm font-medium text-[#b9a8ff] underline-offset-4 hover:underline"
+                className="text-sm font-medium text-[var(--accent)] underline-offset-4 hover:underline"
                 href="/forgot-password"
               >
                 Quên mật khẩu?
@@ -241,18 +241,18 @@ export function AuthForm({
           ) : null}
 
           {error ? (
-            <p className="rounded-xl bg-[#351c24] px-4 py-3 text-sm text-[#ffc7d0]" role="alert">
+            <p className="rounded-lg bg-[var(--status-error-surface)] px-4 py-3 text-sm text-[var(--status-error)]" role="alert">
               {error}
             </p>
           ) : null}
           {notice ? (
-            <p className="rounded-xl bg-[#142921] px-4 py-3 text-sm text-[#b5efd0]" role="status">
+            <p className="rounded-lg bg-[var(--status-success-surface)] px-4 py-3 text-sm text-[var(--status-success)]" role="status">
               {notice}
             </p>
           ) : null}
 
           <button
-            className="inline-flex min-h-12 w-full items-center justify-center rounded-xl bg-indigo-600 px-5 font-medium text-white transition hover:bg-indigo-500 disabled:cursor-wait disabled:opacity-60"
+            className="inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-[var(--accent)] px-5 font-medium text-[#101010] transition hover:brightness-110 disabled:cursor-wait disabled:opacity-60"
             disabled={isSubmitting}
             type="submit"
           >
@@ -260,10 +260,10 @@ export function AuthForm({
           </button>
         </form>
 
-        <p className="mt-6 text-center text-sm text-[#aaa6b5]">
+        <p className="mt-6 text-center text-sm text-[var(--text-secondary)]">
           {isSignup ? "Đã có tài khoản? " : "Chưa có tài khoản? "}
           <Link
-            className="font-medium text-[#b9a8ff] underline-offset-4 hover:underline"
+            className="font-medium text-[var(--accent)] underline-offset-4 hover:underline"
             href={isSignup ? "/login" : "/signup"}
           >
             {isSignup ? "Đăng nhập" : "Đăng ký"}
