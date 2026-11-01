@@ -1,8 +1,9 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ProfileAvatar } from "@/components/chat/shared/user-avatar";
 import { OpenMojiText } from "@/components/chat/messages/openmoji-text";
+import { useAnimatedClose } from "@/hooks/use-animated-close";
 import type { ChatMessage, Conversation } from "@/types/chat";
 
 export function MessageForwardDialog({
@@ -22,6 +23,7 @@ export function MessageForwardDialog({
 }) {
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<string[]>([]);
+  const { isClosing, closeWithAnimation } = useAnimatedClose(onClose);
   const visibleConversations = useMemo(() => {
     const normalized = search.trim().toLocaleLowerCase();
     return conversations.filter((conversation) =>
@@ -30,14 +32,22 @@ export function MessageForwardDialog({
     );
   }, [conversations, search]);
 
+  useEffect(() => {
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key === "Escape" && !busy) closeWithAnimation();
+    }
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [busy, closeWithAnimation]);
+
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4" role="presentation" onMouseDown={(event) => {
-      if (event.target === event.currentTarget && !busy) onClose();
+    <div className="motion-overlay fixed inset-0 z-50 grid place-items-center bg-black/70 p-4" data-motion-closing={isClosing || undefined} role="presentation" onMouseDown={(event) => {
+      if (event.target === event.currentTarget && !busy) closeWithAnimation();
     }}>
-      <section aria-labelledby="forward-dialog-title" aria-modal="true" className="flex max-h-[min(42rem,90dvh)] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] shadow-xl" role="dialog">
+      <section aria-labelledby="forward-dialog-title" aria-modal="true" className="flex max-h-[min(42rem,90dvh)] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] shadow-xl" data-motion-closing={isClosing || undefined} role="dialog">
         <header className="flex items-center justify-between border-b border-[var(--border-subtle)] px-5 py-4">
           <h2 className="text-base font-semibold text-[var(--foreground)]" id="forward-dialog-title">Chuyển tiếp tin nhắn</h2>
-          <button aria-label="Đóng" className="grid size-9 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-white/10" disabled={busy} onClick={onClose} type="button">×</button>
+          <button aria-label="Đóng" className="grid size-9 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-white/10" disabled={busy} onClick={closeWithAnimation} type="button">×</button>
         </header>
         <div className="p-4">
           <div className="mb-3 max-h-28 space-y-1 overflow-y-auto rounded-lg bg-[var(--surface-elevated)] p-3 text-xs text-[var(--text-secondary)]">
@@ -61,7 +71,7 @@ export function MessageForwardDialog({
         </div>
         {error ? <p className="px-5 pb-2 text-xs text-[#ffb4ab]" role="alert">{error}</p> : null}
         <footer className="flex justify-end gap-2 border-t border-[var(--border-subtle)] p-4">
-          <button className="min-h-10 rounded-lg px-4 text-sm text-[var(--text-secondary)] hover:bg-white/5" disabled={busy} onClick={onClose} type="button">Hủy</button>
+          <button className="min-h-10 rounded-lg px-4 text-sm text-[var(--text-secondary)] hover:bg-white/5" disabled={busy} onClick={closeWithAnimation} type="button">Hủy</button>
           <button className="min-h-10 rounded-lg bg-[var(--accent-strong)] px-4 text-sm font-semibold text-white disabled:opacity-50" disabled={busy || selected.length === 0} onClick={() => onForward(selected)} type="button">{busy ? "Đang chuyển tiếp…" : `Chuyển tiếp${selected.length ? ` (${selected.length})` : ""}`}</button>
         </footer>
       </section>

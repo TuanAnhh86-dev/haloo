@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/chat/shared/chat-icons";
 import { ProfileAvatar } from "@/components/chat/shared/user-avatar";
+import { useAnimatedClose } from "@/hooks/use-animated-close";
 import { createClient } from "@/lib/supabase/client";
 import { describeSupabaseError } from "@/lib/chat/chat-utils";
 import type { Conversation, UserProfile } from "@/types/chat";
@@ -38,6 +39,7 @@ export function CreateGroupDialog({
   const [error, setError] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const { isClosing, closeWithAnimation } = useAnimatedClose(onClose);
 
   // Extract recent contacts from direct conversations
   const recentContacts = useMemo(() => {
@@ -97,8 +99,8 @@ export function CreateGroupDialog({
     setAvatarPreviewUrl(null);
     setError(null);
     setIsSubmitting(false);
-    onClose();
-  }, [isSubmitting, avatarPreviewUrl, onClose]);
+    closeWithAnimation();
+  }, [isSubmitting, avatarPreviewUrl, closeWithAnimation]);
 
   // Close on Escape key
   useEffect(() => {
@@ -273,7 +275,8 @@ export function CreateGroupDialog({
 
   return (
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-3 sm:p-5"
+      className="motion-overlay fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-3 sm:p-5"
+      data-motion-closing={isClosing || undefined}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget && !isSubmitting) handleClose();
       }}
@@ -283,6 +286,7 @@ export function CreateGroupDialog({
         aria-labelledby="create-group-title"
         aria-modal="true"
         className="flex max-h-[min(90dvh,680px)] w-full max-w-[460px] flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#242526] text-[#e4e6eb] shadow-2xl"
+        data-motion-closing={isClosing || undefined}
         role="dialog"
       >
         {/* Header */}

@@ -21,15 +21,19 @@ export function MessageReactionList({
     grouped.set(reaction.reaction_emoji, [...(grouped.get(reaction.reaction_emoji) ?? []), reaction]);
   }
   if (grouped.size === 0) return null;
+  const topReactions = [...grouped.entries()]
+    .sort(([, first], [, second]) => second.length - first.length)
+    .slice(0, 5);
 
   return (
     <div aria-label="Cảm xúc của tin nhắn" className="mt-1 flex flex-wrap gap-1.5" data-message-reaction-list="true" role="group">
-      {[...grouped.entries()].map(([emoji, items]) => {
+      {topReactions.map(([emoji, items]) => {
         const mine = items.some((item) => item.user_id === currentUserId);
         const people = new Map(items.map((item) => [
           item.user_id,
           item.profile?.display_name ?? "Người dùng Haloo",
         ]));
+        const visibleCount = Math.min(items.length, 999);
         return (
           <span
             className={`relative inline-flex h-8 items-center rounded-full border pl-0.5 pr-1 transition-colors ${
@@ -42,24 +46,24 @@ export function MessageReactionList({
             onMouseLeave={() => setOpenEmoji((current) => current === emoji ? null : current)}
           >
             <button
-              aria-label={`${mine ? "Gỡ" : "Thả"} cảm xúc ${emoji}; hiện có ${items.length} người`}
+              aria-label={`${mine ? "Gỡ cảm xúc của bạn" : "Thả"} ${emoji}; hiện có ${items.length} lượt`}
               aria-pressed={mine}
               className="grid size-7 shrink-0 place-items-center rounded-full transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
               onClick={() => onSelect(emoji)}
-              title={mine ? "Gỡ cảm xúc này" : "Thả cảm xúc này"}
+              title={mine ? "Gỡ tất cả lượt cảm xúc của bạn" : "Thả cảm xúc này"}
               type="button"
             >
               <ReactionEmoji emoji={emoji} size={21} />
             </button>
             <button
-              aria-label={`Xem ${items.length} người đã thả ${emoji}`}
+              aria-label={`Xem ${items.length} lượt thả ${emoji}`}
               aria-expanded={openEmoji === emoji}
               className="min-w-6 rounded-full px-1.5 text-center text-[11px] font-medium tabular-nums text-[var(--text-secondary)] transition-colors hover:bg-white/10 hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
               onClick={() => setOpenEmoji((current) => current === emoji ? null : emoji)}
-              title={`Xem ${items.length} người đã thả`}
+              title={`Xem ${items.length} lượt đã thả`}
               type="button"
             >
-              {items.length}
+              <span className="reaction-count" key={visibleCount}>{visibleCount}</span>
             </button>
             {openEmoji === emoji ? (
               <span

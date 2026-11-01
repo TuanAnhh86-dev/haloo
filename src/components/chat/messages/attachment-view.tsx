@@ -5,6 +5,7 @@ import type { PointerEvent as ReactPointerEvent } from "react";
 import { Icon } from "@/components/chat/shared/chat-icons";
 import { CHAT_ATTACHMENT_BUCKET, formatFileSize } from "@/lib/chat/chat-utils";
 import { downloadFolderArchive } from "@/lib/chat/folder-archive";
+import { useAnimatedClose } from "@/hooks/use-animated-close";
 import { createClient } from "@/lib/supabase/client";
 import type { ChatAttachment } from "@/types/chat";
 
@@ -492,6 +493,7 @@ export function AttachmentLightbox({
   attachments?: ChatAttachment[];
   onClose: () => void;
 }) {
+  const { isClosing, closeWithAnimation } = useAnimatedClose(onClose);
   const gallery = attachments.filter((item) => item.file_kind === "image");
   const [index, setIndex] = useState(Math.max(0, gallery.findIndex((item) => item.id === attachment.id)));
   const current = gallery[index] ?? attachment;
@@ -521,13 +523,13 @@ export function AttachmentLightbox({
 
   useEffect(() => {
     function closeOnEscape(event: KeyboardEvent) {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape") closeWithAnimation();
       if (event.key === "ArrowLeft" && gallery.length > 1) moveGallery(-1);
       if (event.key === "ArrowRight" && gallery.length > 1) moveGallery(1);
     }
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [onClose, gallery.length, moveGallery]);
+  }, [closeWithAnimation, gallery.length, moveGallery]);
 
   function saveCanvasState() {
     const canvas = canvasRef.current;
@@ -651,15 +653,16 @@ export function AttachmentLightbox({
     <div
       aria-label={`Trình xem ảnh: ${current.file_name}`}
       aria-modal="true"
-      className="fixed inset-0 z-50 flex flex-col bg-black/95 p-3 sm:p-5"
-      onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}
+      className="motion-overlay fixed inset-0 z-50 flex flex-col bg-black/95 p-3 sm:p-5"
+      data-motion-closing={isClosing || undefined}
+      onClick={(event) => { if (event.target === event.currentTarget) closeWithAnimation(); }}
       role="dialog"
     >
       <header className="flex shrink-0 items-center justify-between gap-3 pb-3 text-sm text-white">
         <span className="min-w-0 truncate">{current.file_name}{gallery.length > 1 ? ` · ${index + 1}/${gallery.length}` : ""}</span>
         <div className="flex items-center gap-2">
           {gallery.length > 1 ? <><button aria-label="Ảnh trước" className="grid size-9 place-items-center rounded-full bg-white/10" onClick={() => moveGallery(-1)} type="button">‹</button><button aria-label="Ảnh tiếp" className="grid size-9 place-items-center rounded-full bg-white/10" onClick={() => moveGallery(1)} type="button">›</button></> : null}
-          <button aria-label="Đóng ảnh" className="grid size-9 place-items-center rounded-full bg-white/10 text-lg" onClick={onClose} type="button">×</button>
+          <button aria-label="Đóng ảnh" className="grid size-9 place-items-center rounded-full bg-white/10 text-lg" onClick={closeWithAnimation} type="button">×</button>
         </div>
       </header>
       <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden" onClick={(event) => event.stopPropagation()}>
@@ -700,4 +703,3 @@ export function AttachmentLightbox({
     </div>
   );
 }
-

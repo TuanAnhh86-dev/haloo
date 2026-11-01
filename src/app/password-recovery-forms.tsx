@@ -22,7 +22,7 @@ function FormFrame({
 }) {
   return (
     <main className="flex flex-1 items-center justify-center px-6 py-16">
-      <section className="w-full max-w-md rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-8 sm:p-10">
+      <section className="motion-auth-panel motion-card w-full max-w-md rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-8 sm:p-10">
         <Link aria-label="Haloo - trang chủ" className="inline-block" href="/">
           <BrandMark className="mb-2 size-[72px] object-contain" />
         </Link>

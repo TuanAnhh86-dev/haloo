@@ -24,7 +24,7 @@ export function MessageActionMenu({
   onPin,
   onRecall,
   onDelete,
-  onReact,
+  onAddReaction,
   onChangeQuickReactions,
   onResetQuickReactions,
   onToggleMenu,
@@ -46,7 +46,7 @@ export function MessageActionMenu({
   onPin: () => void;
   onRecall: () => void;
   onDelete: () => void;
-  onReact: (emoji: string) => void;
+  onAddReaction: (emoji: string) => void;
   onChangeQuickReactions: (emojis: string[]) => void;
   onResetQuickReactions: () => void;
   onToggleMenu: () => void;
@@ -62,6 +62,8 @@ export function MessageActionMenu({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerPosition, setPickerPosition] = useState<{ left: number; top: number; maxHeight: number } | null>(null);
   const [isBursting, setIsBursting] = useState(false);
+  const [burstId, setBurstId] = useState(0);
+  const [selectedQuickReaction, setSelectedQuickReaction] = useState(quickReactions[0] ?? "👍");
   const isFolderMessage = Boolean(message.attachments?.some((attachment) => attachment.folder_name));
   const supportsCopy = !isFolderMessage && Boolean(message.body || message.attachments?.some((attachment) => attachment.file_kind === "image"));
 
@@ -97,7 +99,9 @@ export function MessageActionMenu({
   const toolbarPlacement = isOwn ? "right-full mr-1.5" : "left-full ml-1.5";
   const likePlacement = isOwn ? "left-[-12px]" : "right-[-12px]";
   const reactionBarPlacement = isOwn ? "right-full mr-2" : "left-full ml-2";
-  const quickButtonEmoji = quickReactions[0] ?? "👍";
+  const quickButtonEmoji = quickReactions.includes(selectedQuickReaction)
+    ? selectedQuickReaction
+    : quickReactions[0] ?? "👍";
   const reveal = "pointer-events-none opacity-0 group-hover/message:pointer-events-auto group-hover/message:opacity-100 group-focus-within/message:pointer-events-auto group-focus-within/message:opacity-100";
 
   function toggleActionsMenu() {
@@ -144,12 +148,13 @@ export function MessageActionMenu({
 
   function triggerQuickReaction() {
     if (burstTimeoutRef.current !== null) window.clearTimeout(burstTimeoutRef.current);
+    setBurstId((current) => current + 1);
     setIsBursting(true);
     burstTimeoutRef.current = window.setTimeout(() => {
       setIsBursting(false);
       burstTimeoutRef.current = null;
-    }, 680);
-    onReact(quickButtonEmoji);
+    }, 640);
+    onAddReaction(quickButtonEmoji);
   }
 
   return (
@@ -188,11 +193,12 @@ export function MessageActionMenu({
         >
           {quickReactions.map((emoji) => (
             <button
-              aria-label={`Thả ${emoji}`}
-              aria-pressed={selectedReactions.includes(emoji)}
-              className={`grid size-9 shrink-0 place-items-center rounded-full transition-transform duration-150 hover:scale-110 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${selectedReactions.includes(emoji) ? "bg-white/10 ring-1 ring-[var(--accent)]" : ""}`}
+              aria-label={`Chọn cảm xúc ${emoji}`}
+              aria-pressed={selectedQuickReaction === emoji}
+              className={`grid size-9 shrink-0 place-items-center rounded-full transition-transform duration-150 hover:scale-110 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${selectedQuickReaction === emoji ? "bg-white/10 ring-1 ring-[var(--accent)]" : ""}`}
               key={emoji}
-              onClick={() => onReact(emoji)}
+              onClick={() => setSelectedQuickReaction(emoji)}
+              title={`Chọn ${emoji}`}
               type="button"
             >
               <ReactionEmoji emoji={emoji} size={24} />
@@ -225,7 +231,7 @@ export function MessageActionMenu({
         <button
           data-message-quick-reaction="true"
           data-message-hover-control="true"
-          aria-label={`Thả hoặc gỡ ${quickButtonEmoji}`}
+          aria-label={`Thả ${quickButtonEmoji}`}
           aria-pressed={selectedReactions.includes(quickButtonEmoji)}
           className={`relative grid size-9 place-items-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-elevated)] shadow-md transition duration-150 hover:scale-110 hover:bg-[var(--surface-panel)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${reveal} ${isOpen ? "pointer-events-auto opacity-100" : ""}`}
           onClick={triggerQuickReaction}
@@ -234,9 +240,9 @@ export function MessageActionMenu({
         >
           <ReactionEmoji emoji={quickButtonEmoji} size={21} />
           {isBursting ? (
-            <span aria-hidden="true" className="pointer-events-none absolute inset-0">
-              {Array.from({ length: 6 }, (_, index) => (
-                <span className={`reaction-firework reaction-firework-${index + 1}`} key={index}>
+            <span aria-hidden="true" className="pointer-events-none absolute inset-0" key={burstId}>
+              {Array.from({ length: 12 }, (_, index) => (
+                <span className={`reaction-firework reaction-firework-${index + 1}`} key={`${burstId}-${index}`}>
                   <ReactionEmoji emoji={quickButtonEmoji} size={14} />
                 </span>
               ))}

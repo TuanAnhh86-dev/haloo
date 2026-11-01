@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Icon, type IconName } from "@/components/chat/shared/chat-icons";
 import { useAppTheme } from "@/components/theme/theme-provider";
+import { useAnimatedClose } from "@/hooks/use-animated-close";
 
 const sections: { id: string; label: string; icon: IconName }[] = [
   { id: "general", label: "Cài đặt chung", icon: "settings" },
@@ -12,27 +13,26 @@ const sections: { id: string; label: string; icon: IconName }[] = [
   { id: "data", label: "Quản lý dữ liệu", icon: "database" },
   { id: "appearance", label: "Giao diện", icon: "appearance" },
   { id: "notifications", label: "Thông báo", icon: "bell" },
-  { id: "messages", label: "Tin nhắn", icon: "chat" },
   { id: "calls", label: "Cài đặt cuộc gọi", icon: "phone" },
-  { id: "utilities", label: "Tiện ích", icon: "sliders" },
 ];
 
 export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const [activeSection, setActiveSection] = useState("appearance");
   const { theme, setTheme } = useAppTheme();
+  const { isClosing, closeWithAnimation } = useAnimatedClose(onClose);
   const active = sections.find((section) => section.id === activeSection) ?? sections[0];
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape") closeWithAnimation();
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
+  }, [closeWithAnimation]);
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/65 p-2 sm:p-5" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <section aria-labelledby="settings-dialog-heading" aria-modal="true" className="flex h-[min(92dvh,900px)] w-full max-w-[1050px] flex-col overflow-hidden rounded-lg border border-white/5 bg-[var(--background)] text-[var(--foreground)] shadow-2xl md:flex-row" role="dialog">
+    <div className="motion-overlay fixed inset-0 z-[100] flex items-center justify-center bg-black/65 p-2 sm:p-5" data-motion-closing={isClosing || undefined} onMouseDown={(event) => { if (event.target === event.currentTarget) closeWithAnimation(); }}>
+      <section aria-labelledby="settings-dialog-heading" aria-modal="true" className="flex h-[min(92dvh,900px)] w-full max-w-[1050px] flex-col overflow-hidden rounded-lg border border-white/5 bg-[var(--background)] text-[var(--foreground)] shadow-2xl md:flex-row" data-motion-closing={isClosing || undefined} role="dialog">
         <aside className="flex max-h-[12rem] w-full shrink-0 flex-col bg-[var(--surface-panel)] p-2 md:max-h-none md:w-[230px] md:p-4">
           <h2 className="px-3 py-2 text-lg font-semibold md:py-3 md:text-xl" id="settings-dialog-heading">Cài đặt</h2>
           <nav aria-label="Các mục cài đặt" className="mt-1 flex min-h-0 gap-1 overflow-x-auto overflow-y-hidden md:mt-2 md:flex-1 md:flex-col md:gap-1 md:overflow-x-hidden md:overflow-y-auto">
@@ -46,10 +46,11 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         </aside>
 
         <main className="relative min-h-0 min-w-0 flex-1 overflow-y-auto px-4 pb-6 pt-14 sm:px-8 sm:pt-16">
-          <button aria-label="Đóng cài đặt" className="absolute right-4 top-3 grid size-10 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:right-5 sm:top-4" onClick={onClose} type="button"><span aria-hidden="true" className="text-4xl font-light leading-none">×</span></button>
-          <h3 className="mb-5 text-xl font-semibold sm:text-2xl">{active.label}</h3>
-          {activeSection === "appearance" ? (
-            <section aria-label="Tùy chọn giao diện" className="rounded-xl bg-[var(--surface-elevated)] p-4 sm:p-5">
+          <button aria-label="Đóng cài đặt" className="absolute right-4 top-3 grid size-10 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:right-5 sm:top-4" onClick={closeWithAnimation} type="button"><span aria-hidden="true" className="text-4xl font-light leading-none">×</span></button>
+          <div className="motion-content-enter" key={activeSection}>
+            <h3 className="mb-5 text-xl font-semibold sm:text-2xl">{active.label}</h3>
+            {activeSection === "appearance" ? (
+            <section aria-label="Tùy chọn giao diện" className="motion-card rounded-xl bg-[var(--surface-elevated)] p-4 sm:p-5">
               <div className="flex items-center justify-between gap-4">
                 <div>
                   <h4 className="font-medium">Giao diện sáng/tối</h4>
@@ -60,9 +61,10 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
                 </button>
               </div>
             </section>
-          ) : (
-            <p className="rounded-xl bg-[var(--surface-elevated)] p-5 text-sm text-[var(--text-secondary)]">Mục này hiện chưa có tùy chọn.</p>
-          )}
+            ) : (
+              <p className="rounded-xl bg-[var(--surface-elevated)] p-5 text-sm text-[var(--text-secondary)]">Mục này hiện chưa có tùy chọn.</p>
+            )}
+          </div>
         </main>
       </section>
     </div>

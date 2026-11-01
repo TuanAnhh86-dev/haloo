@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { useChatController } from "@/hooks/chat/use-chat-controller";
@@ -58,7 +59,7 @@ export function ChatHome() {
     setSearchError, setIsSearching, setDraft, openConversation,
     retryConversationLoad, retryMessageLoad, loadOlderMessages, copyMessage, enqueueMessage,
     openDirectConversation, queueSelectedFiles, removeSelectedFile, removeSelectedFolder, handleSend,
-    setReplyTarget, setForwardTarget, reactToMessage, updateQuickReactionEmojis, resetQuickReactionEmojis,
+    setReplyTarget, setForwardTarget, reactToMessage, addReactionToMessage, updateQuickReactionEmojis, resetQuickReactionEmojis,
     togglePin, recallOwnMessage,
     deleteMessageForMe, forwardMessageToConversations, navigateToMessage,
   } = useChatController();
@@ -160,7 +161,7 @@ export function ChatHome() {
 
   return (
     <main className="h-dvh overflow-hidden bg-[var(--background)] text-[var(--foreground)]">
-      <div className="flex h-full w-full">
+      <div className="chat-mobile-stage flex h-full w-full">
         <aside className={`${isSidebarCollapsed ? "hidden lg:flex" : "hidden"} relative w-14 shrink-0 flex-col items-center justify-between border-r border-[var(--border-subtle)] bg-[var(--surface-panel)] py-4`}>
           <nav aria-label="Điều hướng chính" className="flex flex-col items-center gap-3">
             <Link aria-label="Haloo trang chủ" className="mb-1 block rounded-lg p-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]" href="/">
@@ -184,7 +185,7 @@ export function ChatHome() {
         </aside>
 
         <section
-          className={`${isThreadOpen ? "hidden" : "flex"} ${isSidebarCollapsed ? "lg:hidden" : ""} relative w-full min-w-0 shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--surface-panel)] md:flex md:w-[260px] lg:w-[320px] xl:w-[360px] 2xl:w-[400px]`}
+          className={`motion-mobile-panel ${isThreadOpen ? "motion-mobile-panel-hidden" : "motion-mobile-panel-visible"} ${isSidebarCollapsed ? "lg:hidden" : ""} relative flex w-full min-w-0 shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--surface-panel)] md:w-[260px] lg:w-[36vw]`}
         >
           <header className="flex h-[76px] shrink-0 items-center justify-between gap-3 px-4 sm:px-5">
             <div className="flex min-w-0 items-center gap-3">
@@ -275,7 +276,7 @@ export function ChatHome() {
                 <div className="space-y-1">
                   {searchResults.map((profile) => (
                     <button
-                      className="flex min-h-[68px] w-full items-center gap-3 border-b border-[var(--border-subtle)] px-3 text-left transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)] disabled:cursor-wait disabled:opacity-60"
+                      className="motion-card flex min-h-[68px] w-full items-center gap-3 border-b border-[var(--border-subtle)] px-3 text-left transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)] disabled:cursor-wait disabled:opacity-60"
                       disabled={openingUserId !== null}
                       key={profile.id}
                       onClick={() => void openDirectConversation(profile)}
@@ -311,7 +312,7 @@ export function ChatHome() {
                   {conversations.map((conversation) => (
                     <button
                       aria-pressed={activeId === conversation.id}
-                      className={`flex min-h-[72px] w-full items-center gap-3 rounded-lg px-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)] ${
+                      className={`motion-card flex min-h-[72px] w-full items-center gap-3 rounded-lg px-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)] ${
                         activeId === conversation.id
                           ? "bg-[var(--active-surface)]"
                           : "hover:bg-[var(--surface-elevated)]"
@@ -376,7 +377,7 @@ export function ChatHome() {
         </section>
 
         <section
-          className={`${isThreadOpen ? "flex" : "hidden"} relative min-w-0 flex-1 flex-col overflow-hidden bg-[var(--chat-canvas)] md:flex`}
+          className={`motion-mobile-panel ${isThreadOpen ? "motion-mobile-panel-visible" : "motion-mobile-panel-hidden"} relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--chat-canvas)]`}
         >
           <header className="flex h-[72px] shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 sm:h-[88px] sm:px-5">
             <div className="flex min-w-0 items-center gap-3">
@@ -596,14 +597,21 @@ export function ChatHome() {
               ) : null}
               {!isLoadingMessages && !messageError && messages.length === 0 ? (
                 <div className="my-auto grid place-items-center px-6 py-12 text-center">
-                  <Icon className="size-8 text-[var(--text-secondary)]" name="chat" />
+                  <Image
+                    alt=""
+                    aria-hidden="true"
+                    className="chat-empty-cat size-[72px] object-contain"
+                    height={72}
+                    src="/meomeo.webp"
+                    width={72}
+                  />
                   <p className="mt-4 text-base font-semibold text-[var(--foreground)]">
                     {activeConversation ? "Chưa có tin nhắn" : "Chọn người để bắt đầu"}
                   </p>
                   <p className="mt-2 max-w-sm text-sm leading-5 text-[var(--text-secondary)]">
                     {activeConversation
-                      ? "Gửi lời chào đầu tiên nhé. Tin nhắn sẽ được lưu vào cuộc trò chuyện này."
-                      : "Tìm tên hoặc username ở cột bên trái."}
+                      ? "Gửi lời chào đầu tiên nha !"
+                      : "Tìm tên hoặc username để bắt đầu trò chuyện."}
                   </p>
                 </div>
               ) : null}
@@ -802,7 +810,7 @@ export function ChatHome() {
                             onForward={() => { setForwardTarget([message]); setActiveMessageActionsId(null); }}
                             onSelectForForward={() => selectMessageForForward(message)}
                             onPin={() => { void togglePin(message); setActiveMessageActionsId(null); }}
-                            onReact={(emoji) => { void reactToMessage(message, emoji); }}
+                            onAddReaction={(emoji) => { void addReactionToMessage(message, emoji); }}
                             onRecall={() => {
                               if (window.confirm("Thu hồi tin nhắn này với tất cả thành viên?")) {
                                 void recallOwnMessage(message);

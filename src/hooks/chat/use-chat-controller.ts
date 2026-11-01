@@ -34,11 +34,12 @@ import {
 } from "@/lib/chat/message-service";
 import { createClient, type SupabaseBrowserClient } from "@/lib/supabase/client";
 import {
+  addMessageReaction,
   hideMessageForUser,
   loadMessageInteractions,
+  removeMessageReactions,
   recallMessage as persistRecallMessage,
   toggleConversationPin,
-  toggleMessageReaction,
   type ConversationPin,
 } from "@/lib/chat/message-action-service";
 import { getSupabaseConfig, SUPABASE_CONFIG_ERROR } from "@/lib/supabase/config";
@@ -112,6 +113,7 @@ export function useChatController() {
   const copyFeedbackTimeoutRef = useRef<number | null>(null);
   const interactionLoadSequenceRef = useRef(new Map<string, number>());
   const reactionToggleQueuesRef = useRef(new Map<string, Promise<void>>());
+  const pendingReactionWritesRef = useRef(new Map<string, { conversationId: string; count: number }>());
   const quickReactionSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const quickReactionSaveVersionRef = useRef(0);
   const committedQuickReactionsRef = useRef<string[]>([...QUICK_REACTION_DEFAULTS]);
@@ -179,7 +181,11 @@ export function useChatController() {
       setActionError(describeSupabaseError(error));
       return;
     }
-    replaceConversationReactions(conversationId, reactions);
+    const hasPendingReactionWrites = [...pendingReactionWritesRef.current.values()]
+      .some((pending) => pending.conversationId === conversationId && pending.count > 0);
+    if (!hasPendingReactionWrites) {
+      replaceConversationReactions(conversationId, reactions);
+    }
     setConversationPins((current) => {
       const same = current.length === pins.length && current.every((pin) => {
         const next = pins.find((candidate) => candidate.message_id === pin.message_id);
@@ -188,6 +194,27 @@ export function useChatController() {
       return same ? current : pins;
     });
   }, [activeId]);
+
+  function beginReactionWrite(messageId: string, conversationId: string) {
+    const pending = pendingReactionWritesRef.current.get(messageId);
+    pendingReactionWritesRef.current.set(messageId, {
+      conversationId,
+      count: (pending?.count ?? 0) + 1,
+    });
+  }
+
+  async function finishReactionWrite(messageId: string, conversationId: string) {
+    const pending = pendingReactionWritesRef.current.get(messageId);
+    if (!pending || pending.count <= 1) {
+      pendingReactionWritesRef.current.delete(messageId);
+      await reloadInteractions(conversationId);
+      return;
+    }
+    pendingReactionWritesRef.current.set(messageId, {
+      ...pending,
+      count: pending.count - 1,
+    });
+  }
 
   useEffect(() => {
     const maybeClient = createClient();
@@ -742,7 +769,12 @@ export function useChatController() {
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "message_reactions", filter: `conversation_id=eq.${conversationId}` },
-        () => void reloadInteractions(conversationId),
+        (payload) => {
+          const row = (payload.eventType === "DELETE" ? payload.old : payload.new) as Record<string, unknown>;
+          const messageId = typeof row.message_id === "string" ? row.message_id : null;
+          if (messageId && pendingReactionWritesRef.current.has(messageId)) return;
+          void reloadInteractions(conversationId);
+        },
       )
       .on(
         "postgres_changes",
@@ -1395,14 +1427,19 @@ export function useChatController() {
     if (!currentUserId || message.local_send_state || message.recalled_at) return;
     const client = createClient();
     if (!client) return;
-    const existing = getMessageReactions(message.id).find((reaction) =>
+    const existing = getMessageReactions(message.id).filter((reaction) =>
       reaction.message_id === message.id &&
       reaction.user_id === currentUserId &&
       reaction.reaction_emoji === emoji,
     );
+    const emojiCount = getMessageReactions(message.id).filter(
+      (reaction) => reaction.reaction_emoji === emoji,
+    ).length;
+    if (existing.length === 0 && emojiCount >= 999) return;
     const pendingId = `pending:${crypto.randomUUID()}`;
-    updateMessageReactions(message.id, message.conversation_id, (current) => existing
-      ? current.filter((reaction) => reaction.id !== existing.id)
+    beginReactionWrite(message.id, message.conversation_id);
+    updateMessageReactions(message.id, message.conversation_id, (current) => existing.length
+      ? current.filter((reaction) => !existing.some((item) => item.id === reaction.id))
       : [...current, {
           id: pendingId,
           conversation_id: message.conversation_id,
@@ -1414,8 +1451,11 @@ export function useChatController() {
     const operationKey = `${message.id}:${currentUserId}:${emoji}`;
     const previousOperation = reactionToggleQueuesRef.current.get(operationKey) ?? Promise.resolve();
     const operation = previousOperation.catch(() => undefined).then(async () => {
-      await toggleMessageReaction(client, message.conversation_id, message.id, currentUserId, emoji);
-      await reloadInteractions(message.conversation_id);
+      if (existing.length) {
+        await removeMessageReactions(client, message.conversation_id, message.id, emoji);
+      } else {
+        await addMessageReaction(client, message.conversation_id, message.id, emoji);
+      }
     });
     reactionToggleQueuesRef.current.set(operationKey, operation);
     try {
@@ -1423,15 +1463,62 @@ export function useChatController() {
     } catch (error) {
       updateMessageReactions(message.id, message.conversation_id, (current) => {
         const withoutOptimistic = current.filter((reaction) => reaction.id !== pendingId);
-        return existing && !withoutOptimistic.some((reaction) => reaction.id === existing.id)
-          ? [...withoutOptimistic, existing]
-          : withoutOptimistic;
+        const existingIds = new Set(withoutOptimistic.map((reaction) => reaction.id));
+        return [
+          ...withoutOptimistic,
+          ...existing.filter((reaction) => !existingIds.has(reaction.id)),
+        ];
       });
       setActionError(describeSupabaseError(error));
     } finally {
       if (reactionToggleQueuesRef.current.get(operationKey) === operation) {
         reactionToggleQueuesRef.current.delete(operationKey);
       }
+      await finishReactionWrite(message.id, message.conversation_id);
+    }
+  }
+
+  async function addReactionToMessage(message: ChatMessage, emoji: string) {
+    if (!currentUserId || message.local_send_state || message.recalled_at) return;
+    const client = createClient();
+    if (!client) return;
+
+    const emojiCount = getMessageReactions(message.id).filter(
+      (reaction) => reaction.reaction_emoji === emoji,
+    ).length;
+    if (emojiCount >= 999) return;
+
+    const pendingId = `pending:${crypto.randomUUID()}`;
+    beginReactionWrite(message.id, message.conversation_id);
+    updateMessageReactions(message.id, message.conversation_id, (current) => [
+      ...current,
+      {
+        id: pendingId,
+        conversation_id: message.conversation_id,
+        message_id: message.id,
+        user_id: currentUserId,
+        reaction_emoji: emoji,
+      },
+    ]);
+    setActionError(null);
+    const operationKey = `${message.id}:${currentUserId}:${emoji}`;
+    const previousOperation = reactionToggleQueuesRef.current.get(operationKey) ?? Promise.resolve();
+    const operation = previousOperation.catch(() => undefined).then(async () => {
+      await addMessageReaction(client, message.conversation_id, message.id, emoji);
+    });
+    reactionToggleQueuesRef.current.set(operationKey, operation);
+    try {
+      await operation;
+    } catch (error) {
+      updateMessageReactions(message.id, message.conversation_id, (current) =>
+        current.filter((reaction) => reaction.id !== pendingId),
+      );
+      setActionError(describeSupabaseError(error));
+    } finally {
+      if (reactionToggleQueuesRef.current.get(operationKey) === operation) {
+        reactionToggleQueuesRef.current.delete(operationKey);
+      }
+      await finishReactionWrite(message.id, message.conversation_id);
     }
   }
 
@@ -1959,7 +2046,7 @@ export function useChatController() {
     startNewConversation, openConversation, retryConversationLoad,
     retryMessageLoad, loadOlderMessages, copyMessage, enqueueMessage,
     openDirectConversation, queueSelectedFiles, removeSelectedFile, removeSelectedFolder, handleSend,
-    reactToMessage, updateQuickReactionEmojis, resetQuickReactionEmojis,
+    reactToMessage, addReactionToMessage, updateQuickReactionEmojis, resetQuickReactionEmojis,
     togglePin, recallOwnMessage, deleteMessageForMe,
     forwardMessageToConversations, navigateToMessage,
     selectMessageForForward, startForwardSelectedMessages,

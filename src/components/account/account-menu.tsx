@@ -164,8 +164,13 @@ export function AccountMenu({
               <span className="min-w-0 flex-1">Chuyển đổi tài khoản nhanh</span>
               <Icon className={`size-4 text-[var(--text-secondary)] transition-transform ${isSwitchListOpen ? "rotate-180" : ""}`} name="down" />
             </button>
-            {isSwitchListOpen ? (
-              <div className="mx-2 mb-2 max-h-56 overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-1.5" aria-label="Tài khoản đã đăng nhập trên thiết bị này">
+            <div
+              aria-hidden={!isSwitchListOpen}
+              className={`motion-accordion ${isSwitchListOpen ? "is-open" : ""}`}
+              inert={!isSwitchListOpen}
+            >
+              <div className="motion-accordion-inner">
+                <div className="mx-2 mb-2 max-h-56 overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-1.5">
                 <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">Tài khoản trên thiết bị này</p>
                 {accounts.map((account) => {
                   const isCurrent = account.userId === profile?.id;
@@ -198,8 +203,9 @@ export function AccountMenu({
                 >
                   <Icon className="size-4" name="plus" /> Thêm tài khoản
                 </Link>
+                </div>
               </div>
-            ) : null}
+            </div>
 
             <button
               className="flex min-h-12 w-full items-center gap-3 rounded-lg px-3 text-left text-sm text-[var(--foreground)] transition-colors hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"

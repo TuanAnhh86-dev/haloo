@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/chat/shared/chat-icons";
 import { ProfilePhotoEditor } from "@/components/account/profile-photo-editor";
+import { useAnimatedClose } from "@/hooks/use-animated-close";
 import { createClient } from "@/lib/supabase/client";
 import { describeSupabaseError } from "@/lib/chat/chat-utils";
 import type { UserProfile } from "@/types/chat";
@@ -32,6 +33,7 @@ function isValidPhoneNumber(value: string) {
 }
 
 export function AccountProfileDialog({ profile, onClose }: { profile: UserProfile | null; onClose: () => void }) {
+  const { isClosing, closeWithAnimation } = useAnimatedClose(onClose);
   const [details, setDetails] = useState(EMPTY_DETAILS);
   const [isLoadingDetails, setIsLoadingDetails] = useState(Boolean(profile));
   const [isEditing, setIsEditing] = useState(false);
@@ -90,11 +92,11 @@ export function AccountProfileDialog({ profile, onClose }: { profile: UserProfil
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape") closeWithAnimation();
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
+  }, [closeWithAnimation]);
 
   async function uploadCover(file: File) {
     if (!profile) return;
@@ -160,11 +162,11 @@ export function AccountProfileDialog({ profile, onClose }: { profile: UserProfil
     : loadingLabel;
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/65 p-2 sm:p-5" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <section aria-labelledby="profile-dialog-heading" aria-modal="true" className="account-profile-dialog flex h-[min(92dvh,980px)] w-full max-w-[460px] flex-col overflow-hidden rounded-lg border border-white/5 bg-[var(--surface-panel)] text-[var(--foreground)] shadow-2xl" role="dialog">
+    <div className="motion-overlay fixed inset-0 z-[100] flex items-center justify-center bg-black/65 p-2 sm:p-5" data-motion-closing={isClosing || undefined} onMouseDown={(event) => { if (event.target === event.currentTarget) closeWithAnimation(); }}>
+      <section aria-labelledby="profile-dialog-heading" aria-modal="true" className="account-profile-dialog flex h-[min(92dvh,980px)] w-full max-w-[460px] flex-col overflow-hidden rounded-lg border border-white/5 bg-[var(--surface-panel)] text-[var(--foreground)] shadow-2xl" data-motion-closing={isClosing || undefined} role="dialog">
         <header className="account-profile-dialog-header flex h-16 shrink-0 items-center justify-between bg-[var(--surface-elevated)] px-5 sm:h-20 sm:px-6">
           <h2 className="text-lg font-semibold sm:text-2xl" id="profile-dialog-heading">Thông tin tài khoản</h2>
-          <button aria-label="Đóng thông tin tài khoản" className="grid size-10 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-white/5 hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={onClose} type="button"><span aria-hidden="true" className="text-4xl font-light leading-none">×</span></button>
+          <button aria-label="Đóng thông tin tài khoản" className="grid size-10 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-white/5 hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={closeWithAnimation} type="button"><span aria-hidden="true" className="text-4xl font-light leading-none">×</span></button>
         </header>
 
         <div className="account-profile-dialog-scroll min-h-0 flex-1 overflow-y-auto">

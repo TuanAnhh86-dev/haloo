@@ -50,48 +50,32 @@ export async function loadMessageInteractions(
   };
 }
 
-export async function toggleMessageReaction(
+export async function addMessageReaction(
   client: SupabaseBrowserClient,
   conversationId: string,
   messageId: string,
-  userId: string,
   emoji: string,
 ) {
-  const { data: existing, error: lookupError } = await client
-    .from("message_reactions")
-    .select("id")
-    .eq("message_id", messageId)
-    .eq("user_id", userId)
-    .eq("reaction_emoji", emoji)
-    .maybeSingle();
-  if (lookupError) throw lookupError;
-
-  if (existing) {
-    const { error } = await client
-      .from("message_reactions")
-      .delete()
-      .eq("id", existing.id);
-    if (error) throw error;
-    return null;
-  }
-
-  const { error: upsertError } = await client
-    .from("message_reactions")
-    .upsert(
-      { conversation_id: conversationId, message_id: messageId, user_id: userId, reaction_emoji: emoji },
-      { onConflict: "message_id,user_id,reaction_emoji", ignoreDuplicates: true },
-    );
-  if (upsertError) throw upsertError;
-
-  const { data, error } = await client
-    .from("message_reactions")
-    .select("id, conversation_id, message_id, user_id, reaction_emoji")
-    .eq("message_id", messageId)
-    .eq("user_id", userId)
-    .eq("reaction_emoji", emoji)
-    .single();
+  const { error } = await client.rpc("add_message_reaction", {
+    p_conversation_id: conversationId,
+    p_message_id: messageId,
+    p_reaction_emoji: emoji,
+  });
   if (error) throw error;
-  return data as MessageReaction;
+}
+
+export async function removeMessageReactions(
+  client: SupabaseBrowserClient,
+  conversationId: string,
+  messageId: string,
+  emoji: string,
+) {
+  const { error } = await client.rpc("remove_message_reaction", {
+    p_conversation_id: conversationId,
+    p_message_id: messageId,
+    p_reaction_emoji: emoji,
+  });
+  if (error) throw error;
 }
 
 export async function toggleConversationPin(
