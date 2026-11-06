@@ -275,8 +275,11 @@ function getNodeTextBefore(root: Node, target: Node, targetOffset: number): stri
   return result;
 }
 
-export function OpenMojiText({ text }: { text: string }) {
-  return Array.from(emojiSegmenter.segment(text), ({ segment }, index) => {
+const URL_REGEX = /(https?:\/\/[^\s<>"{}|\\^`[\]]+|www\.[^\s<>"{}|\\^`[\]]+)/gi;
+
+function renderSegmentWithEmoji(text: string, emojiScale: number, prefix: string) {
+  const segments = Array.from(emojiSegmenter.segment(text), ({ segment }) => segment);
+  return segments.map((segment, index) => {
     const emoji = catalogByEmoji.get(normalizeEmoji(segment));
     if (!emoji) return segment;
 
@@ -285,14 +288,79 @@ export function OpenMojiText({ text }: { text: string }) {
         alt={segment}
         className="inline-block select-none align-[-0.15em]"
         draggable={false}
-        key={`${index}:${emoji.emoji}`}
+        key={`${prefix}:${index}:${emoji.emoji}`}
         src={`/openmoji/${getOpenMojiCode(emoji.emoji)}.svg`}
         title={emoji.name}
         unoptimized
         width={20}
         height={20}
-        style={{ width: "1.2em", height: "1.2em" }}
+        style={{ width: `${1.2 * emojiScale}em`, height: `${1.2 * emojiScale}em` }}
       />
     );
   });
+}
+
+export function OpenMojiText({
+  text,
+  enlargeEmojiOnly = false,
+}: {
+  text: string;
+  enlargeEmojiOnly?: boolean;
+}) {
+  const segments = Array.from(emojiSegmenter.segment(text), ({ segment }) => segment);
+  const hasEmoji = segments.some((segment) => catalogByEmoji.has(normalizeEmoji(segment)));
+  const isEmojiOnly =
+    hasEmoji &&
+    segments.every(
+      (segment) =>
+        !segment.trim() || catalogByEmoji.has(normalizeEmoji(segment)),
+    );
+  const emojiScale = enlargeEmojiOnly && isEmojiOnly ? 2.5 : 1;
+
+  // Split text by URLs to render clickable links
+  const elements: React.ReactNode[] = [];
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  const regex = new RegExp(URL_REGEX);
+
+  while ((match = regex.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      const plainText = text.slice(lastIndex, match.index);
+      elements.push(
+        <span key={`txt-${lastIndex}`}>
+          {renderSegmentWithEmoji(plainText, emojiScale, `t-${lastIndex}`)}
+        </span>,
+      );
+    }
+    const rawUrl = match[0];
+    const href = rawUrl.startsWith("http://") || rawUrl.startsWith("https://")
+      ? rawUrl
+      : `https://${rawUrl}`;
+
+    elements.push(
+      <a
+        className="underline underline-offset-2 break-all text-blue-400 hover:text-blue-300 transition-colors"
+        href={href}
+        key={`lnk-${match.index}`}
+        onClick={(event) => event.stopPropagation()}
+        rel="noopener noreferrer"
+        target="_blank"
+        title={rawUrl}
+      >
+        {rawUrl}
+      </a>,
+    );
+    lastIndex = match.index + rawUrl.length;
+  }
+
+  if (lastIndex < text.length) {
+    const trailingText = text.slice(lastIndex);
+    elements.push(
+      <span key={`txt-${lastIndex}`}>
+        {renderSegmentWithEmoji(trailingText, emojiScale, `t-${lastIndex}`)}
+      </span>,
+    );
+  }
+
+  return elements.length > 0 ? <>{elements}</> : null;
 }

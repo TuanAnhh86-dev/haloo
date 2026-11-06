@@ -30,6 +30,77 @@ import {
   getLocalDateKey,
   shouldShowMessageTime,
 } from "@/lib/chat/chat-utils";
+
+function canSelectForBulkActions(message: ChatMessage) {
+  if (message.local_send_state || message.recalled_at) return false;
+  const attachments = message.attachments ?? [];
+  if (attachments.length === 0) return Boolean(message.body.trim());
+  return attachments.every((attachment) => Boolean(attachment.folder_name));
+}
+
+const WORK_COMMAND_SAMPLES = [
+  {
+    label: "Việc cần làm",
+    description: "Tạo danh sách đầu việc",
+    text: "Việc cần làm:\n- [ ] ",
+  },
+  {
+    label: "Biên bản họp",
+    description: "Ghi nhanh nội dung cuộc họp",
+    text: "Biên bản họp\nThời gian: \nThành phần: \nNội dung chính: \nViệc cần làm: ",
+  },
+  {
+    label: "Cập nhật tiến độ",
+    description: "Chia sẻ tình hình công việc",
+    text: "Cập nhật tiến độ\nĐã hoàn thành: \nĐang thực hiện: \nVướng mắc: \nBước tiếp theo: ",
+  },
+  {
+    label: "Kế hoạch công việc",
+    description: "Phác thảo mục tiêu và thời hạn",
+    text: "Kế hoạch công việc\nMục tiêu: \nCác bước: \nThời hạn: ",
+  },
+] as const;
+
+function formatVoiceDuration(seconds: number) {
+  const safeSeconds = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
+  return `${Math.floor(safeSeconds / 60)}:${String(safeSeconds % 60).padStart(2, "0")}`;
+}
+
+type VoicePreviewDraft = {
+  file: File;
+  url: string;
+  duration: number;
+  currentTime: number;
+  isPlaying: boolean;
+};
+
+function BulkActionButton({
+  icon,
+  label,
+  onClick,
+  danger = false,
+}: {
+  icon: "copy" | "download" | "forward" | "trash" | "undo";
+  label: string;
+  onClick: () => void;
+  danger?: boolean;
+}) {
+  return (
+    <button
+      className={`flex min-h-10 shrink-0 items-center gap-2 rounded-full px-3 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
+        danger
+          ? "bg-[#a81818]/55 text-white/85 hover:bg-[#a81818] hover:text-white"
+          : "bg-white/[0.035] text-[var(--text-secondary)] hover:bg-white/[0.08] hover:text-[var(--foreground)]"
+      }`}
+      onClick={onClick}
+      type="button"
+    >
+      <Icon className="size-4" name={icon} />
+      {label}
+    </button>
+  );
+}
+
 export function ChatHome() {
   const [isForwardingMessage, setIsForwardingMessage] = useState(false);
   const [forwardError, setForwardError] = useState<string | null>(null);
@@ -39,13 +110,29 @@ export function ChatHome() {
   const hoveredMessageInteractionRef = useRef<HTMLElement | null>(null);
   const emojiPickerRef = useRef<HTMLDivElement>(null);
   const emojiPickerButtonRef = useRef<HTMLButtonElement>(null);
+  const composerMenuRef = useRef<HTMLDivElement>(null);
+  const voiceRecorderRef = useRef<MediaRecorder | null>(null);
+  const voiceStreamRef = useRef<MediaStream | null>(null);
+  const voiceChunksRef = useRef<Blob[]>([]);
+  const voiceStartedAtRef = useRef<number | null>(null);
+  const voicePreviewAudioRef = useRef<HTMLAudioElement>(null);
+  const voicePreviewUrlsRef = useRef(new Map<string, string>());
+  const shouldSendOnRecordStopRef = useRef(false);
+  const isMountedRef = useRef(true);
+  const [isRecordingVoice, setIsRecordingVoice] = useState(false);
+  const [isStartingVoiceRecording, setIsStartingVoiceRecording] = useState(false);
+  const [voiceRecordingSeconds, setVoiceRecordingSeconds] = useState(0);
+  const [voicePreviewsByConversation, setVoicePreviewsByConversation] = useState<
+    Record<string, VoicePreviewDraft>
+  >({});
+  const [voiceError, setVoiceError] = useState<string | null>(null);
   const {
     currentUserId, currentProfile, isLoadingProfile, profileError, conversations, isLoadingConversations,
     conversationListError, activeId, isThreadOpen, messages, activeMessageActionsId,
     copyStatus, isLoadingMessages, messageError, isMessageLoadError,
     hasOlderMessages, isLoadingOlderMessages, olderMessagesError, deliveredMessageIds,
     draft, attachmentNotice, lightboxAttachment, isEmojiPickerOpen,
-    isAttachmentMenuOpen, pendingSendCount, realtimeStatus, search, searchResults,
+    isComposerMenuOpen, pendingSendCount, realtimeStatus, search, searchResults,
     isSearching, searchError, openingUserId, conversationError, searchInputRef,
     messageInputRef, mediaFileInputRef, folderFileInputRef, messagesEndRef,
     messagesScrollRef, shouldScrollToLatestRef, loadingOlderRef,
@@ -54,20 +141,33 @@ export function ChatHome() {
     quickReactionEmojis, isSavingQuickReactions, quickReactionPreferencesError,
     conversationPins, replyTarget, forwardTarget, actionError, highlightedMessageId,
     selectedForwardMessages, selectMessageForForward, startForwardSelectedMessages,
-    setShowJumpToLatest, setLightboxAttachment, setIsAttachmentMenuOpen,
+    setShowJumpToLatest, setLightboxAttachment, setIsComposerMenuOpen,
     setIsEmojiPickerOpen, setSearch, setConversationError, setSearchResults,
-    setSearchError, setIsSearching, setDraft, openConversation,
+    setSearchError,     setIsSearching, setDraft, draftsByConversation, openConversation,
     retryConversationLoad, retryMessageLoad, loadOlderMessages, copyMessage, enqueueMessage,
     openDirectConversation, queueSelectedFiles, removeSelectedFile, removeSelectedFolder, handleSend,
     setReplyTarget, setForwardTarget, reactToMessage, addReactionToMessage, updateQuickReactionEmojis, resetQuickReactionEmojis,
     togglePin, recallOwnMessage,
-    deleteMessageForMe, forwardMessageToConversations, navigateToMessage,
+    deleteMessageForMe, forwardMessageToConversations, navigateToMessage, sendEditedImage, sendVoiceMessage,
+    clearSelectedMessages, copySelectedMessages, saveMessageAttachments,
+    saveSelectedFolders, recallSelectedMessages, deleteSelectedMessages,
   } = useChatController();
   const { folders: selectedFolders, files: selectedStandaloneFiles } =
     groupFolderAttachments(selectedAttachments);
+  const activeVoicePreview = activeId ? voicePreviewsByConversation[activeId] ?? null : null;
   const imageGallery = messages.flatMap((message) =>
     (message.attachments ?? []).filter((attachment) => attachment.file_kind === "image"),
   );
+  const selectedMessagesHaveText = selectedForwardMessages.some(
+    (message) => Boolean(message.body.trim()),
+  );
+  const selectedMessagesHaveFolders = selectedForwardMessages.some(
+    (message) => Boolean(message.attachments?.length),
+  );
+  const selectionIsTextOnly = selectedMessagesHaveText && !selectedMessagesHaveFolders;
+  const selectionIsFolderOnly = selectedMessagesHaveFolders && !selectedMessagesHaveText;
+  const canRecallSelection = selectedForwardMessages.length > 0 &&
+    selectedForwardMessages.every((message) => message.sender_id === currentUserId);
   const visiblePins = conversationPins.filter((pin) => {
     const message = messages.find((item) => item.id === pin.message_id) ?? pin.message;
     return !message?.recalled_at;
@@ -90,6 +190,210 @@ export function ChatHome() {
     document.addEventListener("pointerdown", closePickerOnOutsideClick);
     return () => document.removeEventListener("pointerdown", closePickerOnOutsideClick);
   }, [isEmojiPickerOpen, setIsEmojiPickerOpen]);
+
+  useEffect(() => {
+    if (!isComposerMenuOpen) return;
+    function closeMenuOnOutsideClick(event: PointerEvent) {
+      if (!composerMenuRef.current?.contains(event.target as Node)) {
+        setIsComposerMenuOpen(false);
+      }
+    }
+    document.addEventListener("pointerdown", closeMenuOnOutsideClick);
+    return () => document.removeEventListener("pointerdown", closeMenuOnOutsideClick);
+  }, [isComposerMenuOpen, setIsComposerMenuOpen]);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (voiceRecorderRef.current?.state === "recording") voiceRecorderRef.current.stop();
+      voiceStreamRef.current?.getTracks().forEach((track) => track.stop());
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isRecordingVoice) return;
+    const updateDuration = () => {
+      if (voiceStartedAtRef.current !== null) {
+        setVoiceRecordingSeconds(Math.floor((Date.now() - voiceStartedAtRef.current) / 1000));
+      }
+    };
+    const intervalId = window.setInterval(updateDuration, 250);
+    return () => window.clearInterval(intervalId);
+  }, [isRecordingVoice]);
+
+  useEffect(() => {
+    const nextUrls = new Map(
+      Object.entries(voicePreviewsByConversation).map(([conversationId, preview]) => [
+        conversationId,
+        preview.url,
+      ]),
+    );
+    for (const [conversationId, url] of voicePreviewUrlsRef.current) {
+      if (nextUrls.get(conversationId) !== url) URL.revokeObjectURL(url);
+    }
+    voicePreviewUrlsRef.current = nextUrls;
+  }, [voicePreviewsByConversation]);
+
+  useEffect(() => {
+    voicePreviewAudioRef.current?.pause();
+  }, [activeId]);
+
+  useEffect(() => {
+    if (!isRecordingVoice) return;
+    function handleEnterWhileRecording(event: globalThis.KeyboardEvent) {
+      if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+        event.preventDefault();
+        const recorder = voiceRecorderRef.current;
+        if (recorder?.state === "recording") {
+          shouldSendOnRecordStopRef.current = true;
+          recorder.stop();
+        }
+      }
+    }
+    window.addEventListener("keydown", handleEnterWhileRecording, true);
+    return () => window.removeEventListener("keydown", handleEnterWhileRecording, true);
+  }, [isRecordingVoice]);
+
+  useEffect(() => () => {
+    for (const url of voicePreviewUrlsRef.current.values()) URL.revokeObjectURL(url);
+  }, []);
+
+  function updateVoicePreview(
+    conversationId: string,
+    update: (preview: VoicePreviewDraft) => VoicePreviewDraft,
+  ) {
+    setVoicePreviewsByConversation((current) => {
+      const preview = current[conversationId];
+      return preview
+        ? { ...current, [conversationId]: update(preview) }
+        : current;
+    });
+  }
+
+  async function toggleVoiceRecording() {
+    const activeRecorder = voiceRecorderRef.current;
+    if (activeRecorder?.state === "recording") {
+      activeRecorder.stop();
+      return;
+    }
+
+    setVoiceError(null);
+    setIsStartingVoiceRecording(true);
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setVoiceError("Trình duyệt này chưa hỗ trợ ghi âm.");
+      setIsStartingVoiceRecording(false);
+      return;
+    }
+
+    let stream: MediaStream | null = null;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const preferredMimeType = [
+        "audio/webm;codecs=opus",
+        "audio/ogg;codecs=opus",
+        "audio/mp4",
+      ].find((mimeType) => MediaRecorder.isTypeSupported(mimeType));
+      const recorder = new MediaRecorder(
+        stream,
+        preferredMimeType ? { mimeType: preferredMimeType } : undefined,
+      );
+      const mimeType = recorder.mimeType.split(";")[0].toLowerCase();
+      if (!["audio/webm", "audio/ogg", "audio/mp4"].includes(mimeType)) {
+        throw new Error("Trình duyệt không cung cấp định dạng ghi âm được hỗ trợ.");
+      }
+
+      voiceStreamRef.current = stream;
+      voiceRecorderRef.current = recorder;
+      voiceChunksRef.current = [];
+      voiceStartedAtRef.current = Date.now();
+      setVoiceRecordingSeconds(0);
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) voiceChunksRef.current.push(event.data);
+      };
+      recorder.onerror = () => {
+        voiceStreamRef.current?.getTracks().forEach((track) => track.stop());
+        voiceStreamRef.current = null;
+        voiceRecorderRef.current = null;
+        voiceStartedAtRef.current = null;
+        if (isMountedRef.current) {
+          setIsRecordingVoice(false);
+          setVoiceError("Không thể ghi âm. Hãy thử lại.");
+        }
+      };
+      recorder.onstop = () => {
+        stream?.getTracks().forEach((track) => track.stop());
+        voiceStreamRef.current = null;
+        voiceRecorderRef.current = null;
+        if (!isMountedRef.current) return;
+        setIsRecordingVoice(false);
+        const duration = voiceStartedAtRef.current === null
+          ? 0
+          : Math.floor((Date.now() - voiceStartedAtRef.current) / 1000);
+        voiceStartedAtRef.current = null;
+        const recording = new Blob(voiceChunksRef.current, { type: mimeType });
+        voiceChunksRef.current = [];
+        if (recording.size === 0) {
+          setVoiceError("Chưa ghi được âm thanh. Hãy thử lại.");
+          return;
+        }
+        const extension = mimeType === "audio/webm" ? "webm" : mimeType === "audio/ogg" ? "ogg" : "m4a";
+        const file = new File([recording], `tin-nhan-thoai-${Date.now()}.${extension}`, {
+          type: mimeType,
+        });
+
+        if (shouldSendOnRecordStopRef.current) {
+          shouldSendOnRecordStopRef.current = false;
+          if (activeId) {
+            setVoicePreviewsByConversation((current) => {
+              const next = { ...current };
+              delete next[activeId];
+              return next;
+            });
+          }
+          sendVoiceMessage(file);
+          return;
+        }
+
+        if (activeId) {
+          const url = URL.createObjectURL(recording);
+          setVoicePreviewsByConversation((current) => ({
+            ...current,
+            [activeId]: {
+              file,
+              url,
+              duration,
+              currentTime: 0,
+              isPlaying: false,
+            },
+          }));
+        }
+        const transfer = new DataTransfer();
+        transfer.items.add(file);
+        queueSelectedFiles(transfer.files);
+      };
+      recorder.start(100);
+      setIsRecordingVoice(true);
+    } catch (error) {
+      stream?.getTracks().forEach((track) => track.stop());
+      const denied = error instanceof DOMException &&
+        (error.name === "NotAllowedError" || error.name === "PermissionDeniedError");
+      setVoiceError(
+        denied
+          ? "Cần cho phép truy cập micrô để ghi âm."
+          : error instanceof Error
+            ? error.message
+            : String(error),
+      );
+      if (voiceRecorderRef.current?.state !== "recording") {
+        voiceRecorderRef.current = null;
+        voiceStreamRef.current = null;
+        voiceChunksRef.current = [];
+      }
+    } finally {
+      if (isMountedRef.current) setIsStartingVoiceRecording(false);
+    }
+  }
 
   useEffect(() => {
     const scrollContainer = messagesScrollRef.current;
@@ -214,12 +518,12 @@ export function ChatHome() {
           </header>
 
           <div className="px-3 pb-3 sm:px-4">
-            <label className="flex h-10 min-w-0 items-center gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-input)] px-3 text-[var(--text-secondary)] transition-colors focus-within:border-[var(--focus-ring)]">
+            <label className="chat-search-field flex h-10 min-w-0 items-center gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-input)] px-3 text-[var(--text-secondary)]">
               <Icon className="size-[18px] shrink-0" name="search" />
               <input
                 ref={searchInputRef}
                 aria-label="Tìm người dùng"
-                className="min-w-0 flex-1 bg-transparent text-sm text-[var(--foreground)] outline-none placeholder:text-[var(--text-muted)]"
+                className="min-w-0 flex-1 bg-transparent text-sm text-[var(--foreground)] placeholder:text-[var(--text-muted)]"
                 onChange={(event) => {
                   const value = event.target.value;
                   setSearch(value);
@@ -236,7 +540,7 @@ export function ChatHome() {
             </label>
           </div>
 
-          <div aria-busy={isLoadingConversations} className="min-h-0 flex-1 overflow-y-auto px-2 pb-3 sm:px-2.5">
+          <div aria-busy={isLoadingConversations} className="chat-scrollbar min-h-0 flex-1 overflow-y-auto px-2 pb-3 sm:px-2.5">
             {normalizedSearch ? (
               <>
                 <div className="mb-2 flex items-center justify-between px-3 pt-2">
@@ -331,8 +635,15 @@ export function ChatHome() {
                             {formatConversationTime(conversation.lastMessageAt)}
                           </time>
                         </span>
-                        <span className="mt-1 block truncate text-sm text-[var(--text-secondary)]">
-                          <OpenMojiText text={conversation.lastMessage} />
+                        <span className="mt-1 flex min-w-0 items-center justify-between gap-2">
+                          <span className="block min-w-0 flex-1 truncate text-sm text-[var(--text-secondary)]">
+                            <OpenMojiText text={conversation.lastMessage} />
+                          </span>
+                          {conversation.id !== activeId && draftsByConversation[conversation.id]?.trim() ? (
+                            <span className="shrink-0 text-[11px] font-medium text-red-400">
+                              Chưa gửi
+                            </span>
+                          ) : null}
                         </span>
                       </span>
                     </button>
@@ -454,7 +765,7 @@ export function ChatHome() {
               >
                 <Icon className="size-4 shrink-0 text-[var(--accent)]" name="pin" />
                 <span className="min-w-0 flex-1">
-                  <span className="block text-[10px] font-semibold uppercase tracking-wide text-[var(--text-secondary)]">Tin nhắn ghim mới nhất</span>
+                  <span className="block text-[10px] font-semibold uppercase tracking-wide text-[var(--text-secondary)]">Tin nhắn đã ghim</span>
                   <span className="block truncate text-xs text-[var(--foreground)]">
                     <OpenMojiText text={(() => {
                       const pin = visiblePins[0];
@@ -515,50 +826,44 @@ export function ChatHome() {
             </section>
           ) : null}          {actionError ? <p className="shrink-0 border-b border-[var(--status-error)]/20 bg-[var(--status-error-surface)] px-4 py-2 text-xs text-[var(--status-error)]" role="alert">{actionError}</p> : null}
 
-          <div
-            ref={messagesScrollRef}
-            aria-busy={isLoadingMessages}
-            aria-label="Lịch sử tin nhắn"
-            data-message-scroll="true"
-            className="chat-scrollbar relative flex min-h-0 flex-1 flex-col overflow-y-auto bg-[var(--chat-canvas)] px-3 py-4 sm:px-6 sm:py-6"
-            onPointerMove={handleMessagePointerMove}
-            onPointerLeave={clearHoveredMessageInteraction}
-            onScroll={(event) => {
-              const element = event.currentTarget;
-              if (
-                element.scrollTop < 72 &&
-                hasOlderMessages &&
-                !loadingOlderRef.current
-              ) {
-                void loadOlderMessages();
-              }
-              const isNearBottom =
-                element.scrollHeight - element.scrollTop - element.clientHeight < 120;
-              shouldScrollToLatestRef.current = isNearBottom;
-              const viewport = element.getBoundingClientRect();
-              let lastVisibleMessageIndex = -1;
-              for (const messageElement of element.querySelectorAll<HTMLElement>("[data-message-index]")) {
-                const bounds = messageElement.getBoundingClientRect();
-                if (bounds.bottom > viewport.top && bounds.top < viewport.bottom) {
-                  lastVisibleMessageIndex = Number(messageElement.dataset.messageIndex);
+          <div className="relative min-h-0 flex-1">
+            <div
+              ref={messagesScrollRef}
+              aria-busy={isLoadingMessages}
+              aria-label="Lịch sử tin nhắn"
+              data-message-scroll="true"
+              className="chat-scrollbar flex h-full min-h-0 flex-col overflow-y-auto bg-[var(--chat-canvas)] px-3 py-4 sm:px-6 sm:py-6"
+              onPointerMove={handleMessagePointerMove}
+              onPointerLeave={clearHoveredMessageInteraction}
+              onScroll={(event) => {
+                const element = event.currentTarget;
+                if (
+                  element.scrollTop < 72 &&
+                  hasOlderMessages &&
+                  !loadingOlderRef.current
+                ) {
+                  void loadOlderMessages();
                 }
-              }
-              const newerMessageCount = lastVisibleMessageIndex < 0
-                ? 0
-                : Math.max(0, messages.length - lastVisibleMessageIndex - 1);
-              setShowJumpToLatest(!isNearBottom && newerMessageCount > 10);
-            }}
-            role="region"
-          >
-            {selectedForwardMessages.length > 0 ? (
-              <div className="sticky top-0 z-20 mb-3 flex items-center justify-between gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)]/95 px-3 py-2 shadow-sm backdrop-blur-sm">
-                <span className="text-xs text-[var(--text-secondary)]">Đã chọn {selectedForwardMessages.length} tin nhắn</span>
-                <span className="flex gap-2">
-                  <button className="rounded-md px-2 py-1 text-xs text-[var(--text-secondary)] hover:bg-white/5" onClick={() => selectedForwardMessages.forEach((message) => selectMessageForForward(message))} type="button">Hủy chọn</button>
-                  <button className="rounded-md bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-white" onClick={startForwardSelectedMessages} type="button">Chuyển tiếp</button>
-                </span>
-              </div>
-            ) : null}
+                const isNearBottom =
+                  element.scrollHeight - element.scrollTop - element.clientHeight < 120;
+                shouldScrollToLatestRef.current = isNearBottom;
+                const viewport = element.getBoundingClientRect();
+                let lastVisibleMessageIndex = -1;
+                for (const messageElement of element.querySelectorAll<HTMLElement>("[data-message-index]")) {
+                  const bounds = messageElement.getBoundingClientRect();
+                  if (bounds.bottom > viewport.top && bounds.top < viewport.bottom) {
+                    lastVisibleMessageIndex = Number(messageElement.dataset.messageIndex);
+                  }
+                }
+                const newerMessageCount = lastVisibleMessageIndex < 0
+                  ? 0
+                  : Math.max(0, messages.length - lastVisibleMessageIndex - 1);
+                setShowJumpToLatest((visible) =>
+                  isNearBottom ? false : visible || newerMessageCount > 10,
+                );
+              }}
+              role="region"
+            >
             <div className="mx-0 flex w-full flex-1 flex-col justify-end gap-1">
               {hasOlderMessages || isLoadingOlderMessages || olderMessagesError ? (
                 <div className="flex min-h-10 items-center justify-center gap-3 py-2">
@@ -640,6 +945,8 @@ export function ChatHome() {
                 const isPinned = conversationPins.some((pin) => pin.message_id === message.id);
                 const isAttachmentOnly = !message.body && Boolean(message.attachments?.length) &&
                   !message.reply_to_message_id && !message.forwarded_from_message_id && !message.recalled_at;
+                const isBulkSelectable = canSelectForBulkActions(message);
+                const isBulkSelected = selectedForwardMessages.some((item) => item.id === message.id);
 
                 return (
                   <div className={`flex w-full flex-col ${!endsGroup ? "gap-0.5" : "gap-1.5"}`} key={message.client_message_id ?? message.id}>
@@ -662,6 +969,10 @@ export function ChatHome() {
                       className={`flex w-full items-end gap-2 ${isOwnMessage ? "justify-end" : "justify-start"}`}
                       onContextMenu={(event) => {
                         if (message.local_send_state || message.recalled_at) return;
+                        if (selectedForwardMessages.length > 0 && isBulkSelectable) {
+                          event.preventDefault();
+                          return;
+                        }
                         event.preventDefault();
                         setActiveMessageActionsId(message.id);
                       }}
@@ -685,7 +996,7 @@ export function ChatHome() {
                         )
                       ) : null}
                       <div
-                        className={`group/message relative flex min-w-0 w-fit flex-col ${isOwnMessage ? "items-end" : "items-start"} ${highlightedMessageId === message.id || selectedForwardMessages.some((item) => item.id === message.id) ? "rounded-2xl ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--chat-canvas)]" : ""}`}
+                        className={`group/message relative flex min-w-0 w-fit flex-col ${isOwnMessage ? "items-end" : "items-start"} ${highlightedMessageId === message.id || isBulkSelected ? "rounded-2xl ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--chat-canvas)]" : ""}`}
                         data-message-interaction="true"
                         data-actions-open={activeMessageActionsId === message.id ? "true" : "false"}
                         data-reaction-placement="above"
@@ -742,15 +1053,21 @@ export function ChatHome() {
                           <>
                           {message.forwarded_from_message_id ? <p className="mb-1 text-[10px] italic text-white/70">Đã chuyển tiếp</p> : null}
                           {replyMessage && !replyMessage.recalled_at ? (
-                            <button className="mb-2 block max-w-full rounded-md border-l-2 border-white/60 bg-black/15 px-2 py-1 text-left text-xs text-white/80" onClick={() => navigateToMessage(replyMessage.id)} type="button">
+                            <button
+                              className="mb-2 block max-w-full rounded-xl bg-black/15 px-3 py-2 text-left text-xs text-white/80 transition-colors hover:bg-black/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+                              onClick={() => navigateToMessage(replyMessage.id)}
+                              type="button"
+                            >
                               <span className="block font-semibold">Trả lời tin nhắn</span>
-                              <span className="block max-w-56 truncate"><OpenMojiText text={replyMessage.body || replyMessage.attachments?.[0]?.file_name || "Tệp đính kèm"} /></span>
+                              <span className="block truncate text-white/70">
+                                <OpenMojiText text={replyMessage.body || replyMessage.attachments?.[0]?.file_name || "Tệp đính kèm"} />
+                              </span>
                             </button>
                           ) : message.reply_to_message_id ? <p className="mb-2 text-xs italic text-white/70">Tin nhắn gốc không còn hiển thị</p> : null}
                           {message.body ? (
                             <div className={isOwnMessage ? "flex items-end gap-3" : ""}>
                               <p className="min-w-0 whitespace-pre-wrap break-words text-[15px] leading-relaxed sm:text-base">
-                                <OpenMojiText text={message.body} />
+                                <OpenMojiText enlargeEmojiOnly text={message.body} />
                               </p>
                               {isOwnMessage && !message.local_send_state ? (
                                 <MessageDeliveryIcon delivered={wasDelivered} />
@@ -772,6 +1089,7 @@ export function ChatHome() {
                             <ChatAttachmentView
                               attachment={attachment}
                               isPending={Boolean(message.local_send_state)}
+                              isOwnMessage={isOwnMessage}
                               key={attachment.id}
                               onOpenImage={setLightboxAttachment}
                               onDoubleClickImage={() => setReplyTarget(message)}
@@ -790,7 +1108,7 @@ export function ChatHome() {
                             </p>
                           ) : null}
                         </div>
-                        {!message.local_send_state && !message.recalled_at ? (
+                        {!message.local_send_state && !message.recalled_at && selectedForwardMessages.length === 0 ? (
                           <MessageActionMenu
                             isOpen={activeMessageActionsId === message.id}
                             isOwn={isOwnMessage}
@@ -803,9 +1121,11 @@ export function ChatHome() {
                             onChangeQuickReactions={updateQuickReactionEmojis}
                             onResetQuickReactions={resetQuickReactionEmojis}
                             message={message}
+                            canSelectForBulk={isBulkSelectable}
                             onClose={() => setActiveMessageActionsId(null)}
                             onToggleMenu={() => setActiveMessageActionsId((current) => current === message.id ? null : message.id)}
                             onCopy={() => { void copyMessage(message); setActiveMessageActionsId(null); }}
+                            onSave={() => { void saveMessageAttachments(message); setActiveMessageActionsId(null); }}
                             onDelete={() => { void deleteMessageForMe(message); setActiveMessageActionsId(null); }}
                             onForward={() => { setForwardTarget([message]); setActiveMessageActionsId(null); }}
                             onSelectForForward={() => selectMessageForForward(message)}
@@ -818,6 +1138,15 @@ export function ChatHome() {
                               setActiveMessageActionsId(null);
                             }}
                             onReply={() => { setReplyTarget(message); setActiveMessageActionsId(null); }}
+                          />
+                        ) : null}
+                        {selectedForwardMessages.length > 0 && isBulkSelectable ? (
+                          <button
+                            aria-label={`${isBulkSelected ? "Bỏ chọn" : "Chọn"} tin nhắn`}
+                            aria-pressed={isBulkSelected}
+                            className="absolute inset-0 z-[55] cursor-pointer rounded-2xl bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                            onClick={() => selectMessageForForward(message)}
+                            type="button"
                           />
                         ) : null}
                         </div>
@@ -864,13 +1193,13 @@ export function ChatHome() {
               })}
               <div ref={messagesEndRef} />
             </div>
+            </div>
             {showJumpToLatest ? (
               <button
                 aria-label="Cuộn đến tin nhắn mới nhất"
-                className="absolute bottom-4 left-5 z-20 grid size-11 place-items-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--foreground)] shadow-lg transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                className="absolute right-5 top-1/2 z-20 grid size-12 -translate-y-1/2 place-items-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--foreground)] shadow-lg transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                 onClick={() => {
                   shouldScrollToLatestRef.current = true;
-                  setShowJumpToLatest(false);
                   messagesScrollRef.current?.scrollTo({
                     top: messagesScrollRef.current.scrollHeight,
                     behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
@@ -879,24 +1208,71 @@ export function ChatHome() {
                 title="Cuộn đến tin nhắn mới nhất"
                 type="button"
               >
-                <Icon className="size-5" name="down" />
+                <Icon className="size-6" name="down" />
               </button>
             ) : null}
           </div>
 
-          <div className="chat-composer-safe-area shrink-0 border-t border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 pt-3 sm:px-5 sm:pt-4">
+          {activeConversation ? (
+            <div className="chat-composer-safe-area relative z-30 flex shrink-0 flex-col border-t border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 pt-2 sm:px-5 sm:pt-3">
+            {selectedForwardMessages.length > 0 ? (
+              <div
+                aria-label="Thao tác với tin nhắn đã chọn"
+                className="mb-2 flex min-h-11 shrink-0 items-center gap-3 overflow-x-auto border-b border-white/[0.04] pb-2"
+                role="toolbar"
+              >
+                <span className="flex shrink-0 items-center gap-2.5 text-sm font-medium text-[var(--text-secondary)]">
+                  <span className="grid size-7 place-items-center rounded-md bg-[var(--accent-strong)]/45 text-white/85">
+                    {selectedForwardMessages.length}
+                  </span>
+                  Đã chọn
+                </span>
+                <span aria-hidden="true" className="h-6 w-px shrink-0 bg-white/[0.06]" />
+                <span className="ml-auto flex shrink-0 items-center gap-1.5">
+                  {selectionIsTextOnly ? (
+                    <BulkActionButton icon="copy" label="Sao chép" onClick={() => void copySelectedMessages()} />
+                  ) : null}
+                  {selectionIsFolderOnly ? (
+                    <BulkActionButton icon="download" label="Lưu về máy" onClick={() => void saveSelectedFolders()} />
+                  ) : null}
+                  <BulkActionButton icon="forward" label="Chia sẻ" onClick={startForwardSelectedMessages} />
+                  {canRecallSelection ? (
+                    <BulkActionButton icon="undo" label="Thu hồi" onClick={() => void recallSelectedMessages()} />
+                  ) : null}
+                  <BulkActionButton danger icon="trash" label="Xóa" onClick={() => void deleteSelectedMessages()} />
+                  <button
+                    className="min-h-9 shrink-0 rounded-lg px-3 text-sm font-medium text-[var(--text-muted)] hover:bg-white/[0.04] hover:text-[var(--text-secondary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                    onClick={clearSelectedMessages}
+                    type="button"
+                  >
+                    Hủy
+                  </button>
+                </span>
+                {copyStatus ? <span className="sr-only" role="status">{copyStatus}</span> : null}
+              </div>
+            ) : null}
             {replyTarget ? (
-              <div className="mb-2 flex items-center gap-3 rounded-lg border-l-2 border-[var(--accent)] bg-[var(--surface-elevated)] px-3 py-2">
+              <div className="mb-2 flex shrink-0 items-center gap-3 rounded-lg bg-[#292929] px-3 py-2">
                 <button className="min-w-0 flex-1 text-left" onClick={() => navigateToMessage(replyTarget.id)} type="button">
-                  <span className="block text-xs font-semibold text-[var(--foreground)]">Trả lời tin nhắn</span>
-                  <span className="block truncate text-xs text-[var(--text-secondary)]">{replyTarget.body || replyTarget.attachments?.[0]?.file_name || "Tệp đính kèm"}</span>
+                  <span className="block text-xs font-medium text-[#c2c2c2]">Đang trả lời</span>
+                  <span className="block truncate text-sm text-[#999999]">{replyTarget.body || replyTarget.attachments?.[0]?.file_name || "Tệp đính kèm"}</span>
                 </button>
-                <button aria-label="Bỏ trả lời" className="grid size-8 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-white/10" onClick={() => setReplyTarget(null)} type="button">×</button>
+                <button aria-label="Bỏ trả lời" className="grid size-8 shrink-0 place-items-center rounded-full text-[var(--text-muted)] hover:bg-white/[0.06] hover:text-[var(--text-secondary)]" onClick={() => setReplyTarget(null)} type="button">×</button>
               </div>
             ) : null}
             <form
-              className="flex min-w-0 items-end gap-2"
-              onSubmit={(event) => void handleSend(event)}
+              className="flex min-w-0 shrink-0 flex-col gap-2"
+              onSubmit={(event) => {
+                if (activeVoicePreview) voicePreviewAudioRef.current?.pause();
+                handleSend(event);
+                if (activeVoicePreview && activeId) {
+                  setVoicePreviewsByConversation((current) => {
+                    const next = { ...current };
+                    delete next[activeId];
+                    return next;
+                  });
+                }
+              }}
             >
               <input
                 accept="image/jpeg,image/png,image/gif,image/webp,image/avif,image/heic,video/mp4,video/webm,video/quicktime"
@@ -926,48 +1302,246 @@ export function ChatHome() {
                 tabIndex={-1}
                 type="file"
               />
-              <div className="relative shrink-0 pb-0.5">
-                <button
-                  aria-expanded={isAttachmentMenuOpen}
-                  aria-label="Mở tùy chọn đính kèm"
-                  className="grid size-10 place-items-center rounded-full bg-[var(--surface-elevated)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-11"
-                  disabled={!activeConversation}
-                  onClick={() => {
-                    setIsAttachmentMenuOpen((open) => !open);
-                    setIsEmojiPickerOpen(false);
+              {isRecordingVoice ? (
+                <div className="flex min-h-12 w-full min-w-0 items-center gap-3 rounded-full border border-[var(--accent)]/40 bg-[var(--accent)]/10 px-2.5 py-1.5 text-[var(--foreground)] sm:min-h-[50px] sm:px-3"
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && !event.shiftKey) {
+                      event.preventDefault();
+                      const recorder = voiceRecorderRef.current;
+                      if (recorder?.state === "recording") {
+                        shouldSendOnRecordStopRef.current = true;
+                        recorder.stop();
+                      }
+                    }
                   }}
+                  tabIndex={0}
+                >
+                  <button
+                    aria-label="Dừng ghi âm"
+                    className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--accent)] text-white transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                    onClick={() => void toggleVoiceRecording()}
+                    title="Dừng ghi âm để nghe lại"
+                    type="button"
+                  >
+                    <span aria-hidden="true" className="size-3 rounded-sm bg-current" />
+                  </button>
+                  <span aria-hidden="true" className="size-2.5 shrink-0 animate-pulse rounded-full bg-[#ff4444] motion-reduce:animate-none" />
+                  <span className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--text-secondary)]">Đang ghi âm</span>
+                  <span aria-live="off" className="shrink-0 rounded-full bg-[var(--accent)]/15 px-2.5 py-1 font-mono text-sm tabular-nums text-[var(--accent)]">
+                    {formatVoiceDuration(voiceRecordingSeconds)}
+                  </span>
+                </div>
+              ) : (
+                <>
+              {activeVoicePreview ? (
+                <div className="flex min-h-12 w-full min-w-0 items-center gap-2.5 rounded-full border border-[var(--accent)]/30 bg-[var(--accent)]/8 px-2.5 py-1.5 text-[var(--foreground)] sm:min-h-[50px] sm:px-3">
+                  <button
+                    aria-label={activeVoicePreview.isPlaying ? "Tạm dừng nghe thử" : "Nghe lại tin nhắn thoại"}
+                    className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--accent)] text-white transition-colors hover:bg-[var(--accent-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                    onClick={() => {
+                      const audio = voicePreviewAudioRef.current;
+                      if (!audio) return;
+                      if (activeVoicePreview.isPlaying) {
+                        audio.pause();
+                        return;
+                      }
+                      const maxDuration = activeVoicePreview.duration || audio.duration || 0;
+                      if (audio.ended || (maxDuration > 0 && audio.currentTime >= maxDuration - 0.2)) {
+                        audio.currentTime = 0;
+                      }
+                      void audio.play().catch(() => setVoiceError("Không phát được bản ghi. Hãy thử ghi âm lại."));
+                    }}
+                    title={activeVoicePreview.isPlaying ? "Tạm dừng nghe thử" : "Nghe lại"}
+                    type="button"
+                  >
+                    <Icon className="size-[18px]" name={activeVoicePreview.isPlaying ? "pause" : "replay"} />
+                  </button>
+                  <audio
+                    aria-label="Nghe thử tin nhắn thoại"
+                    className="sr-only"
+                    onDurationChange={(event) => {
+                      const duration = event.currentTarget?.duration ?? voicePreviewAudioRef.current?.duration ?? 0;
+                      if (Number.isFinite(duration) && duration > 0 && activeId) {
+                        updateVoicePreview(activeId, (preview) => ({ ...preview, duration }));
+                      }
+                    }}
+                    onEnded={() => {
+                      if (activeId) {
+                        updateVoicePreview(activeId, (preview) => ({
+                          ...preview,
+                          isPlaying: false,
+                          currentTime: 0,
+                        }));
+                      }
+                    }}
+                    onPause={() => {
+                      if (activeId) {
+                        updateVoicePreview(activeId, (preview) => ({ ...preview, isPlaying: false }));
+                      }
+                    }}
+                    onPlay={() => {
+                      if (activeId) {
+                        updateVoicePreview(activeId, (preview) => ({ ...preview, isPlaying: true }));
+                      }
+                    }}
+                    onTimeUpdate={(event) => {
+                      const currentTime = event.currentTarget?.currentTime ?? voicePreviewAudioRef.current?.currentTime ?? 0;
+                      if (activeId) {
+                        updateVoicePreview(activeId, (preview) => ({
+                          ...preview,
+                          currentTime,
+                        }));
+                      }
+                    }}
+                    preload="auto"
+                    ref={voicePreviewAudioRef}
+                    src={activeVoicePreview.url}
+                  />
+                  <span aria-live="polite" className="shrink-0 font-mono text-xs tabular-nums text-[var(--accent)]">
+                    {formatVoiceDuration(activeVoicePreview?.isPlaying ? (activeVoicePreview?.currentTime ?? 0) : (activeVoicePreview?.duration ?? 0))}
+                    {!activeVoicePreview?.isPlaying ? ` / ${formatVoiceDuration(activeVoicePreview?.duration ?? 0)}` : ""}
+                  </span>
+                  <div
+                    aria-label="Thanh tiến trình nghe thử"
+                    className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-[2px] overflow-hidden py-1"
+                    onClick={(event) => {
+                      const audio = voicePreviewAudioRef.current;
+                      if (!audio || !activeVoicePreview.duration) return;
+                      const rect = event.currentTarget.getBoundingClientRect();
+                      const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+                      const newTime = ratio * activeVoicePreview.duration;
+                      audio.currentTime = newTime;
+                      if (activeId) {
+                        updateVoicePreview(activeId, (preview) => ({
+                          ...preview,
+                          currentTime: newTime,
+                        }));
+                      }
+                    }}
+                    role="progressbar"
+                    tabIndex={0}
+                  >
+                    {Array.from({ length: 28 }, (_, index) => {
+                      const height = 5 + ((index * 7 + index * index * 3) % 12);
+                      const progress = (activeVoicePreview?.duration ?? 0) > 0
+                        ? (activeVoicePreview?.currentTime ?? 0) / (activeVoicePreview?.duration ?? 1)
+                        : 0;
+                      return (
+                        <span
+                          className={`w-[2px] shrink-0 rounded-full transition-colors ${index / 28 <= progress ? "bg-[var(--accent)]" : "bg-[var(--accent)]/30"}`}
+                          key={index}
+                          style={{ height }}
+                        />
+                      );
+                    })}
+                  </div>
+                  <button
+                    aria-label="Hủy bản ghi âm"
+                    className="grid size-8 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--accent)]/15 hover:text-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                    onClick={() => {
+                      const attachment = selectedAttachments.find((item) => item.local_file === activeVoicePreview.file);
+                      if (attachment) removeSelectedFile(attachment.id);
+                      voicePreviewAudioRef.current?.pause();
+                      if (activeId) {
+                        setVoicePreviewsByConversation((current) => {
+                          const next = { ...current };
+                          delete next[activeId];
+                          return next;
+                        });
+                      }
+                      setVoiceError(null);
+                    }}
+                    title="Hủy bản ghi âm"
+                    type="button"
+                  >
+                    ×
+                  </button>
+                </div>
+              ) : null}
+              <div className="flex min-w-0 items-end gap-1 sm:gap-2">
+              <div className="flex shrink-0 items-center gap-0.5">
+                <div className="relative" ref={composerMenuRef}>
+                  <button
+                    aria-controls="composer-work-menu"
+                    aria-expanded={isComposerMenuOpen}
+                    aria-haspopup="menu"
+                    aria-label="Mở lệnh công việc"
+                    className="grid size-10 place-items-center rounded-[16px] border border-white/20 bg-transparent text-[#168cff] transition-colors hover:border-[#168cff]/60 hover:bg-transparent hover:text-[#64b5ff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-11"
+                    disabled={!activeConversation}
+                    onClick={() => {
+                      setIsComposerMenuOpen((open) => !open);
+                      setIsEmojiPickerOpen(false);
+                    }}
+                    title="Lệnh công việc"
+                    type="button"
+                  >
+                    <Icon className="size-[25px]" name="list" />
+                  </button>
+                  {isComposerMenuOpen ? (
+                    <div
+                      aria-label="Lệnh công việc mẫu"
+                      className="chat-composer-menu absolute bottom-[calc(100%+0.65rem)] left-0 z-40 w-[min(19rem,calc(100vw-1.5rem))] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-2 shadow-xl"
+                      id="composer-work-menu"
+                      role="menu"
+                    >
+                      {WORK_COMMAND_SAMPLES.map((command) => (
+                        <button
+                          className="flex min-h-12 w-full flex-col justify-center rounded-lg px-3 text-left hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                          key={command.label}
+                          onClick={() => {
+                            const separator = draft && !draft.endsWith("\n") ? "\n" : "";
+                            setDraft(`${draft}${separator}${command.text}`);
+                            setIsComposerMenuOpen(false);
+                            window.requestAnimationFrame(() => messageInputRef.current?.focus({ preventScroll: true }));
+                          }}
+                          role="menuitem"
+                          type="button"
+                        >
+                          <span className="text-sm font-medium text-[var(--foreground)]">{command.label}</span>
+                          <span className="mt-0.5 text-xs text-[var(--text-secondary)]">{command.description}</span>
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+                <button
+                  aria-label={isRecordingVoice ? "Dừng ghi âm" : isStartingVoiceRecording ? "Đang bật micrô" : "Ghi âm tin nhắn thoại"}
+                  className="grid size-9 place-items-center rounded-full text-[#168cff] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[#64b5ff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-10"
+                  disabled={isStartingVoiceRecording || Boolean(activeVoicePreview) || (!activeConversation && !isRecordingVoice)}
+                  onClick={() => void toggleVoiceRecording()}
+                  title={isRecordingVoice ? "Dừng ghi âm" : isStartingVoiceRecording ? "Đang bật micrô" : "Ghi âm tin nhắn thoại"}
                   type="button"
                 >
-                  <Icon className="size-5" name="plus" />
+                  <Icon className="size-[23px]" name="composer-mic" />
                 </button>
-                {isAttachmentMenuOpen ? (
-                  <div
-                    aria-label="Tùy chọn đính kèm"
-                    className="absolute bottom-[calc(100%+0.6rem)] left-0 z-20 w-[min(18rem,calc(100vw-1.5rem))] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-2 shadow-md"
-                    role="menu"
-                  >
-                    <button
-                      className="flex min-h-12 w-full items-center gap-3 rounded-lg px-3 text-left text-sm text-[var(--foreground)] hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-                      onClick={() => mediaFileInputRef.current?.click()}
-                      role="menuitem"
-                      type="button"
-                    >
-                      <Icon className="size-5 text-[var(--text-secondary)]" name="image" />
-                      <span>Ảnh và video</span>
-                    </button>
-                    <button
-                      className="flex min-h-12 w-full items-center gap-3 rounded-lg px-3 text-left text-sm text-[var(--foreground)] hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-                      onClick={() => folderFileInputRef.current?.click()}
-                      role="menuitem"
-                      type="button"
-                    >
-                      <Icon className="size-5 text-[var(--text-secondary)]" name="folder" />
-                      <span>Thư mục</span>
-                    </button>
-                  </div>
-                ) : null}
+                <button
+                  aria-label="Chọn ảnh hoặc video"
+                  className="grid size-9 place-items-center rounded-full text-[#168cff] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[#64b5ff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-10"
+                  disabled={!activeConversation}
+                  onClick={() => {
+                    setIsComposerMenuOpen(false);
+                    mediaFileInputRef.current?.click();
+                  }}
+                  title="Chọn ảnh hoặc video"
+                  type="button"
+                >
+                  <Icon className="size-[23px]" name="image-stack" />
+                </button>
+                <button
+                  aria-label="Chọn thư mục"
+                  className="grid size-9 place-items-center rounded-full text-[#168cff] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[#64b5ff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-10"
+                  disabled={!activeConversation}
+                  onClick={() => {
+                    setIsComposerMenuOpen(false);
+                    folderFileInputRef.current?.click();
+                  }}
+                  title="Chọn thư mục"
+                  type="button"
+                >
+                  <Icon className="size-[23px]" name="paperclip-bold" />
+                </button>
               </div>
-              <div className="relative flex min-h-12 min-w-0 flex-1 items-end rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-input)] px-1.5 py-1 sm:min-h-[50px] sm:px-2">
+              <div className="relative flex min-h-12 min-w-0 flex-1 items-end rounded-full border border-[var(--border-subtle)] bg-[var(--surface-input)] px-1.5 py-1 sm:min-h-[50px] sm:px-2">
                 {isEmojiPickerOpen ? (
                   <div
                     ref={emojiPickerRef}
@@ -981,7 +1555,7 @@ export function ChatHome() {
                         className="grid size-9 place-items-center rounded-lg transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] sm:size-10"
                         key={emoji}
                         onClick={() => {
-                          setDraft((current) => `${current}${emoji}`);
+                          setDraft(`${draft}${emoji}`);
                           messageInputRef.current?.focus({ preventScroll: true });
                         }}
                         type="button"
@@ -995,11 +1569,11 @@ export function ChatHome() {
                   ref={emojiPickerButtonRef}
                   aria-expanded={isEmojiPickerOpen}
                   aria-label="Chọn biểu tượng cảm xúc"
-                  className="mb-0.5 grid size-9 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-white/10 hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                  className="mb-0.5 order-2 grid size-9 shrink-0 place-items-center rounded-full text-[#168cff] transition-colors hover:bg-white/10 hover:text-[#64b5ff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                   disabled={!activeConversation}
                   onClick={() => {
                     setIsEmojiPickerOpen(true);
-                    setIsAttachmentMenuOpen(false);
+                    setIsComposerMenuOpen(false);
                   }}
                   type="button"
                 >
@@ -1010,14 +1584,12 @@ export function ChatHome() {
                   disabled={!activeConversation}
                   draft={draft}
                   onDraftChange={setDraft}
-                  onEscape={() => {
-                    setIsAttachmentMenuOpen(false);
-                  }}
+                  onEscape={() => setIsComposerMenuOpen(false)}
                 />
                 {draft.trim() || selectedAttachments.length > 0 ? (
                   <button
                     aria-label="Gửi tin nhắn"
-                    className="mb-0.5 grid size-9 shrink-0 place-items-center rounded-full bg-[var(--accent-strong)] text-white transition-colors hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-not-allowed disabled:bg-[var(--surface-elevated)] disabled:text-[var(--text-muted)] sm:size-10"
+                    className="mb-0.5 order-3 grid size-9 shrink-0 place-items-center rounded-full bg-[var(--accent-strong)] text-white transition-colors hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-not-allowed disabled:bg-[var(--surface-elevated)] disabled:text-[var(--text-muted)] sm:size-10"
                     disabled={!activeConversation}
                     onMouseDown={(event) => event.preventDefault()}
                     type="submit"
@@ -1026,9 +1598,12 @@ export function ChatHome() {
                   </button>
                 ) : null}
               </div>
+              </div>
+                </>
+              )}
             </form>
             {selectedAttachments.length > 0 ? (
-              <div aria-label="Tệp chờ gửi" className="mt-2 space-y-2" role="list">
+              <div aria-label="Tệp chờ gửi" className="mt-2 max-h-32 shrink-0 space-y-2 overflow-y-auto" role="list">
                 {selectedFolders.map(([folderName, folderFiles]) => (
                   <section
                     aria-label={`Thư mục ${folderName} đã chọn`}
@@ -1095,7 +1670,9 @@ export function ChatHome() {
                     </div>
                   </section>
                 ) : null}
-                {selectedStandaloneFiles.filter((attachment) => attachment.file_kind !== "image").map((attachment) => (
+                {selectedStandaloneFiles.filter((attachment) => (
+                  attachment.file_kind !== "image" && attachment.local_file !== activeVoicePreview?.file
+                )).map((attachment) => (
                   <div
                     className="flex min-w-0 max-w-full items-center gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-3 py-2"
                     key={attachment.id}
@@ -1129,6 +1706,14 @@ export function ChatHome() {
             {attachmentNotice ? (
               <p className="mt-2 text-xs text-[var(--status-error)]" role="alert">{attachmentNotice}</p>
             ) : null}
+            {voiceError ? (
+              <p className="mt-2 text-xs text-[var(--status-error)]" role="alert">{voiceError}</p>
+            ) : null}
+            {isRecordingVoice ? (
+              <p aria-live="polite" className="mt-2 text-xs text-[var(--accent)]" role="status">
+                Đang ghi âm · Nhấn nút mic hoặc Enter để dừng
+              </p>
+            ) : null}
             <p
               aria-live="polite"
               className={
@@ -1136,12 +1721,10 @@ export function ChatHome() {
                   ? "pt-1 text-center text-xs text-[var(--text-secondary)]"
                   : "sr-only"
               }
-            >
-              {pendingSendCount > 0
-                ? `Đang gửi ${pendingSendCount} tin nhắn…`
-                : copyStatus ?? ""}
+            >          
             </p>
           </div>
+          ) : null}
         </section>
       </div>
       {lightboxAttachment ? (
@@ -1149,6 +1732,29 @@ export function ChatHome() {
           attachment={lightboxAttachment}
           attachments={imageGallery}
           onClose={() => setLightboxAttachment(null)}
+          onForward={(forwardedAttachment) => {
+            let currentMessage = messages.find((message) =>
+              (forwardedAttachment.message_id && message.id === forwardedAttachment.message_id) ||
+              (message.attachments ?? []).some((attachment) => attachment.id === forwardedAttachment.id),
+            );
+            if (!currentMessage && forwardedAttachment.message_id) {
+              currentMessage = {
+                id: forwardedAttachment.message_id,
+                conversation_id: forwardedAttachment.conversation_id,
+                sender_id: forwardedAttachment.sender_id,
+                client_message_id: null,
+                body: "",
+                created_at: new Date().toISOString(),
+                attachments: [forwardedAttachment],
+              };
+            }
+            if (currentMessage) {
+              setForwardError(null);
+              setForwardTarget([currentMessage]);
+              setLightboxAttachment(null);
+            }
+          }}
+          onSendEditedImage={sendEditedImage}
         />
       ) : null}
       {forwardTarget ? (

@@ -14,7 +14,7 @@ export const ATTACHMENT_MIME_TYPES = new Set([
   "image/jpeg", "image/png", "image/gif", "image/webp", "image/avif", "image/heic",
   "video/mp4", "video/webm", "video/quicktime",
   "video/x-msvideo", "video/x-matroska", "video/x-ms-wmv",
-  "audio/mpeg", "audio/mp4", "audio/wav", "audio/ogg",
+  "audio/mpeg", "audio/mp4", "audio/wav", "audio/ogg", "audio/webm",
   "application/pdf", "application/msword",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   "application/vnd.ms-excel",
@@ -259,4 +259,3 @@ export function scrollElementToLatest(element: HTMLDivElement | null) {
   if (!element) return;
   element.scrollIntoView({ behavior: "auto", block: "end" });
 }
-

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ProfileAvatar } from "@/components/chat/shared/user-avatar";
 import { OpenMojiText } from "@/components/chat/messages/openmoji-text";
+import { Icon } from "@/components/chat/shared/chat-icons";
 import { useAnimatedClose } from "@/hooks/use-animated-close";
 import type { ChatMessage, Conversation } from "@/types/chat";
 
@@ -41,7 +42,7 @@ export function MessageForwardDialog({
   }, [busy, closeWithAnimation]);
 
   return (
-    <div className="motion-overlay fixed inset-0 z-50 grid place-items-center bg-black/70 p-4" data-motion-closing={isClosing || undefined} role="presentation" onMouseDown={(event) => {
+    <div className="motion-overlay fixed inset-0 z-[60] grid place-items-center bg-black/75 p-4" data-motion-closing={isClosing || undefined} role="presentation" onMouseDown={(event) => {
       if (event.target === event.currentTarget && !busy) closeWithAnimation();
     }}>
       <section aria-labelledby="forward-dialog-title" aria-modal="true" className="flex max-h-[min(42rem,90dvh)] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] shadow-xl" data-motion-closing={isClosing || undefined} role="dialog">
@@ -64,7 +65,16 @@ export function MessageForwardDialog({
               <button aria-pressed={checked} className={`flex min-h-14 w-full items-center gap-3 rounded-lg px-3 text-left ${checked ? "bg-[var(--active-surface)]" : "hover:bg-white/5"}`} key={conversation.id} onClick={() => setSelected((current) => checked ? current.filter((id) => id !== conversation.id) : [...current, conversation.id])} type="button">
                 <ProfileAvatar className="size-10 text-xs" profile={conversation.participant} />
                 <span className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--foreground)]">{conversation.participant.display_name}</span>
-                <span aria-hidden="true" className={`grid size-5 place-items-center rounded-full border ${checked ? "border-[var(--accent)] bg-[var(--accent)] text-white" : "border-white/30"}`}>{checked ? "✓" : ""}</span>
+                <span
+                  aria-hidden="true"
+                  className={`grid size-5 shrink-0 place-items-center rounded-full border transition-colors ${
+                    checked
+                      ? "border-[var(--accent)] bg-[var(--accent)] text-white"
+                      : "border-white/30 text-transparent"
+                  }`}
+                >
+                  {checked ? <Icon className="size-3.5 stroke-[2.5]" name="check" /> : null}
+                </span>
               </button>
             );
           })}

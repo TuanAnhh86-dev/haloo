@@ -1,5 +1,5 @@
-export const QUICK_REACTION_DEFAULTS = ["🥰", "😂", "❤️", "👍", "🙏", "🎉"] as const;
-export const MAX_QUICK_REACTIONS = 8;
+export const QUICK_REACTION_DEFAULTS = ["🥰", "😂", "❤️", "👍", "🙏"] as const;
+export const MAX_QUICK_REACTIONS = 5;
 
 export type EmojiCategoryId =
   | "Smileys"

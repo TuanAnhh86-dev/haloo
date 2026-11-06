@@ -311,7 +311,7 @@ export function CreateGroupDialog({
         </header>
 
         {/* Group Info: Avatar + Group Name */}
-        <div className="flex items-center gap-3.5 border-b border-white/10 px-5 py-4">
+        <div className="chat-group-name-field flex items-center gap-3.5 border-b border-white/10 px-5 py-4">
           <input
             accept="image/jpeg,image/png,image/webp"
             className="sr-only"
@@ -356,13 +356,13 @@ export function CreateGroupDialog({
 
         {/* Search Input */}
         <div className="px-5 py-3">
-          <label className="flex h-10 items-center gap-2.5 rounded-full bg-[#3a3b3c] px-3.5 text-white/60 transition-colors focus-within:ring-1 focus-within:ring-[var(--focus-ring)]">
+          <label className="flex h-10 items-center gap-2.5 rounded-full bg-[#3a3b3c] px-3.5 text-white/60 transition-colors focus-within:ring-1 focus-within:ring-[var(--text-muted)]">
             <Icon className="size-4 shrink-0 text-white/60" name="search" />
             <input
               aria-label="Tìm kiếm người dùng"
               className="min-w-0 flex-1 bg-transparent text-sm text-white placeholder:text-white/50 outline-none"
               onChange={(event) => setSearchQuery(event.target.value)}
-              placeholder="Nhập tên người dùng..."
+              placeholder="Nhập tên, số điện thoại, hoặc danh sách số điện thoại"
               type="text"
               value={searchQuery}
             />

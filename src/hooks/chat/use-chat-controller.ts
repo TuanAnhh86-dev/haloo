@@ -45,6 +45,7 @@ import {
 import { getSupabaseConfig, SUPABASE_CONFIG_ERROR } from "@/lib/supabase/config";
 import { QUICK_REACTION_DEFAULTS } from "@/lib/chat/reaction-emoji-catalog";
 import { loadQuickReactions, saveQuickReactions as persistQuickReactions } from "@/lib/chat/chat-preferences-service";
+import { saveChatAttachments } from "@/lib/chat/save-chat-attachments";
 import { getMessageReactions, replaceConversationReactions, updateMessageReactions } from "@/lib/chat/message-reaction-store";
 import type { ChatAttachment, ChatMessage, Conversation, RealtimeStatus, UserProfile } from "@/types/chat";
 
@@ -70,7 +71,10 @@ export function useChatController() {
   const [isSavingQuickReactions, setIsSavingQuickReactions] = useState(false);
   const [quickReactionPreferencesError, setQuickReactionPreferencesError] = useState<string | null>(null);
   const [conversationPins, setConversationPins] = useState<ConversationPin[]>([]);
-  const [replyTarget, setReplyTarget] = useState<ChatMessage | null>(null);
+  const [replyTarget, setReplyTargetState] = useState<ChatMessage | null>(null);
+  const [replyTargetsByConversation, setReplyTargetsByConversation] = useState<
+    Record<string, ChatMessage>
+  >({});
   const [forwardTarget, setForwardTarget] = useState<ChatMessage[] | null>(null);
   const [selectedForwardMessages, setSelectedForwardMessages] = useState<ChatMessage[]>([]);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -86,14 +90,15 @@ export function useChatController() {
   const [olderMessagesError, setOlderMessagesError] = useState<string | null>(null);
   const [deliveredMessageIds, setDeliveredMessageIds] = useState<Set<string>>(() => new Set());
   const [recipientLastReadAt, setRecipientLastReadAt] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraftState] = useState("");
+  const [draftsByConversation, setDraftsByConversation] = useState<Record<string, string>>({});
   const [selectedAttachmentsByConversation, setSelectedAttachmentsByConversation] = useState<
     Record<string, ChatAttachment[]>
   >({});
   const [attachmentNotice, setAttachmentNotice] = useState<string | null>(null);
   const [lightboxAttachment, setLightboxAttachment] = useState<ChatAttachment | null>(null);
   const [isEmojiPickerOpen, setIsEmojiPickerOpen] = useState(false);
-  const [isAttachmentMenuOpen, setIsAttachmentMenuOpen] = useState(false);
+  const [isComposerMenuOpen, setIsComposerMenuOpen] = useState(false);
   const [pendingSendCount, setPendingSendCount] = useState(0);
   const [realtimeStatus, setRealtimeStatus] = useState<RealtimeStatus>("idle");
   const [search, setSearch] = useState("");
@@ -127,6 +132,24 @@ export function useChatController() {
   const loadingOlderRef = useRef(false);
   const syncRecentMessagesRef = useRef<(() => Promise<void>) | null>(null);
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
+
+  function updateDraft(value: string) {
+    setDraftState(value);
+    if (activeId) {
+      setDraftsByConversation((current) => ({ ...current, [activeId]: value }));
+    }
+  }
+
+  function updateReplyTarget(target: ChatMessage | null) {
+    setReplyTargetState(target);
+    if (!activeId) return;
+    setReplyTargetsByConversation((current) => {
+      const next = { ...current };
+      if (target) next[activeId] = target;
+      else delete next[activeId];
+      return next;
+    });
+  }
   const activeConversation =
     conversations.find((conversation) => conversation.id === activeId) ?? null;
   const activeRecipientId = activeConversation?.participant.id ?? null;
@@ -906,7 +929,9 @@ export function useChatController() {
     const newerMessageCount = lastVisibleMessageIndex < 0
       ? 0
       : Math.max(0, messages.length - lastVisibleMessageIndex - 1);
-    setShowJumpToLatest(!isNearBottom && newerMessageCount > 10);
+    setShowJumpToLatest((visible) =>
+      isNearBottom ? false : visible || newerMessageCount > 10,
+    );
   }, [messages, isLoadingMessages]);
 
   useEffect(() => {
@@ -941,6 +966,8 @@ export function useChatController() {
     shouldScrollToLatestRef.current = true;
     activeIdRef.current = id;
     setActiveMessageActionsId(null);
+    setReplyTargetState(replyTargetsByConversation[id] ?? null);
+    setSelectedForwardMessages([]);
     setShowJumpToLatest(false);
     setActiveId(id);
     loadedMessagesRef.current = null;
@@ -957,9 +984,9 @@ export function useChatController() {
     pendingPrependScrollRestoreRef.current = null;
     setMessages(pendingMessagesRef.current.get(id) ?? []);
     setIsLoadingMessages(true);
-    setDraft("");
+    setDraftState(draftsByConversation[id] ?? "");
     setIsEmojiPickerOpen(false);
-    setIsAttachmentMenuOpen(false);
+    setIsComposerMenuOpen(false);
     setIsThreadOpen(true);
   }
 
@@ -1751,10 +1778,83 @@ export function useChatController() {
     setActiveMessageActionsId(null);
   }
 
+  function clearSelectedMessages() {
+    setSelectedForwardMessages([]);
+  }
+
   function startForwardSelectedMessages() {
     if (selectedForwardMessages.length === 0) return;
     setForwardTarget(selectedForwardMessages);
     setSelectedForwardMessages([]);
+  }
+
+  function announceCopyStatus(status: string) {
+    if (copyFeedbackTimeoutRef.current !== null) {
+      window.clearTimeout(copyFeedbackTimeoutRef.current);
+    }
+    setCopyStatus(status);
+    copyFeedbackTimeoutRef.current = window.setTimeout(() => {
+      setCopyStatus(null);
+      copyFeedbackTimeoutRef.current = null;
+    }, 2200);
+  }
+
+  async function copySelectedMessages() {
+    const text = selectedForwardMessages
+      .map((message) => message.body.trim())
+      .filter(Boolean)
+      .join("\n");
+    try {
+      await navigator.clipboard.writeText(text);
+      announceCopyStatus("Đã sao chép tin nhắn");
+    } catch {
+      announceCopyStatus("Không sao chép được tin nhắn");
+    }
+  }
+
+  async function saveMessageAttachments(message: ChatMessage) {
+    setActionError(null);
+    announceCopyStatus("Đang lưu tệp về máy…");
+    try {
+      await saveChatAttachments(message.attachments ?? []);
+      announceCopyStatus("Đã lưu tệp về máy");
+    } catch (error) {
+      setActionError(describeSupabaseError(error));
+      announceCopyStatus("Không lưu được tệp");
+    }
+    setActiveMessageActionsId(null);
+  }
+
+  async function saveSelectedFolders() {
+    setActionError(null);
+    announceCopyStatus("Đang lưu thư mục về máy…");
+    try {
+      for (const message of selectedForwardMessages) {
+        await saveChatAttachments(
+          (message.attachments ?? []).filter((attachment) => Boolean(attachment.folder_name)),
+        );
+      }
+      announceCopyStatus("Đã lưu thư mục về máy");
+      clearSelectedMessages();
+    } catch (error) {
+      setActionError(describeSupabaseError(error));
+      announceCopyStatus("Không lưu được thư mục");
+    }
+  }
+
+  async function recallSelectedMessages() {
+    if (
+      selectedForwardMessages.length === 0 ||
+      selectedForwardMessages.some((message) => message.sender_id !== currentUserId)
+    ) return;
+    if (!window.confirm(`Thu hồi ${selectedForwardMessages.length} tin nhắn đã chọn?`)) return;
+    await Promise.all(selectedForwardMessages.map((message) => recallOwnMessage(message)));
+    clearSelectedMessages();
+  }
+
+  async function deleteSelectedMessages() {
+    await Promise.all(selectedForwardMessages.map((message) => deleteMessageForMe(message)));
+    clearSelectedMessages();
   }
 
   useEffect(() => {
@@ -1832,6 +1932,8 @@ export function useChatController() {
     if (activeId !== data) {
       shouldScrollToLatestRef.current = true;
       setActiveMessageActionsId(null);
+      setReplyTargetState(replyTargetsByConversation[data] ?? null);
+      setSelectedForwardMessages([]);
       setShowJumpToLatest(false);
       activeIdRef.current = data;
       loadedMessagesRef.current = null;
@@ -1846,7 +1948,7 @@ export function useChatController() {
       setMessageError(null);
       setIsMessageLoadError(false);
       setIsLoadingMessages(true);
-      setDraft("");
+      setDraftState(draftsByConversation[data] ?? "");
       setRealtimeStatus("connecting");
       setActiveId(data);
     }
@@ -1932,7 +2034,119 @@ export function useChatController() {
       [activeId]: next,
     }));
     setAttachmentNotice(errors.length > 0 ? errors.join(" · ") : null);
-    setIsAttachmentMenuOpen(false);
+    setIsComposerMenuOpen(false);
+  }
+
+  function sendEditedImage(file: File): string | null {
+    if (!activeId || !currentUserId) return "Không có cuộc trò chuyện để gửi ảnh.";
+    const mimeType = resolveAttachmentMimeType(file);
+    if (!mimeType || !ATTACHMENT_MIME_TYPES.has(mimeType)) {
+      return "Ảnh đã chỉnh sửa có định dạng chưa được hỗ trợ.";
+    }
+    if (file.size < 1 || file.size > MAX_ATTACHMENT_FILE_SIZE) {
+      return "Ảnh đã chỉnh sửa vượt quá giới hạn 25 MB.";
+    }
+    if (!createClient()) {
+      return SUPABASE_CONFIG_ERROR;
+    }
+
+    const clientMessageId = crypto.randomUUID();
+    const attachmentId = crypto.randomUUID();
+    const attachment: ChatAttachment = {
+      id: attachmentId,
+      conversation_id: activeId,
+      message_id: null,
+      sender_id: currentUserId,
+      sort_order: 0,
+      file_name: file.name,
+      file_size: file.size,
+      mime_type: mimeType,
+      storage_path: `${activeId}/${currentUserId}/${clientMessageId}/${attachmentId}`,
+      file_kind: getAttachmentKind(mimeType),
+      local_file: file,
+      local_send_state: "selected",
+    };
+    const now = readWallClockTime();
+    const latestLoadedTimestamp = Date.parse(loadedMessagesRef.current?.at(-1)?.created_at ?? "");
+    optimisticTimestampRef.current = Math.max(
+      now,
+      optimisticTimestampRef.current + 1,
+      Number.isNaN(latestLoadedTimestamp) ? 0 : latestLoadedTimestamp + 1,
+    );
+    const optimisticMessage: ChatMessage = {
+      id: `pending:${clientMessageId}`,
+      conversation_id: activeId,
+      sender_id: currentUserId,
+      client_message_id: clientMessageId,
+      body: "",
+      created_at: new Date(optimisticTimestampRef.current).toISOString(),
+      attachments: [attachment],
+      reply_to_message_id: null,
+      local_send_state: "sending",
+    };
+
+    setMessageError(null);
+    setIsMessageLoadError(false);
+    shouldScrollToLatestRef.current = true;
+    setShowJumpToLatest(false);
+    enqueueMessage(optimisticMessage);
+    return null;
+  }
+
+  function sendVoiceMessage(file: File): string | null {
+    if (!activeId || !currentUserId) return "Không có cuộc trò chuyện để gửi tin nhắn thoại.";
+    const mimeType = resolveAttachmentMimeType(file);
+    if (!mimeType || !ATTACHMENT_MIME_TYPES.has(mimeType)) {
+      return "Bản ghi âm có định dạng chưa được hỗ trợ.";
+    }
+    if (file.size < 1 || file.size > MAX_ATTACHMENT_FILE_SIZE) {
+      return "Bản ghi âm vượt quá giới hạn 25 MB.";
+    }
+    if (!createClient()) {
+      return SUPABASE_CONFIG_ERROR;
+    }
+
+    const clientMessageId = crypto.randomUUID();
+    const attachmentId = crypto.randomUUID();
+    const attachment: ChatAttachment = {
+      id: attachmentId,
+      conversation_id: activeId,
+      message_id: null,
+      sender_id: currentUserId,
+      sort_order: 0,
+      file_name: file.name,
+      file_size: file.size,
+      mime_type: mimeType,
+      storage_path: `${activeId}/${currentUserId}/${clientMessageId}/${attachmentId}`,
+      file_kind: getAttachmentKind(mimeType),
+      local_file: file,
+      local_send_state: "selected",
+    };
+    const now = readWallClockTime();
+    const latestLoadedTimestamp = Date.parse(loadedMessagesRef.current?.at(-1)?.created_at ?? "");
+    optimisticTimestampRef.current = Math.max(
+      now,
+      optimisticTimestampRef.current + 1,
+      Number.isNaN(latestLoadedTimestamp) ? 0 : latestLoadedTimestamp + 1,
+    );
+    const optimisticMessage: ChatMessage = {
+      id: `pending:${clientMessageId}`,
+      conversation_id: activeId,
+      sender_id: currentUserId,
+      client_message_id: clientMessageId,
+      body: "",
+      created_at: new Date(optimisticTimestampRef.current).toISOString(),
+      attachments: [attachment],
+      reply_to_message_id: null,
+      local_send_state: "sending",
+    };
+
+    setMessageError(null);
+    setIsMessageLoadError(false);
+    shouldScrollToLatestRef.current = true;
+    setShowJumpToLatest(false);
+    enqueueMessage(optimisticMessage);
+    return null;
   }
 
   function removeSelectedFile(attachmentId: string) {
@@ -1992,16 +2206,16 @@ export function useChatController() {
     setIsMessageLoadError(false);
     shouldScrollToLatestRef.current = true;
     setShowJumpToLatest(false);
-    setDraft("");
+    updateDraft("");
     setSelectedAttachmentsByConversation((current) => {
       const next = { ...current };
       delete next[activeId];
       return next;
     });
     setAttachmentNotice(null);
-    setReplyTarget(null);
+    updateReplyTarget(null);
     setIsEmojiPickerOpen(false);
-    setIsAttachmentMenuOpen(false);
+    setIsComposerMenuOpen(false);
     enqueueMessage(optimisticMessage);
     messageInputRef.current?.focus({ preventScroll: true });
   }
@@ -2031,7 +2245,7 @@ export function useChatController() {
     copyStatus, isLoadingMessages, messageError, isMessageLoadError,
     hasOlderMessages, isLoadingOlderMessages, olderMessagesError,
     deliveredMessageIds, recipientLastReadAt, draft, attachmentNotice,
-    lightboxAttachment, isEmojiPickerOpen, isAttachmentMenuOpen,
+    lightboxAttachment, isEmojiPickerOpen, isComposerMenuOpen,
     pendingSendCount, realtimeStatus, search, searchResults, isSearching,
     searchError, openingUserId, conversationError,
     searchInputRef, messageInputRef, mediaFileInputRef, folderFileInputRef,
@@ -2039,16 +2253,18 @@ export function useChatController() {
     loadingOlderRef, showJumpToLatest,
     activeConversation, normalizedSearch, selectedAttachments, seenMessageId,
     setIsThreadOpen, setActiveMessageActionsId, setShowJumpToLatest,
-    setLightboxAttachment, setIsAttachmentMenuOpen, setIsEmojiPickerOpen,
-    setReplyTarget, setForwardTarget,
+    setLightboxAttachment, setIsComposerMenuOpen, setIsEmojiPickerOpen,
+    setReplyTarget: updateReplyTarget, setForwardTarget,
     setSearch, setConversationError, setSearchResults, setSearchError,
-    setIsSearching, setDraft,
+    setIsSearching, setDraft: updateDraft, draftsByConversation,
     startNewConversation, openConversation, retryConversationLoad,
     retryMessageLoad, loadOlderMessages, copyMessage, enqueueMessage,
-    openDirectConversation, queueSelectedFiles, removeSelectedFile, removeSelectedFolder, handleSend,
+    openDirectConversation, queueSelectedFiles, sendEditedImage, sendVoiceMessage, removeSelectedFile, removeSelectedFolder, handleSend,
     reactToMessage, addReactionToMessage, updateQuickReactionEmojis, resetQuickReactionEmojis,
     togglePin, recallOwnMessage, deleteMessageForMe,
     forwardMessageToConversations, navigateToMessage,
-    selectMessageForForward, startForwardSelectedMessages,
+    selectMessageForForward, startForwardSelectedMessages, clearSelectedMessages,
+    copySelectedMessages, saveMessageAttachments, saveSelectedFolders,
+    recallSelectedMessages, deleteSelectedMessages,
   };
 }

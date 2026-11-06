@@ -5,20 +5,39 @@ export type IconName =
   | "search"
   | "compose"
   | "plus"
+  | "list"
   | "mic"
+  | "composer-mic"
   | "image"
+  | "image-stack"
   | "folder"
+  | "paperclip"
+  | "paperclip-bold"
   | "sticker"
   | "smile"
+  | "play"
+  | "pause"
+  | "replay"
   | "send"
   | "download"
   | "copy"
+  | "trash"
+  | "undo"
+  | "redo"
+  | "draw"
+  | "eraser"
+  | "move"
+  | "rotate-left"
+  | "rotate-right"
+  | "zoom-in"
+  | "zoom-out"
   | "more"
   | "pin"
   | "forward"
   | "reply"
   | "check"
   | "back"
+  | "close"
   | "sidebar"
   | "down"
   | "account"
@@ -34,6 +53,7 @@ export type IconName =
   | "shield"
   | "users"
   | "camera"
+  | "link"
   | "logout";
 
 const icons: Record<IconName, ReactNode> = {
@@ -41,20 +61,52 @@ const icons: Record<IconName, ReactNode> = {
   search: <><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 4.5 4.5" /></>,
   compose: <><path d="M13 5H5v14h14v-8" /><path d="m11 13 8.5-8.5a2.1 2.1 0 0 1 3 3L14 16l-4 1 1-4Z" /></>,
   plus: <><path d="M12 5v14M5 12h14" /></>,
+  list: <><rect x="3.5" y="3.5" width="17" height="17" rx="4.3" strokeWidth="2.8" /><path d="M8.5 8.5h7M8.5 12h7M8.5 15.5h7" strokeWidth="2.8" /></>,
   mic: <><rect x="9" y="3" width="6" height="12" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6" /></>,
+  "composer-mic": <><rect x="8" y="2.5" width="8" height="13" rx="4" fill="currentColor" stroke="none" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" strokeWidth="2.8" /></>,
   image: <><rect x="3" y="4" width="18" height="16" rx="3" /><circle cx="8.5" cy="9" r="1.5" /><path d="m21 15-5-5L5 20" /></>,
+  "image-stack": <>
+    <path
+      d="m4.2 8.5-2.5 7.8a3 3 0 0 0 2.1 3.8l11.1 3a2.8 2.8 0 0 0 3.5-2l.7-2.2H7.7a3.5 3.5 0 0 1-3.5-3.5V8.5Z"
+      fill="currentColor"
+      stroke="none"
+    />
+    <rect x="4.7" y="2.5" width="17.4" height="16" rx="3" fill="none" stroke="currentColor" strokeWidth="2.7" />
+    <circle cx="9" cy="7" r="1.7" fill="currentColor" stroke="none" />
+    <path
+      d="m6.7 15.9 4.1-4.7a1.6 1.6 0 0 1 2.5-.1l1.7 1.8 2.2-2.6a1.6 1.6 0 0 1 2.5.1l2.4 3v2.5H6.7Z"
+      fill="currentColor"
+      stroke="none"
+    />
+  </>,
   folder: <><path d="M3 7.5a2.5 2.5 0 0 1 2.5-2.5H10l2 2h6.5A2.5 2.5 0 0 1 21 9.5v8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5v-10Z" /><path d="M3 10h18" /></>,
+  paperclip: <><path d="m8 12.5 7.1-7.1a3.1 3.1 0 0 1 4.4 4.4l-9.2 9.1a5 5 0 0 1-7.1-7.1l9.2-9.2" /></>,
+  "paperclip-bold": <><path d="m8.6 12.7 7.2-7.2a3.2 3.2 0 0 1 4.5 4.5l-9.2 9.2a5.1 5.1 0 0 1-7.2-7.2l9.2-9.2" strokeWidth="2.8" /></>,
   sticker: <><rect x="3" y="3" width="18" height="18" rx="5" /><path d="M14 21v-5a2 2 0 0 1 2-2h5M8 10h.01M12 10h.01" /></>,
   smile: <><circle cx="12" cy="12" r="9" /><path d="M8 14s1.3 2 4 2 4-2 4-2M9 9h.01M15 9h.01" /></>,
+  play: <><path d="m8 5 12 7-12 7V5Z" fill="currentColor" stroke="none" /></>,
+  pause: <><path d="M8 5h3v14H8zM15 5h3v14h-3z" fill="currentColor" stroke="none" /></>,
+  replay: <><path d="M4.5 10A8 8 0 1 1 4 13" /><path d="M4 5v5h5" /></>,
   send: <><path d="m21 3-7.2 18-3.8-7-7-3.8L21 3Z" /><path d="M10 14 21 3" /></>,
   download: <><path d="M12 3v12m0 0 4-4m-4 4-4-4" /><path d="M5 17v3h14v-3" /></>,
   copy: <><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" /></>,
+  trash: <><path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6" /><path d="M10 11v5m4-5v5" /></>,
+  undo: <><path d="m9 14-5-5 5-5" /><path d="M4 9h9a7 7 0 0 1 7 7v2" /></>,
+  redo: <><path d="m15 14 5-5-5-5" /><path d="M20 9h-9a7 7 0 0 0-7 7v2" /></>,
+  draw: <><path d="m4 20 4.5-1 10.8-10.8a2.1 2.1 0 0 0-3-3L5.5 16 4 20Z" /><path d="m14.8 7.2 3 3" /></>,
+  eraser: <><path d="m7 16 8.8-8.8a2 2 0 0 1 2.8 0l2.2 2.2a2 2 0 0 1 0 2.8L12 21H8l-5-5a2 2 0 0 1 0-2.8l4-4" /><path d="m7 16 5 5" /></>,
+  move: <><path d="M12 2v20M2 12h20" /><path d="m8 6 4-4 4 4M8 18l4 4 4-4M6 8l-4 4 4 4m12-8 4 4-4 4" /></>,
+  "rotate-left": <><path d="M3 10V4m0 0h6M3 4l4 4a9 9 0 1 1-2 8" /></>,
+  "rotate-right": <><path d="M21 10V4m0 0h-6m6 0-4 4a9 9 0 1 0 2 8" /></>,
+  "zoom-in": <><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 4.5 4.5M10.8 8v5.6m-2.8-2.8h5.6" /></>,
+  "zoom-out": <><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 4.5 4.5m-12.5-5h5.6" /></>,
   more: <><circle cx="5" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /></>,
   pin: <><path d="m16 3 5 5-4 1-4 4-1 5-2-2-5 5-1-1 5-5-2-2 5-1 4-4 1-4Z" /></>,
   forward: <><path d="M14 5 21 12l-7 7v-4c-6 0-9 2-11 5 1-7 4-11 11-11V5Z" /></>,
   reply: <><path d="m10 17-5-5 5-5" /><path d="M5 12h8a6 6 0 0 1 6 6v1" /></>,
   check: <><path d="m5 12 4 4L19 6" /></>,
   back: <><path d="m15 18-6-6 6-6" /><path d="M9 12h11" /></>,
+  close: <><path d="M6 6l12 12M18 6 6 18" /></>,
   sidebar: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" /></>,
   down: <><path d="M12 4v15" /><path d="m6 13 6 6 6-6" /></>,
   account: <><circle cx="12" cy="8" r="3.5" /><path d="M5 20a7 7 0 0 1 14 0" /></>,
@@ -70,6 +122,7 @@ const icons: Record<IconName, ReactNode> = {
   shield: <><path d="M12 3 20 6v5c0 5-3.4 8.5-8 10-4.6-1.5-8-5-8-10V6l8-3Z" /><path d="m9 12 2 2 4-4" /></>,
   users: <><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" /></>,
   camera: <><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" /><circle cx="12" cy="13" r="4" /></>,
+  link: <><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.8 1.7" /><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.8-1.7" /></>,
   logout: <><path d="M10 4H5v16h5M14 8l4 4-4 4M8 12h10" /></>,
 };
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Icon } from "@/components/chat/shared/chat-icons";
 import { ReactionEmoji } from "@/components/chat/messages/reaction-emoji";
 import { ReactionCustomizer } from "@/components/chat/messages/reaction-customizer";
@@ -19,8 +20,10 @@ export function MessageActionMenu({
   quickReactionPreferencesError,
   onReply,
   onCopy,
+  onSave,
   onForward,
   onSelectForForward,
+  canSelectForBulk,
   onPin,
   onRecall,
   onDelete,
@@ -41,8 +44,10 @@ export function MessageActionMenu({
   quickReactionPreferencesError: string | null;
   onReply: () => void;
   onCopy: () => void;
+  onSave: () => void;
   onForward: () => void;
   onSelectForForward: () => void;
+  canSelectForBulk: boolean;
   onPin: () => void;
   onRecall: () => void;
   onDelete: () => void;
@@ -58,6 +63,7 @@ export function MessageActionMenu({
     .map((reaction) => reaction.reaction_emoji);
   const rootRef = useRef<HTMLDivElement>(null);
   const menuAnchorRef = useRef<HTMLDivElement>(null);
+  const pickerRef = useRef<HTMLDivElement>(null);
   const burstTimeoutRef = useRef<number | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerPosition, setPickerPosition] = useState<{ left: number; top: number; maxHeight: number } | null>(null);
@@ -65,14 +71,26 @@ export function MessageActionMenu({
   const [burstId, setBurstId] = useState(0);
   const [selectedQuickReaction, setSelectedQuickReaction] = useState(quickReactions[0] ?? "👍");
   const isFolderMessage = Boolean(message.attachments?.some((attachment) => attachment.folder_name));
-  const supportsCopy = !isFolderMessage && Boolean(message.body || message.attachments?.some((attachment) => attachment.file_kind === "image"));
+  const imageCount = message.attachments?.filter((attachment) => attachment.file_kind === "image").length ?? 0;
+  const supportsSave = isFolderMessage || imageCount > 0;
+  const supportsCopy = !supportsSave && Boolean(message.body);
+  const saveLabel = isFolderMessage && imageCount > 0
+    ? "Lưu tệp đính kèm"
+    : imageCount > 1
+      ? `Lưu ${imageCount} ảnh`
+      : imageCount === 1
+        ? "Lưu ảnh"
+        : "Lưu thư mục";
 
   useEffect(() => {
     if (!isOpen && !pickerOpen) return;
     function onPointerDown(event: PointerEvent) {
       const target = event.target;
       const interactionRegion = rootRef.current?.closest<HTMLElement>("[data-message-interaction]");
-      if (target instanceof Node && interactionRegion?.contains(target)) return;
+      if (
+        target instanceof Node &&
+        (interactionRegion?.contains(target) || pickerRef.current?.contains(target))
+      ) return;
       setPickerOpen(false);
       onClose();
     }
@@ -124,20 +142,15 @@ export function MessageActionMenu({
   function toggleEmojiPicker() {
     if (!pickerOpen) {
       const region = rootRef.current?.closest<HTMLElement>("[data-message-interaction]");
-      const anchor = rootRef.current?.querySelector<HTMLButtonElement>("[aria-label='Thêm biểu cảm']");
+      const anchor = rootRef.current?.querySelector<HTMLButtonElement>("[data-message-quick-reaction]");
       if (region && anchor) {
         const rect = anchor.getBoundingClientRect();
         const viewportWidth = window.innerWidth;
-        const viewportHeight = window.innerHeight;
         const width = Math.min(368, viewportWidth - 24);
-        const spaceAbove = Math.max(0, rect.top - 20);
-        const spaceBelow = Math.max(0, viewportHeight - rect.bottom - 20);
-        const openAbove = spaceAbove > spaceBelow;
-        const maxHeight = Math.max(220, Math.min(560, (openAbove ? spaceAbove : spaceBelow) - 12));
-        const left = Math.max(12, Math.min(rect.right - width, viewportWidth - width - 12));
-        const top = openAbove
-          ? Math.max(12, rect.top - maxHeight - 10)
-          : Math.min(viewportHeight - maxHeight - 12, rect.bottom + 10);
+        const availableAbove = Math.max(0, rect.top - 16);
+        const maxHeight = Math.max(160, Math.min(560, availableAbove - 8));
+        const left = Math.max(12, Math.min(rect.left + rect.width / 2 - width / 2, viewportWidth - width - 12));
+        const top = Math.max(12, rect.top - maxHeight - 10);
         setPickerPosition({ left, top, maxHeight });
       }
     } else {
@@ -159,7 +172,7 @@ export function MessageActionMenu({
 
   return (
     <div className="contents" ref={rootRef} onPointerDown={(event) => event.stopPropagation()}>
-      <div data-message-action-toolbar="true" data-message-hover-control="true" className={`absolute ${toolbarPlacement} top-1/2 z-50 flex -translate-y-1/2 flex-row gap-1.5 transition-opacity duration-100 ${reveal} ${isOpen ? "pointer-events-auto opacity-100" : ""}`}>
+      <div data-message-action-toolbar="true" data-message-hover-control="true" className={`absolute ${toolbarPlacement} top-1/2 z-[90] flex -translate-y-1/2 flex-row gap-1.5 transition-opacity duration-100 ${reveal} ${isOpen ? "pointer-events-auto opacity-100" : ""}`}>
         <ActionButton label="Trả lời tin nhắn" onClick={onReply}>
           <Icon className="size-[18px]" name="reply" />
         </ActionButton>
@@ -172,10 +185,9 @@ export function MessageActionMenu({
           </ActionButton>
           {isOpen ? (
             <div aria-label="Thao tác tin nhắn" data-message-action-menu="true" className={`absolute ${isOwn ? "left-0" : "right-0"} top-full z-40 mt-1 w-[min(14rem,calc(100vw-1.5rem))] overflow-y-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-1.5 shadow-xl`} role="menu" style={{ maxHeight: "var(--message-menu-max-height, 22rem)" }}>
-              <Action label="Trả lời" onClick={() => { setPickerOpen(false); onReply(); }} />
-              <Action label="Chuyển tiếp" onClick={() => { setPickerOpen(false); onForward(); }} />
-              <Action label="Chọn để chuyển tiếp nhiều tin" onClick={() => { setPickerOpen(false); onSelectForForward(); }} />
               {supportsCopy ? <Action label="Sao chép" onClick={() => { setPickerOpen(false); onCopy(); }} /> : null}
+              {supportsSave ? <Action label={saveLabel} onClick={() => { setPickerOpen(false); onSave(); }} /> : null}
+              {canSelectForBulk ? <Action label="Chọn nhiều tin nhắn" onClick={() => { setPickerOpen(false); onSelectForForward(); }} /> : null}
               <Action disabled={isPinned && !canUnpin} label={isPinned ? canUnpin ? "Bỏ ghim" : "Đã ghim bởi thành viên khác" : "Ghim tin nhắn"} onClick={() => { setPickerOpen(false); onPin(); }} />
               {isOwn ? <Action label="Thu hồi" onClick={() => { setPickerOpen(false); onRecall(); }} /> : null}
               <Action label="Xóa ở phía bạn" onClick={() => { setPickerOpen(false); onDelete(); }} />
@@ -184,10 +196,10 @@ export function MessageActionMenu({
         </div>
       </div>
 
-      <div data-message-reaction-trigger="true" className={`absolute ${likePlacement} bottom-[-14px] z-50 group/reaction-trigger`}>
+      <div data-message-reaction-trigger="true" className={`absolute ${likePlacement} bottom-[-14px] z-[70] group/reaction-trigger`}>
         <div
           data-message-reaction-bar="true"
-          className={`absolute ${reactionBarPlacement} bottom-full z-50 mb-2 flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-1.5 shadow-lg transition duration-100 ${pickerOpen ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0 group-hover/reaction-trigger:pointer-events-auto group-hover/reaction-trigger:opacity-100 group-focus-within/reaction-trigger:pointer-events-auto group-focus-within/reaction-trigger:opacity-100"}`}
+          className={`absolute ${reactionBarPlacement} bottom-full z-[80] mb-2 flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-1.5 shadow-lg transition duration-100 ${pickerOpen ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0 group-hover/reaction-trigger:pointer-events-auto group-hover/reaction-trigger:opacity-100 group-focus-within/reaction-trigger:pointer-events-auto group-focus-within/reaction-trigger:opacity-100"}`}
           role="toolbar"
           aria-label="Cảm xúc nhanh"
         >
@@ -208,7 +220,7 @@ export function MessageActionMenu({
             <button
               aria-expanded={pickerOpen}
               aria-label="Thêm biểu cảm"
-              className="grid size-10 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+              className="relative z-[90] grid size-10 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
               onClick={toggleEmojiPicker}
               type="button"
             >
@@ -216,17 +228,28 @@ export function MessageActionMenu({
             </button>
           </div>
         </div>
-        {pickerOpen ? (
-          <div className="fixed z-[100] max-h-[calc(100dvh-1.5rem)] overflow-y-auto" style={{ left: pickerPosition?.left ?? 12, top: pickerPosition?.top ?? 12, maxHeight: pickerPosition?.maxHeight }}>
-            <ReactionCustomizer
-              error={quickReactionPreferencesError}
-              isSaving={isSavingQuickReactions}
-              onChange={onChangeQuickReactions}
-              onReset={onResetQuickReactions}
-              quickReactions={quickReactions}
-            />
-          </div>
-        ) : null}
+        {pickerOpen && typeof document !== "undefined"
+          ? createPortal(
+              <div
+                className="fixed z-[1000] max-h-[calc(100dvh-1.5rem)] overflow-y-auto"
+                ref={pickerRef}
+                style={{
+                  left: pickerPosition?.left ?? 12,
+                  top: pickerPosition?.top ?? 12,
+                  maxHeight: pickerPosition?.maxHeight,
+                }}
+              >
+                <ReactionCustomizer
+                  error={quickReactionPreferencesError}
+                  isSaving={isSavingQuickReactions}
+                  onChange={onChangeQuickReactions}
+                  onReset={onResetQuickReactions}
+                  quickReactions={quickReactions}
+                />
+              </div>,
+              document.body,
+            )
+          : null}
 
         <button
           data-message-quick-reaction="true"
