@@ -10,6 +10,7 @@ import {
   MAX_ATTACHMENT_FILE_SIZE,
   MAX_ATTACHMENT_TOTAL_SIZE,
   describeSupabaseError,
+  formatFileSize,
   getAttachmentKind,
   getMessagePreview,
   mergeConversationMessages,
@@ -20,6 +21,7 @@ import {
   sortMessages,
   shouldKeepConversationPreview,
   scrollElementToLatest,
+  type DroppedAttachmentItem,
 } from "@/lib/chat/chat-utils";
 import {
   attachMessageFiles,
@@ -110,6 +112,7 @@ export function useChatController() {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const messageInputRef = useRef<HTMLDivElement>(null);
   const mediaFileInputRef = useRef<HTMLInputElement>(null);
+  const documentFileInputRef = useRef<HTMLInputElement>(null);
   const folderFileInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messagesScrollRef = useRef<HTMLDivElement>(null);
@@ -126,6 +129,9 @@ export function useChatController() {
   const loadedMessagesRef = useRef<ChatMessage[] | null>(null);
   const pendingMessagesRef = useRef(new Map<string, ChatMessage[]>());
   const sendQueuesRef = useRef(new Map<string, Promise<void>>());
+  const draftAttachmentMessageIdsRef = useRef(new Map<string, string>());
+  const stagedAttachmentUploadsRef = useRef(new Map<string, Promise<void>>());
+  const stagedUploadedPathsRef = useRef(new Set<string>());
   const forwardOperationsRef = useRef(new Map<string, { clientMessageId: string; attachmentIds: string[] }>());
   const queuedSendIdsRef = useRef(new Set<string>());
   const optimisticTimestampRef = useRef(0);
@@ -976,6 +982,7 @@ export function useChatController() {
     setRealtimeStatus("connecting");
     setConversationError(null);
     setMessageError(null);
+    setAttachmentNotice(null);
     setIsMessageLoadError(false);
     setHasOlderMessages(false);
     setOlderMessagesError(null);
@@ -1119,64 +1126,114 @@ export function useChatController() {
   ) {
     let currentMessage = message;
     try {
-      for (const originalAttachment of message.attachments ?? []) {
-        const currentAttachment =
-          currentMessage.attachments?.find((attachment) => attachment.id === originalAttachment.id) ??
-          originalAttachment;
-        if (currentAttachment.local_send_state === "uploaded") continue;
-        if (!currentAttachment.local_file) {
-          throw new Error("Tệp tạm thời không còn trong phiên này. Hãy chọn tệp lại.");
-        }
+      const attachments = message.attachments ?? [];
+      let nextAttachmentIndex = 0;
+      let attachmentError: unknown = null;
 
-        currentMessage = updatePendingAttachment(message, currentAttachment.id, {
-          local_send_state: "uploading",
-          local_error: undefined,
-        });
-        let uploadError: unknown = null;
-        try {
-          const result = await client.storage
-            .from(CHAT_ATTACHMENT_BUCKET)
-            .upload(currentAttachment.storage_path, currentAttachment.local_file, {
-              cacheControl: "3600",
-              contentType: currentAttachment.mime_type,
-              upsert: false,
-            });
-          uploadError = result.error;
-        } catch (error) {
-          uploadError = error;
-        }
-        if (uploadError) {
-          let existingUpload: Blob | null = null;
-          try {
-            const result = await client.storage
-              .from(CHAT_ATTACHMENT_BUCKET)
-              .download(currentAttachment.storage_path);
-            existingUpload = result.data;
-          } catch {
-            // A failed confirmation leaves the same path available for retry.
-          }
-          if (existingUpload) {
-            currentMessage = updatePendingAttachment(message, currentAttachment.id, {
+      const uploadNextAttachment = async () => {
+        while (!attachmentError) {
+          const index = nextAttachmentIndex++;
+          const originalAttachment = attachments[index];
+          if (!originalAttachment) return;
+
+          const latest = (pendingMessagesRef.current.get(message.conversation_id) ?? [])
+            .find((candidate) => candidate.client_message_id === message.client_message_id);
+          const currentAttachment =
+            latest?.attachments?.find((attachment) => attachment.id === originalAttachment.id) ??
+            originalAttachment;
+          if (currentAttachment.local_send_state === "uploaded") continue;
+
+          const stagedUpload = stagedAttachmentUploadsRef.current.get(currentAttachment.storage_path);
+          if (stagedUpload) await stagedUpload;
+          const latestAfterStaging = (pendingMessagesRef.current.get(message.conversation_id) ?? [])
+            .find((candidate) => candidate.client_message_id === message.client_message_id);
+          const attachmentAfterStaging =
+            latestAfterStaging?.attachments?.find((attachment) => attachment.id === currentAttachment.id) ??
+            currentAttachment;
+          if (
+            stagedUploadedPathsRef.current.has(attachmentAfterStaging.storage_path) ||
+            attachmentAfterStaging.local_send_state === "uploaded"
+          ) {
+            updatePendingAttachment(message, attachmentAfterStaging.id, {
               local_send_state: "uploaded",
               local_error: undefined,
             });
             continue;
           }
-          currentMessage = updatePendingAttachment(message, currentAttachment.id, {
-            local_send_state: "failed",
-            local_error: describeSupabaseError(uploadError),
-          });
-          throw uploadError;
-        }
+          if (!currentAttachment.local_file) {
+            attachmentError = new Error("Tệp tạm thời không còn trong phiên này. Hãy chọn tệp lại.");
+            return;
+          }
 
-        currentMessage = updatePendingAttachment(message, currentAttachment.id, {
-          local_send_state: "uploaded",
-          local_error: undefined,
-        });
-      }
+          try {
+            updatePendingAttachment(message, currentAttachment.id, {
+              local_send_state: "uploading",
+              local_error: undefined,
+            });
+            let uploadError: unknown = null;
+            try {
+              const result = await client.storage
+                .from(CHAT_ATTACHMENT_BUCKET)
+                .upload(currentAttachment.storage_path, currentAttachment.local_file, {
+                  cacheControl: "3600",
+                  contentType: currentAttachment.mime_type,
+                  upsert: true,
+                });
+              uploadError = result.error;
+            } catch (error) {
+              uploadError = error;
+            }
+            if (uploadError) {
+              const errorMessage =
+                typeof uploadError === "object" && uploadError !== null && "message" in uploadError
+                  ? String((uploadError as { message?: unknown }).message).toLowerCase()
+                  : "";
+              const isDuplicate =
+                errorMessage.includes("already exists") || errorMessage.includes("duplicate");
+              if (!isDuplicate) {
+                try {
+                  const existingUpload = await client.storage
+                    .from(CHAT_ATTACHMENT_BUCKET)
+                    .info(currentAttachment.storage_path);
+                  if (!existingUpload.error && existingUpload.data) uploadError = null;
+                } catch {
+                  // A failed confirmation leaves the same path available for retry.
+                }
+              }
+            }
+            if (uploadError) throw uploadError;
+
+            updatePendingAttachment(message, currentAttachment.id, {
+              local_send_state: "uploaded",
+              local_error: undefined,
+            });
+          } catch (error) {
+            updatePendingAttachment(message, currentAttachment.id, {
+              local_send_state: "failed",
+              local_error: describeSupabaseError(error),
+            });
+            if (attachmentError === null) attachmentError = error;
+            return;
+          }
+        }
+      };
+
+      await Promise.all(
+        Array.from(
+          { length: Math.min(3, attachments.length) },
+          () => uploadNextAttachment(),
+        ),
+      );
+      if (attachmentError) throw attachmentError;
+
+      currentMessage =
+        (pendingMessagesRef.current.get(message.conversation_id) ?? [])
+          .find((candidate) => candidate.client_message_id === message.client_message_id) ??
+        currentMessage;
 
       const attachmentPayload = (currentMessage.attachments ?? []).map((attachment) => ({
         id: attachment.id,
+        sort_order: attachment.sort_order,
         file_name: attachment.file_name,
         file_size: attachment.file_size,
         mime_type: attachment.mime_type,
@@ -1185,15 +1242,33 @@ export function useChatController() {
         folder_name: attachment.folder_name ?? null,
         relative_path: attachment.relative_path ?? null,
       }));
-      const { data, error } = await client.rpc("create_message_with_attachments", {
-        p_conversation_id: message.conversation_id,
-        p_client_message_id: message.client_message_id,
-        p_body: message.body,
-        p_attachments: attachmentPayload,
-      });
-      if (error) throw error;
+      const voiceAttachment = currentMessage.attachments?.find(
+        (attachment) =>
+          attachment.mime_type.startsWith("audio/") &&
+          attachment.duration_seconds !== null &&
+          attachment.duration_seconds !== undefined,
+      );
+      const voiceDurationSeconds = voiceAttachment?.duration_seconds;
+      const rpcResponse =
+        voiceAttachment && typeof voiceDurationSeconds === "number"
+        ? await client.rpc("create_voice_message_with_duration", {
+          p_conversation_id: message.conversation_id,
+          p_client_message_id: message.client_message_id,
+          p_body: message.body,
+          p_attachments: attachmentPayload,
+          p_reply_to_message_id: message.reply_to_message_id ?? null,
+          p_audio_duration_seconds: voiceDurationSeconds,
+        })
+        : await client.rpc("create_message_with_attachments", {
+            p_conversation_id: message.conversation_id,
+            p_client_message_id: message.client_message_id,
+            p_body: message.body,
+            p_attachments: attachmentPayload,
+            p_reply_to_message_id: message.reply_to_message_id ?? null,
+        });
+      if (rpcResponse.error) throw rpcResponse.error;
 
-      const result = data as {
+      const result = rpcResponse.data as {
         message?: ChatMessage;
         attachments?: ChatAttachment[];
       } | null;
@@ -1201,7 +1276,7 @@ export function useChatController() {
         throw new Error("Supabase không trả về tin nhắn đã lưu.");
       }
 
-      if (message.reply_to_message_id) {
+      if (message.reply_to_message_id && !result.message.reply_to_message_id) {
         const { error: replyError } = await client
           .from("messages")
           .update({ reply_to_message_id: message.reply_to_message_id })
@@ -1220,6 +1295,10 @@ export function useChatController() {
         attachments:
           attachmentMap.get(result.message.id) ?? result.attachments ?? [],
       };
+      for (const attachment of currentMessage.attachments ?? []) {
+        stagedUploadedPathsRef.current.delete(attachment.storage_path);
+      }
+      draftAttachmentMessageIdsRef.current.delete(message.conversation_id);
       reconcilePendingMessages(message.conversation_id, [confirmedMessage]);
       if (activeIdRef.current === message.conversation_id) {
         loadedMessagesRef.current = mergeConversationMessages(
@@ -1697,12 +1776,20 @@ export function useChatController() {
         const destination = client.storage.from(CHAT_ATTACHMENT_BUCKET);
         const alreadyUploaded = await destination.download(storagePath);
         if (alreadyUploaded.error || !alreadyUploaded.data) {
-          const source = await client.storage.from(CHAT_ATTACHMENT_BUCKET).download(sourceAttachment.storage_path);
-          if (source.error || !source.data) throw source.error ?? new Error(`Không tải được ${sourceAttachment.file_name}`);
-          const uploaded = await destination.upload(storagePath, source.data, {
-            cacheControl: "3600", contentType: sourceAttachment.mime_type, upsert: false,
+          let fileData: Blob | null = sourceAttachment.local_file ?? null;
+          if (!fileData) {
+            const source = await client.storage.from(CHAT_ATTACHMENT_BUCKET).download(sourceAttachment.storage_path);
+            if (source.data) {
+              fileData = source.data;
+            } else if (source.error) {
+              throw source.error;
+            }
+          }
+          if (!fileData) throw new Error(`Không tải được ${sourceAttachment.file_name}`);
+          const uploaded = await destination.upload(storagePath, fileData, {
+            cacheControl: "3600", contentType: sourceAttachment.mime_type, upsert: true,
           });
-          if (uploaded.error) {
+          if (uploaded.error && !uploaded.error.message.includes("already exists")) {
             const confirmedUpload = await destination.download(storagePath);
             if (confirmedUpload.error || !confirmedUpload.data) throw uploaded.error;
           }
@@ -1754,6 +1841,7 @@ export function useChatController() {
               sender_id: currentUserId, sort_order: attachment.sort_order, file_name: attachment.file_name,
               file_size: attachment.file_size, mime_type: attachment.mime_type,
               storage_path: attachment.storage_path, file_kind: attachment.file_kind,
+              duration_seconds: attachment.duration_seconds ?? null,
               folder_name: attachment.folder_name ?? null, relative_path: attachment.relative_path ?? null,
             })),
           );
@@ -1958,28 +2046,159 @@ export function useChatController() {
     setOpeningUserId(null);
   }
 
-  function queueSelectedFiles(fileList: FileList | null, folderSelection = false) {
+  function updateAttachmentUploadState(
+    conversationId: string,
+    attachment: ChatAttachment,
+    update: Partial<ChatAttachment>,
+  ) {
+    setSelectedAttachmentsByConversation((current) => {
+      const selected = current[conversationId] ?? [];
+      if (!selected.some((item) => item.id === attachment.id)) return current;
+      return {
+        ...current,
+        [conversationId]: selected.map((item) =>
+          item.id === attachment.id ? { ...item, ...update } : item,
+        ),
+      };
+    });
+
+    const stagedMessageId = attachment.storage_path.split("/")[2];
+    const pendingMessage = (pendingMessagesRef.current.get(conversationId) ?? []).find(
+      (item) => item.client_message_id === stagedMessageId,
+    );
+    if (pendingMessage) {
+      updatePendingAttachment(pendingMessage, attachment.id, update);
+    }
+  }
+
+  function startStagedAttachmentUpload(conversationId: string, attachment: ChatAttachment) {
+    const existingUpload = stagedAttachmentUploadsRef.current.get(attachment.storage_path);
+    if (existingUpload) return existingUpload;
+
+    const client = createClient();
+    if (!client) {
+      updateAttachmentUploadState(conversationId, attachment, {
+        local_send_state: "failed",
+        local_error: SUPABASE_CONFIG_ERROR,
+      });
+      return Promise.resolve();
+    }
+
+    updateAttachmentUploadState(conversationId, attachment, {
+      local_send_state: "uploading",
+      local_error: undefined,
+    });
+    const uploadTask = (async () => {
+      try {
+        if (!attachment.local_file) {
+          throw new Error("Tệp tạm thời không còn trong phiên này. Hãy chọn tệp lại.");
+        }
+        const { error } = await client.storage
+          .from(CHAT_ATTACHMENT_BUCKET)
+          .upload(attachment.storage_path, attachment.local_file, {
+            cacheControl: "3600",
+            contentType: attachment.mime_type,
+            upsert: true,
+          });
+        if (error) {
+          const errorMessage = error.message.toLowerCase();
+          const isDuplicate =
+            errorMessage.includes("already exists") || errorMessage.includes("duplicate");
+          if (!isDuplicate) throw error;
+          const existingObject = await client.storage
+            .from(CHAT_ATTACHMENT_BUCKET)
+            .info(attachment.storage_path);
+          if (existingObject.error || !existingObject.data) throw error;
+        }
+
+        stagedUploadedPathsRef.current.add(attachment.storage_path);
+        updateAttachmentUploadState(conversationId, attachment, {
+          local_send_state: "uploaded",
+          local_error: undefined,
+        });
+      } catch (error) {
+        updateAttachmentUploadState(conversationId, attachment, {
+          local_send_state: "failed",
+          local_error: describeSupabaseError(error),
+        });
+        if (process.env.NODE_ENV === "development") {
+          console.error(`[chat] staged attachment upload failed: ${describeSupabaseError(error)}`);
+        }
+      }
+    })();
+
+    stagedAttachmentUploadsRef.current.set(attachment.storage_path, uploadTask);
+    void uploadTask.finally(() => {
+      if (stagedAttachmentUploadsRef.current.get(attachment.storage_path) === uploadTask) {
+        stagedAttachmentUploadsRef.current.delete(attachment.storage_path);
+      }
+    });
+    return uploadTask;
+  }
+
+  function removeStagedAttachment(attachment: ChatAttachment) {
+    if (!attachment.storage_path) return;
+    const upload = stagedAttachmentUploadsRef.current.get(attachment.storage_path);
+    void (async () => {
+      await upload;
+      const wasUploaded = stagedUploadedPathsRef.current.delete(attachment.storage_path);
+      if (!wasUploaded) return;
+      const client = createClient();
+      if (!client) return;
+      const { error } = await client.storage
+        .from(CHAT_ATTACHMENT_BUCKET)
+        .remove([attachment.storage_path]);
+      if (error && process.env.NODE_ENV === "development") {
+        console.error("[chat] failed to remove staged attachment", describeSupabaseError(error));
+      }
+    })().catch((error: unknown) => {
+      if (process.env.NODE_ENV === "development") {
+        console.error("[chat] failed to clean up staged attachment", describeSupabaseError(error));
+      }
+    });
+  }
+
+  function queueSelectedFiles(
+    fileList: FileList | (File | DroppedAttachmentItem)[] | null,
+    folderSelection = false,
+    filterNonMedia = false,
+  ) {
     if (!activeId || !currentUserId || !fileList) return;
-    if (fileList.length === 0) {
-      if (folderSelection) setAttachmentNotice("The selected folder does not contain any files.");
+    const rawList = Array.from(fileList);
+    if (rawList.length === 0) {
+      if (folderSelection) setAttachmentNotice("Thư mục đã chọn không chứa tệp nào.");
       return;
     }
     const existing = selectedAttachmentsByConversation[activeId] ?? [];
     const next = [...existing];
+    const newAttachments: ChatAttachment[] = [];
+    const stagedMessageId = draftAttachmentMessageIdsRef.current.get(activeId) ?? crypto.randomUUID();
     const errors: string[] = [];
 
-    for (const file of Array.from(fileList)) {
-      const relativeFilePath = folderSelection ? file.webkitRelativePath : "";
+    for (const item of rawList) {
+      const file = item instanceof File ? item : item.file;
+      const relativeFilePath = item instanceof File
+        ? (folderSelection ? item.webkitRelativePath : "")
+        : (item.relativePath ? `${item.folderName}/${item.relativePath}` : "");
       const pathParts = relativeFilePath.split("/").filter(Boolean);
-      const folderName = pathParts.length > 1 ? pathParts[0] : null;
-      const relativePath = pathParts.length > 1 ? pathParts.slice(1).join("/") : null;
+      const folderName = item instanceof File
+        ? (pathParts.length > 1 ? pathParts[0] : null)
+        : item.folderName;
+      const relativePath = item instanceof File
+        ? (pathParts.length > 1 ? pathParts.slice(1).join("/") : null)
+        : item.relativePath;
+
       const mimeType = resolveAttachmentMimeType(file);
       if (!mimeType || !ATTACHMENT_MIME_TYPES.has(mimeType)) {
         errors.push(`${file.name}: định dạng chưa được hỗ trợ`);
         continue;
       }
+      if (filterNonMedia && (mimeType.startsWith("image/") || mimeType.startsWith("video/"))) {
+        errors.push(`${file.name}: đã bỏ qua (mục này chỉ nhận tệp tài liệu/dữ liệu, không nhận ảnh/video)`);
+        continue;
+      }
       if (file.size < 1 || file.size > MAX_ATTACHMENT_FILE_SIZE) {
-        errors.push(`${file.name}: dung lượng tối đa là 25 MB`);
+        errors.push(`${file.name}: dung lượng tối đa là ${formatFileSize(MAX_ATTACHMENT_FILE_SIZE)}`);
         continue;
       }
       if (file.name.length > 255 || (folderName?.length ?? 0) > 255 || (relativePath?.length ?? 0) > 1024) {
@@ -1992,12 +2211,12 @@ export function useChatController() {
       }
       const totalSize = next.reduce((total, attachment) => total + attachment.file_size, 0);
       if (totalSize + file.size > MAX_ATTACHMENT_TOTAL_SIZE) {
-        errors.push("Tổng dung lượng tệp trong một tin nhắn tối đa là 50 MB");
+        errors.push(`Tổng dung lượng tệp trong một tin nhắn tối đa là ${formatFileSize(MAX_ATTACHMENT_TOTAL_SIZE)}`);
         continue;
       }
 
       if (folderSelection && !folderName) {
-        errors.push(`${file.name}: directory selection is unavailable in this browser`);
+        errors.push(`${file.name}: chọn thư mục không khả dụng trên trình duyệt này`);
         continue;
       }
       if (
@@ -2007,12 +2226,13 @@ export function useChatController() {
             attachment.folder_name === folderName && attachment.relative_path === relativePath,
         )
       ) {
-        errors.push(`${folderName}/${relativePath}: already selected`);
+        errors.push(`${folderName}/${relativePath}: đã được chọn`);
         continue;
       }
 
-      next.push({
-        id: crypto.randomUUID(),
+      const attachmentId = crypto.randomUUID();
+      const attachment: ChatAttachment = {
+        id: attachmentId,
         conversation_id: activeId,
         message_id: null,
         sender_id: currentUserId,
@@ -2020,7 +2240,106 @@ export function useChatController() {
         file_name: file.name,
         file_size: file.size,
         mime_type: mimeType,
-        storage_path: "",
+        storage_path: `${activeId}/${currentUserId}/${stagedMessageId}/${attachmentId}`,
+        file_kind: getAttachmentKind(mimeType),
+        folder_name: folderName,
+        relative_path: relativePath,
+        local_file: file,
+        local_send_state: "selected",
+      };
+      next.push(attachment);
+      newAttachments.push(attachment);
+    }
+
+    if (newAttachments.length > 0) {
+      draftAttachmentMessageIdsRef.current.set(activeId, stagedMessageId);
+    }
+    setSelectedAttachmentsByConversation((current) => ({
+      ...current,
+      [activeId]: next,
+    }));
+    let nextUploadIndex = 0;
+    const uploadSelectedBatch = async () => {
+      while (nextUploadIndex < newAttachments.length) {
+        const attachment = newAttachments[nextUploadIndex++];
+        await startStagedAttachmentUpload(activeId, attachment);
+      }
+    };
+    void Promise.all(
+      Array.from(
+        { length: Math.min(3, newAttachments.length) },
+        () => uploadSelectedBatch(),
+      ),
+    );
+    setAttachmentNotice(errors.length > 0 ? errors.join(" · ") : null);
+    setIsComposerMenuOpen(false);
+  }
+
+  function sendFilesDirectly(
+    inputItems: FileList | (File | DroppedAttachmentItem)[] | null,
+  ): string | null {
+    if (!activeId || !currentUserId || !inputItems) return "Không có cuộc trò chuyện để gửi tệp.";
+    if (!createClient()) return SUPABASE_CONFIG_ERROR;
+
+    const rawList = Array.from(inputItems);
+    if (rawList.length === 0) return null;
+
+    const items: { file: File; folderName: string | null; relativePath: string | null }[] = rawList.map((item) => {
+      if (item instanceof File) {
+        return { file: item, folderName: null, relativePath: null };
+      }
+      return item;
+    });
+
+    if (items.length > MAX_ATTACHMENT_COUNT) {
+      const errorMsg = `Chỉ gửi tối đa ${MAX_ATTACHMENT_COUNT} tệp mỗi lần.`;
+      setAttachmentNotice(errorMsg);
+      return errorMsg;
+    }
+
+    const clientMessageId = crypto.randomUUID();
+    const attachments: ChatAttachment[] = [];
+    const errors: string[] = [];
+    const seenFolderPaths = new Set<string>();
+    let totalSize = 0;
+
+    for (let index = 0; index < items.length; index += 1) {
+      const { file, folderName, relativePath } = items[index];
+      if (folderName && relativePath) {
+        const pathKey = `${folderName}/${relativePath}`;
+        if (seenFolderPaths.has(pathKey)) continue;
+        seenFolderPaths.add(pathKey);
+      }
+      const mimeType = resolveAttachmentMimeType(file);
+      if (!mimeType || !ATTACHMENT_MIME_TYPES.has(mimeType)) {
+        errors.push(`${file.name}: định dạng chưa được hỗ trợ`);
+        continue;
+      }
+      if (file.size < 1 || file.size > MAX_ATTACHMENT_FILE_SIZE) {
+        errors.push(`${file.name}: dung lượng tối đa là ${formatFileSize(MAX_ATTACHMENT_FILE_SIZE)}`);
+        continue;
+      }
+      if (file.name.length > 255 || (folderName?.length ?? 0) > 255 || (relativePath?.length ?? 0) > 1024) {
+        errors.push(`${file.name}: tên tệp quá dài`);
+        continue;
+      }
+      totalSize += file.size;
+      if (totalSize > MAX_ATTACHMENT_TOTAL_SIZE) {
+        errors.push(`Tổng dung lượng tệp vượt quá ${formatFileSize(MAX_ATTACHMENT_TOTAL_SIZE)}`);
+        break;
+      }
+
+      const attachmentId = crypto.randomUUID();
+      attachments.push({
+        id: attachmentId,
+        conversation_id: activeId,
+        message_id: null,
+        sender_id: currentUserId,
+        sort_order: attachments.length,
+        file_name: file.name,
+        file_size: file.size,
+        mime_type: mimeType,
+        storage_path: `${activeId}/${currentUserId}/${clientMessageId}/${attachmentId}`,
         file_kind: getAttachmentKind(mimeType),
         folder_name: folderName,
         relative_path: relativePath,
@@ -2029,12 +2348,42 @@ export function useChatController() {
       });
     }
 
-    setSelectedAttachmentsByConversation((current) => ({
-      ...current,
-      [activeId]: next,
-    }));
-    setAttachmentNotice(errors.length > 0 ? errors.join(" · ") : null);
-    setIsComposerMenuOpen(false);
+    if (attachments.length === 0) {
+      const msg = errors.length > 0 ? errors.join(" · ") : "Không có tệp hợp lệ để gửi.";
+      setAttachmentNotice(msg);
+      return msg;
+    }
+
+    const now = readWallClockTime();
+    const latestLoadedTimestamp = Date.parse(loadedMessagesRef.current?.at(-1)?.created_at ?? "");
+    optimisticTimestampRef.current = Math.max(
+      now,
+      optimisticTimestampRef.current + 1,
+      Number.isNaN(latestLoadedTimestamp) ? 0 : latestLoadedTimestamp + 1,
+    );
+
+    const optimisticMessage: ChatMessage = {
+      id: `pending:${clientMessageId}`,
+      conversation_id: activeId,
+      sender_id: currentUserId,
+      client_message_id: clientMessageId,
+      body: "",
+      created_at: new Date(optimisticTimestampRef.current).toISOString(),
+      attachments,
+      reply_to_message_id: replyTarget?.id ?? null,
+      local_send_state: "sending",
+    };
+
+    updateReplyTarget(null);
+    setMessageError(null);
+    setIsMessageLoadError(false);
+    shouldScrollToLatestRef.current = true;
+    setShowJumpToLatest(false);
+    enqueueMessage(optimisticMessage);
+    if (errors.length > 0) {
+      setAttachmentNotice(errors.join(" · "));
+    }
+    return null;
   }
 
   function sendEditedImage(file: File): string | null {
@@ -2081,9 +2430,11 @@ export function useChatController() {
       body: "",
       created_at: new Date(optimisticTimestampRef.current).toISOString(),
       attachments: [attachment],
-      reply_to_message_id: null,
+      reply_to_message_id: replyTarget?.id ?? null,
       local_send_state: "sending",
     };
+
+    updateReplyTarget(null);
 
     setMessageError(null);
     setIsMessageLoadError(false);
@@ -2093,7 +2444,7 @@ export function useChatController() {
     return null;
   }
 
-  function sendVoiceMessage(file: File): string | null {
+  function sendVoiceMessage(file: File, durationSeconds: number): string | null {
     if (!activeId || !currentUserId) return "Không có cuộc trò chuyện để gửi tin nhắn thoại.";
     const mimeType = resolveAttachmentMimeType(file);
     if (!mimeType || !ATTACHMENT_MIME_TYPES.has(mimeType)) {
@@ -2119,6 +2470,7 @@ export function useChatController() {
       mime_type: mimeType,
       storage_path: `${activeId}/${currentUserId}/${clientMessageId}/${attachmentId}`,
       file_kind: getAttachmentKind(mimeType),
+      duration_seconds: Math.max(0, Math.floor(durationSeconds)),
       local_file: file,
       local_send_state: "selected",
     };
@@ -2137,9 +2489,11 @@ export function useChatController() {
       body: "",
       created_at: new Date(optimisticTimestampRef.current).toISOString(),
       attachments: [attachment],
-      reply_to_message_id: null,
+      reply_to_message_id: replyTarget?.id ?? null,
       local_send_state: "sending",
     };
+
+    updateReplyTarget(null);
 
     setMessageError(null);
     setIsMessageLoadError(false);
@@ -2151,20 +2505,29 @@ export function useChatController() {
 
   function removeSelectedFile(attachmentId: string) {
     if (!activeId) return;
+    const remaining = selectedAttachments.filter((attachment) => attachment.id !== attachmentId);
+    const removed = selectedAttachments.find((attachment) => attachment.id === attachmentId);
+    if (removed) removeStagedAttachment(removed);
     setSelectedAttachmentsByConversation((current) => ({
       ...current,
-      [activeId]: (current[activeId] ?? []).filter((attachment) => attachment.id !== attachmentId),
+      [activeId]: remaining,
     }));
+    if (remaining.length === 0) draftAttachmentMessageIdsRef.current.delete(activeId);
   }
 
   function removeSelectedFolder(folderName: string) {
     if (!activeId) return;
+    const remaining = selectedAttachments.filter(
+      (attachment) => attachment.folder_name !== folderName,
+    );
+    for (const attachment of selectedAttachments) {
+      if (attachment.folder_name === folderName) removeStagedAttachment(attachment);
+    }
     setSelectedAttachmentsByConversation((current) => ({
       ...current,
-      [activeId]: (current[activeId] ?? []).filter(
-        (attachment) => attachment.folder_name !== folderName,
-      ),
+      [activeId]: remaining,
     }));
+    if (remaining.length === 0) draftAttachmentMessageIdsRef.current.delete(activeId);
   }
 
   function handleSend(event: FormEvent<HTMLFormElement>) {
@@ -2176,12 +2539,14 @@ export function useChatController() {
       return;
     }
 
-    const clientMessageId = crypto.randomUUID();
+    const clientMessageId = selectedAttachments.length > 0
+      ? draftAttachmentMessageIdsRef.current.get(activeId) ?? crypto.randomUUID()
+      : crypto.randomUUID();
     const attachments = selectedAttachments.map((attachment) => ({
       ...attachment,
-      storage_path: `${activeId}/${currentUserId}/${clientMessageId}/${attachment.id}`,
-      local_send_state: "selected" as const,
-      local_error: undefined,
+      storage_path: attachment.storage_path ||
+        `${activeId}/${currentUserId}/${clientMessageId}/${attachment.id}`,
+      local_send_state: attachment.local_send_state ?? "selected",
     }));
     const now = readWallClockTime();
     const latestLoadedTimestamp = Date.parse(loadedMessagesRef.current?.at(-1)?.created_at ?? "");
@@ -2207,6 +2572,7 @@ export function useChatController() {
     shouldScrollToLatestRef.current = true;
     setShowJumpToLatest(false);
     updateDraft("");
+    draftAttachmentMessageIdsRef.current.delete(activeId);
     setSelectedAttachmentsByConversation((current) => {
       const next = { ...current };
       delete next[activeId];
@@ -2248,7 +2614,7 @@ export function useChatController() {
     lightboxAttachment, isEmojiPickerOpen, isComposerMenuOpen,
     pendingSendCount, realtimeStatus, search, searchResults, isSearching,
     searchError, openingUserId, conversationError,
-    searchInputRef, messageInputRef, mediaFileInputRef, folderFileInputRef,
+    searchInputRef, messageInputRef, mediaFileInputRef, documentFileInputRef, folderFileInputRef,
     messagesEndRef, messagesScrollRef, shouldScrollToLatestRef, activeIdRef,
     loadingOlderRef, showJumpToLatest,
     activeConversation, normalizedSearch, selectedAttachments, seenMessageId,
@@ -2259,7 +2625,7 @@ export function useChatController() {
     setIsSearching, setDraft: updateDraft, draftsByConversation,
     startNewConversation, openConversation, retryConversationLoad,
     retryMessageLoad, loadOlderMessages, copyMessage, enqueueMessage,
-    openDirectConversation, queueSelectedFiles, sendEditedImage, sendVoiceMessage, removeSelectedFile, removeSelectedFolder, handleSend,
+    openDirectConversation, queueSelectedFiles, sendFilesDirectly, sendEditedImage, sendVoiceMessage, removeSelectedFile, removeSelectedFolder, handleSend,
     reactToMessage, addReactionToMessage, updateQuickReactionEmojis, resetQuickReactionEmojis,
     togglePin, recallOwnMessage, deleteMessageForMe,
     forwardMessageToConversations, navigateToMessage,

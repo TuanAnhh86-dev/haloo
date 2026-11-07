@@ -11,6 +11,7 @@ export type IconName =
   | "image"
   | "image-stack"
   | "folder"
+  | "file"
   | "paperclip"
   | "paperclip-bold"
   | "sticker"
@@ -80,6 +81,7 @@ const icons: Record<IconName, ReactNode> = {
     />
   </>,
   folder: <><path d="M3 7.5a2.5 2.5 0 0 1 2.5-2.5H10l2 2h6.5A2.5 2.5 0 0 1 21 9.5v8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5v-10Z" /><path d="M3 10h18" /></>,
+  file: <><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><line x1="16" y1="13" x2="8" y2="13" /><line x1="16" y1="17" x2="8" y2="17" /></>,
   paperclip: <><path d="m8 12.5 7.1-7.1a3.1 3.1 0 0 1 4.4 4.4l-9.2 9.1a5 5 0 0 1-7.1-7.1l9.2-9.2" /></>,
   "paperclip-bold": <><path d="m8.6 12.7 7.2-7.2a3.2 3.2 0 0 1 4.5 4.5l-9.2 9.2a5.1 5.1 0 0 1-7.2-7.2l9.2-9.2" strokeWidth="2.8" /></>,
   sticker: <><rect x="3" y="3" width="18" height="18" rx="5" /><path d="M14 21v-5a2 2 0 0 1 2-2h5M8 10h.01M12 10h.01" /></>,

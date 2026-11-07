@@ -4,46 +4,85 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { Icon } from "@/components/chat/shared/chat-icons";
 import type { IconName } from "@/components/chat/shared/chat-icons";
-import { CHAT_ATTACHMENT_BUCKET, formatFileSize } from "@/lib/chat/chat-utils";
+import {
+  CHAT_ATTACHMENT_BUCKET,
+  formatFileSize,
+  getAttachmentBadgeAppearance,
+} from "@/lib/chat/chat-utils";
 import { downloadFolderArchive } from "@/lib/chat/folder-archive";
 import { useAnimatedClose } from "@/hooks/use-animated-close";
 import { createClient } from "@/lib/supabase/client";
 import type { ChatAttachment } from "@/types/chat";
 
 function useAttachmentUrl(attachment: ChatAttachment, enabled: boolean) {
-  const [url, setUrl] = useState<string | null>(null);
-  const [loadError, setLoadError] = useState(false);
+  const sourceKey = [
+    attachment.id,
+    attachment.storage_path,
+    attachment.local_file
+      ? `${attachment.local_file.name}:${attachment.local_file.size}:${attachment.local_file.lastModified}`
+      : "",
+    enabled ? "enabled" : "disabled",
+  ].join(":");
+  const [result, setResult] = useState<{
+    sourceKey: string;
+    url: string | null;
+    loadError: boolean;
+  } | null>(null);
 
   useEffect(() => {
     let isActive = true;
     let objectUrl: string | null = null;
     if (!enabled) return;
-    if (!attachment.storage_path) return;
+
+    if (attachment.local_file) {
+      objectUrl = URL.createObjectURL(attachment.local_file);
+      const frameId = window.requestAnimationFrame(() => {
+        if (isActive && objectUrl) {
+          setResult({ sourceKey, url: objectUrl, loadError: false });
+        }
+      });
+      return () => {
+        isActive = false;
+        window.cancelAnimationFrame(frameId);
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+      };
+    }
+
     const client = createClient();
-    if (!client) return;
+    if (!attachment.storage_path || !client) {
+      void Promise.resolve().then(() => {
+        if (isActive) setResult({ sourceKey, url: null, loadError: true });
+      });
+      return () => {
+        isActive = false;
+      };
+    }
+
     void client.storage
       .from(CHAT_ATTACHMENT_BUCKET)
-      .download(attachment.storage_path)
+      .createSignedUrl(attachment.storage_path, 60 * 60)
       .then(({ data, error }) => {
         if (!isActive) return;
-        if (error || !data) {
-          setLoadError(true);
+        if (error || !data?.signedUrl) {
+          setResult({ sourceKey, url: null, loadError: true });
           return;
         }
-        objectUrl = URL.createObjectURL(data);
-        setUrl(objectUrl);
+        setResult({ sourceKey, url: data.signedUrl, loadError: false });
       })
       .catch(() => {
         if (!isActive) return;
-        setLoadError(true);
+        setResult({ sourceKey, url: null, loadError: true });
       });
 
     return () => {
       isActive = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [attachment.id, attachment.local_send_state, attachment.storage_path, enabled]);
+  }, [attachment.id, attachment.local_file, attachment.storage_path, enabled, sourceKey]);
 
+  const isCurrent = result?.sourceKey === sourceKey;
+  const url = isCurrent ? result.url : null;
+  const loadError = isCurrent ? result.loadError : false;
   return { url, isLoading: enabled && !url && !loadError, loadError };
 }
 
@@ -69,18 +108,39 @@ function EditorIconButton({
     <button
       aria-label={label}
       aria-pressed={active}
-      className={`grid size-9 shrink-0 place-items-center rounded-xl transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-not-allowed disabled:opacity-30 ${
+      className={`relative grid size-8 shrink-0 place-items-center rounded-lg transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-not-allowed disabled:opacity-30 ${
         active
-          ? "bg-[var(--accent)] text-white shadow-sm"
-          : "text-white/75 hover:bg-white/10 hover:text-white"
+          ? "bg-[var(--accent)] text-white shadow-sm ring-1 ring-white/20"
+          : "text-white/70 hover:bg-white/10 hover:text-white"
       }`}
       disabled={disabled}
       onClick={onClick}
       title={label}
       type="button"
     >
-      <Icon className="size-[18px]" name={icon} />
+      <Icon className="size-4" name={icon} />
     </button>
+  );
+}
+
+export function AttachmentFileBadge({
+  fileName,
+  mimeType,
+  className,
+}: {
+  fileName: string;
+  mimeType: string;
+  className: string;
+}) {
+  const { label, tone } = getAttachmentBadgeAppearance(fileName, mimeType);
+  return (
+    <span
+      aria-hidden="true"
+      className={`attachment-file-badge grid shrink-0 place-items-center rounded-lg font-bold tracking-wide ${className}`}
+      data-tone={tone}
+    >
+      {label}
+    </span>
   );
 }
 
@@ -94,6 +154,7 @@ export function ChatAttachmentView({
   imageFit = "cover",
   imageFrame = false,
   compact = false,
+  fillWidth = false,
 }: {
   attachment: ChatAttachment;
   isPending: boolean;
@@ -104,12 +165,25 @@ export function ChatAttachmentView({
   imageFit?: "cover" | "contain";
   imageFrame?: boolean;
   compact?: boolean;
+  fillWidth?: boolean;
 }) {
   const previewRef = useRef<HTMLDivElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const openImageTimerRef = useRef<number | null>(null);
   const [isPreviewVisible, setIsPreviewVisible] = useState(false);
-  const [audioDuration, setAudioDuration] = useState(0);
+  const [audioMetadata, setAudioMetadata] = useState<{
+    sourceKey: string;
+    duration: number;
+    isReady: boolean;
+  } | null>(null);
+  const audioMetadataSourceKey = `${attachment.id}:${attachment.duration_seconds ?? ""}`;
+  const hasCurrentAudioMetadata = audioMetadata?.sourceKey === audioMetadataSourceKey;
+  const audioDuration = hasCurrentAudioMetadata
+    ? audioMetadata.duration
+    : attachment.duration_seconds ?? 0;
+  const hasAudioMetadata = hasCurrentAudioMetadata
+    ? audioMetadata.isReady
+    : (attachment.duration_seconds ?? 0) > 0;
   const [audioCurrentTime, setAudioCurrentTime] = useState(0);
   const [isAudioPlaying, setIsAudioPlaying] = useState(false);
   const [audioPlaybackError, setAudioPlaybackError] = useState(false);
@@ -117,13 +191,10 @@ export function ChatAttachmentView({
   const wantsPreview = isAudio || attachment.file_kind === "image" || attachment.file_kind === "video";
   const { url, isLoading, loadError } = useAttachmentUrl(
     attachment,
-    wantsPreview &&
-      isPreviewVisible &&
-      (!isPending || attachment.local_send_state === "uploaded"),
+    wantsPreview && (isPreviewVisible || Boolean(attachment.local_file)),
   );
   const [isDownloading, setIsDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState(false);
-  const extension = attachment.file_name.split(".").pop()?.slice(0, 5).toUpperCase() || "FILE";
   const uploadStatus =
     attachment.local_send_state === "uploading"
       ? "Đang tải lên…"
@@ -159,20 +230,8 @@ export function ChatAttachmentView({
   }, [attachment.id, wantsPreview]);
 
   async function downloadAttachment() {
-    const client = createClient();
-    if (!client || !attachment.storage_path) return;
-    setIsDownloading(true);
-    setDownloadError(false);
-    try {
-      const { data, error } = await client.storage
-        .from(CHAT_ATTACHMENT_BUCKET)
-        .download(attachment.storage_path);
-      if (error || !data) {
-        setDownloadError(true);
-        return;
-      }
-
-      const objectUrl = URL.createObjectURL(data);
+    if (attachment.local_file) {
+      const objectUrl = URL.createObjectURL(attachment.local_file);
       const link = document.createElement("a");
       link.href = objectUrl;
       link.download = attachment.file_name;
@@ -180,6 +239,29 @@ export function ChatAttachmentView({
       link.click();
       link.remove();
       window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+      return;
+    }
+    const client = createClient();
+    if (!client || !attachment.storage_path) return;
+    setIsDownloading(true);
+    setDownloadError(false);
+    try {
+      const { data, error } = await client.storage
+        .from(CHAT_ATTACHMENT_BUCKET)
+        .createSignedUrl(attachment.storage_path, 60 * 60, {
+          download: attachment.file_name,
+        });
+      if (error || !data?.signedUrl) {
+        setDownloadError(true);
+        return;
+      }
+
+      const link = document.createElement("a");
+      link.href = data.signedUrl;
+      link.rel = "noopener";
+      document.body.append(link);
+      link.click();
+      link.remove();
     } catch {
       setDownloadError(true);
     } finally {
@@ -192,9 +274,11 @@ export function ChatAttachmentView({
       // eslint-disable-next-line @next/next/no-img-element
       <img alt="" className="h-full w-full object-contain" loading="lazy" src={url} />
     ) : (
-      <span className="text-[9px] font-bold tracking-wide text-white/70">
-        {attachment.file_name.split(".").pop()?.slice(0, 4).toUpperCase() || "FILE"}
-      </span>
+      <AttachmentFileBadge
+        className="size-10 rounded-md text-[9px]"
+        fileName={attachment.file_name}
+        mimeType={attachment.mime_type}
+      />
     );
     return (
       <div className="flex min-w-0 items-center gap-2 rounded-lg px-1.5 py-1" ref={previewRef}>
@@ -281,7 +365,12 @@ export function ChatAttachmentView({
     );
   }
 
-  if (attachment.file_kind === "video") {
+  const isActuallyVideo =
+    attachment.file_kind === "video" &&
+    (attachment.mime_type.startsWith("video/") ||
+      /\.(mp4|webm|mov|mkv|avi|wmv)$/i.test(attachment.file_name));
+
+  if (isActuallyVideo) {
     return (
       <div className="w-[min(18rem,68vw)] overflow-hidden rounded-xl bg-black/20" ref={previewRef}>
         {url ? (
@@ -325,17 +414,19 @@ export function ChatAttachmentView({
 
   if (isAudio) {
     const waveformSeed = Array.from(attachment.id).reduce((seed, character) => seed + character.charCodeAt(0), 0);
-    const waveform = Array.from({ length: 30 }, (_, index) => {
-      const height = 5 + ((waveformSeed + index * 13 + index * index * 3) % 14);
+    const waveform = Array.from({ length: 36 }, (_, index) => {
+      const height = 6 + ((waveformSeed + index * 13 + index * index * 3) % 16);
       const progress = audioDuration > 0 ? audioCurrentTime / audioDuration : 0;
-      return { height, played: index / 30 <= progress };
+      return { height, played: index / 36 <= progress };
     });
 
     return (
       <div
         aria-label={`Tin nhắn thoại: ${attachment.file_name}`}
-        className={`flex w-[min(22rem,72vw)] min-w-0 items-center gap-2.5 rounded-full px-3 py-2.5 text-white ${
-          isOwnMessage ? "bg-[var(--message-outgoing)] shadow-sm" : "bg-[var(--message-incoming)]"
+        className={`flex ${fillWidth ? "w-full" : "w-96"} min-w-0 max-w-full items-center gap-2.5 rounded-2xl border px-3 py-2.5 ${
+          isOwnMessage
+            ? "border-white/10 bg-white/[0.09] text-white"
+            : "border-black/[0.06] bg-black/[0.06] text-[var(--foreground)]"
         }`}
         ref={previewRef}
       >
@@ -343,44 +434,91 @@ export function ChatAttachmentView({
           <>
             <audio
               aria-label={`Phát tin nhắn thoại ${attachment.file_name}`}
+              onLoadStart={() => {
+                const storedDuration = attachment.duration_seconds ?? 0;
+                setAudioMetadata({
+                  sourceKey: audioMetadataSourceKey,
+                  duration: storedDuration,
+                  isReady: storedDuration > 0,
+                });
+                setAudioCurrentTime(0);
+                setIsAudioPlaying(false);
+                setAudioPlaybackError(false);
+              }}
+              onLoadedMetadata={(event) => {
+                const duration = event.currentTarget.duration;
+                if (Number.isFinite(duration) && duration > 0) {
+                  setAudioMetadata({ sourceKey: audioMetadataSourceKey, duration, isReady: true });
+                }
+              }}
               onDurationChange={(event) => {
                 const duration = event.currentTarget?.duration ?? audioRef.current?.duration ?? 0;
                 if (Number.isFinite(duration) && duration > 0) {
-                  setAudioDuration(duration);
+                  setAudioMetadata({ sourceKey: audioMetadataSourceKey, duration, isReady: true });
                 }
               }}
               onEnded={() => {
+                const actualDuration = audioRef.current?.currentTime ?? 0;
+                if (!hasAudioMetadata && actualDuration > 0) {
+                  setAudioMetadata({
+                    sourceKey: audioMetadataSourceKey,
+                    duration: actualDuration,
+                    isReady: true,
+                  });
+                }
                 setIsAudioPlaying(false);
                 setAudioCurrentTime(0);
               }}
-              onError={() => setAudioPlaybackError(true)}
+              onError={() => {
+                setAudioPlaybackError(true);
+                setIsAudioPlaying(false);
+              }}
               onPause={() => setIsAudioPlaying(false)}
               onPlay={() => {
                 setAudioPlaybackError(false);
+              }}
+              onPlaying={() => {
                 setIsAudioPlaying(true);
               }}
+              onWaiting={() => setIsAudioPlaying(false)}
               onTimeUpdate={(event) => {
-                const currentTime = event.currentTarget?.currentTime ?? audioRef.current?.currentTime ?? 0;
+                const audio = audioRef.current;
+                const currentTime = event.currentTarget?.currentTime ?? audio?.currentTime ?? 0;
                 setAudioCurrentTime(currentTime);
+                const duration = audio?.duration ?? 0;
+                if (Number.isFinite(duration) && duration > 0) {
+                  setAudioMetadata({ sourceKey: audioMetadataSourceKey, duration, isReady: true });
+                }
               }}
-              preload="auto"
+              preload="metadata"
               ref={audioRef}
               src={url}
             />
             <button
               aria-label={isAudioPlaying ? "Tạm dừng tin nhắn thoại" : "Phát tin nhắn thoại"}
-              className="grid size-9 shrink-0 place-items-center rounded-full bg-white/15 text-white transition-colors hover:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              className={`grid size-10 shrink-0 place-items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+                isOwnMessage
+                  ? "bg-white/15 text-white hover:bg-white/25"
+                  : "bg-black/[0.08] text-[var(--foreground)] hover:bg-black/[0.14]"
+              }`}
               onClick={() => {
                 const audio = audioRef.current;
                 if (!audio) return;
                 if (isAudioPlaying) {
                   audio.pause();
                 } else {
-                  const maxDuration = audioDuration || audio.duration || 0;
+                  const maxDuration = audioDuration || (Number.isFinite(audio.duration) ? audio.duration : 0);
                   if (audio.ended || (maxDuration > 0 && audioCurrentTime >= maxDuration - 0.2)) {
-                    audio.currentTime = 0;
+                    try {
+                      audio.currentTime = 0;
+                    } catch {
+                      audio.load();
+                    }
                   }
-                  void audio.play().catch(() => setAudioPlaybackError(true));
+                  void audio.play().catch(() => {
+                    setAudioPlaybackError(true);
+                    setIsAudioPlaying(false);
+                  });
                 }
               }}
               type="button"
@@ -389,39 +527,86 @@ export function ChatAttachmentView({
             </button>
             <div
               aria-label="Thanh tiến trình phát âm thanh"
-              className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-[2px] overflow-hidden py-1"
+              aria-valuetext={
+                hasAudioMetadata
+                  ? `${formatAudioTime(audioCurrentTime)} / ${formatAudioTime(audioDuration)}`
+                  : "Đang tải thời lượng"
+              }
+              className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-[3px] overflow-hidden rounded-md py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
               onClick={(event) => {
                 const audio = audioRef.current;
-                if (!audio || !audioDuration) return;
+                const total = audioDuration > 0 ? audioDuration : (Number.isFinite(audio?.duration) ? (audio?.duration ?? 0) : 0);
+                if (!audio || total <= 0) return;
                 const rect = event.currentTarget.getBoundingClientRect();
                 const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
-                const newTime = ratio * audioDuration;
-                audio.currentTime = newTime;
+                const newTime = ratio * total;
+                try {
+                  audio.currentTime = newTime;
+                } catch {
+                  // Ignore seek error if duration not yet resolved
+                }
                 setAudioCurrentTime(newTime);
               }}
-              role="progressbar"
+              onKeyDown={(event) => {
+                const audio = audioRef.current;
+                const total = audioDuration > 0 ? audioDuration : (Number.isFinite(audio?.duration) ? (audio?.duration ?? 0) : 0);
+                if (!audio || total <= 0) return;
+                if (event.key === "ArrowLeft") {
+                  event.preventDefault();
+                  const targetTime = Math.max(0, audioCurrentTime - 3);
+                  try { audio.currentTime = targetTime; } catch { /* ignore */ }
+                  setAudioCurrentTime(targetTime);
+                } else if (event.key === "ArrowRight") {
+                  event.preventDefault();
+                  const targetTime = Math.min(total, audioCurrentTime + 3);
+                  try { audio.currentTime = targetTime; } catch { /* ignore */ }
+                  setAudioCurrentTime(targetTime);
+                }
+              }}
+              role="slider"
+              aria-valuenow={Math.round(audioCurrentTime)}
+              aria-valuemin={0}
+              aria-valuemax={Math.round(audioDuration || 1)}
               tabIndex={0}
             >
               {waveform.map(({ height, played }, index) => (
                 <span
-                  className={`w-[2px] shrink-0 rounded-full transition-colors ${played ? "bg-white" : "bg-white/40"}`}
+                  className={`w-[2px] shrink-0 rounded-full transition-colors ${
+                    isOwnMessage
+                      ? played ? "bg-white" : "bg-white/35"
+                      : played ? "bg-[var(--accent)]" : "bg-[var(--text-secondary)]/55"
+                  }`}
                   key={index}
                   style={{ height }}
                 />
               ))}
             </div>
             <span
-              aria-live={audioPlaybackError ? "polite" : "off"}
+              aria-label={hasAudioMetadata ? undefined : "Đang tải thời lượng"}
+              aria-live={audioPlaybackError || !hasAudioMetadata ? "polite" : "off"}
               className={`shrink-0 font-mono text-xs tabular-nums ${audioPlaybackError ? "text-red-100" : ""}`}
-              role={audioPlaybackError ? "alert" : undefined}
+              role={
+                audioPlaybackError
+                  ? "alert"
+                  : hasAudioMetadata
+                    ? undefined
+                    : "status"
+              }
             >
               {audioPlaybackError
                 ? "Lỗi phát"
-                : formatAudioTime(isAudioPlaying ? audioCurrentTime : audioDuration)}
+                : hasAudioMetadata
+                  ? formatAudioTime(audioCurrentTime > 0 || isAudioPlaying ? audioCurrentTime : audioDuration)
+                  : "…"}
             </span>
             <button
               aria-label={`Tải xuống ${attachment.file_name}`}
-              className="grid size-8 shrink-0 place-items-center rounded-full text-white/85 transition-colors hover:bg-white/15 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:opacity-60"
+              className={`grid size-8 shrink-0 place-items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:opacity-50 ${
+                isOwnMessage
+                  ? "text-white/80 hover:bg-white/15 hover:text-white"
+                  : "text-[var(--text-secondary)] hover:bg-black/[0.08] hover:text-[var(--foreground)]"
+              }`}
+              title="Tải tin nhắn thoại xuống"
               disabled={isDownloading || isPending || !attachment.storage_path}
               onClick={() => void downloadAttachment()}
               type="button"
@@ -451,12 +636,11 @@ export function ChatAttachmentView({
 
   return (
     <div className="flex w-[min(18rem,68vw)] min-w-0 items-center gap-3 rounded-xl border border-white/10 bg-black/10 px-3 py-2.5">
-      <span
-        aria-hidden="true"
-        className="grid size-10 shrink-0 place-items-center rounded-lg bg-black/15 text-[10px] font-bold tracking-wide text-white"
-      >
-        {extension}
-      </span>
+      <AttachmentFileBadge
+        className="size-10 rounded-lg text-[10px]"
+        fileName={attachment.file_name}
+        mimeType={attachment.mime_type}
+      />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-sm font-medium text-white">{attachment.file_name}</span>
         <span className="mt-0.5 block text-xs text-white/70">
@@ -582,7 +766,7 @@ export function FolderAttachmentView({
         }}
         type="button"
       >
-        <span aria-hidden="true" className="grid size-11 shrink-0 place-items-center rounded-xl bg-white/5 text-white/80 ring-1 ring-white/10">
+        <span aria-hidden="true" className="attachment-folder-badge grid size-11 shrink-0 place-items-center rounded-xl ring-1 ring-white/10">
           <Icon className="size-5" name="folder" />
         </span>
         <span className="min-w-0 flex-1">
@@ -597,9 +781,11 @@ export function FolderAttachmentView({
         <div className="space-y-1 border-t border-white/10 px-3 py-2" aria-label="Một số tệp trong thư mục">
           {attachments.slice(0, 3).map((attachment) => (
             <div className="flex min-w-0 items-center gap-2 rounded-md px-1 py-1" key={attachment.id}>
-              <span className="grid size-7 shrink-0 place-items-center rounded-md bg-white/5 text-[8px] font-bold text-white/65">
-                {attachment.file_name.split(".").pop()?.slice(0, 3).toUpperCase() || "FILE"}
-              </span>
+              <AttachmentFileBadge
+                className="size-7 rounded-md text-[8px]"
+                fileName={attachment.file_name}
+                mimeType={attachment.mime_type}
+              />
               <span className="min-w-0 flex-1 truncate text-xs text-white/80" title={attachment.relative_path ?? attachment.file_name}>
                 {attachment.relative_path ?? attachment.file_name}
               </span>
@@ -890,13 +1076,33 @@ export function AttachmentLightbox({
     setRedoStack([]);
   }
 
-  function handleDownloadCurrent() {
+  async function handleDownloadCurrent() {
     if (!url) return;
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = current.file_name;
-    anchor.rel = "noopener";
-    anchor.click();
+    try {
+      let downloadUrl = url;
+      if (!current.local_file) {
+        const client = createClient();
+        if (!client || !current.storage_path) throw new Error("Ảnh chưa sẵn sàng để tải xuống.");
+        const { data, error } = await client.storage
+          .from(CHAT_ATTACHMENT_BUCKET)
+          .createSignedUrl(current.storage_path, 60 * 60, { download: current.file_name });
+        if (error || !data?.signedUrl) throw error ?? new Error("Không tạo được liên kết tải ảnh.");
+        downloadUrl = data.signedUrl;
+      }
+      const anchor = document.createElement("a");
+      anchor.href = downloadUrl;
+      if (current.local_file) anchor.download = current.file_name;
+      anchor.rel = "noopener";
+      document.body.append(anchor);
+      anchor.click();
+      anchor.remove();
+      if (current.local_file) {
+        window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+      }
+      setEditError(null);
+    } catch (error) {
+      setEditError(error instanceof Error ? error.message : "Không tải được ảnh. Hãy thử lại.");
+    }
   }
 
   return (
@@ -956,7 +1162,7 @@ export function AttachmentLightbox({
         </div>
       </header>
 
-      <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden" onClick={(event) => event.stopPropagation()}>
+      <div className={`relative flex min-h-0 flex-1 items-center justify-center overflow-hidden ${isEditing ? "pt-16 sm:pt-20" : ""}`} onClick={(event) => event.stopPropagation()}>
         {gallery.length > 1 ? (
           <>
             <button
@@ -981,12 +1187,20 @@ export function AttachmentLightbox({
         {url ? (
           <div className="relative flex max-h-full max-w-full items-center justify-center" style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom}) rotate(${rotation}deg)` }}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img alt={current.file_name} className="max-h-[72dvh] max-w-[90vw] select-none object-contain" draggable={false} onLoad={(event) => {
+            <img
+              alt={current.file_name}
+              className={`max-w-[90vw] select-none object-contain ${isEditing ? "max-h-[min(72dvh,calc(100dvh-15rem))]" : "max-h-[72dvh]"}`}
+              crossOrigin="anonymous"
+              draggable={false}
+              onLoad={(event) => {
               const canvas = canvasRef.current;
               if (!canvas) return;
               canvas.width = event.currentTarget.naturalWidth;
               canvas.height = event.currentTarget.naturalHeight;
-            }} ref={imageRef} src={url} />
+              }}
+              ref={imageRef}
+              src={url}
+            />
             {isEditing ? (
               <canvas aria-label="Vẽ lên ảnh" className="absolute inset-0 h-full w-full touch-none" onPointerCancel={finishCanvasPointer} onPointerDown={onCanvasPointerDown} onPointerMove={onCanvasPointerMove} onPointerUp={finishCanvasPointer} ref={setCanvasElement} />
             ) : null}
@@ -998,25 +1212,29 @@ export function AttachmentLightbox({
         )}
       </div>
 
+      {editError && !isEditing ? (
+        <p className="absolute bottom-4 left-1/2 z-20 -translate-x-1/2 rounded-lg border border-red-300/20 bg-[#241b1b] px-3 py-2 text-center text-xs text-red-200" role="alert">
+          {editError}
+        </p>
+      ) : null}
+
       {isEditing ? (
-        <footer className="mt-3 flex shrink-0 flex-col items-center justify-center px-2">
+        <footer className="absolute left-1/2 top-[3.75rem] z-20 flex w-full -translate-x-1/2 shrink-0 flex-col items-center justify-center px-2 sm:top-[4.25rem]">
           <div
             aria-label="Công cụ chỉnh sửa ảnh"
-            className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto rounded-2xl border border-white/10 bg-[#1c1d22]/95 px-3 py-2 shadow-2xl backdrop-blur-md max-w-[min(1100px,98vw)]"
+            className="chat-scrollbar flex max-w-full items-center gap-1.5 overflow-x-auto rounded-2xl border border-white/10 bg-[#202124] p-1.5 shadow-lg sm:gap-2 sm:px-3 sm:py-2"
             role="toolbar"
           >
-            {/* Công cụ vẽ */}
-            <div aria-label="Công cụ vẽ" className="flex items-center gap-1 shrink-0" role="group">
-              <EditorIconButton active={tool === "draw"} icon="draw" label="Vẽ" onClick={() => setTool("draw")} />
-              <EditorIconButton active={tool === "erase"} icon="eraser" label="Tẩy" onClick={() => setTool("erase")} />
+            {/* Phân nhóm: Công cụ vẽ */}
+            <div aria-label="Công cụ vẽ" className="flex items-center gap-0.5 rounded-xl bg-white/[0.04] p-1 border border-white/[0.06] shrink-0" role="group">
+              <EditorIconButton active={tool === "draw"} icon="draw" label="Vẽ bút" onClick={() => setTool("draw")} />
+              <EditorIconButton active={tool === "erase"} icon="eraser" label="Tẩy nét vẽ" onClick={() => setTool("erase")} />
               <EditorIconButton active={tool === "pan"} icon="move" label="Di chuyển ảnh" onClick={() => setTool("pan")} />
             </div>
 
-            <div aria-hidden="true" className="mx-1 h-5 w-px shrink-0 bg-white/15" />
-
-            {/* Màu và kích thước nét vẽ */}
-            <div aria-label="Thuộc tính nét vẽ" className="flex items-center gap-2.5 px-1 shrink-0" role="group">
-              <label className="relative grid size-8 cursor-pointer place-items-center rounded-full ring-2 ring-white/20 transition-all hover:ring-white/50 overflow-hidden" title="Màu nét vẽ">
+            {/* Phân nhóm: Màu và kích thước nét vẽ */}
+            <div aria-label="Thuộc tính nét vẽ" className="flex items-center gap-2.5 rounded-xl bg-white/[0.04] px-2.5 py-1 border border-white/[0.06] shrink-0" role="group">
+              <label className="relative grid size-7 cursor-pointer place-items-center rounded-full ring-2 ring-white/30 transition-all hover:scale-105 hover:ring-white/70 overflow-hidden" title="Màu nét vẽ">
                 <input
                   aria-label="Màu nét vẽ"
                   className="absolute inset-0 size-full cursor-pointer opacity-0"
@@ -1024,7 +1242,7 @@ export function AttachmentLightbox({
                   type="color"
                   value={color}
                 />
-                <span className="size-full rounded-full" style={{ backgroundColor: color }} />
+                <span className="size-full rounded-full shadow-inner" style={{ backgroundColor: color }} />
               </label>
               <label className="flex items-center gap-2 text-xs text-white/70" title="Độ dày nét vẽ">
                 <input
@@ -1036,44 +1254,39 @@ export function AttachmentLightbox({
                   type="range"
                   value={brushSize}
                 />
-                <span className="w-8 rounded bg-white/10 py-0.5 text-center font-mono text-[11px] tabular-nums text-white/90">
+                <span className="w-9 rounded-md bg-white/[0.08] py-0.5 text-center font-mono text-[11px] font-medium tabular-nums text-white/90">
                   {brushSize}px
                 </span>
               </label>
             </div>
 
-            <div aria-hidden="true" className="mx-1 h-5 w-px shrink-0 bg-white/15" />
-
-            {/* Hoàn tác / Làm lại */}
-            <div aria-label="Lịch sử chỉnh sửa" className="flex items-center gap-1 shrink-0" role="group">
+            {/* Phân nhóm: Lịch sử thao tác */}
+            <div aria-label="Lịch sử chỉnh sửa" className="flex items-center gap-0.5 rounded-xl bg-white/[0.04] p-1 border border-white/[0.06] shrink-0" role="group">
               <EditorIconButton disabled={!undoStack.length} icon="undo" label="Hoàn tác" onClick={undo} />
               <EditorIconButton disabled={!redoStack.length} icon="redo" label="Làm lại" onClick={redo} />
             </div>
 
-            <div aria-hidden="true" className="mx-1 h-5 w-px shrink-0 bg-white/15" />
-
-            {/* Xoay và thu phóng */}
-            <div aria-label="Xoay và thu phóng" className="flex items-center gap-1 shrink-0" role="group">
+            {/* Phân nhóm: Xoay và thu phóng */}
+            <div aria-label="Xoay và thu phóng" className="flex items-center gap-0.5 rounded-xl bg-white/[0.04] p-1 border border-white/[0.06] shrink-0" role="group">
               <EditorIconButton icon="rotate-left" label="Xoay trái 90 độ" onClick={() => rotateBy(-90)} />
               <EditorIconButton icon="rotate-right" label="Xoay phải 90 độ" onClick={() => rotateBy(90)} />
               <EditorIconButton disabled={zoom <= 0.5} icon="zoom-out" label="Thu nhỏ" onClick={() => setZoom((value) => Math.max(0.5, Math.round((value - 0.25) * 100) / 100))} />
               <EditorIconButton disabled={zoom >= 3} icon="zoom-in" label="Phóng to" onClick={() => setZoom((value) => Math.min(3, Math.round((value + 0.25) * 100) / 100))} />
             </div>
 
-            <div aria-hidden="true" className="mx-1 h-5 w-px shrink-0 bg-white/15" />
-
-            {/* Khôi phục và gửi */}
-            <div aria-label="Thao tác ảnh" className="flex items-center gap-1.5 shrink-0 pl-1" role="group">
+            {/* Phân nhóm: Khôi phục và gửi */}
+            <div aria-label="Thao tác ảnh" className="flex items-center gap-1.5 rounded-xl bg-white/[0.04] p-1 border border-white/[0.06] shrink-0" role="group">
               <EditorIconButton icon="replay" label="Khôi phục ảnh gốc" onClick={restoreImage} />
+              <EditorIconButton icon="close" label="Thoát chỉnh sửa" onClick={() => setIsEditing(false)} />
               <button
                 aria-label={isSendingEditedImage ? "Đang gửi ảnh đã chỉnh sửa" : "Gửi ảnh đã chỉnh sửa"}
-                className="flex h-9 shrink-0 items-center gap-2 rounded-xl bg-[var(--accent)] px-4 text-sm font-semibold text-white shadow-md transition-all hover:bg-[var(--accent-strong)] hover:scale-[1.02] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-wait disabled:opacity-50"
+                className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 text-xs font-semibold text-white shadow-sm transition-all hover:bg-[var(--accent-strong)] hover:shadow-[0_0_12px_rgba(8,102,255,0.4)] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-wait disabled:opacity-50"
                 disabled={!onSendEditedImage || isSendingEditedImage || !url}
                 onClick={() => void resendEditedImage()}
                 title="Gửi ảnh đã chỉnh sửa"
                 type="button"
               >
-                <Icon className="size-4" name="send" />
+                <Icon className="size-3.5" name="send" />
                 <span>{isSendingEditedImage ? "Đang gửi…" : "Gửi"}</span>
               </button>
             </div>

@@ -2,12 +2,12 @@
 
 import Link from "next/link";
 import Image from "next/image";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { useChatController } from "@/hooks/chat/use-chat-controller";
 import { Icon } from "@/components/chat/shared/chat-icons";
 import { ProfileAvatar } from "@/components/chat/shared/user-avatar";
-import { ChatAttachmentView, AttachmentLightbox, FolderAttachmentView, ImageGrid } from "@/components/chat/messages/attachment-view";
+import { AttachmentFileBadge, ChatAttachmentView, AttachmentLightbox, FolderAttachmentView, ImageGrid } from "@/components/chat/messages/attachment-view";
 import { MessageDeliveryIcon } from "@/components/chat/messages/message-status";
 import { MessageActionMenu } from "@/components/chat/messages/message-action-menu";
 import { MessageReactionList } from "@/components/chat/messages/message-reaction-list";
@@ -22,6 +22,7 @@ import { AccountMenu } from "@/components/account/account-menu";
 import type { ChatMessage } from "@/types/chat";
 import {
   areMessagesInSameGroup,
+  extractFilesFromDataTransfer,
   formatConversationTime,
   formatFileSize,
   formatMessageDate,
@@ -36,6 +37,33 @@ function canSelectForBulkActions(message: ChatMessage) {
   const attachments = message.attachments ?? [];
   if (attachments.length === 0) return Boolean(message.body.trim());
   return attachments.every((attachment) => Boolean(attachment.folder_name));
+}
+
+function getReplyPreviewText(message: ChatMessage): string {
+  if (message.body?.trim()) return message.body;
+  const attachments = message.attachments ?? [];
+  if (attachments.length === 0) return "Tệp đính kèm";
+  const first = attachments[0];
+  const isVoice =
+    first.mime_type.startsWith("audio/") ||
+    first.file_name.toLowerCase().startsWith("tin-nhan-thoai-");
+  if (isVoice) {
+    return "Tệp đính kèm";
+  }
+  return first.file_name || "Tệp đính kèm";
+}
+
+function getSelectedAttachmentStatus(attachment: {
+  file_size: number;
+  local_send_state?: string;
+  local_error?: string;
+}) {
+  if (attachment.local_send_state === "uploading") return "Đang tải lên…";
+  if (attachment.local_send_state === "failed") return "Lỗi tải lên · sẽ thử lại khi gửi";
+  if (attachment.local_send_state === "uploaded") {
+    return `Đã tải lên · ${formatFileSize(attachment.file_size)}`;
+  }
+  return formatFileSize(attachment.file_size);
 }
 
 const WORK_COMMAND_SAMPLES = [
@@ -126,6 +154,11 @@ export function ChatHome() {
     Record<string, VoicePreviewDraft>
   >({});
   const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [isAttachmentMenuOpen, setIsAttachmentMenuOpen] = useState(false);
+  const attachmentMenuRef = useRef<HTMLDivElement>(null);
+  const [isDraggingOver, setIsDraggingOver] = useState(false);
+  const [dragTargetZone, setDragTargetZone] = useState<"direct" | "composer" | null>(null);
+  const dragCounterRef = useRef(0);
   const {
     currentUserId, currentProfile, isLoadingProfile, profileError, conversations, isLoadingConversations,
     conversationListError, activeId, isThreadOpen, messages, activeMessageActionsId,
@@ -134,7 +167,7 @@ export function ChatHome() {
     draft, attachmentNotice, lightboxAttachment, isEmojiPickerOpen,
     isComposerMenuOpen, pendingSendCount, realtimeStatus, search, searchResults,
     isSearching, searchError, openingUserId, conversationError, searchInputRef,
-    messageInputRef, mediaFileInputRef, folderFileInputRef, messagesEndRef,
+    messageInputRef, mediaFileInputRef, documentFileInputRef, folderFileInputRef, messagesEndRef,
     messagesScrollRef, shouldScrollToLatestRef, loadingOlderRef,
     showJumpToLatest, activeConversation, normalizedSearch,
     selectedAttachments, seenMessageId, setIsThreadOpen, setActiveMessageActionsId,
@@ -145,7 +178,7 @@ export function ChatHome() {
     setIsEmojiPickerOpen, setSearch, setConversationError, setSearchResults,
     setSearchError,     setIsSearching, setDraft, draftsByConversation, openConversation,
     retryConversationLoad, retryMessageLoad, loadOlderMessages, copyMessage, enqueueMessage,
-    openDirectConversation, queueSelectedFiles, removeSelectedFile, removeSelectedFolder, handleSend,
+    openDirectConversation, queueSelectedFiles, sendFilesDirectly, removeSelectedFile, removeSelectedFolder, handleSend,
     setReplyTarget, setForwardTarget, reactToMessage, addReactionToMessage, updateQuickReactionEmojis, resetQuickReactionEmojis,
     togglePin, recallOwnMessage,
     deleteMessageForMe, forwardMessageToConversations, navigateToMessage, sendEditedImage, sendVoiceMessage,
@@ -155,6 +188,10 @@ export function ChatHome() {
   const { folders: selectedFolders, files: selectedStandaloneFiles } =
     groupFolderAttachments(selectedAttachments);
   const activeVoicePreview = activeId ? voicePreviewsByConversation[activeId] ?? null : null;
+  const draftUrls = useMemo(() => {
+    const matches = draft.match(/(https?:\/\/[^\s<>"{}|\\^`[\]]+|www\.[^\s<>"{}|\\^`[\]]+)/gi);
+    return matches ? Array.from(new Set(matches)) : [];
+  }, [draft]);
   const imageGallery = messages.flatMap((message) =>
     (message.attachments ?? []).filter((attachment) => attachment.file_kind === "image"),
   );
@@ -203,6 +240,17 @@ export function ChatHome() {
   }, [isComposerMenuOpen, setIsComposerMenuOpen]);
 
   useEffect(() => {
+    if (!isAttachmentMenuOpen) return;
+    function closeAttachmentMenuOnOutsideClick(event: PointerEvent) {
+      if (!attachmentMenuRef.current?.contains(event.target as Node)) {
+        setIsAttachmentMenuOpen(false);
+      }
+    }
+    document.addEventListener("pointerdown", closeAttachmentMenuOnOutsideClick);
+    return () => document.removeEventListener("pointerdown", closeAttachmentMenuOnOutsideClick);
+  }, [isAttachmentMenuOpen]);
+
+  useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
@@ -238,6 +286,21 @@ export function ChatHome() {
   useEffect(() => {
     voicePreviewAudioRef.current?.pause();
   }, [activeId]);
+
+  useEffect(() => {
+    if (!isDraggingOver) return;
+    function handleDragEnd() {
+      dragCounterRef.current = 0;
+      setIsDraggingOver(false);
+      setDragTargetZone(null);
+    }
+    window.addEventListener("dragend", handleDragEnd);
+    window.addEventListener("drop", handleDragEnd);
+    return () => {
+      window.removeEventListener("dragend", handleDragEnd);
+      window.removeEventListener("drop", handleDragEnd);
+    };
+  }, [isDraggingOver]);
 
   useEffect(() => {
     if (!isRecordingVoice) return;
@@ -291,15 +354,19 @@ export function ChatHome() {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const preferredMimeType = [
         "audio/webm;codecs=opus",
+        "audio/webm",
         "audio/ogg;codecs=opus",
+        "audio/ogg",
         "audio/mp4",
-      ].find((mimeType) => MediaRecorder.isTypeSupported(mimeType));
+        "audio/wav",
+      ].find((candidate) => MediaRecorder.isTypeSupported(candidate));
       const recorder = new MediaRecorder(
         stream,
         preferredMimeType ? { mimeType: preferredMimeType } : undefined,
       );
-      const mimeType = recorder.mimeType.split(";")[0].toLowerCase();
-      if (!["audio/webm", "audio/ogg", "audio/mp4"].includes(mimeType)) {
+      const rawMime = recorder.mimeType || preferredMimeType || "audio/webm";
+      const mimeType = rawMime.split(";")[0].toLowerCase();
+      if (!["audio/webm", "audio/ogg", "audio/mp4", "audio/wav", "audio/mpeg"].includes(mimeType)) {
         throw new Error("Trình duyệt không cung cấp định dạng ghi âm được hỗ trợ.");
       }
 
@@ -337,7 +404,14 @@ export function ChatHome() {
           setVoiceError("Chưa ghi được âm thanh. Hãy thử lại.");
           return;
         }
-        const extension = mimeType === "audio/webm" ? "webm" : mimeType === "audio/ogg" ? "ogg" : "m4a";
+        const extensionByMimeType: Record<string, string> = {
+          "audio/webm": "webm",
+          "audio/ogg": "ogg",
+          "audio/mp4": "m4a",
+          "audio/wav": "wav",
+          "audio/mpeg": "mp3",
+        };
+        const extension = extensionByMimeType[mimeType] ?? "webm";
         const file = new File([recording], `tin-nhan-thoai-${Date.now()}.${extension}`, {
           type: mimeType,
         });
@@ -351,7 +425,7 @@ export function ChatHome() {
               return next;
             });
           }
-          sendVoiceMessage(file);
+          sendVoiceMessage(file, duration);
           return;
         }
 
@@ -689,6 +763,46 @@ export function ChatHome() {
 
         <section
           className={`motion-mobile-panel ${isThreadOpen ? "motion-mobile-panel-visible" : "motion-mobile-panel-hidden"} relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--chat-canvas)]`}
+          onDragEnter={(event) => {
+            if (!activeConversation) return;
+            if (event.dataTransfer?.types?.includes("Files")) {
+              event.preventDefault();
+              dragCounterRef.current += 1;
+              setIsDraggingOver(true);
+            }
+          }}
+          onDragOver={(event) => {
+            if (!activeConversation) return;
+            if (event.dataTransfer?.types?.includes("Files")) {
+              event.preventDefault();
+              event.dataTransfer.dropEffect = "copy";
+            }
+          }}
+          onDragLeave={(event) => {
+            if (!activeConversation) return;
+            if (event.dataTransfer?.types?.includes("Files")) {
+              event.preventDefault();
+              dragCounterRef.current = Math.max(0, dragCounterRef.current - 1);
+              const rect = event.currentTarget.getBoundingClientRect();
+              const isActuallyOutside =
+                event.clientX <= rect.left ||
+                event.clientX >= rect.right ||
+                event.clientY <= rect.top ||
+                event.clientY >= rect.bottom;
+              if (dragCounterRef.current === 0 || isActuallyOutside) {
+                dragCounterRef.current = 0;
+                setIsDraggingOver(false);
+                setDragTargetZone(null);
+              }
+            }
+          }}
+          onDrop={(event) => {
+            if (!activeConversation) return;
+            event.preventDefault();
+            dragCounterRef.current = 0;
+            setIsDraggingOver(false);
+            setDragTargetZone(null);
+          }}
         >
           <header className="flex h-[72px] shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 sm:h-[88px] sm:px-5">
             <div className="flex min-w-0 items-center gap-3">
@@ -941,6 +1055,22 @@ export function ChatHome() {
                 const { folders, files } = groupFolderAttachments(message.attachments ?? []);
                 const images = files.filter((attachment) => attachment.file_kind === "image");
                 const otherFiles = files.filter((attachment) => attachment.file_kind !== "image");
+                const hasAudioAttachment = files.some((attachment) => attachment.mime_type.startsWith("audio/"));
+                const messageBody = message.body ? (
+                  <div className={isOwnMessage && !hasAudioAttachment ? "flex items-end gap-3" : ""}>
+                    <p className="min-w-0 max-w-full whitespace-pre-wrap [overflow-wrap:anywhere] text-[15px] leading-relaxed sm:text-base">
+                      <OpenMojiText enlargeEmojiOnly text={message.body} />
+                      {isOwnMessage && hasAudioAttachment && !message.local_send_state ? (
+                        <span className="ml-1 inline-flex align-middle">
+                          <MessageDeliveryIcon delivered={wasDelivered} />
+                        </span>
+                      ) : null}
+                    </p>
+                    {isOwnMessage && !hasAudioAttachment && !message.local_send_state ? (
+                      <MessageDeliveryIcon delivered={wasDelivered} />
+                    ) : null}
+                  </div>
+                ) : null;
                 const replyMessage = messages.find((item) => item.id === message.reply_to_message_id);
                 const isPinned = conversationPins.some((pin) => pin.message_id === message.id);
                 const isAttachmentOnly = !message.body && Boolean(message.attachments?.length) &&
@@ -1019,7 +1149,9 @@ export function ChatHome() {
                               : "above";
                         }}
                         style={{
-                          maxWidth: `min(72%, calc(100% - ${isOwnMessage ? "9rem" : "11.5rem"}))`,
+                          maxWidth: hasAudioAttachment
+                            ? `min(72%, 27rem, calc(100% - ${isOwnMessage ? "9rem" : "11.5rem"}))`
+                            : `min(72%, calc(100% - ${isOwnMessage ? "9rem" : "11.5rem"}))`,
                         }}
                       >
                         <div className="relative w-fit min-w-0 max-w-full">
@@ -1060,20 +1192,11 @@ export function ChatHome() {
                             >
                               <span className="block font-semibold">Trả lời tin nhắn</span>
                               <span className="block truncate text-white/70">
-                                <OpenMojiText text={replyMessage.body || replyMessage.attachments?.[0]?.file_name || "Tệp đính kèm"} />
+                                <OpenMojiText text={getReplyPreviewText(replyMessage)} />
                               </span>
                             </button>
                           ) : message.reply_to_message_id ? <p className="mb-2 text-xs italic text-white/70">Tin nhắn gốc không còn hiển thị</p> : null}
-                          {message.body ? (
-                            <div className={isOwnMessage ? "flex items-end gap-3" : ""}>
-                              <p className="min-w-0 whitespace-pre-wrap break-words text-[15px] leading-relaxed sm:text-base">
-                                <OpenMojiText enlargeEmojiOnly text={message.body} />
-                              </p>
-                              {isOwnMessage && !message.local_send_state ? (
-                                <MessageDeliveryIcon delivered={wasDelivered} />
-                              ) : null}
-                            </div>
-                          ) : null}
+                          {!hasAudioAttachment ? messageBody : null}
                           {folders.map(([folderName, folderFiles]) => (
                             <FolderAttachmentView
                               attachments={folderFiles}
@@ -1086,15 +1209,25 @@ export function ChatHome() {
                           ))}
                           {images.length ? <ImageGrid attachments={images} isPending={Boolean(message.local_send_state)} onOpenImage={setLightboxAttachment} onDoubleClickImage={() => setReplyTarget(message)} /> : null}
                           {otherFiles.map((attachment) => (
-                            <ChatAttachmentView
-                              attachment={attachment}
-                              isPending={Boolean(message.local_send_state)}
-                              isOwnMessage={isOwnMessage}
+                            <div
+                              className={
+                                attachment.mime_type.startsWith("audio/")
+                                  ? `flex w-full min-w-0 max-w-full ${isOwnMessage ? "justify-end" : "justify-start"}`
+                                  : "w-full min-w-0"
+                              }
                               key={attachment.id}
-                              onOpenImage={setLightboxAttachment}
-                              onDoubleClickImage={() => setReplyTarget(message)}
-                            />
+                            >
+                              <ChatAttachmentView
+                                attachment={attachment}
+                                fillWidth={Boolean(message.body) && attachment.mime_type.startsWith("audio/")}
+                                isPending={Boolean(message.local_send_state)}
+                                isOwnMessage={isOwnMessage}
+                                onOpenImage={setLightboxAttachment}
+                                onDoubleClickImage={() => setReplyTarget(message)}
+                              />
+                            </div>
                           ))}
+                          {hasAudioAttachment ? messageBody : null}
                           </>
                           )}
                           {!message.body && isOwnMessage && !message.local_send_state ? (
@@ -1255,9 +1388,30 @@ export function ChatHome() {
               <div className="mb-2 flex shrink-0 items-center gap-3 rounded-lg bg-[#292929] px-3 py-2">
                 <button className="min-w-0 flex-1 text-left" onClick={() => navigateToMessage(replyTarget.id)} type="button">
                   <span className="block text-xs font-medium text-[#c2c2c2]">Đang trả lời</span>
-                  <span className="block truncate text-sm text-[#999999]">{replyTarget.body || replyTarget.attachments?.[0]?.file_name || "Tệp đính kèm"}</span>
+                  <span className="block truncate text-sm text-[#999999]">{getReplyPreviewText(replyTarget)}</span>
                 </button>
                 <button aria-label="Bỏ trả lời" className="grid size-8 shrink-0 place-items-center rounded-full text-[var(--text-muted)] hover:bg-white/[0.06] hover:text-[var(--text-secondary)]" onClick={() => setReplyTarget(null)} type="button">×</button>
+              </div>
+            ) : null}
+            {draftUrls.length > 0 ? (
+              <div aria-label="Đường dẫn tìm thấy trong nội dung tin nhắn" className="mb-2 flex flex-wrap items-center gap-2">
+                {draftUrls.map((url: string) => {
+                  const href = url.startsWith("http://") || url.startsWith("https://") ? url : `https://${url}`;
+                  return (
+                    <a
+                      className="group inline-flex max-w-[340px] items-center gap-1.5 rounded-full border border-[var(--accent)]/30 bg-[var(--accent)]/10 px-3 py-1 text-xs text-[var(--foreground)] transition-colors hover:border-[var(--accent)]/60 hover:bg-[var(--accent)]/20"
+                      href={href}
+                      key={url}
+                      rel="noopener noreferrer"
+                      target="_blank"
+                      title={`Trỏ tới đường dẫn: ${url}`}
+                    >
+                      <Icon className="size-3.5 shrink-0 text-[var(--accent)] transition-transform group-hover:scale-110" name="link" />
+                      <span className="truncate">{url}</span>
+                      <span className="shrink-0 text-[10px] text-[var(--text-secondary)]">↗</span>
+                    </a>
+                  );
+                })}
               </div>
             ) : null}
             <form
@@ -1275,7 +1429,7 @@ export function ChatHome() {
               }}
             >
               <input
-                accept="image/jpeg,image/png,image/gif,image/webp,image/avif,image/heic,video/mp4,video/webm,video/quicktime"
+                accept="image/*,video/*"
                 className="sr-only"
                 multiple
                 onChange={(event) => {
@@ -1287,11 +1441,24 @@ export function ChatHome() {
                 type="file"
               />
               <input
+                accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.rtf,.zip,.rar,.7z,.tar,.gz,.json,.xml,.html,.css,.js,.ts,.php,.py,.c,.cpp,.h,.java,.sh,.bat,.md,.sql,application/*,text/*"
+                aria-label="Đính kèm tệp tài liệu và dữ liệu"
+                className="sr-only"
+                multiple
+                onChange={(event) => {
+                  queueSelectedFiles(event.currentTarget.files, false, true);
+                  event.currentTarget.value = "";
+                }}
+                ref={documentFileInputRef}
+                tabIndex={-1}
+                type="file"
+              />
+              <input
                 aria-label="Chọn thư mục cần gửi"
                 className="sr-only"
                 multiple
                 onChange={(event) => {
-                  queueSelectedFiles(event.currentTarget.files, true);
+                  queueSelectedFiles(event.currentTarget.files, true, true);
                   event.currentTarget.value = "";
                 }}
                 ref={(input) => {
@@ -1347,7 +1514,11 @@ export function ChatHome() {
                       }
                       const maxDuration = activeVoicePreview.duration || audio.duration || 0;
                       if (audio.ended || (maxDuration > 0 && audio.currentTime >= maxDuration - 0.2)) {
-                        audio.currentTime = 0;
+                        try {
+                          audio.currentTime = 0;
+                        } catch {
+                          audio.load();
+                        }
                       }
                       void audio.play().catch(() => setVoiceError("Không phát được bản ghi. Hãy thử ghi âm lại."));
                     }}
@@ -1384,12 +1555,25 @@ export function ChatHome() {
                         updateVoicePreview(activeId, (preview) => ({ ...preview, isPlaying: true }));
                       }
                     }}
+                    onLoadedMetadata={(event) => {
+                      const audio = event.currentTarget;
+                      if (!audio || !activeId) return;
+                      const d = audio.duration;
+                      if (Number.isFinite(d) && d > 0) {
+                        updateVoicePreview(activeId, (preview) => ({
+                          ...preview,
+                          duration: preview.duration || d,
+                        }));
+                      }
+                    }}
                     onTimeUpdate={(event) => {
-                      const currentTime = event.currentTarget?.currentTime ?? voicePreviewAudioRef.current?.currentTime ?? 0;
+                      const audio = voicePreviewAudioRef.current;
+                      const currentTime = event.currentTarget?.currentTime ?? audio?.currentTime ?? 0;
                       if (activeId) {
                         updateVoicePreview(activeId, (preview) => ({
                           ...preview,
                           currentTime,
+                          duration: preview.duration || (audio?.duration && Number.isFinite(audio.duration) ? audio.duration : preview.duration),
                         }));
                       }
                     }}
@@ -1406,11 +1590,12 @@ export function ChatHome() {
                     className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-[2px] overflow-hidden py-1"
                     onClick={(event) => {
                       const audio = voicePreviewAudioRef.current;
-                      if (!audio || !activeVoicePreview.duration) return;
+                      const total = activeVoicePreview.duration || (audio?.duration && Number.isFinite(audio.duration) ? audio.duration : 0);
+                      if (!audio || total <= 0) return;
                       const rect = event.currentTarget.getBoundingClientRect();
                       const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
-                      const newTime = ratio * activeVoicePreview.duration;
-                      audio.currentTime = newTime;
+                      const newTime = ratio * total;
+                      try { audio.currentTime = newTime; } catch { /* ignore */ }
                       if (activeId) {
                         updateVoicePreview(activeId, (preview) => ({
                           ...preview,
@@ -1527,19 +1712,65 @@ export function ChatHome() {
                 >
                   <Icon className="size-[23px]" name="image-stack" />
                 </button>
-                <button
-                  aria-label="Chọn thư mục"
-                  className="grid size-9 place-items-center rounded-full text-[#168cff] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[#64b5ff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-10"
-                  disabled={!activeConversation}
-                  onClick={() => {
-                    setIsComposerMenuOpen(false);
-                    folderFileInputRef.current?.click();
-                  }}
-                  title="Chọn thư mục"
-                  type="button"
-                >
-                  <Icon className="size-[23px]" name="paperclip-bold" />
-                </button>
+                <div className="relative">
+                  <button
+                    aria-expanded={isAttachmentMenuOpen}
+                    aria-haspopup="menu"
+                    aria-label="Đính kèm tệp hoặc thư mục"
+                    className="grid size-9 place-items-center rounded-full text-[#168cff] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[#64b5ff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-10"
+                    disabled={!activeConversation}
+                    onClick={() => {
+                      setIsComposerMenuOpen(false);
+                      setIsAttachmentMenuOpen((open) => !open);
+                    }}
+                    title="Đính kèm tệp hoặc thư mục"
+                    type="button"
+                  >
+                    <Icon className="size-[23px]" name="paperclip-bold" />
+                  </button>
+                  {isAttachmentMenuOpen ? (
+                    <div
+                      ref={attachmentMenuRef}
+                      className="absolute bottom-[calc(100%+0.65rem)] left-0 z-30 flex w-60 flex-col gap-1 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-1.5 shadow-2xl"
+                      role="menu"
+                    >
+                      <button
+                        className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm text-[var(--foreground)] transition-colors hover:bg-white/[0.08]"
+                        onClick={() => {
+                          setIsAttachmentMenuOpen(false);
+                          documentFileInputRef.current?.click();
+                        }}
+                        role="menuitem"
+                        type="button"
+                      >
+                        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-[var(--accent)]/15 text-[var(--accent)]">
+                          <Icon className="size-4" name="file" />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <span className="block font-medium">Đính kèm tệp</span>
+                          <span className="block truncate text-[11px] text-[var(--text-secondary)]">Doc, Excel, PDF, ZIP...</span>
+                        </div>
+                      </button>
+                      <button
+                        className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm text-[var(--foreground)] transition-colors hover:bg-white/[0.08]"
+                        onClick={() => {
+                          setIsAttachmentMenuOpen(false);
+                          folderFileInputRef.current?.click();
+                        }}
+                        role="menuitem"
+                        type="button"
+                      >
+                        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-[var(--accent)]/15 text-[var(--accent)]">
+                          <Icon className="size-4" name="folder" />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <span className="block font-medium">Gửi thư mục</span>
+                          <span className="block truncate text-[11px] text-[var(--text-secondary)]">Tải lên cả thư mục</span>
+                        </div>
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
               </div>
               <div className="relative flex min-h-12 min-w-0 flex-1 items-end rounded-full border border-[var(--border-subtle)] bg-[var(--surface-input)] px-1.5 py-1 sm:min-h-[50px] sm:px-2">
                 {isEmojiPickerOpen ? (
@@ -1611,7 +1842,9 @@ export function ChatHome() {
                     key={`selected-folder:${folderName}`}
                   >
                     <header className="flex items-center gap-2 px-3 py-2">
-                      <Icon className="size-4 shrink-0 text-[var(--text-secondary)]" name="folder" />
+                      <span className="attachment-folder-badge grid size-7 shrink-0 place-items-center rounded-md">
+                        <Icon className="size-4" name="folder" />
+                      </span>
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-xs font-semibold text-[var(--foreground)]">{folderName}</span>
                         <span className="block text-[10px] text-[var(--text-secondary)]">
@@ -1630,10 +1863,20 @@ export function ChatHome() {
                     <div className="max-h-36 space-y-1 overflow-y-auto border-t border-[var(--border-subtle)] px-3 py-2">
                       {folderFiles.map((attachment) => (
                         <div className="flex min-w-0 items-center gap-2 text-[10px]" key={attachment.id}>
+                          <AttachmentFileBadge
+                            className="size-6 rounded text-[8px]"
+                            fileName={attachment.file_name}
+                            mimeType={attachment.mime_type}
+                          />
                           <span className="min-w-0 flex-1 truncate text-[var(--foreground)]" title={attachment.relative_path ?? attachment.file_name}>
                             {attachment.relative_path ?? attachment.file_name}
                           </span>
-                          <span className="shrink-0 text-[var(--text-secondary)]">{formatFileSize(attachment.file_size)}</span>
+                          <span
+                            className={`shrink-0 ${attachment.local_send_state === "failed" ? "text-[var(--status-error)]" : "text-[var(--text-secondary)]"}`}
+                            title={attachment.local_error}
+                          >
+                            {getSelectedAttachmentStatus(attachment)}
+                          </span>
                           <button
                             aria-label={`Bỏ ${attachment.relative_path ?? attachment.file_name}`}
                             className="grid size-7 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
@@ -1678,17 +1921,20 @@ export function ChatHome() {
                     key={attachment.id}
                     role="listitem"
                   >
-                    <span aria-hidden="true" className="grid size-9 shrink-0 place-items-center rounded-md bg-[var(--surface-panel)] text-[10px] font-bold text-[var(--text-secondary)]">
-                      {attachment.file_kind === "video"
-                          ? "VID"
-                          : attachment.file_name.split(".").pop()?.slice(0, 4).toUpperCase() ?? "FILE"}
-                    </span>
+                    <AttachmentFileBadge
+                      className="size-9 rounded-md text-[10px]"
+                      fileName={attachment.file_name}
+                      mimeType={attachment.mime_type}
+                    />
                     <span className="min-w-0">
                       <span className="block max-w-48 truncate text-xs text-[var(--foreground)]">
                         {attachment.file_name}
                       </span>
-                      <span className="block text-[10px] text-[var(--text-secondary)]">
-                        {formatFileSize(attachment.file_size)}
+                      <span
+                        className={`block text-[10px] ${attachment.local_send_state === "failed" ? "text-[var(--status-error)]" : "text-[var(--text-secondary)]"}`}
+                        title={attachment.local_error}
+                      >
+                        {getSelectedAttachmentStatus(attachment)}
                       </span>
                     </span>
                     <button
@@ -1725,6 +1971,113 @@ export function ChatHome() {
             </p>
           </div>
           ) : null}
+          {isDraggingOver && activeConversation ? (
+            <div
+              aria-label="Khu vực thả tệp"
+              className="absolute inset-0 z-50 flex flex-col gap-3 p-3 sm:gap-4 sm:p-5 bg-[#141517]/85 backdrop-blur-md select-none"
+              onDragOver={(event) => {
+                event.preventDefault();
+                event.dataTransfer.dropEffect = "copy";
+              }}
+              onDrop={(event) => {
+                event.preventDefault();
+                dragCounterRef.current = 0;
+                setIsDraggingOver(false);
+                setDragTargetZone(null);
+              }}
+            >
+              {/* NỬA TRÊN (70%): GỬI TỆP ĐÍNH KÈM */}
+              <div
+                aria-label="Gửi tệp đính kèm"
+                className={`relative flex flex-[7] cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed transition-all duration-200 ease-out select-none ${
+                  dragTargetZone === "direct"
+                    ? "-translate-y-1 border-[var(--accent)] bg-[var(--accent)]/15 text-white shadow-lg shadow-black/40"
+                    : "border-white/20 bg-white/[0.03] text-white/80"
+                }`}
+                onDragEnter={(event) => {
+                  event.preventDefault();
+                  setDragTargetZone("direct");
+                }}
+                onDragOver={(event) => {
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = "copy";
+                  if (dragTargetZone !== "direct") setDragTargetZone("direct");
+                }}
+                onDrop={async (event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  dragCounterRef.current = 0;
+                  setIsDraggingOver(false);
+                  setDragTargetZone(null);
+                  const items = await extractFilesFromDataTransfer(event.dataTransfer);
+                  if (items.length > 0) {
+                    sendFilesDirectly(items);
+                  }
+                }}
+              >
+                <div className="pointer-events-none flex items-center gap-3.5">
+                  <span
+                    className={`grid size-12 place-items-center rounded-xl transition-all duration-200 sm:size-14 ${
+                      dragTargetZone === "direct"
+                        ? "bg-[var(--accent)] text-white shadow-md shadow-[var(--accent)]/30"
+                        : "bg-white/10 text-white/80"
+                    }`}
+                  >
+                    <Icon className="size-6 sm:size-7" name="send" />
+                  </span>
+                  <span className="text-lg font-bold text-white sm:text-xl">
+                    Gửi tệp đính kèm
+                  </span>
+                </div>
+              </div>
+
+              {/* NỬA DƯỚI (30%): GỬI KÈM TIN NHẮN */}
+              <div
+                aria-label="Gửi kèm tin nhắn"
+                className={`relative flex flex-[3] cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed transition-all duration-200 ease-out select-none ${
+                  dragTargetZone === "composer"
+                    ? "-translate-y-1 border-emerald-500 bg-emerald-500/15 text-white shadow-lg shadow-black/40"
+                    : "border-white/20 bg-white/[0.03] text-white/80"
+                }`}
+                onDragEnter={(event) => {
+                  event.preventDefault();
+                  setDragTargetZone("composer");
+                }}
+                onDragOver={(event) => {
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = "copy";
+                  if (dragTargetZone !== "composer") setDragTargetZone("composer");
+                }}
+                onDrop={async (event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  dragCounterRef.current = 0;
+                  setIsDraggingOver(false);
+                  setDragTargetZone(null);
+                  const items = await extractFilesFromDataTransfer(event.dataTransfer);
+                  if (items.length > 0) {
+                    queueSelectedFiles(items);
+                    messageInputRef.current?.focus();
+                  }
+                }}
+              >
+                <div className="pointer-events-none flex items-center gap-3.5">
+                  <span
+                    className={`grid size-12 place-items-center rounded-xl transition-all duration-200 sm:size-14 ${
+                      dragTargetZone === "composer"
+                        ? "bg-emerald-500 text-white shadow-md shadow-emerald-500/30"
+                        : "bg-white/10 text-white/80"
+                    }`}
+                  >
+                    <Icon className="size-6 sm:size-7" name="paperclip-bold" />
+                  </span>
+                  <span className="text-lg font-bold text-white sm:text-xl">
+                    Gửi kèm tin nhắn
+                  </span>
+                </div>
+              </div>
+            </div>
+          ) : null}
         </section>
       </div>
       {lightboxAttachment ? (
@@ -1733,26 +2086,22 @@ export function ChatHome() {
           attachments={imageGallery}
           onClose={() => setLightboxAttachment(null)}
           onForward={(forwardedAttachment) => {
-            let currentMessage = messages.find((message) =>
+            const currentMessage = messages.find((message) =>
               (forwardedAttachment.message_id && message.id === forwardedAttachment.message_id) ||
               (message.attachments ?? []).some((attachment) => attachment.id === forwardedAttachment.id),
             );
-            if (!currentMessage && forwardedAttachment.message_id) {
-              currentMessage = {
-                id: forwardedAttachment.message_id,
-                conversation_id: forwardedAttachment.conversation_id,
-                sender_id: forwardedAttachment.sender_id,
-                client_message_id: null,
-                body: "",
-                created_at: new Date().toISOString(),
-                attachments: [forwardedAttachment],
-              };
-            }
-            if (currentMessage) {
-              setForwardError(null);
-              setForwardTarget([currentMessage]);
-              setLightboxAttachment(null);
-            }
+            const targetMessage: ChatMessage = {
+              id: currentMessage?.id || forwardedAttachment.message_id || crypto.randomUUID(),
+              conversation_id: currentMessage?.conversation_id || forwardedAttachment.conversation_id || activeId || "",
+              sender_id: currentMessage?.sender_id || forwardedAttachment.sender_id || currentUserId || "",
+              client_message_id: currentMessage?.client_message_id || null,
+              body: currentMessage ? (currentMessage.attachments?.length === 1 ? currentMessage.body : "") : "",
+              created_at: currentMessage?.created_at || new Date().toISOString(),
+              attachments: [forwardedAttachment],
+            };
+            setForwardError(null);
+            setForwardTarget([targetMessage]);
+            setLightboxAttachment(null);
           }}
           onSendEditedImage={sendEditedImage}
         />

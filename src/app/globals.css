@@ -24,6 +24,18 @@
   --status-success-surface: #26342b;
   --presence-color: #80b4ff;
   --avatar-fallback: #343434;
+  --file-type-pdf: #ff6b6b;
+  --file-type-word: #5eaaff;
+  --file-type-spreadsheet: #43c77a;
+  --file-type-presentation: #ff9d45;
+  --file-type-archive: #aa83ff;
+  --file-type-image: #d36bde;
+  --file-type-video: #ff6e8a;
+  --file-type-audio: #f2b84b;
+  --file-type-code: #53c7d4;
+  --file-type-text: #aeb8c4;
+  --file-type-generic: #aeb8c4;
+  --file-type-folder: #f2c14e;
   --motion-fast: 140ms;
   --motion-short: 160ms;
   --motion-standard: 220ms;
@@ -70,7 +82,41 @@
   --status-success-surface: #e0f1e6;
   --presence-color: #3979c6;
   --avatar-fallback: #70819a;
+  --file-type-pdf: #c93636;
+  --file-type-word: #1769aa;
+  --file-type-spreadsheet: #178348;
+  --file-type-presentation: #c45c0a;
+  --file-type-archive: #7047b5;
+  --file-type-image: #9545aa;
+  --file-type-video: #b53660;
+  --file-type-audio: #956300;
+  --file-type-code: #087f8c;
+  --file-type-text: #465366;
+  --file-type-generic: #5f6b78;
+  --file-type-folder: #986900;
   --shadow-motion-hover: 0 8px 22px rgb(25 35 50 / 0.1);
+}
+
+.attachment-file-badge {
+  background-color: color-mix(in srgb, var(--attachment-file-color) 18%, transparent);
+  color: var(--attachment-file-color);
+}
+
+.attachment-file-badge[data-tone="pdf"] { --attachment-file-color: var(--file-type-pdf); }
+.attachment-file-badge[data-tone="word"] { --attachment-file-color: var(--file-type-word); }
+.attachment-file-badge[data-tone="spreadsheet"] { --attachment-file-color: var(--file-type-spreadsheet); }
+.attachment-file-badge[data-tone="presentation"] { --attachment-file-color: var(--file-type-presentation); }
+.attachment-file-badge[data-tone="archive"] { --attachment-file-color: var(--file-type-archive); }
+.attachment-file-badge[data-tone="image"] { --attachment-file-color: var(--file-type-image); }
+.attachment-file-badge[data-tone="video"] { --attachment-file-color: var(--file-type-video); }
+.attachment-file-badge[data-tone="audio"] { --attachment-file-color: var(--file-type-audio); }
+.attachment-file-badge[data-tone="code"] { --attachment-file-color: var(--file-type-code); }
+.attachment-file-badge[data-tone="text"] { --attachment-file-color: var(--file-type-text); }
+.attachment-file-badge[data-tone="generic"] { --attachment-file-color: var(--file-type-generic); }
+
+.attachment-folder-badge {
+  background-color: color-mix(in srgb, var(--file-type-folder) 18%, transparent);
+  color: var(--file-type-folder);
 }
 
 @theme inline {

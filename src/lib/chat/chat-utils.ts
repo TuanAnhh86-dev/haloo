@@ -7,9 +7,9 @@ import type {
 
 export const MESSAGE_PAGE_SIZE = 50;
 export const CHAT_ATTACHMENT_BUCKET = "haloo-chat-attachments";
-export const MAX_ATTACHMENT_FILE_SIZE = 25 * 1024 * 1024;
-export const MAX_ATTACHMENT_TOTAL_SIZE = 50 * 1024 * 1024;
-export const MAX_ATTACHMENT_COUNT = 10;
+export const MAX_ATTACHMENT_FILE_SIZE = 50 * 1024 * 1024;
+export const MAX_ATTACHMENT_TOTAL_SIZE = 100 * 1024 * 1024;
+export const MAX_ATTACHMENT_COUNT = 50;
 export const ATTACHMENT_MIME_TYPES = new Set([
   "image/jpeg", "image/png", "image/gif", "image/webp", "image/avif", "image/heic",
   "video/mp4", "video/webm", "video/quicktime",
@@ -194,9 +194,22 @@ export function getAttachmentKind(mimeType: string): AttachmentKind {
 }
 
 export function resolveAttachmentMimeType(file: File) {
+  if (file.name.toLowerCase().startsWith("tin-nhan-thoai-")) {
+    return "audio/webm";
+  }
+
   const suppliedType = file.type.trim().toLowerCase();
-  if (suppliedType && ATTACHMENT_MIME_TYPES.has(suppliedType)) return suppliedType;
-  if (suppliedType && suppliedType !== "application/octet-stream") return null;
+  const normalizedSuppliedType =
+    suppliedType === "image/jpg" ? "image/jpeg" :
+    suppliedType === "audio/mp3" ? "audio/mpeg" :
+    suppliedType === "audio/x-wav" ? "audio/wav" :
+    suppliedType === "application/x-zip-compressed" ? "application/zip" :
+    suppliedType;
+
+  if (normalizedSuppliedType && ATTACHMENT_MIME_TYPES.has(normalizedSuppliedType)) {
+    return normalizedSuppliedType;
+  }
+
   const extension = file.name.split(".").pop()?.toLowerCase();
   const mimeByExtension: Record<string, string> = {
     avif: "image/avif", avi: "video/x-msvideo", csv: "text/csv",
@@ -216,15 +229,118 @@ export function resolveAttachmentMimeType(file: File) {
     wav: "audio/wav", wmv: "video/x-ms-wmv", "7z": "application/x-7z-compressed",
     zip: "application/zip",
   };
-  return extension && mimeByExtension[extension]
-    ? mimeByExtension[extension]
-    : "application/octet-stream";
+
+  if (extension && mimeByExtension[extension]) {
+    return mimeByExtension[extension];
+  }
+
+  // Chấp nhận mọi định dạng tệp khác (mã nguồn .php, .js, .py, tệp nhị phân...) dưới dạng dữ liệu chung
+  return "application/octet-stream";
 }
 
 export function formatFileSize(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export type AttachmentBadgeTone =
+  | "pdf"
+  | "word"
+  | "spreadsheet"
+  | "presentation"
+  | "archive"
+  | "image"
+  | "video"
+  | "audio"
+  | "code"
+  | "text"
+  | "generic";
+
+const attachmentBadgeTonesByExtension: Record<string, AttachmentBadgeTone> = {
+  pdf: "pdf",
+  doc: "word",
+  docx: "word",
+  odt: "word",
+  xls: "spreadsheet",
+  xlsx: "spreadsheet",
+  ods: "spreadsheet",
+  csv: "spreadsheet",
+  ppt: "presentation",
+  pptx: "presentation",
+  odp: "presentation",
+  zip: "archive",
+  rar: "archive",
+  "7z": "archive",
+  tar: "archive",
+  gz: "archive",
+  jpg: "image",
+  jpeg: "image",
+  png: "image",
+  gif: "image",
+  webp: "image",
+  avif: "image",
+  heic: "image",
+  mp4: "video",
+  webm: "video",
+  mov: "video",
+  mkv: "video",
+  avi: "video",
+  wmv: "video",
+  mp3: "audio",
+  wav: "audio",
+  ogg: "audio",
+  m4a: "audio",
+  js: "code",
+  jsx: "code",
+  ts: "code",
+  tsx: "code",
+  py: "code",
+  java: "code",
+  c: "code",
+  cpp: "code",
+  h: "code",
+  css: "code",
+  html: "code",
+  xml: "code",
+  json: "code",
+  sql: "code",
+  sh: "code",
+  bat: "code",
+  txt: "text",
+  md: "text",
+  rtf: "text",
+};
+
+const attachmentBadgeTonesByMimePrefix: Array<[string, AttachmentBadgeTone]> = [
+  ["image/", "image"],
+  ["video/", "video"],
+  ["audio/", "audio"],
+];
+
+export function getAttachmentBadgeAppearance(fileName: string, mimeType: string) {
+  const extension = fileName.split(".").pop()?.toLowerCase() ?? "";
+  const tone =
+    attachmentBadgeTonesByExtension[extension] ??
+    attachmentBadgeTonesByMimePrefix.find(([prefix]) => mimeType.startsWith(prefix))?.[1] ??
+    (mimeType === "application/pdf"
+      ? "pdf"
+      : mimeType.includes("wordprocessingml") || mimeType === "application/msword"
+        ? "word"
+        : mimeType.includes("spreadsheet") || mimeType === "application/vnd.ms-excel"
+          ? "spreadsheet"
+          : mimeType.includes("presentation") || mimeType === "application/vnd.ms-powerpoint"
+            ? "presentation"
+            : mimeType.includes("zip") || mimeType.includes("rar") || mimeType.includes("7z")
+              ? "archive"
+              : mimeType.startsWith("text/")
+                ? "text"
+                : "generic");
+
+  return {
+    label: extension ? extension.slice(0, 4).toUpperCase() : "FILE",
+    tone,
+  };
 }
 
 export function groupFolderAttachments(attachments: ChatAttachment[]) {
@@ -258,4 +374,90 @@ export function shouldShowMessageTime(messages: ChatMessage[], index: number) {
 export function scrollElementToLatest(element: HTMLDivElement | null) {
   if (!element) return;
   element.scrollIntoView({ behavior: "auto", block: "end" });
+}
+
+export type DroppedAttachmentItem = {
+  file: File;
+  folderName: string | null;
+  relativePath: string | null;
+};
+
+export async function extractFilesFromDataTransfer(
+  dataTransfer: DataTransfer,
+): Promise<DroppedAttachmentItem[]> {
+  const results: DroppedAttachmentItem[] = [];
+  const items = Array.from(dataTransfer.items ?? []);
+
+  async function traverseEntry(
+    entry: FileSystemEntry,
+    currentFolder: string | null,
+    pathPrefix: string,
+  ): Promise<void> {
+    if (entry.isFile) {
+      const fileEntry = entry as FileSystemFileEntry;
+      await new Promise<void>((resolve) => {
+        fileEntry.file(
+          (file) => {
+            results.push({
+              file,
+              folderName: currentFolder,
+              relativePath: pathPrefix ? `${pathPrefix}/${file.name}` : (currentFolder ? file.name : null),
+            });
+            resolve();
+          },
+          () => resolve(),
+        );
+      });
+    } else if (entry.isDirectory) {
+      const dirEntry = entry as FileSystemDirectoryEntry;
+      const folder = currentFolder ?? dirEntry.name;
+      const nextPrefix = currentFolder
+        ? (pathPrefix ? `${pathPrefix}/${dirEntry.name}` : dirEntry.name)
+        : "";
+      const reader = dirEntry.createReader();
+      const readAllEntries = async (): Promise<FileSystemEntry[]> => {
+        const batch: FileSystemEntry[] = [];
+        let done = false;
+        while (!done) {
+          const entries = await new Promise<FileSystemEntry[]>((resolve) => {
+            reader.readEntries((ents) => resolve(ents), () => resolve([]));
+          });
+          if (entries.length === 0) {
+            done = true;
+          } else {
+            batch.push(...entries);
+          }
+        }
+        return batch;
+      };
+      const entries = await readAllEntries();
+      for (const child of entries) {
+        await traverseEntry(child, folder, nextPrefix);
+      }
+    }
+  }
+
+  const entries: FileSystemEntry[] = [];
+  for (const item of items) {
+    if (typeof item.webkitGetAsEntry === "function") {
+      const entry = item.webkitGetAsEntry();
+      if (entry) entries.push(entry);
+    }
+  }
+
+  if (entries.length > 0) {
+    for (const entry of entries) {
+      await traverseEntry(entry, null, "");
+    }
+  } else if (dataTransfer.files?.length) {
+    for (const file of Array.from(dataTransfer.files)) {
+      results.push({
+        file,
+        folderName: null,
+        relativePath: null,
+      });
+    }
+  }
+
+  return results;
 }

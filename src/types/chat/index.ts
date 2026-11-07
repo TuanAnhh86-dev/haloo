@@ -29,6 +29,7 @@ export type ChatAttachment = {
   mime_type: string;
   storage_path: string;
   file_kind: AttachmentKind;
+  duration_seconds?: number | null;
   folder_name?: string | null;
   relative_path?: string | null;
   created_at?: string;

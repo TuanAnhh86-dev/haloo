@@ -10,6 +10,11 @@ function hasMissingInteractionColumns(error: { code?: string; message?: string }
     /reply_to_message_id|forwarded_from_message_id|recalled_at/.test(error.message ?? "");
 }
 
+function hasMissingAudioDurationColumn(error: { code?: string; message?: string } | null) {
+  return (error?.code === "42703" || error?.code === "PGRST204") &&
+    /duration_seconds/.test(error.message ?? "");
+}
+
 function normalizeMessageRows(rows: unknown[] | null) {
   return (rows ?? []).map((row) => ({
     ...(row as ChatMessage),
@@ -26,12 +31,24 @@ export async function fetchMessageAttachments(
 ) {
   if (messageIds.length === 0) return new Map<string, ChatAttachment[]>();
 
-  const { data, error } = await supabase
+  const result = await supabase
     .from("message_attachments")
-    .select("id, conversation_id, message_id, sender_id, sort_order, file_name, file_size, mime_type, storage_path, file_kind, folder_name, relative_path, created_at")
+    .select("id, conversation_id, message_id, sender_id, sort_order, file_name, file_size, mime_type, storage_path, file_kind, duration_seconds, folder_name, relative_path, created_at")
     .eq("conversation_id", conversationId)
     .in("message_id", messageIds)
     .order("sort_order", { ascending: true });
+  let data = result.data as ChatAttachment[] | null;
+  let error = result.error;
+  if (hasMissingAudioDurationColumn(error)) {
+    const fallback = await supabase
+      .from("message_attachments")
+      .select("id, conversation_id, message_id, sender_id, sort_order, file_name, file_size, mime_type, storage_path, file_kind, folder_name, relative_path, created_at")
+      .eq("conversation_id", conversationId)
+      .in("message_id", messageIds)
+      .order("sort_order", { ascending: true });
+    data = fallback.data as ChatAttachment[] | null;
+    error = fallback.error;
+  }
   if (error) {
     if (process.env.NODE_ENV === "development") {
       console.error(`[chat] failed to load attachment metadata: ${describeSupabaseError(error)}`);
@@ -39,7 +56,7 @@ export async function fetchMessageAttachments(
     return new Map<string, ChatAttachment[]>();
   }
 
-  const attachments = (data ?? []) as ChatAttachment[];
+  const attachments = data ?? [];
   const byMessage = new Map<string, ChatAttachment[]>();
   for (const attachment of attachments) {
     if (!attachment.message_id) continue;
@@ -342,4 +359,3 @@ export async function markMessagesDelivered(
     }
   }
 }
-

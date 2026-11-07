@@ -44,7 +44,18 @@ export function SelectedImageAttachment({
       </div>
       <div className="px-1.5 py-1">
         <p className="truncate text-[10px] leading-4 text-[var(--foreground)]" title={attachment.file_name}>{attachment.file_name}</p>
-        <p className="truncate text-[10px] leading-4 text-[var(--text-secondary)]">{formatFileSize(attachment.file_size)}</p>
+        <p
+          className={`truncate text-[10px] leading-4 ${attachment.local_send_state === "failed" ? "text-[var(--status-error)]" : "text-[var(--text-secondary)]"}`}
+          title={attachment.local_error}
+        >
+          {attachment.local_send_state === "uploading"
+            ? "Đang tải lên…"
+            : attachment.local_send_state === "failed"
+              ? "Lỗi tải lên · sẽ thử lại khi gửi"
+              : attachment.local_send_state === "uploaded"
+                ? `Đã tải lên · ${formatFileSize(attachment.file_size)}`
+                : formatFileSize(attachment.file_size)}
+        </p>
       </div>
     </div>
   );
