@@ -10,9 +10,20 @@ export type Conversation = {
   kind?: "direct" | "group";
   title?: string | null;
   avatar_url?: string | null;
+  avatar_path?: string | null;
+  preferences?: ConversationPreferences;
   participant: UserProfile;
   lastMessage: string;
   lastMessageAt: string | null;
+};
+
+export type ConversationPreferences = {
+  theme: "blue" | "purple" | "green" | "orange" | "pink";
+  emoji: string;
+  nickname: string | null;
+  muted: boolean;
+  avatar_path?: string | null;
+  avatar_url?: string | null;
 };
 
 export type AttachmentKind = "image" | "video" | "document" | "file";

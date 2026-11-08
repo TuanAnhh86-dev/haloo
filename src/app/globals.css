@@ -16,6 +16,13 @@
   --border-subtle: #353535;
   --accent: #5d9bff;
   --accent-strong: #316fb3;
+  --call-accent: #087cff;
+  --call-phone: #793cff;
+  --call-video: #793cff;
+  --call-info: #793cff;
+  --voice-preview-gradient: linear-gradient(110deg, #087cff 0%, #087cff 100%);
+  --voice-incoming-gradient: linear-gradient(115deg, #bf00ff 0%, #870cff 100%);
+  --voice-outgoing-gradient: linear-gradient(115deg, #6437ff 0%, #1766ff 100%);
   --surface-hover: #333333;
   --focus-ring: #80b4ff;
   --status-error: #ffb4ab;
@@ -74,6 +81,13 @@
   --border-subtle: #d1d6dd;
   --accent: #3979c6;
   --accent-strong: #285f9e;
+  --call-accent: #0870e8;
+  --call-phone: #6734d8;
+  --call-video: #6734d8;
+  --call-info: #6734d8;
+  --voice-preview-gradient: linear-gradient(110deg, #0870e8 0%, #0870e8 100%);
+  --voice-incoming-gradient: linear-gradient(115deg, #9d00d6 0%, #6f10db 100%);
+  --voice-outgoing-gradient: linear-gradient(115deg, #5140dc 0%, #2359d6 100%);
   --surface-hover: #dfe3e8;
   --focus-ring: #3979c6;
   --status-error: #a93232;
@@ -95,6 +109,30 @@
   --file-type-generic: #5f6b78;
   --file-type-folder: #986900;
   --shadow-motion-hover: 0 8px 22px rgb(25 35 50 / 0.1);
+}
+
+[data-conversation-theme="purple"] {
+  --message-outgoing: #6946c7;
+  --accent: #8d6be5;
+  --accent-strong: #7354ca;
+}
+
+[data-conversation-theme="green"] {
+  --message-outgoing: #23835a;
+  --accent: #49bd8b;
+  --accent-strong: #319a6e;
+}
+
+[data-conversation-theme="orange"] {
+  --message-outgoing: #b86b29;
+  --accent: #e9954d;
+  --accent-strong: #cf7b35;
+}
+
+[data-conversation-theme="pink"] {
+  --message-outgoing: #bd4f82;
+  --accent: #e47cac;
+  --accent-strong: #cb6393;
 }
 
 .attachment-file-badge {
@@ -476,6 +514,11 @@ button.motion-card {
 [data-message-interaction][data-reaction-hovered="true"] [data-message-reaction-bar] {
   opacity: 1;
   pointer-events: auto;
+}
+
+[data-message-interaction][data-reaction-hovered="true"] [data-message-action-toolbar] {
+  opacity: 0 !important;
+  pointer-events: none !important;
 }
 
 @media (hover: none) {

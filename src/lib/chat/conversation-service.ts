@@ -1,5 +1,5 @@
 import type { SupabaseBrowserClient } from "@/lib/supabase/client";
-import type { Conversation, UserProfile } from "@/types/chat";
+import type { Conversation, ConversationPreferences, UserProfile } from "@/types/chat";
 
 export async function loadDirectConversations(
   supabase: SupabaseBrowserClient,
@@ -15,25 +15,71 @@ export async function loadDirectConversations(
   const conversationIds = [...new Set((memberships ?? []).map((row) => row.conversation_id))];
   if (conversationIds.length === 0) return { conversations: [], error: false };
 
-  let conversationRows: Array<{ id: string; kind?: string | null; title?: string | null; avatar_url?: string | null; last_message_at: string | null }> = [];
-  
   const conversationResult = await supabase
     .from("conversations")
-    .select("id, kind, title, avatar_url, last_message_at")
+    .select("id, kind, title, avatar_url, avatar_path, last_message_at")
     .in("id", conversationIds);
 
+  let conversationData: Array<{
+    id: string;
+    kind: string | null;
+    title: string | null;
+    avatar_url: string | null;
+    avatar_path?: string | null;
+    last_message_at: string | null;
+  }>;
   if (conversationResult.error) {
-    // Graceful fallback for database schemas prior to group conversation migration
-    const fallbackResult = await supabase
+    const legacyConversationResult = await supabase
       .from("conversations")
-      .select("id, last_message_at")
-      .eq("kind", "direct")
+      .select("id, kind, title, avatar_url, last_message_at")
       .in("id", conversationIds);
-    if (fallbackResult.error) return { conversations: [], error: true };
-    conversationRows = (fallbackResult.data ?? []).map((row) => ({ ...row, kind: "direct" }));
+    if (legacyConversationResult.error) return { conversations: [], error: true };
+    conversationData = legacyConversationResult.data ?? [];
   } else {
-    conversationRows = conversationResult.data ?? [];
+    conversationData = conversationResult.data ?? [];
   }
+  const conversationRows = conversationData.map((row) => ({
+    ...row,
+    avatar_path: row.avatar_path ?? null,
+  }));
+
+  const preferencesResult = await supabase
+    .from("conversation_preferences")
+    .select("conversation_id, theme, emoji, nickname, muted, avatar_path")
+    .eq("user_id", currentUserId)
+    .in("conversation_id", conversationIds);
+  const preferencesByConversation = new Map<string, ConversationPreferences>();
+  if (!preferencesResult.error) {
+    for (const preference of preferencesResult.data ?? []) {
+      preferencesByConversation.set(preference.conversation_id as string, {
+        theme: preference.theme as ConversationPreferences["theme"],
+        emoji: preference.emoji as string,
+        nickname: preference.nickname as string | null,
+        muted: preference.muted as boolean,
+        avatar_path: preference.avatar_path as string | null,
+      });
+    }
+  } else if (
+    preferencesResult.error.code !== "42P01" &&
+    preferencesResult.error.code !== "PGRST205"
+  ) {
+    return { conversations: [], error: true };
+  }
+  const preferenceAvatarPaths = [...new Set(
+    [...preferencesByConversation.values()].flatMap((preference) =>
+      preference.avatar_path ? [preference.avatar_path] : [],
+    ),
+  )];
+  await Promise.all(preferenceAvatarPaths.map(async (path) => {
+    const { data } = await supabase.storage
+      .from("haloo-chat-attachments")
+      .createSignedUrl(path, 60 * 60);
+    if (data?.signedUrl) {
+      for (const preference of preferencesByConversation.values()) {
+        if (preference.avatar_path === path) preference.avatar_url = data.signedUrl;
+      }
+    }
+  }));
 
   const memberResult = await supabase
     .from("conversation_members")
@@ -66,19 +112,33 @@ export async function loadDirectConversations(
     );
   }
 
+  const signedAvatarByPath = new Map<string, string>();
+  const avatarPaths = [...new Set(conversationRows.flatMap((row) => row.avatar_path ? [row.avatar_path] : []))];
+  await Promise.all(avatarPaths.map(async (path) => {
+    const { data } = await supabase.storage
+      .from("haloo-chat-attachments")
+      .createSignedUrl(path, 60 * 60);
+    if (data?.signedUrl) signedAvatarByPath.set(path, data.signedUrl);
+  }));
+
   const conversations: Conversation[] = conversationRows.flatMap((row): Conversation[] => {
     if (row.kind === "group") {
       const groupTitle = row.title?.trim() || "Nhóm trò chuyện";
+      const avatarUrl = row.avatar_path
+        ? signedAvatarByPath.get(row.avatar_path) ?? row.avatar_url ?? null
+        : row.avatar_url ?? null;
       return [{
         id: row.id,
         kind: "group",
         title: groupTitle,
-        avatar_url: row.avatar_url ?? null,
+        avatar_url: avatarUrl,
+        avatar_path: row.avatar_path ?? null,
+        preferences: preferencesByConversation.get(row.id),
         participant: {
           id: row.id,
           username: null,
           display_name: groupTitle,
-          avatar_url: row.avatar_url ?? null,
+          avatar_url: avatarUrl,
         },
         lastMessage: row.last_message_at ? "Mở để xem tin nhắn" : "Chưa có tin nhắn",
         lastMessageAt: row.last_message_at,
@@ -94,7 +154,11 @@ export async function loadDirectConversations(
       kind: "direct",
       title: null,
       avatar_url: null,
-      participant,
+      preferences: preferencesByConversation.get(row.id),
+      participant: {
+        ...participant,
+        display_name: preferencesByConversation.get(row.id)?.nickname?.trim() || participant.display_name,
+      },
       lastMessage: row.last_message_at ? "Mở để xem tin nhắn" : "Chưa có tin nhắn",
       lastMessageAt: row.last_message_at,
     }];
@@ -108,4 +172,3 @@ export async function loadDirectConversations(
 
   return { conversations, error: false };
 }
-

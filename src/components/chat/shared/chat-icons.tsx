@@ -50,11 +50,17 @@ export type IconName =
   | "appearance"
   | "bell"
   | "phone"
+  | "video"
+  | "info"
+  | "alert"
+  | "edit"
+  | "chevron"
+  | "link"
+  | "volume"
   | "sliders"
   | "shield"
   | "users"
   | "camera"
-  | "link"
   | "logout";
 
 const icons: Record<IconName, ReactNode> = {
@@ -120,6 +126,16 @@ const icons: Record<IconName, ReactNode> = {
   appearance: <><path d="M12 3a9 9 0 1 0 0 18h1.2a2 2 0 0 0 1.4-3.4 1.8 1.8 0 0 1 1.3-3.1H18a3 3 0 0 0 3-3c0-4.7-4-8.5-9-8.5Z" /><path d="M7.5 10h.01M11 7h.01M15.5 8.5h.01" /></>,
   bell: <><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9ZM10 21h4" /></>,
   phone: <><path d="M7 3H4a1 1 0 0 0-1 1c0 9.4 7.6 17 17 17a1 1 0 0 0 1-1v-3l-5-2-2 3a14 14 0 0 1-7-7l3-2-2-5Z" /></>,
+  video: <><rect x="3" y="6" width="13" height="12" rx="3" /><path d="m16 10 5-3v10l-5-3" /></>,
+  info: <><circle cx="12" cy="12" r="9" /><path d="M12 11v5m0-8h.01" /></>,
+  alert: <>
+    <circle cx="12" cy="12" r="10" fill="currentColor" stroke="none" />
+    <path d="M12 6.5v8" stroke="#fff" strokeWidth="2.8" />
+    <circle cx="12" cy="17.8" r="1.5" fill="#fff" stroke="none" />
+  </>,
+  edit: <><path d="m14 5 5 5M4 20l4.5-1 11-11a2.1 2.1 0 0 0-3-3L5.5 16 4 20Z" /></>,
+  chevron: <><path d="m9 18 6-6-6-6" /></>,
+  volume: <><path d="M4 10v4h4l5 4V6l-5 4H4Z" /><path d="M17 9a5 5 0 0 1 0 6m2-9a9 9 0 0 1 0 12" /></>,
   sliders: <><path d="M4 7h9m4 0h3M4 17h3m4 0h9" /><circle cx="15" cy="7" r="2" /><circle cx="9" cy="17" r="2" /></>,
   shield: <><path d="M12 3 20 6v5c0 5-3.4 8.5-8 10-4.6-1.5-8-5-8-10V6l8-3Z" /><path d="m9 12 2 2 4-4" /></>,
   users: <><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" /></>,

@@ -51,6 +51,9 @@ import { saveChatAttachments } from "@/lib/chat/save-chat-attachments";
 import { getMessageReactions, replaceConversationReactions, updateMessageReactions } from "@/lib/chat/message-reaction-store";
 import type { ChatAttachment, ChatMessage, Conversation, RealtimeStatus, UserProfile } from "@/types/chat";
 
+const STAGED_ATTACHMENT_CLEANUP_NOTICE =
+  "Không thể dọn tệp đã bỏ do lỗi kết nối. Ứng dụng sẽ thử lại khi mạng ổn định.";
+
 export function useChatController() {
   const supabaseConfigured = Boolean(getSupabaseConfig());
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
@@ -132,12 +135,65 @@ export function useChatController() {
   const draftAttachmentMessageIdsRef = useRef(new Map<string, string>());
   const stagedAttachmentUploadsRef = useRef(new Map<string, Promise<void>>());
   const stagedUploadedPathsRef = useRef(new Set<string>());
+  const stagedAttachmentCleanupRef = useRef(new Map<string, Promise<void>>());
+  const stagedAttachmentCleanupPendingRef = useRef(new Set<string>());
   const forwardOperationsRef = useRef(new Map<string, { clientMessageId: string; attachmentIds: string[] }>());
   const queuedSendIdsRef = useRef(new Set<string>());
   const optimisticTimestampRef = useRef(0);
   const loadingOlderRef = useRef(false);
   const syncRecentMessagesRef = useRef<(() => Promise<void>) | null>(null);
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
+  const cleanupStagedAttachment = useCallback(async (path: string) => {
+    const activeCleanup = stagedAttachmentCleanupRef.current.get(path);
+    if (activeCleanup) return activeCleanup;
+
+    const cleanupTask = (async () => {
+      let lastError: unknown = null;
+      const client = createClient();
+      if (!client) {
+        lastError = new Error(SUPABASE_CONFIG_ERROR);
+      } else {
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          try {
+            const { error } = await client.storage
+              .from(CHAT_ATTACHMENT_BUCKET)
+              .remove([path]);
+            if (error) throw error;
+            stagedUploadedPathsRef.current.delete(path);
+            stagedAttachmentCleanupPendingRef.current.delete(path);
+            if (stagedAttachmentCleanupPendingRef.current.size === 0) {
+              setAttachmentNotice((current) =>
+                current === STAGED_ATTACHMENT_CLEANUP_NOTICE ? null : current,
+              );
+            }
+            return;
+          } catch (error) {
+            lastError = error;
+            if (attempt < 2) {
+              await new Promise((resolve) => window.setTimeout(resolve, 300 * (2 ** attempt)));
+            }
+          }
+        }
+      }
+
+      stagedAttachmentCleanupPendingRef.current.add(path);
+      setAttachmentNotice(STAGED_ATTACHMENT_CLEANUP_NOTICE);
+      if (process.env.NODE_ENV === "development") {
+        console.error(
+          "[chat] failed to remove staged attachment after retries",
+          describeSupabaseError(lastError),
+        );
+      }
+    })();
+
+    stagedAttachmentCleanupRef.current.set(path, cleanupTask);
+    void cleanupTask.finally(() => {
+      if (stagedAttachmentCleanupRef.current.get(path) === cleanupTask) {
+        stagedAttachmentCleanupRef.current.delete(path);
+      }
+    });
+    return cleanupTask;
+  }, []);
 
   function updateDraft(value: string) {
     setDraftState(value);
@@ -244,6 +300,16 @@ export function useChatController() {
       count: pending.count - 1,
     });
   }
+
+  useEffect(() => {
+    function retryStagedAttachmentCleanup() {
+      for (const path of stagedAttachmentCleanupPendingRef.current) {
+        void cleanupStagedAttachment(path);
+      }
+    }
+    window.addEventListener("online", retryStagedAttachmentCleanup);
+    return () => window.removeEventListener("online", retryStagedAttachmentCleanup);
+  }, [cleanupStagedAttachment]);
 
   useEffect(() => {
     const maybeClient = createClient();
@@ -2137,20 +2203,13 @@ export function useChatController() {
   }
 
   function removeStagedAttachment(attachment: ChatAttachment) {
-    if (!attachment.storage_path) return;
-    const upload = stagedAttachmentUploadsRef.current.get(attachment.storage_path);
+    const path = attachment.storage_path;
+    if (!path) return;
+    const upload = stagedAttachmentUploadsRef.current.get(path);
     void (async () => {
       await upload;
-      const wasUploaded = stagedUploadedPathsRef.current.delete(attachment.storage_path);
-      if (!wasUploaded) return;
-      const client = createClient();
-      if (!client) return;
-      const { error } = await client.storage
-        .from(CHAT_ATTACHMENT_BUCKET)
-        .remove([attachment.storage_path]);
-      if (error && process.env.NODE_ENV === "development") {
-        console.error("[chat] failed to remove staged attachment", describeSupabaseError(error));
-      }
+      if (!stagedUploadedPathsRef.current.has(path)) return;
+      await cleanupStagedAttachment(path);
     })().catch((error: unknown) => {
       if (process.env.NODE_ENV === "development") {
         console.error("[chat] failed to clean up staged attachment", describeSupabaseError(error));

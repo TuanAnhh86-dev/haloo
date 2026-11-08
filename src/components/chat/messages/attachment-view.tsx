@@ -425,9 +425,14 @@ export function ChatAttachmentView({
         aria-label={`Tin nhắn thoại: ${attachment.file_name}`}
         className={`flex ${fillWidth ? "w-full" : "w-96"} min-w-0 max-w-full items-center gap-2.5 rounded-2xl border px-3 py-2.5 ${
           isOwnMessage
-            ? "border-white/10 bg-white/[0.09] text-white"
-            : "border-black/[0.06] bg-black/[0.06] text-[var(--foreground)]"
+            ? "border-white/10 text-white"
+            : "border-white/10 text-white"
         }`}
+        style={{
+          background: isOwnMessage
+            ? "var(--voice-outgoing-gradient)"
+            : "var(--voice-incoming-gradient)",
+        }}
         ref={previewRef}
       >
         {url ? (
@@ -572,9 +577,7 @@ export function ChatAttachmentView({
               {waveform.map(({ height, played }, index) => (
                 <span
                   className={`w-[2px] shrink-0 rounded-full transition-colors ${
-                    isOwnMessage
-                      ? played ? "bg-white" : "bg-white/35"
-                      : played ? "bg-[var(--accent)]" : "bg-[var(--text-secondary)]/55"
+                      played ? "bg-white" : "bg-white/40"
                   }`}
                   key={index}
                   style={{ height }}
