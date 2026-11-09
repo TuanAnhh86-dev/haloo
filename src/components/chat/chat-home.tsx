@@ -622,7 +622,7 @@ export function ChatHome() {
   }
 
   return (
-    <main className="h-dvh overflow-hidden bg-[var(--background)] text-[var(--foreground)]">
+    <main className="chat-ui-scale h-dvh overflow-hidden bg-[var(--background)] text-[var(--foreground)]">
       <div className="chat-mobile-stage flex h-full w-full">
         <aside className={`${isSidebarCollapsed ? "hidden lg:flex" : "hidden"} relative w-14 shrink-0 flex-col items-center justify-between border-r border-[var(--border-subtle)] bg-[var(--surface-panel)] py-4`}>
           <nav aria-label="Điều hướng chính" className="flex flex-col items-center gap-3">
@@ -647,7 +647,7 @@ export function ChatHome() {
         </aside>
 
         <section
-          className={`motion-mobile-panel ${isThreadOpen ? "motion-mobile-panel-hidden" : "motion-mobile-panel-visible"} ${isSidebarCollapsed ? "lg:hidden" : ""} relative flex w-full min-w-0 shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--surface-panel)] md:w-[260px] lg:w-[36vw]`}
+          className={`motion-mobile-panel ${isThreadOpen ? "motion-mobile-panel-hidden" : "motion-mobile-panel-visible"} ${isSidebarCollapsed ? "lg:hidden" : ""} relative flex w-full min-w-0 shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--surface-panel)] md:w-[260px] lg:w-[min(30vw,460px)]`}
         >
           <header className="flex h-[76px] shrink-0 items-center justify-between gap-3 px-4 sm:px-5">
             <div className="flex min-w-0 items-center gap-3">
@@ -979,12 +979,12 @@ export function ChatHome() {
                 <button
                   aria-expanded={isConversationDetailsOpen}
                   aria-label="Thông tin và tùy chỉnh đoạn chat"
-                  className="grid size-[66px] shrink-0 place-items-center rounded-full text-[var(--call-info)] transition-colors hover:bg-[var(--call-info)]/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                  className="grid size-11 shrink-0 place-items-center rounded-full text-[var(--call-info)] transition-colors hover:bg-[var(--call-info)]/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                   onClick={() => setIsConversationDetailsOpen((open) => !open)}
                   title="Thông tin và tùy chỉnh đoạn chat"
                   type="button"
                 >
-                  <Icon className="size-[30px]" name="alert" />
+                  <Icon className="size-[22px]" name="alert" />
                 </button>
               ) : null}
             </div>

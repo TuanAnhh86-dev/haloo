@@ -179,6 +179,12 @@ body {
     color var(--motion-slow) var(--motion-ease-standard);
 }
 
+.chat-ui-scale {
+  zoom: 0.9;
+  width: 111.111111vw;
+  height: 111.111111dvh;
+}
+
 button:not(:disabled) {
   -webkit-tap-highlight-color: transparent;
   transition-property: transform, translate, scale, color, background-color, border-color, box-shadow, opacity, filter;
