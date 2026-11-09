@@ -81,6 +81,7 @@ export function AuthForm({
 }: AuthFormProps) {
   const router = useRouter();
   const isSignup = mode === "signup";
+  const isLogin = mode === "login";
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -200,8 +201,8 @@ export function AuthForm({
   }
 
   return (
-    <main className="flex flex-1 items-center justify-center px-6 py-16">
-      <section className="motion-auth-panel motion-card w-full max-w-md rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-8 sm:p-10">
+    <main className={`flex items-center justify-center ${isLogin ? "min-h-dvh w-full px-4 py-4" : "flex-1 px-6 py-16"}`}>
+      <section className={`motion-auth-panel motion-card w-full max-w-md rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-8 sm:p-10 ${isLogin ? "login-auth-panel" : ""}`}>
         <Link aria-label="Haloo - trang chủ" className="inline-block" href="/">
           <BrandMark className="mb-2 size-[72px] object-contain" />
         </Link>
