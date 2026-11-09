@@ -362,6 +362,51 @@ button.motion-card {
   }
 }
 
+.chat-sidebar-resize-handle {
+  display: none;
+}
+
+@media (min-width: 1024px) {
+  .chat-conversation-sidebar {
+    width: var(--chat-sidebar-width, min(30vw, 460px));
+  }
+
+  .chat-sidebar-resize-handle {
+    position: absolute;
+    z-index: 20;
+    top: 0;
+    right: -6px;
+    bottom: 0;
+    display: block;
+    width: 12px;
+    cursor: col-resize;
+    touch-action: none;
+    outline: none;
+  }
+
+  .chat-sidebar-resize-handle::after {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 5px;
+    width: 1px;
+    background: transparent;
+    content: "";
+    transition: background-color var(--motion-fast) var(--motion-ease-standard);
+  }
+
+  .chat-sidebar-resize-handle:hover::after,
+  .chat-sidebar-resize-handle:focus-visible::after,
+  .chat-sidebar-resize-handle.is-resizing::after {
+    background: var(--accent);
+  }
+
+  .chat-sidebar-resize-handle:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
+  }
+}
+
 [data-message-interaction] [data-message-action-toolbar],
 [data-message-interaction] [data-message-reaction-bar] {
   transition:

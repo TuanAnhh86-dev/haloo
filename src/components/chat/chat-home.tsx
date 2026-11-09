@@ -4,7 +4,11 @@ import Link from "next/link";
 import Image from "next/image";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useCallback } from "react";
-import type { PointerEvent as ReactPointerEvent } from "react";
+import type {
+  CSSProperties,
+  KeyboardEvent as ReactKeyboardEvent,
+  PointerEvent as ReactPointerEvent,
+} from "react";
 import { useChatController } from "@/hooks/chat/use-chat-controller";
 import { Icon } from "@/components/chat/shared/chat-icons";
 import { ProfileAvatar } from "@/components/chat/shared/user-avatar";
@@ -99,6 +103,8 @@ const DEFAULT_CONVERSATION_PREFERENCES: ConversationPreferences = {
   muted: false,
 };
 
+const CHAT_SIDEBAR_WIDTH_STORAGE_KEY = "haloo.chat.sidebar-width";
+
 function formatVoiceDuration(seconds: number) {
   const safeSeconds = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
   return `${Math.floor(safeSeconds / 60)}:${String(safeSeconds % 60).padStart(2, "0")}`;
@@ -143,6 +149,9 @@ export function ChatHome() {
   const [isForwardingMessage, setIsForwardingMessage] = useState(false);
   const [forwardError, setForwardError] = useState<string | null>(null);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [sidebarWidth, setSidebarWidth] = useState<number | null>(null);
+  const [hasRestoredSidebarWidth, setHasRestoredSidebarWidth] = useState(false);
+  const [isResizingSidebar, setIsResizingSidebar] = useState(false);
   const [isCreateGroupOpen, setIsCreateGroupOpen] = useState(false);
   const [isConversationDetailsOpen, setIsConversationDetailsOpen] = useState(false);
   const [conversationOverrides, setConversationOverrides] = useState<Record<string, {
@@ -153,6 +162,8 @@ export function ChatHome() {
   }>>({});
   const [expandedPinnedConversationId, setExpandedPinnedConversationId] = useState<string | null>(null);
   const hoveredMessageInteractionRef = useRef<HTMLElement | null>(null);
+  const conversationSidebarRef = useRef<HTMLElement>(null);
+  const sidebarResizePointerRef = useRef<number | null>(null);
   const emojiPickerRef = useRef<HTMLDivElement>(null);
   const emojiPickerButtonRef = useRef<HTMLButtonElement>(null);
   const composerMenuRef = useRef<HTMLDivElement>(null);
@@ -269,6 +280,110 @@ export function ChatHome() {
     return !message?.recalled_at;
   });
   const isPinnedPanelOpen = expandedPinnedConversationId === activeId;
+
+  function getSidebarResizeBounds() {
+    const sidebar = conversationSidebarRef.current;
+    const stage = sidebar?.parentElement;
+    if (!sidebar || !stage) return null;
+
+    const sidebarBounds = sidebar.getBoundingClientRect();
+    const scale = sidebarBounds.width / sidebar.offsetWidth || 1;
+    const minimum = Math.min(window.innerWidth * 0.3, 460);
+    const maximum = Math.min(
+      window.innerWidth * 0.4 / scale,
+      stage.clientWidth - 56 - 360,
+    );
+    return {
+      minimum,
+      maximum: Math.max(minimum, maximum),
+      scale,
+      left: sidebarBounds.left,
+    };
+  }
+
+  function updateSidebarWidth(clientX: number) {
+    const bounds = getSidebarResizeBounds();
+    if (!bounds) return;
+    const nextWidth = (clientX - bounds.left) / bounds.scale;
+    setSidebarWidth(Math.round(Math.min(bounds.maximum, Math.max(bounds.minimum, nextWidth))));
+  }
+
+  function handleSidebarResizePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    sidebarResizePointerRef.current = event.pointerId;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setIsResizingSidebar(true);
+    updateSidebarWidth(event.clientX);
+  }
+
+  function handleSidebarResizePointerMove(event: ReactPointerEvent<HTMLDivElement>) {
+    if (sidebarResizePointerRef.current !== event.pointerId) return;
+    updateSidebarWidth(event.clientX);
+  }
+
+  function finishSidebarResize(event: ReactPointerEvent<HTMLDivElement>) {
+    if (sidebarResizePointerRef.current !== event.pointerId) return;
+    sidebarResizePointerRef.current = null;
+    setIsResizingSidebar(false);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  }
+
+  function handleSidebarResizeKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    const bounds = getSidebarResizeBounds();
+    if (!bounds) return;
+    const currentWidth = sidebarWidth ?? bounds.minimum;
+    let nextWidth: number | null = null;
+    if (event.key === "ArrowLeft") nextWidth = currentWidth - 24;
+    if (event.key === "ArrowRight") nextWidth = currentWidth + 24;
+    if (event.key === "Home") nextWidth = bounds.minimum;
+    if (event.key === "End") nextWidth = bounds.maximum;
+    if (nextWidth === null) return;
+    event.preventDefault();
+    setSidebarWidth(Math.round(Math.min(bounds.maximum, Math.max(bounds.minimum, nextWidth))));
+  }
+
+  useEffect(() => {
+    const frameId = window.requestAnimationFrame(() => {
+      try {
+        const savedWidth = window.localStorage.getItem(CHAT_SIDEBAR_WIDTH_STORAGE_KEY);
+        const parsedWidth = savedWidth === null ? null : Number(savedWidth);
+        const bounds = getSidebarResizeBounds();
+        if (bounds && parsedWidth !== null && Number.isFinite(parsedWidth)) {
+          setSidebarWidth(Math.round(Math.min(bounds.maximum, Math.max(bounds.minimum, parsedWidth))));
+        }
+      } catch {
+        // Keep the default sidebar width when browser storage is unavailable.
+      } finally {
+        setHasRestoredSidebarWidth(true);
+      }
+    });
+    return () => window.cancelAnimationFrame(frameId);
+  }, []);
+
+  useEffect(() => {
+    if (!hasRestoredSidebarWidth || sidebarWidth === null) return;
+    try {
+      window.localStorage.setItem(CHAT_SIDEBAR_WIDTH_STORAGE_KEY, String(sidebarWidth));
+    } catch {
+      // Resizing continues to work for this session when browser storage is unavailable.
+    }
+  }, [hasRestoredSidebarWidth, sidebarWidth]);
+
+  useEffect(() => {
+    if (sidebarWidth === null) return;
+    function clampSidebarWidthToViewport() {
+      const bounds = getSidebarResizeBounds();
+      if (!bounds) return;
+      setSidebarWidth((current) => current === null
+        ? null
+        : Math.round(Math.min(bounds.maximum, Math.max(bounds.minimum, current))));
+    }
+    window.addEventListener("resize", clampSidebarWidthToViewport);
+    return () => window.removeEventListener("resize", clampSidebarWidthToViewport);
+  }, [sidebarWidth]);
 
   useEffect(() => {
     if (!isEmojiPickerOpen) return;
@@ -622,7 +737,7 @@ export function ChatHome() {
   }
 
   return (
-    <main className="chat-ui-scale h-dvh overflow-hidden bg-[var(--background)] text-[var(--foreground)]">
+    <main className={`chat-ui-scale h-dvh overflow-hidden bg-[var(--background)] text-[var(--foreground)] ${isResizingSidebar ? "select-none" : ""}`}>
       <div className="chat-mobile-stage flex h-full w-full">
         <aside className={`${isSidebarCollapsed ? "hidden lg:flex" : "hidden"} relative w-14 shrink-0 flex-col items-center justify-between border-r border-[var(--border-subtle)] bg-[var(--surface-panel)] py-4`}>
           <nav aria-label="Điều hướng chính" className="flex flex-col items-center gap-3">
@@ -647,7 +762,9 @@ export function ChatHome() {
         </aside>
 
         <section
-          className={`motion-mobile-panel ${isThreadOpen ? "motion-mobile-panel-hidden" : "motion-mobile-panel-visible"} ${isSidebarCollapsed ? "lg:hidden" : ""} relative flex w-full min-w-0 shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--surface-panel)] md:w-[260px] lg:w-[min(30vw,460px)]`}
+          ref={conversationSidebarRef}
+          className={`chat-conversation-sidebar motion-mobile-panel ${isThreadOpen ? "motion-mobile-panel-hidden" : "motion-mobile-panel-visible"} ${isSidebarCollapsed ? "lg:hidden" : ""} relative flex w-full min-w-0 shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--surface-panel)] md:w-[260px]`}
+          style={{ "--chat-sidebar-width": sidebarWidth ? `${sidebarWidth}px` : undefined } as CSSProperties}
         >
           <header className="flex h-[76px] shrink-0 items-center justify-between gap-3 px-4 sm:px-5">
             <div className="flex min-w-0 items-center gap-3">
@@ -861,6 +978,19 @@ export function ChatHome() {
           <footer className="shrink-0 border-t border-[var(--border-subtle)] p-3">
             <AccountMenu profile={currentProfile} />
           </footer>
+          <div
+            aria-label="Điều chỉnh độ rộng danh sách hội thoại"
+            aria-orientation="vertical"
+            className={`chat-sidebar-resize-handle ${isResizingSidebar ? "is-resizing" : ""}`}
+            onKeyDown={handleSidebarResizeKeyDown}
+            onLostPointerCapture={finishSidebarResize}
+            onPointerCancel={finishSidebarResize}
+            onPointerDown={handleSidebarResizePointerDown}
+            onPointerMove={handleSidebarResizePointerMove}
+            onPointerUp={finishSidebarResize}
+            role="separator"
+            tabIndex={0}
+          />
         </section>
 
         <section
