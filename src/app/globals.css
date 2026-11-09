@@ -511,21 +511,10 @@ button.motion-card {
   pointer-events: auto;
 }
 
-[data-message-interaction][data-reaction-hovered="true"] [data-message-reaction-bar] {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-[data-message-interaction][data-reaction-hovered="true"] [data-message-action-toolbar] {
+[data-message-interaction][data-reaction-flow="true"] [data-message-action-toolbar],
+[data-message-action-toolbar][data-reaction-picker-open="true"] {
   opacity: 0 !important;
   pointer-events: none !important;
-}
-
-@media (hover: none) {
-  [data-message-interaction][data-actions-open="true"] [data-message-reaction-bar] {
-    opacity: 1;
-    pointer-events: auto;
-  }
 }
 
 [data-message-interaction][data-hovered="true"] {
@@ -548,6 +537,41 @@ button.motion-card {
   top: calc(100% + 0.5rem);
   bottom: auto;
   margin-bottom: 0;
+}
+
+.chat-reaction-picker-bar {
+  translate: -50% 0;
+}
+
+.chat-reaction-picker-open {
+  animation: reaction-picker-pop 180ms var(--motion-ease-emphasized) both;
+  transform-origin: center bottom;
+}
+
+.chat-reaction-picker-choice {
+  animation: reaction-picker-choice 180ms var(--motion-ease-emphasized) both;
+}
+
+@keyframes reaction-picker-pop {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.82);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes reaction-picker-choice {
+  from {
+    opacity: 0;
+    scale: 0.65;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
 }
 
 .reaction-firework {
@@ -602,6 +626,8 @@ button.motion-card {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .chat-reaction-picker-open,
+  .chat-reaction-picker-choice { animation-duration: 1ms; }
   .reaction-firework { animation-duration: 1ms; }
   .reaction-count { animation-duration: 1ms; }
   .reaction-slot-shake { animation-duration: 1ms; }

@@ -22,6 +22,14 @@ const catalogByEmoji = new Map(
 const emojiSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const MAX_MESSAGE_LENGTH = 10000;
 
+export function isEmojiOnlyText(text: string): boolean {
+  const segments = Array.from(emojiSegmenter.segment(text), ({ segment }) => segment);
+  const hasEmoji = segments.some((segment) => catalogByEmoji.has(normalizeEmoji(segment)));
+  return hasEmoji && segments.every(
+    (segment) => !segment.trim() || catalogByEmoji.has(normalizeEmoji(segment)),
+  );
+}
+
 function getNodeText(node: Node): string {
   if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? "";
   if (!(node instanceof HTMLElement)) return "";
@@ -307,15 +315,10 @@ export function OpenMojiText({
   text: string;
   enlargeEmojiOnly?: boolean;
 }) {
-  const segments = Array.from(emojiSegmenter.segment(text), ({ segment }) => segment);
-  const hasEmoji = segments.some((segment) => catalogByEmoji.has(normalizeEmoji(segment)));
-  const isEmojiOnly =
-    hasEmoji &&
-    segments.every(
-      (segment) =>
-        !segment.trim() || catalogByEmoji.has(normalizeEmoji(segment)),
-    );
-  const emojiScale = enlargeEmojiOnly && isEmojiOnly ? 2.5 : 1;
+  const isEmojiOnly = isEmojiOnlyText(text);
+  const emojiScale = enlargeEmojiOnly
+    ? isEmojiOnly ? 2.25 : 1.5
+    : 1;
 
   // Split text by URLs to render clickable links
   const elements: React.ReactNode[] = [];

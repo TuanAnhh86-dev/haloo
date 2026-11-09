@@ -122,6 +122,9 @@ export function ConversationCall({
   const [callError, setCallError] = useState<string | null>(null);
   const [callNotice, setCallNotice] = useState<string | null>(null);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [channelAttempt, setChannelAttempt] = useState(0);
+  const [canRetryCallChannel, setCanRetryCallChannel] = useState(false);
+  const channelErrorRef = useRef<string | null>(null);
 
   const updateSession = useCallback((next: CallSession | null) => {
     sessionRef.current = next;
@@ -335,11 +338,32 @@ export function ConversationCall({
       });
     });
 
-    channel.subscribe((status) => {
+    channel.subscribe((status, error) => {
       if (!active) return;
       setIsChannelReady(status === "SUBSCRIBED");
+      if (status === "SUBSCRIBED") {
+        const previousChannelError = channelErrorRef.current;
+        if (previousChannelError) {
+          setCallError((current) => current === previousChannelError ? null : current);
+          channelErrorRef.current = null;
+          setCanRetryCallChannel(false);
+        }
+        return;
+      }
+      if (status === "CLOSED" && channelErrorRef.current) {
+        setCanRetryCallChannel(true);
+        return;
+      }
       if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-        setCallError("Không thể kết nối dịch vụ gọi. Hãy kiểm tra cấu hình Realtime.");
+        const detail = error instanceof Error ? error.message.trim() : "";
+        const message = status === "TIMED_OUT"
+          ? "Không thể kết nối dịch vụ gọi do quá thời gian chờ. Hãy kiểm tra mạng rồi thử lại."
+          : detail
+            ? `Không thể kết nối dịch vụ gọi: ${detail}`
+            : "Không thể kết nối dịch vụ gọi. Hãy kiểm tra cấu hình Realtime.";
+        channelErrorRef.current = message;
+        setCallError(message);
+        setCanRetryCallChannel(true);
       }
     });
 
@@ -362,7 +386,7 @@ export function ConversationCall({
       clearMedia();
       sessionRef.current = null;
     };
-  }, [client, clearMedia, conversationId, currentUserId, isGroup, updateSession]);
+  }, [client, clearMedia, conversationId, currentUserId, isGroup, updateSession, channelAttempt]);
 
   useEffect(() => {
     if (session?.status !== "active") {
@@ -567,10 +591,29 @@ export function ConversationCall({
           <p className={callError ? "text-[var(--status-error)]" : "text-[var(--text-secondary)]"} role={callError ? "alert" : "status"}>
             {callError ?? callNotice}
           </p>
+          {canRetryCallChannel ? (
+            <button
+              className="shrink-0 rounded-md px-2 py-1 text-[var(--accent)] hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+              onClick={() => {
+                setCanRetryCallChannel(false);
+                setChannelAttempt((attempt) => attempt + 1);
+              }}
+              type="button"
+            >
+              Thử lại
+            </button>
+          ) : null}
           <button
             aria-label="Đóng thông báo"
-            className="rounded-md p-1 text-[var(--text-secondary)] hover:bg-white/10"
-            onClick={() => { setCallError(null); setCallNotice(null); }}
+            className="shrink-0 rounded-md p-1 text-[var(--text-secondary)] hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+            onClick={() => {
+              setCallError(null);
+              setCallNotice(null);
+              if (channelErrorRef.current) {
+                channelErrorRef.current = null;
+                setCanRetryCallChannel(false);
+              }
+            }}
             type="button"
           >
             <Icon className="size-4" name="close" />

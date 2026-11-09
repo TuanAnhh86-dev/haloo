@@ -16,7 +16,7 @@ import { ReactionEmoji } from "@/components/chat/messages/reaction-emoji";
 import { EMOJI_CATALOG } from "@/lib/chat/reaction-emoji-catalog";
 import { SelectedImageAttachment } from "@/components/chat/messages/selected-image-attachment";
 import { MessageForwardDialog } from "@/components/chat/messages/message-forward-dialog";
-import { OpenMojiComposerInput, OpenMojiText } from "@/components/chat/messages/openmoji-text";
+import { isEmojiOnlyText, OpenMojiComposerInput, OpenMojiText } from "@/components/chat/messages/openmoji-text";
 import { CreateGroupDialog } from "@/components/chat/create-group-dialog";
 import { ConversationCall } from "@/components/chat/conversation-call";
 import { ConversationDetailsPanel } from "@/components/chat/conversation-details-panel";
@@ -573,6 +573,7 @@ export function ChatHome() {
   function clearHoveredMessageInteraction() {
     hoveredMessageInteractionRef.current?.removeAttribute("data-hovered");
     hoveredMessageInteractionRef.current?.removeAttribute("data-reaction-hovered");
+    hoveredMessageInteractionRef.current?.removeAttribute("data-reaction-flow");
     hoveredMessageInteractionRef.current = null;
   }
 
@@ -590,9 +591,8 @@ export function ChatHome() {
       }
       interaction.dataset.hovered = "true";
       const isOverQuickReaction = target instanceof Element &&
-        Boolean(target.closest("[data-message-quick-reaction]"));
-      if (isOverQuickReaction) interaction.dataset.reactionHovered = "true";
-      else interaction.removeAttribute("data-reaction-hovered");
+        Boolean(target.closest("[data-message-quick-reaction], [data-message-reaction-bar]"));
+      if (isOverQuickReaction) interaction.dataset.reactionFlow = "true";
       return;
     }
 
@@ -1196,6 +1196,14 @@ export function ChatHome() {
                 const isPinned = conversationPins.some((pin) => pin.message_id === message.id);
                 const isAttachmentOnly = !message.body && Boolean(message.attachments?.length) &&
                   !message.reply_to_message_id && !message.forwarded_from_message_id && !message.recalled_at;
+                const isEmojiOnlyMessage = Boolean(
+                  message.body &&
+                  isEmojiOnlyText(message.body) &&
+                  !message.attachments?.length &&
+                  !message.reply_to_message_id &&
+                  !message.forwarded_from_message_id &&
+                  !message.recalled_at,
+                );
                 const isBulkSelectable = canSelectForBulkActions(message);
                 const isBulkSelected = selectedForwardMessages.some((item) => item.id === message.id);
 
@@ -1278,8 +1286,8 @@ export function ChatHome() {
                         <div className="relative w-fit min-w-0 max-w-full">
                         <div
                           data-message-bubble="true"
-                          className={`${isAttachmentOnly ? "bg-transparent p-0" : "px-4 py-2.5 text-[var(--foreground)]"} ${
-                            isAttachmentOnly ? "" :
+                          className={`${isAttachmentOnly ? "bg-transparent p-0" : isEmojiOnlyMessage ? "bg-transparent px-4 py-2.5 text-[var(--foreground)]" : "px-4 py-2.5 text-[var(--foreground)]"} ${
+                            isAttachmentOnly || isEmojiOnlyMessage ? "" :
                             isOwnMessage
                               ? `rounded-[18px] bg-[var(--message-outgoing)] text-white ${
                                   !startsNewGroup ? "rounded-tr-[5px]" : ""

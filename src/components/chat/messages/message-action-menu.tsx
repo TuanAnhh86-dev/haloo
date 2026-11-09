@@ -65,8 +65,11 @@ export function MessageActionMenu({
   const menuAnchorRef = useRef<HTMLDivElement>(null);
   const pickerRef = useRef<HTMLDivElement>(null);
   const burstTimeoutRef = useRef<number | null>(null);
+  const longPressTimeoutRef = useRef<number | null>(null);
+  const didLongPressRef = useRef(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerPosition, setPickerPosition] = useState<{ left: number; top: number; maxHeight: number } | null>(null);
+  const [isQuickReactionPickerOpen, setIsQuickReactionPickerOpen] = useState(false);
   const [isBursting, setIsBursting] = useState(false);
   const [burstId, setBurstId] = useState(0);
   const [selectedQuickReaction, setSelectedQuickReaction] = useState(quickReactions[0] ?? "👍");
@@ -83,7 +86,7 @@ export function MessageActionMenu({
         : "Lưu thư mục";
 
   useEffect(() => {
-    if (!isOpen && !pickerOpen) return;
+    if (!isOpen && !pickerOpen && !isQuickReactionPickerOpen) return;
     function onPointerDown(event: PointerEvent) {
       const target = event.target;
       const interactionRegion = rootRef.current?.closest<HTMLElement>("[data-message-interaction]");
@@ -92,11 +95,16 @@ export function MessageActionMenu({
         (interactionRegion?.contains(target) || pickerRef.current?.contains(target))
       ) return;
       setPickerOpen(false);
+      setIsQuickReactionPickerOpen(false);
       onClose();
     }
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
         setPickerOpen(false);
+        if (isQuickReactionPickerOpen) {
+          setIsQuickReactionPickerOpen(false);
+          return;
+        }
         onClose();
       }
     }
@@ -106,17 +114,17 @@ export function MessageActionMenu({
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [isOpen, pickerOpen, onClose]);
+  }, [isOpen, pickerOpen, isQuickReactionPickerOpen, onClose]);
 
   useEffect(() => () => {
     if (burstTimeoutRef.current !== null) window.clearTimeout(burstTimeoutRef.current);
+    if (longPressTimeoutRef.current !== null) window.clearTimeout(longPressTimeoutRef.current);
   }, []);
 
   if (message.local_send_state || message.recalled_at) return null;
 
   const toolbarPlacement = isOwn ? "right-full mr-1.5" : "left-full ml-1.5";
   const likePlacement = isOwn ? "left-[-12px]" : "right-[-12px]";
-  const reactionBarPlacement = isOwn ? "right-full mr-2" : "left-full ml-2";
   const quickButtonEmoji = quickReactions.includes(selectedQuickReaction)
     ? selectedQuickReaction
     : quickReactions[0] ?? "👍";
@@ -159,7 +167,13 @@ export function MessageActionMenu({
     setPickerOpen((open) => !open);
   }
 
-  function triggerQuickReaction() {
+  function triggerQuickReaction(emoji = quickButtonEmoji) {
+    setSelectedQuickReaction(emoji);
+    const interaction = rootRef.current?.closest<HTMLElement>("[data-message-interaction]");
+    if (interaction) {
+      interaction.removeAttribute("data-reaction-flow");
+      interaction.removeAttribute("data-reaction-hovered");
+    }
     if (burstTimeoutRef.current !== null) window.clearTimeout(burstTimeoutRef.current);
     setBurstId((current) => current + 1);
     setIsBursting(true);
@@ -167,12 +181,33 @@ export function MessageActionMenu({
       setIsBursting(false);
       burstTimeoutRef.current = null;
     }, 640);
-    onAddReaction(quickButtonEmoji);
+    onAddReaction(emoji);
+  }
+
+  function startQuickReactionLongPress() {
+    if (longPressTimeoutRef.current !== null) window.clearTimeout(longPressTimeoutRef.current);
+    longPressTimeoutRef.current = window.setTimeout(() => {
+      didLongPressRef.current = true;
+      setIsQuickReactionPickerOpen(true);
+      longPressTimeoutRef.current = null;
+    }, 420);
+  }
+
+  function cancelQuickReactionLongPress() {
+    if (longPressTimeoutRef.current !== null) {
+      window.clearTimeout(longPressTimeoutRef.current);
+      longPressTimeoutRef.current = null;
+    }
   }
 
   return (
-    <div className="contents" ref={rootRef} onPointerDown={(event) => event.stopPropagation()}>
-      <div data-message-action-toolbar="true" data-message-hover-control="true" className={`absolute ${toolbarPlacement} top-1/2 z-[90] flex -translate-y-1/2 flex-row gap-1.5 transition-opacity duration-100 ${reveal} ${isOpen ? "pointer-events-auto opacity-100" : ""}`}>
+    <div
+      className="contents"
+      data-reaction-picker-open={isQuickReactionPickerOpen ? "true" : undefined}
+      ref={rootRef}
+      onPointerDown={(event) => event.stopPropagation()}
+    >
+      <div data-message-action-toolbar="true" data-message-hover-control="true" data-reaction-picker-open={isQuickReactionPickerOpen ? "true" : undefined} className={`absolute ${toolbarPlacement} top-1/2 z-[90] flex -translate-y-1/2 flex-row gap-1.5 transition-opacity duration-100 ${reveal} ${isOpen ? "pointer-events-auto opacity-100" : ""}`}>
         <ActionButton label="Trả lời tin nhắn" onClick={onReply}>
           <Icon className="size-[18px]" name="reply" />
         </ActionButton>
@@ -199,7 +234,9 @@ export function MessageActionMenu({
       <div data-message-reaction-trigger="true" className={`absolute ${likePlacement} bottom-[-14px] z-[70] group/reaction-trigger`}>
         <div
           data-message-reaction-bar="true"
-          className={`absolute ${reactionBarPlacement} bottom-full z-[80] mb-2 flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-1.5 shadow-lg transition duration-100 ${pickerOpen ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0 group-hover/reaction-trigger:pointer-events-auto group-hover/reaction-trigger:opacity-100 group-focus-within/reaction-trigger:pointer-events-auto group-focus-within/reaction-trigger:opacity-100"}`}
+          className={`chat-reaction-picker-bar absolute left-1/2 bottom-full z-[80] mb-2 flex w-max max-w-[calc(100vw-1.5rem)] items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-1.5 shadow-lg transition duration-100 ${pickerOpen || isQuickReactionPickerOpen ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0"} ${isQuickReactionPickerOpen ? "chat-reaction-picker-open" : ""}`}
+          inert={!pickerOpen && !isQuickReactionPickerOpen}
+          id={`message-reactions-${message.id}`}
           role="toolbar"
           aria-label="Cảm xúc nhanh"
         >
@@ -207,11 +244,19 @@ export function MessageActionMenu({
             <button
               aria-label={`Chọn cảm xúc ${emoji}`}
               aria-pressed={selectedQuickReaction === emoji}
-              className={`grid size-9 shrink-0 place-items-center rounded-full transition-transform duration-150 hover:scale-110 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${selectedQuickReaction === emoji ? "bg-white/10 ring-1 ring-[var(--accent)]" : ""}`}
+              className={`grid size-9 shrink-0 place-items-center rounded-full transition-transform duration-150 hover:scale-110 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${selectedQuickReaction === emoji ? "bg-white/10 ring-1 ring-[var(--accent)]" : ""} ${isQuickReactionPickerOpen ? "chat-reaction-picker-choice" : ""}`}
               key={emoji}
-              onClick={() => setSelectedQuickReaction(emoji)}
+              onClick={() => {
+                if (!isQuickReactionPickerOpen) {
+                  setSelectedQuickReaction(emoji);
+                  return;
+                }
+                setIsQuickReactionPickerOpen(false);
+                triggerQuickReaction(emoji);
+              }}
               title={`Chọn ${emoji}`}
               type="button"
+              style={{ animationDelay: `${quickReactions.indexOf(emoji) * 30}ms` }}
             >
               <ReactionEmoji emoji={emoji} size={24} />
             </button>
@@ -256,8 +301,32 @@ export function MessageActionMenu({
           data-message-hover-control="true"
           aria-label={`Thả ${quickButtonEmoji}`}
           aria-pressed={selectedReactions.includes(quickButtonEmoji)}
+          aria-expanded={isQuickReactionPickerOpen}
+          aria-controls={`message-reactions-${message.id}`}
           className={`relative grid size-9 place-items-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-elevated)] shadow-md transition duration-150 hover:scale-110 hover:bg-[var(--surface-panel)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${reveal} ${isOpen ? "pointer-events-auto opacity-100" : ""}`}
-          onClick={triggerQuickReaction}
+          onPointerDown={(event) => {
+            if (event.button !== 0) return;
+            startQuickReactionLongPress();
+          }}
+          onPointerUp={cancelQuickReactionLongPress}
+          onPointerCancel={cancelQuickReactionLongPress}
+          onPointerLeave={cancelQuickReactionLongPress}
+          onPointerEnter={(event) => {
+            if (event.pointerType === "touch") return;
+            const interaction = rootRef.current?.closest<HTMLElement>("[data-message-interaction]");
+            if (interaction) interaction.dataset.reactionFlow = "true";
+          }}
+          onClick={(event) => {
+            if (didLongPressRef.current) {
+              didLongPressRef.current = false;
+              return;
+            }
+            if (event.detail === 0) {
+              setIsQuickReactionPickerOpen(true);
+              return;
+            }
+            triggerQuickReaction();
+          }}
           title="Thả cảm xúc"
           type="button"
         >
