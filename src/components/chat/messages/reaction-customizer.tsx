@@ -87,7 +87,6 @@ export function ReactionCustomizer({
                   aria-pressed={editingIndex === index}
                   className={`grid size-10 place-items-center rounded-full transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${editingIndex === index ? "bg-[var(--active-surface)] ring-1 ring-[var(--accent)]" : ""} ${shakingIndex === index ? "reaction-slot-shake" : ""}`}
                   onClick={() => { setEditingIndex(index); shakeSlot(index); }}
-                  title={`Thay vị trí ${index + 1}: ${name}`}
                   type="button"
                 >
                   <ReactionEmoji emoji={emoji} size={26} />
@@ -128,7 +127,6 @@ export function ReactionCustomizer({
                   disabled={selected || editingIndex === null}
                   key={`${entry.category}:${entry.emoji}`}
                   onClick={() => selectEmoji(entry.emoji)}
-                  title={entry.name}
                   type="button"
                 >
                   <ReactionEmoji emoji={entry.emoji} size={25} />

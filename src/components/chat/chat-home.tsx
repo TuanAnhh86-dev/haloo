@@ -764,7 +764,6 @@ export function ChatHome() {
   function clearHoveredMessageInteraction() {
     hoveredMessageInteractionRef.current?.removeAttribute("data-hovered");
     hoveredMessageInteractionRef.current?.removeAttribute("data-reaction-hovered");
-    hoveredMessageInteractionRef.current?.removeAttribute("data-reaction-flow");
     hoveredMessageInteractionRef.current = null;
   }
 
@@ -781,9 +780,6 @@ export function ChatHome() {
         hoveredMessageInteractionRef.current = interaction;
       }
       interaction.dataset.hovered = "true";
-      const isOverQuickReaction = target instanceof Element &&
-        Boolean(target.closest("[data-message-quick-reaction], [data-message-reaction-bar]"));
-      if (isOverQuickReaction) interaction.dataset.reactionFlow = "true";
       return;
     }
 
@@ -796,7 +792,7 @@ export function ChatHome() {
 
     const verticalBounds = Array.from(
       currentInteraction.querySelectorAll<HTMLElement>(
-        "[data-message-bubble], [data-message-action-toolbar], [data-message-reaction-bar], [data-message-quick-reaction], [data-message-reaction-list], [data-message-action-menu], [data-message-emoji-picker]",
+        "[data-message-bubble], [data-message-action-toolbar], [data-message-quick-reaction], [data-message-reaction-list], [data-message-action-menu], [data-message-emoji-picker]",
       ),
     )
       .map((element) => element.getBoundingClientRect())
@@ -1554,25 +1550,6 @@ export function ChatHome() {
                         data-message-interaction="true"
                         data-message-side={isOwnMessage ? "own" : "incoming"}
                         data-actions-open={activeMessageActionsId === message.id ? "true" : "false"}
-                        data-reaction-placement="above"
-                        onPointerEnter={(event) => {
-                          if (event.pointerType === "touch") return;
-                          const region = event.currentTarget;
-                          const scroll = region.closest<HTMLElement>("[data-message-scroll]");
-                          const bubble = region.querySelector<HTMLElement>("[data-message-bubble]");
-                          const reactionBar = region.querySelector<HTMLElement>("[data-message-reaction-bar]");
-                          if (!scroll || !bubble || !reactionBar) return;
-                          const viewport = scroll.getBoundingClientRect();
-                          const messageRect = bubble.getBoundingClientRect();
-                          const reactionHeight = reactionBar.getBoundingClientRect().height || 40;
-                          const aboveFits = messageRect.top - viewport.top >= reactionHeight + 12;
-                          const belowFits = viewport.bottom - messageRect.bottom >= reactionHeight + 12;
-                          region.dataset.reactionPlacement = aboveFits
-                            ? "above"
-                            : belowFits || viewport.bottom - messageRect.bottom > messageRect.top - viewport.top
-                              ? "below"
-                              : "above";
-                        }}
                         style={{
                           maxWidth: hasAudioAttachment
                             ? `min(72%, 27rem, calc(100% - ${isOwnMessage ? "9rem" : "11.5rem"}))`
@@ -1660,12 +1637,20 @@ export function ChatHome() {
                               <MessageDeliveryIcon delivered={wasDelivered} />
                             </span>
                           ) : null}
-                          {showMessageTime ? (
+                          {showMessageTime && !isEmojiOnlyMessage ? (
                             <p className={`mt-1 text-xs leading-4 ${isOwnMessage ? "text-white" : "text-[var(--text-secondary)]"}`}>
                               {formattedMessageTime}
                             </p>
                           ) : null}
                         </div>
+                        {!message.recalled_at ? (
+                          <MessageReactionList
+                            currentUserId={currentUserId}
+                            isGroupConversation={activeConversation?.kind === "group"}
+                            messageId={message.id}
+                            onSelect={(emoji) => void reactToMessage(message, emoji)}
+                          />
+                        ) : null}
                         {!message.local_send_state && !message.recalled_at && selectedForwardMessages.length === 0 ? (
                           <MessageActionMenu
                             isOpen={activeMessageActionsId === message.id}
@@ -1733,7 +1718,6 @@ export function ChatHome() {
                           </div>
                         ) : null}
                         {isPinned ? <span className="mr-1 mt-1 flex items-center gap-1 text-[10px] text-[var(--text-secondary)]" title="Tin nhắn đã ghim"><Icon className="size-3" name="pin" /> Đã ghim</span> : null}
-                        {!message.recalled_at ? <MessageReactionList currentUserId={currentUserId} messageId={message.id} onSelect={(emoji) => void reactToMessage(message, emoji)} /> : null}
                         {wasSeen && activeConversation ? (
                           <span
                             aria-label={`Đã đọc bởi ${activeConversation.participant.display_name}`}

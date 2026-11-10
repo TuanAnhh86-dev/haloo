@@ -1668,35 +1668,36 @@ export function useChatController() {
   }
 
 
-  async function reactToMessage(message: ChatMessage, emoji: string) {
+  async function saveReactionToMessage(message: ChatMessage, emoji: string, toggleExisting: boolean) {
     if (!currentUserId || message.local_send_state || message.recalled_at) return;
     const client = createClient();
     if (!client) return;
-    const existing = getMessageReactions(message.id).filter((reaction) =>
-      reaction.message_id === message.id &&
-      reaction.user_id === currentUserId &&
-      reaction.reaction_emoji === emoji,
+    const previousOwnReactions = getMessageReactions(message.id).filter((reaction) =>
+      reaction.message_id === message.id && reaction.user_id === currentUserId,
     );
+    const existing = previousOwnReactions.filter((reaction) => reaction.reaction_emoji === emoji);
+    const shouldRemove = toggleExisting && existing.length > 0;
     const emojiCount = getMessageReactions(message.id).filter(
       (reaction) => reaction.reaction_emoji === emoji,
     ).length;
-    if (existing.length === 0 && emojiCount >= 999) return;
-    const pendingId = `pending:${crypto.randomUUID()}`;
+    if (!shouldRemove && existing.length === 0 && emojiCount >= 999) return;
+    const pendingId = shouldRemove ? null : `pending:${crypto.randomUUID()}`;
     beginReactionWrite(message.id, message.conversation_id);
-    updateMessageReactions(message.id, message.conversation_id, (current) => existing.length
-      ? current.filter((reaction) => !existing.some((item) => item.id === reaction.id))
-      : [...current, {
-          id: pendingId,
-          conversation_id: message.conversation_id,
-          message_id: message.id,
-          user_id: currentUserId,
-          reaction_emoji: emoji,
-        }]);
+    updateMessageReactions(message.id, message.conversation_id, (current) => [
+      ...current.filter((reaction) => reaction.user_id !== currentUserId),
+      ...(pendingId ? [{
+        id: pendingId,
+        conversation_id: message.conversation_id,
+        message_id: message.id,
+        user_id: currentUserId,
+        reaction_emoji: emoji,
+      }] : []),
+    ]);
     setActionError(null);
-    const operationKey = `${message.id}:${currentUserId}:${emoji}`;
+    const operationKey = `${message.id}:${currentUserId}`;
     const previousOperation = reactionToggleQueuesRef.current.get(operationKey) ?? Promise.resolve();
     const operation = previousOperation.catch(() => undefined).then(async () => {
-      if (existing.length) {
+      if (shouldRemove) {
         await removeMessageReactions(client, message.conversation_id, message.id, emoji);
       } else {
         await addMessageReaction(client, message.conversation_id, message.id, emoji);
@@ -1707,11 +1708,13 @@ export function useChatController() {
       await operation;
     } catch (error) {
       updateMessageReactions(message.id, message.conversation_id, (current) => {
-        const withoutOptimistic = current.filter((reaction) => reaction.id !== pendingId);
+        const withoutOptimistic = current.filter((reaction) =>
+          reaction.user_id !== currentUserId || (pendingId !== null && reaction.id !== pendingId),
+        );
         const existingIds = new Set(withoutOptimistic.map((reaction) => reaction.id));
         return [
           ...withoutOptimistic,
-          ...existing.filter((reaction) => !existingIds.has(reaction.id)),
+          ...previousOwnReactions.filter((reaction) => !existingIds.has(reaction.id)),
         ];
       });
       setActionError(describeSupabaseError(error));
@@ -1723,48 +1726,12 @@ export function useChatController() {
     }
   }
 
+  async function reactToMessage(message: ChatMessage, emoji: string) {
+    await saveReactionToMessage(message, emoji, true);
+  }
+
   async function addReactionToMessage(message: ChatMessage, emoji: string) {
-    if (!currentUserId || message.local_send_state || message.recalled_at) return;
-    const client = createClient();
-    if (!client) return;
-
-    const emojiCount = getMessageReactions(message.id).filter(
-      (reaction) => reaction.reaction_emoji === emoji,
-    ).length;
-    if (emojiCount >= 999) return;
-
-    const pendingId = `pending:${crypto.randomUUID()}`;
-    beginReactionWrite(message.id, message.conversation_id);
-    updateMessageReactions(message.id, message.conversation_id, (current) => [
-      ...current,
-      {
-        id: pendingId,
-        conversation_id: message.conversation_id,
-        message_id: message.id,
-        user_id: currentUserId,
-        reaction_emoji: emoji,
-      },
-    ]);
-    setActionError(null);
-    const operationKey = `${message.id}:${currentUserId}:${emoji}`;
-    const previousOperation = reactionToggleQueuesRef.current.get(operationKey) ?? Promise.resolve();
-    const operation = previousOperation.catch(() => undefined).then(async () => {
-      await addMessageReaction(client, message.conversation_id, message.id, emoji);
-    });
-    reactionToggleQueuesRef.current.set(operationKey, operation);
-    try {
-      await operation;
-    } catch (error) {
-      updateMessageReactions(message.id, message.conversation_id, (current) =>
-        current.filter((reaction) => reaction.id !== pendingId),
-      );
-      setActionError(describeSupabaseError(error));
-    } finally {
-      if (reactionToggleQueuesRef.current.get(operationKey) === operation) {
-        reactionToggleQueuesRef.current.delete(operationKey);
-      }
-      await finishReactionWrite(message.id, message.conversation_id);
-    }
+    await saveReactionToMessage(message, emoji, false);
   }
 
   async function updateQuickReactionEmojis(emojis: string[]) {

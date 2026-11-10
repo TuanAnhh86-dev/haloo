@@ -298,7 +298,6 @@ function renderSegmentWithEmoji(text: string, emojiScale: number, prefix: string
         draggable={false}
         key={`${prefix}:${index}:${emoji.emoji}`}
         src={`/openmoji/${getOpenMojiCode(emoji.emoji)}.svg`}
-        title={emoji.name}
         unoptimized
         width={20}
         height={20}
