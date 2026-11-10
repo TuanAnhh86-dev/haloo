@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { loadDirectConversations } from "@/lib/chat/conversation-service";
+import { countUnreadMessages, loadDirectConversations } from "@/lib/chat/conversation-service";
 import {
   ATTACHMENT_MIME_TYPES,
   CHAT_ATTACHMENT_BUCKET,
@@ -123,6 +123,7 @@ export function useChatController() {
   const pendingPrependScrollRestoreRef = useRef<{ scrollTop: number; scrollHeight: number } | null>(null);
   const copyFeedbackTimeoutRef = useRef<number | null>(null);
   const interactionLoadSequenceRef = useRef(new Map<string, number>());
+  const unreadCountRevisionRef = useRef(new Map<string, number>());
   const reactionToggleQueuesRef = useRef(new Map<string, Promise<void>>());
   const pendingReactionWritesRef = useRef(new Map<string, { conversationId: string; count: number }>());
   const quickReactionSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
@@ -465,6 +466,10 @@ export function useChatController() {
             forwarded_from_message_id: typeof row.forwarded_from_message_id === "string" ? row.forwarded_from_message_id : null,
             recalled_at: typeof row.recalled_at === "string" ? row.recalled_at : null,
           };
+          unreadCountRevisionRef.current.set(
+            incomingMessage.conversation_id,
+            (unreadCountRevisionRef.current.get(incomingMessage.conversation_id) ?? 0) + 1,
+          );
 
           void markMessagesDelivered(
             client,
@@ -479,16 +484,67 @@ export function useChatController() {
             if (!existing) return current;
             if (shouldKeepConversationPreview(existing, incomingMessage)) return current;
 
+            const isOpen = isThreadOpen && activeIdRef.current === incomingMessage.conversation_id;
+            const isIncomingFromOtherUser =
+              incomingMessage.sender_id !== null && incomingMessage.sender_id !== userId;
+            const unreadMessageCount = isOpen
+              ? 0
+              : isIncomingFromOtherUser
+                ? (existing.unreadMessageCount ?? 0) + 1
+                : existing.unreadMessageCount ?? 0;
             return [
               {
                 ...existing,
                 lastMessage: getMessagePreview(incomingMessage),
                 lastMessageAt: incomingMessage.created_at,
+                lastMessageSenderId: incomingMessage.sender_id,
+                hasUnreadMessage: unreadMessageCount > 0,
+                unreadMessageCount,
               },
               ...current.filter(
                 (conversation) => conversation.id !== incomingMessage.conversation_id,
               ),
             ];
+          });
+        },
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "conversation_members",
+          filter: `user_id=eq.${userId}`,
+        },
+        (payload) => {
+          if (!isActive) return;
+          const row = payload.new as Record<string, unknown>;
+          if (typeof row.conversation_id !== "string") return;
+          const conversationId = row.conversation_id;
+          const revision = (unreadCountRevisionRef.current.get(conversationId) ?? 0) + 1;
+          unreadCountRevisionRef.current.set(conversationId, revision);
+          void countUnreadMessages(
+            client,
+            conversationId,
+            userId,
+            typeof row.last_read_at === "string" ? row.last_read_at : null,
+          ).then((result) => {
+            if (!isActive || unreadCountRevisionRef.current.get(conversationId) !== revision) return;
+            if (result.error) {
+              if (process.env.NODE_ENV === "development") {
+                console.error(`[chat] failed to refresh unread count: ${result.error}`);
+              }
+              return;
+            }
+            setConversations((current) => current.map((conversation) =>
+              conversation.id === conversationId
+                ? {
+                    ...conversation,
+                    unreadMessageCount: result.count,
+                    hasUnreadMessage: result.count > 0,
+                  }
+                : conversation,
+            ));
           });
         },
       )
@@ -498,7 +554,7 @@ export function useChatController() {
       isActive = false;
       void client.removeChannel(channel);
     };
-  }, [currentUserId]);
+  }, [currentUserId, isThreadOpen]);
 
   useEffect(() => {
     if (!currentUserId) return;
@@ -813,6 +869,10 @@ export function useChatController() {
               );
             },
           );
+          unreadCountRevisionRef.current.set(
+            conversationId,
+            (unreadCountRevisionRef.current.get(conversationId) ?? 0) + 1,
+          );
           setConversations((current) => {
             const existing = current.find((conversation) => conversation.id === conversationId);
             if (!existing) return current;
@@ -823,6 +883,9 @@ export function useChatController() {
                 ...existing,
                 lastMessage: getMessagePreview(incomingMessage),
                 lastMessageAt: incomingMessage.created_at,
+                lastMessageSenderId: incomingMessage.sender_id,
+                hasUnreadMessage: false,
+                unreadMessageCount: 0,
               },
               ...current.filter((conversation) => conversation.id !== conversationId),
             ];
@@ -1384,6 +1447,8 @@ export function useChatController() {
             ...existing,
             lastMessage: getMessagePreview(confirmedMessage),
             lastMessageAt: confirmedMessage.created_at,
+            lastMessageSenderId: confirmedMessage.sender_id,
+            hasUnreadMessage: false,
           },
           ...current.filter((conversation) => conversation.id !== message.conversation_id),
         ];
@@ -1539,6 +1604,8 @@ export function useChatController() {
           ...existing,
           lastMessage: getMessagePreview(confirmedMessage),
           lastMessageAt: confirmedMessage.created_at,
+          lastMessageSenderId: confirmedMessage.sender_id,
+          hasUnreadMessage: false,
         },
         ...current.filter((conversation) => conversation.id !== message.conversation_id),
       ];
@@ -2075,8 +2142,11 @@ export function useChatController() {
     const conversation: Conversation = {
       id: data,
       participant: profile,
-      lastMessage: "Chưa có tin nhắn",
+      lastMessage: "Nhấn để chat",
       lastMessageAt: null,
+      lastMessageSenderId: null,
+      hasUnreadMessage: false,
+      unreadMessageCount: 0,
     };
 
     setConversations((current) => [

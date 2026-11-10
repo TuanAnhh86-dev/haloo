@@ -1,5 +1,26 @@
 import type { SupabaseBrowserClient } from "@/lib/supabase/client";
+import { describeSupabaseError } from "@/lib/chat/chat-utils";
 import type { Conversation, ConversationPreferences, UserProfile } from "@/types/chat";
+
+export async function countUnreadMessages(
+  supabase: SupabaseBrowserClient,
+  conversationId: string,
+  currentUserId: string,
+  lastReadAt: string | null,
+): Promise<{ count: number; error: string | null }> {
+  let query = supabase
+    .from("messages")
+    .select("id", { count: "exact", head: true })
+    .eq("conversation_id", conversationId)
+    .neq("sender_id", currentUserId);
+  if (lastReadAt) query = query.gt("created_at", lastReadAt);
+
+  const { count, error } = await query;
+  return {
+    count: count ?? 0,
+    error: error ? describeSupabaseError(error) : null,
+  };
+}
 
 export async function loadDirectConversations(
   supabase: SupabaseBrowserClient,
@@ -7,18 +28,23 @@ export async function loadDirectConversations(
 ): Promise<{ conversations: Conversation[]; error: boolean }> {
   const { data: memberships, error: membershipError } = await supabase
     .from("conversation_members")
-    .select("conversation_id")
+    .select("conversation_id, last_read_at")
     .eq("user_id", currentUserId);
 
   if (membershipError) return { conversations: [], error: true };
 
   const conversationIds = [...new Set((memberships ?? []).map((row) => row.conversation_id))];
   if (conversationIds.length === 0) return { conversations: [], error: false };
+  const lastReadAtByConversation = new Map(
+    memberships.map((row) => [row.conversation_id, row.last_read_at as string | null]),
+  );
 
   const conversationResult = await supabase
     .from("conversations")
-    .select("id, kind, title, avatar_url, avatar_path, last_message_at")
-    .in("id", conversationIds);
+    .select("id, kind, title, avatar_url, avatar_path, last_message_at, messages(body, sender_id, created_at, recalled_at)")
+    .in("id", conversationIds)
+    .order("created_at", { ascending: false, referencedTable: "messages" })
+    .limit(1, { referencedTable: "messages" });
 
   let conversationData: Array<{
     id: string;
@@ -27,12 +53,20 @@ export async function loadDirectConversations(
     avatar_url: string | null;
     avatar_path?: string | null;
     last_message_at: string | null;
+    messages?: Array<{
+      body: string;
+      sender_id: string | null;
+      created_at: string;
+      recalled_at?: string | null;
+    }>;
   }>;
   if (conversationResult.error) {
     const legacyConversationResult = await supabase
       .from("conversations")
-      .select("id, kind, title, avatar_url, last_message_at")
-      .in("id", conversationIds);
+      .select("id, kind, title, avatar_url, last_message_at, messages(body, sender_id, created_at, recalled_at)")
+      .in("id", conversationIds)
+      .order("created_at", { ascending: false, referencedTable: "messages" })
+      .limit(1, { referencedTable: "messages" });
     if (legacyConversationResult.error) return { conversations: [], error: true };
     conversationData = legacyConversationResult.data ?? [];
   } else {
@@ -42,6 +76,31 @@ export async function loadDirectConversations(
     ...row,
     avatar_path: row.avatar_path ?? null,
   }));
+  const unreadCountResults = await Promise.all(conversationRows.map(async (row) => {
+    const latestMessage = row.messages?.[0];
+    if (!latestMessage) return [row.id, 0] as const;
+    const lastReadAt = lastReadAtByConversation.get(row.id) ?? null;
+    if (
+      lastReadAt &&
+      Date.parse(lastReadAt) >= Date.parse(latestMessage.created_at)
+    ) {
+      return [row.id, 0] as const;
+    }
+
+    const result = await countUnreadMessages(
+      supabase,
+      row.id,
+      currentUserId,
+      lastReadAt,
+    );
+    return [row.id, result.error ? null : result.count] as const;
+  }));
+  if (unreadCountResults.some(([, count]) => count === null)) {
+    return { conversations: [], error: true };
+  }
+  const unreadCountByConversation = new Map(
+    unreadCountResults.map(([conversationId, count]) => [conversationId, count ?? 0]),
+  );
 
   const preferencesResult = await supabase
     .from("conversation_preferences")
@@ -122,6 +181,15 @@ export async function loadDirectConversations(
   }));
 
   const conversations: Conversation[] = conversationRows.flatMap((row): Conversation[] => {
+    const latestMessage = row.messages?.[0];
+    const lastMessage = latestMessage
+      ? latestMessage.recalled_at
+        ? "Tin nhắn đã thu hồi"
+        : latestMessage.body.trim() || "Tệp đính kèm"
+      : "Nhấn để chat";
+    const lastMessageAt = latestMessage?.created_at ?? row.last_message_at;
+    const unreadMessageCount = unreadCountByConversation.get(row.id) ?? 0;
+    const hasUnreadMessage = unreadMessageCount > 0;
     if (row.kind === "group") {
       const groupTitle = row.title?.trim() || "Nhóm trò chuyện";
       const avatarUrl = row.avatar_path
@@ -140,8 +208,11 @@ export async function loadDirectConversations(
           display_name: groupTitle,
           avatar_url: avatarUrl,
         },
-        lastMessage: row.last_message_at ? "Mở để xem tin nhắn" : "Chưa có tin nhắn",
-        lastMessageAt: row.last_message_at,
+        lastMessage,
+        lastMessageAt,
+        lastMessageSenderId: latestMessage?.sender_id ?? null,
+        hasUnreadMessage,
+        unreadMessageCount,
       }];
     }
 
@@ -159,8 +230,11 @@ export async function loadDirectConversations(
         ...participant,
         display_name: preferencesByConversation.get(row.id)?.nickname?.trim() || participant.display_name,
       },
-      lastMessage: row.last_message_at ? "Mở để xem tin nhắn" : "Chưa có tin nhắn",
-      lastMessageAt: row.last_message_at,
+      lastMessage,
+      lastMessageAt,
+      lastMessageSenderId: latestMessage?.sender_id ?? null,
+      hasUnreadMessage,
+      unreadMessageCount,
     }];
   });
 

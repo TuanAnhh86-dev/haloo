@@ -15,6 +15,9 @@ export type Conversation = {
   participant: UserProfile;
   lastMessage: string;
   lastMessageAt: string | null;
+  lastMessageSenderId?: string | null;
+  hasUnreadMessage?: boolean;
+  unreadMessageCount?: number;
 };
 
 export type ConversationPreferences = {

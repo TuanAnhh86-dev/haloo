@@ -77,13 +77,10 @@ export function formatConversationTime(value: string | null) {
   if (Number.isNaN(date.getTime())) return "";
   const today = new Date();
   if (getLocalDateKey(date) === getLocalDateKey(today)) return formatMessageTime(value);
-  const yesterday = new Date(today);
-  yesterday.setDate(yesterday.getDate() - 1);
-  if (getLocalDateKey(date) === getLocalDateKey(yesterday)) return "Hôm qua";
-  if (today.getTime() - date.getTime() < 6 * 24 * 60 * 60 * 1000) {
-    return date.toLocaleDateString("vi-VN", { weekday: "short" });
-  }
-  return date.toLocaleDateString("vi-VN", { day: "2-digit", month: "2-digit" });
+  const todayStart = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
+  const messageStart = Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
+  const daysAgo = Math.max(1, Math.round((todayStart - messageStart) / (24 * 60 * 60 * 1000)));
+  return `${daysAgo} ngày trước`;
 }
 
 export function shouldKeepConversationPreview(conversation: Conversation, message: ChatMessage) {

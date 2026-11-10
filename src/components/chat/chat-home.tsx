@@ -109,7 +109,12 @@ const CHAT_SIDEBAR_WIDTH_STORAGE_KEY = "haloo.chat.sidebar-width";
 
 function formatVoiceDuration(seconds: number) {
   const safeSeconds = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
-  return `${Math.floor(safeSeconds / 60)}:${String(safeSeconds % 60).padStart(2, "0")}`;
+  const hours = Math.floor(safeSeconds / 3600);
+  const minutes = Math.floor((safeSeconds % 3600) / 60);
+  const remainder = String(safeSeconds % 60).padStart(2, "0");
+  return hours > 0
+    ? `${hours}:${String(minutes).padStart(2, "0")}:${remainder}`
+    : `${minutes}:${remainder}`;
 }
 
 type VoicePreviewDraft = {
@@ -914,6 +919,16 @@ export function ChatHome() {
                     const peerPresence = conversation.kind === "direct"
                       ? getPresenceForUser(presenceByUserId, presenceSynced, conversation.participant.id)
                       : null;
+                    const isOwnLastMessage = conversation.lastMessageSenderId === currentUserId;
+                    const hasUnreadMessage = Boolean(
+                      conversation.hasUnreadMessage || (conversation.unreadMessageCount ?? 0) > 0,
+                    );
+                    const unreadMessageCount = conversation.unreadMessageCount ?? 0;
+                    const previewText = unreadMessageCount > 3
+                      ? `${unreadMessageCount} tin nhắn mới`
+                      : isOwnLastMessage
+                      ? `Bạn: ${conversation.lastMessage}`
+                      : conversation.lastMessage;
                     return (
                       <button
                         aria-pressed={activeId === conversation.id}
@@ -945,18 +960,20 @@ export function ChatHome() {
                             />
                           ) : null}
                         </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="flex min-w-0 items-baseline justify-between gap-2">
-                            <span className="block truncate text-[15px] font-semibold text-[var(--foreground)]">
-                              {displayName}
-                            </span>
-                            <time className="shrink-0 text-xs text-[var(--text-secondary)]" dateTime={conversation.lastMessageAt ?? undefined}>
-                              {formatConversationTime(conversation.lastMessageAt)}
-                            </time>
+                        <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1">
+                          <span className="block min-w-0 truncate text-[15px] font-semibold leading-5 text-[var(--foreground)]">
+                            {displayName}
                           </span>
-                          <span className="mt-1 flex min-w-0 items-center justify-between gap-2">
-                            <span className="block min-w-0 flex-1 truncate text-sm text-[var(--text-secondary)]">
-                              <OpenMojiText text={conversation.lastMessage} />
+                          <time className="justify-self-end whitespace-nowrap text-xs leading-5 text-[var(--text-secondary)]" dateTime={conversation.lastMessageAt ?? undefined}>
+                            {formatConversationTime(conversation.lastMessageAt)}
+                          </time>
+                          <span className="flex min-w-0 items-center gap-2">
+                            <span className={`block min-w-0 flex-1 truncate text-sm leading-5 ${
+                              hasUnreadMessage && !(isOwnLastMessage && unreadMessageCount <= 3)
+                                ? "text-[var(--foreground)]"
+                                : "text-[var(--text-secondary)]"
+                            }`}>
+                              <OpenMojiText text={previewText} />
                             </span>
                             {preferences?.muted ? (
                               <Icon className="size-3.5 shrink-0 text-[var(--text-muted)]" name="bell" />
@@ -965,6 +982,11 @@ export function ChatHome() {
                               <span className="shrink-0 text-[11px] font-medium text-red-400">
                                 Chưa gửi
                               </span>
+                            ) : null}
+                          </span>
+                          <span className="flex min-h-2 items-center justify-end">
+                            {hasUnreadMessage ? (
+                              <span aria-label={`${unreadMessageCount} tin nhắn mới`} className="size-2 rounded-full bg-blue-500" title={`${unreadMessageCount} tin nhắn mới`} />
                             ) : null}
                           </span>
                         </span>
@@ -2236,11 +2258,6 @@ export function ChatHome() {
             ) : null}
             {voiceError ? (
               <p className="mt-2 text-xs text-[var(--status-error)]" role="alert">{voiceError}</p>
-            ) : null}
-            {isRecordingVoice ? (
-              <p aria-live="polite" className="mt-2 text-xs text-[var(--call-accent)]" role="status">
-                Đang ghi âm · Dừng để nghe lại, hoặc Gửi để gửi ngay
-              </p>
             ) : null}
             <p
               aria-live="polite"

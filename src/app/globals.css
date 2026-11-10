@@ -29,7 +29,7 @@
   --status-error-surface: #3b2828;
   --status-success: #b5d8c2;
   --status-success-surface: #26342b;
-  --presence-color: #3abf69;
+  --presence-color: #22c55e;
   --presence-away: #e6ad48;
   --presence-away-text: #e6c27a;
   --presence-offline: #e05252;
@@ -97,7 +97,7 @@
   --status-error-surface: #f8e4e4;
   --status-success: #267044;
   --status-success-surface: #e0f1e6;
-  --presence-color: #218c48;
+  --presence-color: #16a34a;
   --presence-away: #a96800;
   --presence-away-text: #805000;
   --presence-offline: #c62828;
@@ -325,8 +325,16 @@ button.motion-card {
 }
 
 @media (max-width: 767px) {
+  .chat-ui-scale {
+    zoom: 1;
+    width: 100%;
+    height: 100dvh;
+  }
+
   .chat-mobile-stage {
     position: relative;
+    min-width: 0;
+    min-height: 0;
     overflow: hidden;
   }
 
@@ -353,6 +361,12 @@ button.motion-card {
     opacity: 0;
     pointer-events: none;
     transform: translateX(12px);
+  }
+}
+
+@media (min-width: 768px) and (max-width: 1023px) {
+  .chat-conversation-sidebar {
+    width: clamp(220px, 30vw, 300px);
   }
 }
 
