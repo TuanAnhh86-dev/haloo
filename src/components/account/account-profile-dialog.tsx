@@ -6,6 +6,7 @@ import { ProfilePhotoEditor } from "@/components/account/profile-photo-editor";
 import { useAnimatedClose } from "@/hooks/use-animated-close";
 import { createClient } from "@/lib/supabase/client";
 import { describeSupabaseError } from "@/lib/chat/chat-utils";
+import { formatPresenceLabel, type UserPresence } from "@/lib/chat/presence";
 import type { UserProfile } from "@/types/chat";
 
 type Details = { bio: string; gender: string; birth_date: string; phone_number: string; cover_url: string | null };
@@ -32,7 +33,15 @@ function isValidPhoneNumber(value: string) {
   return /^0\d{9}$/.test(value.replace(/\D/g, ""));
 }
 
-export function AccountProfileDialog({ profile, onClose }: { profile: UserProfile | null; onClose: () => void }) {
+export function AccountProfileDialog({
+  profile,
+  presence,
+  onClose,
+}: {
+  profile: UserProfile | null;
+  presence: UserPresence | null;
+  onClose: () => void;
+}) {
   const { isClosing, closeWithAnimation } = useAnimatedClose(onClose);
   const [details, setDetails] = useState(EMPTY_DETAILS);
   const [isLoadingDetails, setIsLoadingDetails] = useState(Boolean(profile));
@@ -182,6 +191,11 @@ export function AccountProfileDialog({ profile, onClose }: { profile: UserProfil
             <div className="flex min-w-0 flex-wrap items-center gap-x-2">
               <h3 className="break-words text-xl font-semibold sm:text-3xl">{displayName || "Người dùng"}</h3>
               <button aria-label="Đổi tên hiển thị" className="grid size-9 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-white/5 hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => { setNameDraft(displayName); setIsEditingName((value) => !value); setError(null); }} type="button"><Icon className="size-5" name="compose" /></button>
+              {presence && presence.status !== "unknown" ? (
+                <span className="w-full text-sm text-[var(--text-secondary)]" title={formatPresenceLabel(presence)}>
+                  {formatPresenceLabel(presence)}
+                </span>
+              ) : null}
               {isEditingName ? <form className="mt-2 flex w-full gap-2" onSubmit={(event) => void saveName(event)}><input aria-label="Tên hiển thị" autoFocus className="min-h-10 min-w-0 flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-input)] px-3 outline-none focus:border-[var(--focus-ring)]" maxLength={40} minLength={2} onChange={(event) => setNameDraft(event.target.value)} value={nameDraft} /><button className="rounded-lg bg-[var(--accent)] px-3 text-sm font-medium text-[#101010] disabled:opacity-50" disabled={busy} type="submit">Lưu tên</button></form> : null}
             </div>
           </section>

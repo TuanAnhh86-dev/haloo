@@ -29,7 +29,10 @@
   --status-error-surface: #3b2828;
   --status-success: #b5d8c2;
   --status-success-surface: #26342b;
-  --presence-color: #80b4ff;
+  --presence-color: #3abf69;
+  --presence-away: #e6ad48;
+  --presence-away-text: #e6c27a;
+  --presence-offline: #e05252;
   --avatar-fallback: #343434;
   --file-type-pdf: #ff6b6b;
   --file-type-word: #5eaaff;
@@ -94,7 +97,10 @@
   --status-error-surface: #f8e4e4;
   --status-success: #267044;
   --status-success-surface: #e0f1e6;
-  --presence-color: #3979c6;
+  --presence-color: #218c48;
+  --presence-away: #a96800;
+  --presence-away-text: #805000;
+  --presence-offline: #c62828;
   --avatar-fallback: #70819a;
   --file-type-pdf: #c93636;
   --file-type-word: #1769aa;

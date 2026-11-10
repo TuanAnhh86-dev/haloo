@@ -294,7 +294,7 @@ function renderSegmentWithEmoji(text: string, emojiScale: number, prefix: string
     return (
       <Image
         alt={segment}
-        className="inline-block select-none align-[-0.15em]"
+        className="inline-block translate-y-[2px] select-none align-text-bottom"
         draggable={false}
         key={`${prefix}:${index}:${emoji.emoji}`}
         src={`/openmoji/${getOpenMojiCode(emoji.emoji)}.svg`}

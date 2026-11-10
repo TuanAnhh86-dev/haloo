@@ -26,6 +26,8 @@ import { ConversationCall } from "@/components/chat/conversation-call";
 import { ConversationDetailsPanel } from "@/components/chat/conversation-details-panel";
 import { BrandMark } from "@/components/brand/brand-mark";
 import { AccountMenu } from "@/components/account/account-menu";
+import { useOnlinePresence } from "@/hooks/chat/use-online-presence";
+import { formatPresenceLabel, getPresenceForUser } from "@/lib/chat/presence";
 import type { ChatMessage, ConversationPreferences } from "@/types/chat";
 import {
   areMessagesInSameGroup,
@@ -193,7 +195,7 @@ export function ChatHome() {
     copyStatus, isLoadingMessages, messageError, isMessageLoadError,
     hasOlderMessages, isLoadingOlderMessages, olderMessagesError, deliveredMessageIds,
     draft, attachmentNotice, lightboxAttachment, isEmojiPickerOpen,
-    isComposerMenuOpen, pendingSendCount, realtimeStatus, search, searchResults,
+    isComposerMenuOpen, pendingSendCount, search, searchResults,
     isSearching, searchError, openingUserId, conversationError, searchInputRef,
     messageInputRef, mediaFileInputRef, documentFileInputRef, folderFileInputRef, messagesEndRef,
     messagesScrollRef, shouldScrollToLatestRef, loadingOlderRef,
@@ -213,6 +215,16 @@ export function ChatHome() {
     clearSelectedMessages, copySelectedMessages, saveMessageAttachments,
     saveSelectedFolders, recallSelectedMessages, deleteSelectedMessages,
   } = useChatController();
+  const {
+    presenceByUserId,
+    presenceSynced,
+    presenceConnectionStatus,
+    presenceError,
+  } = useOnlinePresence(currentUserId);
+  const currentUserPresence = currentUserId ? presenceByUserId[currentUserId] ?? null : null;
+  const activePeerPresence = activeConversation?.kind === "direct"
+    ? getPresenceForUser(presenceByUserId, presenceSynced, activeConversation.participant.id)
+    : null;
   const activeConversationOverride = activeId ? conversationOverrides[activeId] : undefined;
   const activePreferences =
     activeConversationOverride?.preferences ??
@@ -758,7 +770,7 @@ export function ChatHome() {
             </Link>
           </nav>
 
-          <AccountMenu compact profile={currentProfile} />
+          <AccountMenu compact presence={currentUserPresence} profile={currentProfile} />
         </aside>
 
         <section
@@ -899,6 +911,9 @@ export function ChatHome() {
                       preferences?.avatar_url ??
                       conversation.avatar_url ??
                       conversation.participant.avatar_url;
+                    const peerPresence = conversation.kind === "direct"
+                      ? getPresenceForUser(presenceByUserId, presenceSynced, conversation.participant.id)
+                      : null;
                     return (
                       <button
                         aria-pressed={activeId === conversation.id}
@@ -911,10 +926,25 @@ export function ChatHome() {
                         onClick={() => openConversation(conversation.id)}
                         type="button"
                       >
-                        <ProfileAvatar
-                          className="size-12 text-sm"
-                          profile={{ ...conversation.participant, display_name: displayName, avatar_url: avatarUrl }}
-                        />
+                        <span className="relative shrink-0">
+                          <ProfileAvatar
+                            className="size-12 text-sm"
+                            profile={{ ...conversation.participant, display_name: displayName, avatar_url: avatarUrl }}
+                          />
+                          {peerPresence && peerPresence.status !== "unknown" ? (
+                            <span
+                              aria-label={formatPresenceLabel(peerPresence)}
+                              className={`absolute bottom-0 right-0 size-[14.4px] rounded-full border-2 border-[var(--surface-panel)] ${
+                                peerPresence.status === "online"
+                                  ? "bg-[var(--presence-color)]"
+                                  : peerPresence.status === "recent"
+                                    ? "bg-[var(--presence-away)]"
+                                    : "bg-[var(--presence-offline)]"
+                              }`}
+                              title={formatPresenceLabel(peerPresence)}
+                            />
+                          ) : null}
+                        </span>
                         <span className="min-w-0 flex-1">
                           <span className="flex min-w-0 items-baseline justify-between gap-2">
                             <span className="block truncate text-[15px] font-semibold text-[var(--foreground)]">
@@ -976,7 +1006,7 @@ export function ChatHome() {
           </div>
 
           <footer className="shrink-0 border-t border-[var(--border-subtle)] p-3">
-            <AccountMenu profile={currentProfile} />
+            <AccountMenu presence={currentUserPresence} profile={currentProfile} />
           </footer>
           <div
             aria-label="Điều chỉnh độ rộng danh sách hội thoại"
@@ -1049,7 +1079,21 @@ export function ChatHome() {
                 <Icon className="size-5" name="back" />
               </button>
               {activeConversation ? (
-                <ProfileAvatar className="size-11 text-sm" profile={activeConversationView!.participant} />
+                <span className="relative shrink-0">
+                  <ProfileAvatar className="size-11 text-sm" profile={activeConversationView!.participant} />
+                  {activePeerPresence && activePeerPresence.status !== "unknown" ? (
+                    <span
+                      aria-hidden="true"
+                      className={`absolute bottom-0 right-0 size-[14.4px] rounded-full border-2 border-[var(--surface-panel)] ${
+                        activePeerPresence.status === "online"
+                          ? "bg-[var(--presence-color)]"
+                          : activePeerPresence.status === "recent"
+                            ? "bg-[var(--presence-away)]"
+                            : "bg-[var(--presence-offline)]"
+                      }`}
+                    />
+                  ) : null}
+                </span>
               ) : (
                 <span className="grid size-11 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)] text-[var(--text-secondary)]">
                   <Icon className="size-5" name="chat" />
@@ -1064,34 +1108,21 @@ export function ChatHome() {
                     @{activeConversationView.participant.username}
                   </span>
                 ) : null}
-                {activeConversation ? (
+                {activePeerPresence ? (
                   <span
-                    className={`mt-1 flex items-center gap-1.5 text-[10px] ${
-                      realtimeStatus === "connected"
-                        ? "text-[var(--text-secondary)]"
-                        : realtimeStatus === "error"
-                          ? "text-[var(--status-error)]"
-                          : "text-[var(--text-secondary)]"
+                    className={`mt-1 block truncate text-[10px] ${
+                      activePeerPresence.status === "recent"
+                        ? "text-[var(--presence-away-text)]"
+                        : "text-[var(--text-secondary)]"
                     }`}
                     role="status"
                   >
-                    <span
-                      aria-hidden="true"
-                      className={`size-1.5 rounded-full ${
-                        realtimeStatus === "connected"
-                          ? "bg-[var(--presence-color)]"
-                          : realtimeStatus === "error"
-                            ? "bg-[var(--status-error)]"
-                            : "bg-[var(--text-secondary)]"
-                      }`}
-                    />
-                    {realtimeStatus === "connected"
-                      ? "Đã kết nối"
-                      : realtimeStatus === "error"
-                        ? "Mất kết nối"
-                        : realtimeStatus === "connecting"
-                          ? "Đang kết nối…"
-                          : "Chưa kết nối"}
+                    {formatPresenceLabel(activePeerPresence)}
+                  </span>
+                ) : null}
+                {activeConversation && presenceConnectionStatus === "error" ? (
+                  <span className="mt-1 block truncate text-[10px] text-[var(--status-error)]" role="status" title={presenceError ?? undefined}>
+                    Không tải được trạng thái hoạt động
                   </span>
                 ) : null}
               </span>
@@ -2334,6 +2365,8 @@ export function ChatHome() {
               key={activeConversationView.id}
               conversation={activeConversationView}
               currentUserId={currentUserId}
+              presenceByUserId={presenceByUserId}
+              presenceSynced={presenceSynced}
               messages={messages}
               onClose={() => setIsConversationDetailsOpen(false)}
               onConversationChange={handleConversationChange}

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ProfileAvatar } from "@/components/chat/shared/user-avatar";
 import { Icon } from "@/components/chat/shared/chat-icons";
 import { CHAT_ATTACHMENT_BUCKET } from "@/lib/chat/chat-utils";
+import { formatPresenceLabel, getPresenceForUser, type UserPresence } from "@/lib/chat/presence";
 import { createClient } from "@/lib/supabase/client";
 import type { ChatAttachment, ChatMessage, Conversation, ConversationPreferences, UserProfile } from "@/types/chat";
 
@@ -29,6 +30,8 @@ type SharedTab = "media" | "files" | "links";
 export function ConversationDetailsPanel({
   conversation,
   currentUserId,
+  presenceByUserId,
+  presenceSynced,
   messages,
   onClose,
   onPreferencesChange,
@@ -37,6 +40,8 @@ export function ConversationDetailsPanel({
 }: {
   conversation: Conversation;
   currentUserId: string;
+  presenceByUserId: Record<string, UserPresence>;
+  presenceSynced: boolean;
   messages: ChatMessage[];
   onClose: () => void;
   onPreferencesChange: (preferences: ConversationPreferences) => void;
@@ -416,13 +421,23 @@ export function ConversationDetailsPanel({
               <Icon className="size-4 rotate-90 transition-transform group-open/details:rotate-[270deg]" name="chevron" />
             </summary>
             <div className="space-y-2 pb-3">
-              {members.map((member) => (
-                <div className="flex min-w-0 items-center gap-3 px-2 py-1" key={member.id}>
-                  <ProfileAvatar className="size-9 text-xs" profile={member} />
-                  <span className="min-w-0 flex-1 truncate text-sm text-[var(--foreground)]">{member.display_name}</span>
-                  {member.id === currentUserId ? <span className="text-xs text-[var(--text-secondary)]">Bạn</span> : null}
-                </div>
-              ))}
+              {members.map((member) => {
+                const presence = getPresenceForUser(presenceByUserId, presenceSynced, member.id);
+                return (
+                  <div className="flex min-w-0 items-center gap-3 px-2 py-1" key={member.id}>
+                    <ProfileAvatar className="size-9 text-xs" profile={member} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm text-[var(--foreground)]">{member.display_name}</span>
+                      {presence.status !== "unknown" ? (
+                        <span className="mt-0.5 block truncate text-xs text-[var(--text-secondary)]" title={formatPresenceLabel(presence)}>
+                          {formatPresenceLabel(presence)}
+                        </span>
+                      ) : null}
+                    </span>
+                    {member.id === currentUserId ? <span className="text-xs text-[var(--text-secondary)]">Bạn</span> : null}
+                  </div>
+                );
+              })}
             </div>
           </details>
 

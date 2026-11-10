@@ -14,13 +14,16 @@ import {
   type StoredAuthAccount,
 } from "@/lib/auth/account-vault";
 import { createClient } from "@/lib/supabase/client";
+import type { UserPresence } from "@/lib/chat/presence";
 import type { UserProfile } from "@/types/chat";
 
 export function AccountMenu({
   profile,
+  presence = null,
   compact = false,
 }: {
   profile: UserProfile | null;
+  presence?: UserPresence | null;
   compact?: boolean;
 }) {
   const [isOpen, setIsOpen] = useState(false);
@@ -240,7 +243,7 @@ export function AccountMenu({
           </div>
         </>
       ) : null}
-      {isProfileOpen ? <AccountProfileDialog onClose={() => setIsProfileOpen(false)} profile={profile} /> : null}
+      {isProfileOpen ? <AccountProfileDialog onClose={() => setIsProfileOpen(false)} presence={presence} profile={profile} /> : null}
       {isSettingsOpen ? <SettingsDialog onClose={() => setIsSettingsOpen(false)} /> : null}
     </div>
   );
