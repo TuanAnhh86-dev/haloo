@@ -153,6 +153,7 @@ function BulkActionButton({
 }
 
 export function ChatHome() {
+  const chatRootRef = useRef<HTMLElement>(null);
   const [isForwardingMessage, setIsForwardingMessage] = useState(false);
   const [forwardError, setForwardError] = useState<string | null>(null);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
@@ -169,6 +170,13 @@ export function ChatHome() {
   }>>({});
   const [expandedPinnedConversationId, setExpandedPinnedConversationId] = useState<string | null>(null);
   const hoveredMessageInteractionRef = useRef<HTMLElement | null>(null);
+  const touchMessageGestureRef = useRef<{
+    pointerId: number;
+    messageId: string;
+    startX: number;
+    startY: number;
+    timer: number | null;
+  } | null>(null);
   const conversationSidebarRef = useRef<HTMLElement>(null);
   const sidebarResizePointerRef = useRef<number | null>(null);
   const emojiPickerRef = useRef<HTMLDivElement>(null);
@@ -235,6 +243,57 @@ export function ChatHome() {
     activeConversationOverride?.preferences ??
     activeConversation?.preferences ??
     DEFAULT_CONVERSATION_PREFERENCES;
+
+  useEffect(() => {
+    const root = chatRootRef.current;
+    if (!root) return;
+
+    const mobileViewport = window.matchMedia("(max-width: 767px)");
+    const visualViewport = window.visualViewport;
+    const syncViewport = () => {
+      if (!mobileViewport.matches) {
+        root.style.removeProperty("--chat-mobile-viewport-height");
+        root.style.removeProperty("--chat-mobile-viewport-offset-top");
+        root.removeAttribute("data-mobile-keyboard-open");
+        return;
+      }
+
+      root.style.setProperty(
+        "--chat-mobile-viewport-height",
+        `${visualViewport?.height ?? window.innerHeight}px`,
+      );
+      root.style.setProperty(
+        "--chat-mobile-viewport-offset-top",
+        `${visualViewport?.offsetTop ?? 0}px`,
+      );
+      root.toggleAttribute(
+        "data-mobile-keyboard-open",
+        Boolean(visualViewport && window.innerHeight - visualViewport.height > 120),
+      );
+    };
+
+    syncViewport();
+    visualViewport?.addEventListener("resize", syncViewport);
+    visualViewport?.addEventListener("scroll", syncViewport);
+    window.addEventListener("resize", syncViewport);
+    mobileViewport.addEventListener("change", syncViewport);
+    return () => {
+      visualViewport?.removeEventListener("resize", syncViewport);
+      visualViewport?.removeEventListener("scroll", syncViewport);
+      window.removeEventListener("resize", syncViewport);
+      mobileViewport.removeEventListener("change", syncViewport);
+      root.style.removeProperty("--chat-mobile-viewport-height");
+      root.style.removeProperty("--chat-mobile-viewport-offset-top");
+      root.removeAttribute("data-mobile-keyboard-open");
+    };
+  }, []);
+
+  useEffect(() => () => {
+    const gesture = touchMessageGestureRef.current;
+    if (gesture?.timer !== null && gesture?.timer !== undefined) {
+      window.clearTimeout(gesture.timer);
+    }
+  }, []);
   const activeConversationView = activeConversation
     ? {
         ...activeConversation,
@@ -754,7 +813,7 @@ export function ChatHome() {
   }
 
   return (
-    <main className={`chat-ui-scale h-dvh overflow-hidden bg-[var(--background)] text-[var(--foreground)] ${isResizingSidebar ? "select-none" : ""}`}>
+    <main ref={chatRootRef} className={`chat-ui-scale h-dvh overflow-hidden bg-[var(--background)] text-[var(--foreground)] ${isResizingSidebar ? "select-none" : ""}`}>
       <div className="chat-mobile-stage flex h-full w-full">
         <aside className={`${isSidebarCollapsed ? "hidden lg:flex" : "hidden"} relative w-14 shrink-0 flex-col items-center justify-between border-r border-[var(--border-subtle)] bg-[var(--surface-panel)] py-4`}>
           <nav aria-label="Điều hướng chính" className="flex flex-col items-center gap-3">
@@ -1408,9 +1467,10 @@ export function ChatHome() {
                     <div
                       id={`message-${message.id}`}
                       data-message-index={index}
-                      className={`flex w-full items-end gap-2 ${isOwnMessage ? "justify-end" : "justify-start"}`}
+                      className={`touch-pan-y flex w-full items-end gap-2 ${isOwnMessage ? "justify-end" : "justify-start"}`}
                       onContextMenu={(event) => {
                         if (message.local_send_state || message.recalled_at) return;
+                        if ((event.target as HTMLElement).closest("button, a, input, video, [role='button']")) return;
                         if (selectedForwardMessages.length > 0 && isBulkSelectable) {
                           event.preventDefault();
                           return;
@@ -1419,12 +1479,64 @@ export function ChatHome() {
                         setActiveMessageActionsId(message.id);
                       }}
                       onPointerDown={(event) => {
-                        if (event.pointerType === "touch") {
-                          if ((event.target as HTMLElement).closest("button, a, input, video, [role='button']")) return;
-                          setActiveMessageActionsId((current) =>
-                            current === message.id ? null : message.id,
-                          );
+                        if (
+                          event.pointerType !== "touch" ||
+                          !window.matchMedia("(max-width: 767px)").matches ||
+                          message.local_send_state ||
+                          message.recalled_at ||
+                          !(event.target as HTMLElement).closest("[data-message-bubble='true']") ||
+                          (event.target as HTMLElement).closest("button, a, input, video, [role='button']")
+                        ) return;
+
+                        const previousGesture = touchMessageGestureRef.current;
+                        if (previousGesture?.timer !== null && previousGesture?.timer !== undefined) {
+                          window.clearTimeout(previousGesture.timer);
                         }
+                        if (activeMessageActionsId && activeMessageActionsId !== message.id) {
+                          setActiveMessageActionsId(null);
+                        }
+                        const gesture = {
+                          pointerId: event.pointerId,
+                          messageId: message.id,
+                          startX: event.clientX,
+                          startY: event.clientY,
+                          timer: null as number | null,
+                        };
+                        gesture.timer = window.setTimeout(() => {
+                          if (touchMessageGestureRef.current !== gesture) return;
+                          setActiveMessageActionsId(message.id);
+                        }, 480);
+                        touchMessageGestureRef.current = gesture;
+                      }}
+                      onPointerMove={(event) => {
+                        const gesture = touchMessageGestureRef.current;
+                        if (!gesture || gesture.pointerId !== event.pointerId || event.pointerType !== "touch") return;
+                        const deltaX = event.clientX - gesture.startX;
+                        const deltaY = event.clientY - gesture.startY;
+                        if (Math.abs(deltaY) > 18 && Math.abs(deltaY) > Math.abs(deltaX)) {
+                          if (gesture.timer !== null) window.clearTimeout(gesture.timer);
+                          gesture.timer = null;
+                          return;
+                        }
+                        if (deltaX < -72 && Math.abs(deltaY) < 56) {
+                          if (gesture.timer !== null) window.clearTimeout(gesture.timer);
+                          gesture.timer = null;
+                          setReplyTarget(message);
+                          setActiveMessageActionsId(null);
+                          touchMessageGestureRef.current = null;
+                        }
+                      }}
+                      onPointerUp={(event) => {
+                        const gesture = touchMessageGestureRef.current;
+                        if (!gesture || gesture.pointerId !== event.pointerId) return;
+                        if (gesture.timer !== null) window.clearTimeout(gesture.timer);
+                        touchMessageGestureRef.current = null;
+                      }}
+                      onPointerCancel={(event) => {
+                        const gesture = touchMessageGestureRef.current;
+                        if (!gesture || gesture.pointerId !== event.pointerId) return;
+                        if (gesture.timer !== null) window.clearTimeout(gesture.timer);
+                        touchMessageGestureRef.current = null;
                       }}
                     >
                       {!isOwnMessage && activeConversation ? (
@@ -1440,6 +1552,7 @@ export function ChatHome() {
                       <div
                         className={`group/message relative flex min-w-0 w-fit flex-col ${isOwnMessage ? "items-end" : "items-start"} ${highlightedMessageId === message.id || isBulkSelected ? "rounded-2xl ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--chat-canvas)]" : ""}`}
                         data-message-interaction="true"
+                        data-message-side={isOwnMessage ? "own" : "incoming"}
                         data-actions-open={activeMessageActionsId === message.id ? "true" : "false"}
                         data-reaction-placement="above"
                         onPointerEnter={(event) => {

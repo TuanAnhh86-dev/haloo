@@ -1087,7 +1087,13 @@ export function useChatController() {
   );
 
   useEffect(() => {
-    if (activeId && isThreadOpen) messageInputRef.current?.focus();
+    if (
+      activeId &&
+      isThreadOpen &&
+      window.matchMedia("(min-width: 768px)").matches
+    ) {
+      messageInputRef.current?.focus();
+    }
   }, [activeId, isThreadOpen]);
 
   function openConversation(id: string) {
