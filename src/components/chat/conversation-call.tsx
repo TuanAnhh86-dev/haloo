@@ -566,21 +566,23 @@ export function ConversationCall({
     <>
       <div className="flex shrink-0 items-center gap-1 sm:gap-2">
         <button
-          aria-label="Gọi thoại"
-          className="grid size-11 shrink-0 place-items-center rounded-full text-[var(--call-phone)] transition-colors hover:bg-[var(--call-phone)]/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-not-allowed disabled:opacity-40"
+          aria-label="Bắt đầu gọi thoại"
+          className="relative grid size-11 shrink-0 place-items-center rounded-full text-[var(--call-phone)] transition-colors hover:bg-[var(--call-phone)]/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-not-allowed disabled:opacity-40"
+          data-tooltip="Bắt đầu gọi thoại"
+          data-tooltip-pos="bottom"
           disabled={!isChannelReady || !participant.id}
           onClick={() => void startCall("audio")}
-          title="Gọi thoại"
           type="button"
         >
           <Icon className="size-[22px] fill-current" name="phone" />
         </button>
         <button
-          aria-label="Gọi video"
-          className="grid size-11 shrink-0 place-items-center rounded-full text-[var(--call-video)] transition-colors hover:bg-[var(--call-video)]/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-not-allowed disabled:opacity-40"
+          aria-label="Bắt đầu gọi video"
+          className="relative grid size-11 shrink-0 place-items-center rounded-full text-[var(--call-video)] transition-colors hover:bg-[var(--call-video)]/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-not-allowed disabled:opacity-40"
+          data-tooltip="Bắt đầu gọi video"
+          data-tooltip-pos="bottom"
           disabled={!isChannelReady || !participant.id}
           onClick={() => void startCall("video")}
-          title="Gọi video"
           type="button"
         >
           <Icon className="size-[22px] fill-current" name="video" />

@@ -34,22 +34,13 @@ export async function proxy(request: NextRequest) {
   let isAuthenticated = false;
 
   try {
-    const { data: claimData } = await supabase.auth.getClaims();
-    isAuthenticated = Boolean(claimData?.claims?.sub);
+    const {
+      data: { user },
+      error,
+    } = await supabase.auth.getUser();
+    isAuthenticated = Boolean(user && !error);
   } catch {
-    return supabaseResponse;
-  }
-
-  if (pathname === "/" || pathname === "/login" || pathname === "/signup") {
-    try {
-      const {
-        data: { user },
-        error,
-      } = await supabase.auth.getUser();
-      isAuthenticated = Boolean(user && !error);
-    } catch {
-      isAuthenticated = false;
-    }
+    isAuthenticated = false;
   }
 
   function redirectWithAuthCookies(destination: URL) {

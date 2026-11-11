@@ -4,14 +4,16 @@ import { useEffect, useState } from "react";
 import { Icon, type IconName } from "@/components/chat/shared/chat-icons";
 import { useAppTheme } from "@/components/theme/theme-provider";
 import { useAnimatedClose } from "@/hooks/use-animated-close";
+import { SettingsReactions } from "@/components/account/settings-reactions";
 
 const sections: { id: string; label: string; icon: IconName }[] = [
+  { id: "appearance", label: "Giao diện", icon: "appearance" },
+  { id: "reactions", label: "Biểu cảm nhanh", icon: "smile" },
   { id: "general", label: "Cài đặt chung", icon: "settings" },
   { id: "account", label: "Tài khoản và bảo mật", icon: "shield" },
   { id: "privacy", label: "Quyền riêng tư", icon: "lock" },
   { id: "sync", label: "Đồng bộ và sao lưu", icon: "sync" },
   { id: "data", label: "Quản lý dữ liệu", icon: "database" },
-  { id: "appearance", label: "Giao diện", icon: "appearance" },
   { id: "notifications", label: "Thông báo", icon: "bell" },
   { id: "calls", label: "Cài đặt cuộc gọi", icon: "phone" },
 ];
@@ -61,6 +63,8 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
                 </button>
               </div>
             </section>
+            ) : activeSection === "reactions" ? (
+              <SettingsReactions />
             ) : (
               <p className="rounded-xl bg-[var(--surface-elevated)] p-5 text-sm text-[var(--text-secondary)]">Mục này hiện chưa có tùy chọn.</p>
             )}

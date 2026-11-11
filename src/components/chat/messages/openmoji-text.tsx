@@ -4,6 +4,7 @@ import Image from "next/image";
 import {
   useCallback,
   forwardRef,
+  memo,
   useLayoutEffect,
   useRef,
   type ClipboardEvent,
@@ -21,6 +22,13 @@ const catalogByEmoji = new Map(
 );
 const emojiSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const MAX_MESSAGE_LENGTH = 10000;
+
+export function hasEmojiInText(text: string): boolean {
+  for (const { segment } of emojiSegmenter.segment(text)) {
+    if (catalogByEmoji.has(normalizeEmoji(segment))) return true;
+  }
+  return false;
+}
 
 export function isEmojiOnlyText(text: string): boolean {
   const segments = Array.from(emojiSegmenter.segment(text), ({ segment }) => segment);
@@ -162,12 +170,23 @@ export const OpenMojiComposerInput = forwardRef<
 
   function commitInput(event: SyntheticEvent<HTMLDivElement>) {
     const element = event.currentTarget;
+    const rawText = getNodeText(element);
+    const nextDraft = limitMessageLength(rawText);
+    const hasEmoji = hasEmojiInText(nextDraft);
+    const hasImg = element.querySelector("img") !== null;
+
+    // When there are no emojis and no <img> tags, keep the native DOM intact so that
+    // IME composition (Vietnamese Telex/VNI) and typing remain completely smooth.
+    if (!hasEmoji && !hasImg) {
+      onDraftChange(nextDraft);
+      return;
+    }
+
     const selection = window.getSelection();
     const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
     const caretOffset = range && element.contains(range.startContainer)
       ? getNodeTextBefore(element, range.startContainer, range.startOffset).length
-      : getNodeText(element).length;
-    const nextDraft = limitMessageLength(getNodeText(element));
+      : rawText.length;
     renderComposerText(element, nextDraft);
     restoreCaret(element, Math.min(caretOffset, nextDraft.length));
     onDraftChange(nextDraft);
@@ -175,7 +194,16 @@ export const OpenMojiComposerInput = forwardRef<
 
   useLayoutEffect(() => {
     const element = localRef.current;
-    if (!element || getNodeText(element) === draft) return;
+    if (!element) return;
+    const currentText = getNodeText(element);
+    if (currentText === draft) return;
+
+    if (!hasEmojiInText(draft) && !element.querySelector("img")) {
+      element.textContent = draft;
+      restoreCaret(element, draft.length);
+      return;
+    }
+
     renderComposerText(element, draft);
     restoreCaret(element, draft.length);
   }, [draft]);
@@ -307,7 +335,7 @@ function renderSegmentWithEmoji(text: string, emojiScale: number, prefix: string
   });
 }
 
-export function OpenMojiText({
+export const OpenMojiText = memo(function OpenMojiText({
   text,
   enlargeEmojiOnly = false,
 }: {
@@ -365,4 +393,4 @@ export function OpenMojiText({
   }
 
   return elements.length > 0 ? <>{elements}</> : null;
-}
+});

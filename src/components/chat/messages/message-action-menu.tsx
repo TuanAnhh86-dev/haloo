@@ -255,7 +255,7 @@ export function MessageActionMenu({
     >
       <div data-message-action-toolbar="true" data-message-hover-control="true" data-reaction-picker-open={isQuickReactionPickerOpen ? "true" : undefined} className={`absolute ${toolbarPlacement} top-1/2 z-[90] flex -translate-y-1/2 flex-row gap-1.5 transition-opacity duration-100 ${reveal} ${isOpen ? "pointer-events-auto opacity-100" : ""}`}>
         <div className="relative" ref={menuAnchorRef}>
-          <ActionButton ariaExpanded={isOpen} label="Thêm thao tác tin nhắn" onClick={() => { if (isOpen) setPickerOpen(false); toggleActionsMenu(); }}>
+          <ActionButton ariaExpanded={isOpen} label="Thao tác khác" onClick={() => { if (isOpen) setPickerOpen(false); toggleActionsMenu(); }}>
             <Icon className="size-[18px]" name="more" />
           </ActionButton>
           {isOpen ? (
@@ -270,7 +270,7 @@ export function MessageActionMenu({
             </div>
           ) : null}
         </div>
-        <ActionButton label="Chuyển tiếp tin nhắn" onClick={onForward}>
+        <ActionButton label="Chuyển tiếp" onClick={onForward}>
           <Icon className="size-[18px]" name="forward" />
         </ActionButton>
         <button
@@ -280,7 +280,7 @@ export function MessageActionMenu({
           aria-pressed={Boolean(currentUserReaction)}
           aria-expanded={isQuickReactionPickerOpen}
           aria-controls={`message-reactions-${message.id}`}
-          data-tooltip="Bày tỏ cảm xúc bằng biểu tượng cảm xúc"
+          data-tooltip="Bày tỏ cảm xúc"
           className={`relative grid size-10 shrink-0 place-items-center rounded-full border border-[var(--border-subtle)] bg-[#303030] text-[var(--text-secondary)] shadow-md transition duration-150 hover:scale-105 hover:border-white/20 hover:bg-[var(--surface-hover)] hover:text-white aria-pressed:text-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${reveal} ${isOpen ? "pointer-events-auto opacity-100" : ""}`}
           ref={quickReactionButtonRef}
           onPointerDown={(event) => {
@@ -409,9 +409,9 @@ function ActionButton({
     <button
       aria-label={label}
       aria-expanded={ariaExpanded}
-      className="grid size-10 shrink-0 place-items-center rounded-full border border-[var(--border-subtle)] bg-[#303030] text-[var(--text-secondary)] shadow-md transition duration-150 hover:scale-105 hover:border-white/20 hover:bg-[var(--surface-hover)] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+      className="relative grid size-10 shrink-0 place-items-center rounded-full border border-[var(--border-subtle)] bg-[#303030] text-[var(--text-secondary)] shadow-md transition duration-150 hover:scale-105 hover:border-white/20 hover:bg-[var(--surface-hover)] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+      data-tooltip={label}
       onClick={onClick}
-      title={label}
       type="button"
     >
       {children}

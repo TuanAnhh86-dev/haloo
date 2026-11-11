@@ -17,14 +17,21 @@ export function getPresenceForUser(
       lastSeen: null,
     };
   }
-  if (presence.status === "online" || presence.status === "unknown") return presence;
+  if (presence.status === "online") return presence;
 
-  const lastSeenTime = presence.lastSeen ? Date.parse(presence.lastSeen) : Number.NaN;
-  const elapsedMilliseconds = Date.now() - lastSeenTime;
+  if (presence.lastSeen) {
+    const lastSeenTime = Date.parse(presence.lastSeen);
+    if (Number.isFinite(lastSeenTime)) {
+      const elapsedMilliseconds = Date.now() - lastSeenTime;
+      return {
+        status: elapsedMilliseconds < 24 * 60 * 60 * 1000 ? "recent" : "offline",
+        lastSeen: presence.lastSeen,
+      };
+    }
+  }
+
   return {
-    status: Number.isFinite(lastSeenTime) && elapsedMilliseconds < 24 * 60 * 60 * 1000
-      ? "recent"
-      : "offline",
+    status: isSynced ? "offline" : presence.status,
     lastSeen: presence.lastSeen,
   };
 }

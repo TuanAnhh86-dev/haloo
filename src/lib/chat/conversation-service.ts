@@ -95,9 +95,6 @@ export async function loadDirectConversations(
     );
     return [row.id, result.error ? null : result.count] as const;
   }));
-  if (unreadCountResults.some(([, count]) => count === null)) {
-    return { conversations: [], error: true };
-  }
   const unreadCountByConversation = new Map(
     unreadCountResults.map(([conversationId, count]) => [conversationId, count ?? 0]),
   );
@@ -129,16 +126,27 @@ export async function loadDirectConversations(
       preference.avatar_path ? [preference.avatar_path] : [],
     ),
   )];
-  await Promise.all(preferenceAvatarPaths.map(async (path) => {
-    const { data } = await supabase.storage
-      .from("haloo-chat-attachments")
-      .createSignedUrl(path, 60 * 60);
-    if (data?.signedUrl) {
-      for (const preference of preferencesByConversation.values()) {
-        if (preference.avatar_path === path) preference.avatar_url = data.signedUrl;
+  if (preferenceAvatarPaths.length > 0) {
+    try {
+      const { data: signedList } = await supabase.storage
+        .from("haloo-chat-attachments")
+        .createSignedUrls(preferenceAvatarPaths, 60 * 60);
+      if (signedList) {
+        const urlMap = new Map(
+          signedList
+            .filter((item): item is typeof item & { path: string; signedUrl: string } => Boolean(item.path && item.signedUrl))
+            .map((item) => [item.path, item.signedUrl]),
+        );
+        for (const preference of preferencesByConversation.values()) {
+          if (preference.avatar_path && urlMap.has(preference.avatar_path)) {
+            preference.avatar_url = urlMap.get(preference.avatar_path) ?? null;
+          }
+        }
       }
+    } catch {
+      // Keep conversations usable if signed avatar fetching fails
     }
-  }));
+  }
 
   const memberResult = await supabase
     .from("conversation_members")
@@ -173,12 +181,20 @@ export async function loadDirectConversations(
 
   const signedAvatarByPath = new Map<string, string>();
   const avatarPaths = [...new Set(conversationRows.flatMap((row) => row.avatar_path ? [row.avatar_path] : []))];
-  await Promise.all(avatarPaths.map(async (path) => {
-    const { data } = await supabase.storage
-      .from("haloo-chat-attachments")
-      .createSignedUrl(path, 60 * 60);
-    if (data?.signedUrl) signedAvatarByPath.set(path, data.signedUrl);
-  }));
+  if (avatarPaths.length > 0) {
+    try {
+      const { data: signedList } = await supabase.storage
+        .from("haloo-chat-attachments")
+        .createSignedUrls(avatarPaths, 60 * 60);
+      if (signedList) {
+        for (const item of signedList) {
+          if (item.path && item.signedUrl) signedAvatarByPath.set(item.path, item.signedUrl);
+        }
+      }
+    } catch {
+      // Keep conversations usable if signed avatar fetching fails
+    }
+  }
 
   const conversations: Conversation[] = conversationRows.flatMap((row): Conversation[] => {
     const latestMessage = row.messages?.[0];

@@ -14,6 +14,25 @@ import { useAnimatedClose } from "@/hooks/use-animated-close";
 import { createClient } from "@/lib/supabase/client";
 import type { ChatAttachment } from "@/types/chat";
 
+const signedUrlCache = new Map<string, { url: string; expiresAt: number }>();
+
+function getCachedSignedUrl(path: string): string | null {
+  const cached = signedUrlCache.get(path);
+  if (!cached) return null;
+  if (Date.now() > cached.expiresAt - 60_000) {
+    signedUrlCache.delete(path);
+    return null;
+  }
+  return cached.url;
+}
+
+function setCachedSignedUrl(path: string, url: string, expiresInSeconds = 3600) {
+  signedUrlCache.set(path, {
+    url,
+    expiresAt: Date.now() + expiresInSeconds * 1000,
+  });
+}
+
 function useAttachmentUrl(attachment: ChatAttachment, enabled: boolean) {
   const sourceKey = [
     attachment.id,
@@ -23,6 +42,7 @@ function useAttachmentUrl(attachment: ChatAttachment, enabled: boolean) {
       : "",
     enabled ? "enabled" : "disabled",
   ].join(":");
+  const cachedUrl = enabled && attachment.storage_path ? getCachedSignedUrl(attachment.storage_path) : null;
   const [result, setResult] = useState<{
     sourceKey: string;
     url: string | null;
@@ -48,6 +68,8 @@ function useAttachmentUrl(attachment: ChatAttachment, enabled: boolean) {
       };
     }
 
+    if (cachedUrl) return;
+
     const client = createClient();
     if (!attachment.storage_path || !client) {
       void Promise.resolve().then(() => {
@@ -67,6 +89,7 @@ function useAttachmentUrl(attachment: ChatAttachment, enabled: boolean) {
           setResult({ sourceKey, url: null, loadError: true });
           return;
         }
+        setCachedSignedUrl(attachment.storage_path, data.signedUrl);
         setResult({ sourceKey, url: data.signedUrl, loadError: false });
       })
       .catch(() => {
@@ -78,11 +101,11 @@ function useAttachmentUrl(attachment: ChatAttachment, enabled: boolean) {
       isActive = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [attachment.id, attachment.local_file, attachment.storage_path, enabled, sourceKey]);
+  }, [attachment.id, attachment.local_file, attachment.storage_path, cachedUrl, enabled, sourceKey]);
 
   const isCurrent = result?.sourceKey === sourceKey;
-  const url = isCurrent ? result.url : null;
-  const loadError = isCurrent ? result.loadError : false;
+  const url = cachedUrl ?? (isCurrent ? result.url : null);
+  const loadError = !cachedUrl && isCurrent ? result.loadError : false;
   return { url, isLoading: enabled && !url && !loadError, loadError };
 }
 
@@ -160,6 +183,7 @@ export function ChatAttachmentView({
   imageFrame = false,
   compact = false,
   fillWidth = false,
+  deliveryStatus,
 }: {
   attachment: ChatAttachment;
   isPending: boolean;
@@ -171,6 +195,7 @@ export function ChatAttachmentView({
   imageFrame?: boolean;
   compact?: boolean;
   fillWidth?: boolean;
+  deliveryStatus?: React.ReactNode;
 }) {
   const previewRef = useRef<HTMLDivElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -621,22 +646,34 @@ export function ChatAttachmentView({
             >
               {isDownloading ? "…" : <Icon className="size-4" name="download" />}
             </button>
+            {deliveryStatus ? (
+              <span className="shrink-0 flex items-center -ml-0.5 text-white">
+                {deliveryStatus}
+              </span>
+            ) : null}
           </>
         ) : (
-          <span className="flex min-w-0 items-center gap-2 text-xs text-white/80" role={loadError || audioPlaybackError ? "alert" : "status"}>
-            <Icon className="size-4 shrink-0" name="mic" />
-            <span className="truncate">
-              {attachment.local_send_state === "failed"
-                ? "Tải tin nhắn thoại lên thất bại"
-                : loadError || audioPlaybackError
-                  ? "Không phát được tin nhắn thoại"
-                  : isPending
-                    ? uploadStatus
-                    : isLoading
-                      ? "Đang tải tin nhắn thoại…"
-                      : "Tin nhắn thoại sẽ tải khi hiển thị"}
+          <>
+            <span className="flex min-w-0 flex-1 items-center gap-2 text-xs text-white/80" role={loadError || audioPlaybackError ? "alert" : "status"}>
+              <Icon className="size-4 shrink-0" name="mic" />
+              <span className="truncate">
+                {attachment.local_send_state === "failed"
+                  ? "Tải tin nhắn thoại lên thất bại"
+                  : loadError || audioPlaybackError
+                    ? "Không phát được tin nhắn thoại"
+                    : isPending
+                      ? uploadStatus
+                      : isLoading
+                        ? "Đang tải tin nhắn thoại…"
+                        : "Tin nhắn thoại sẽ tải khi hiển thị"}
+              </span>
             </span>
-          </span>
+            {deliveryStatus ? (
+              <span className="shrink-0 flex items-center -ml-0.5 text-white">
+                {deliveryStatus}
+              </span>
+            ) : null}
+          </>
         )}
       </div>
     );

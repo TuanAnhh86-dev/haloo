@@ -43,9 +43,7 @@ import {
 
 function canSelectForBulkActions(message: ChatMessage) {
   if (message.local_send_state || message.recalled_at) return false;
-  const attachments = message.attachments ?? [];
-  if (attachments.length === 0) return Boolean(message.body.trim());
-  return attachments.every((attachment) => Boolean(attachment.folder_name));
+  return Boolean(message.body?.trim()) || Boolean(message.attachments?.length);
 }
 
 function getReplyPreviewText(message: ChatMessage): string {
@@ -57,7 +55,7 @@ function getReplyPreviewText(message: ChatMessage): string {
     first.mime_type.startsWith("audio/") ||
     first.file_name.toLowerCase().startsWith("tin-nhan-thoai-");
   if (isVoice) {
-    return "Tệp đính kèm";
+    return "Tin nhắn thoại";
   }
   return first.file_name || "Tệp đính kèm";
 }
@@ -228,15 +226,14 @@ export function ChatHome() {
     clearSelectedMessages, copySelectedMessages, saveMessageAttachments,
     saveSelectedFolders, recallSelectedMessages, deleteSelectedMessages,
   } = useChatController();
+  const activePeerId = activeConversation?.kind === "direct" ? activeConversation.participant.id : null;
   const {
     presenceByUserId,
     presenceSynced,
-    presenceConnectionStatus,
-    presenceError,
-  } = useOnlinePresence(currentUserId);
+  } = useOnlinePresence(currentUserId, activePeerId);
   const currentUserPresence = currentUserId ? presenceByUserId[currentUserId] ?? null : null;
-  const activePeerPresence = activeConversation?.kind === "direct"
-    ? getPresenceForUser(presenceByUserId, presenceSynced, activeConversation.participant.id)
+  const activePeerPresence = activePeerId
+    ? getPresenceForUser(presenceByUserId, presenceSynced, activePeerId)
     : null;
   const activeConversationOverride = activeId ? conversationOverrides[activeId] : undefined;
   const activePreferences =
@@ -342,13 +339,18 @@ export function ChatHome() {
     (message.attachments ?? []).filter((attachment) => attachment.file_kind === "image"),
   );
   const selectedMessagesHaveText = selectedForwardMessages.some(
-    (message) => Boolean(message.body.trim()),
+    (message) => Boolean(message.body?.trim()),
   );
-  const selectedMessagesHaveFolders = selectedForwardMessages.some(
+  const selectedMessagesHaveAttachments = selectedForwardMessages.some(
     (message) => Boolean(message.attachments?.length),
   );
-  const selectionIsTextOnly = selectedMessagesHaveText && !selectedMessagesHaveFolders;
-  const selectionIsFolderOnly = selectedMessagesHaveFolders && !selectedMessagesHaveText;
+  const selectionIsTextOnly = selectedMessagesHaveText && !selectedMessagesHaveAttachments;
+  const selectionIsFolderOnly = selectedForwardMessages.length > 0 &&
+    !selectedMessagesHaveText &&
+    selectedForwardMessages.every(
+      (message) => (message.attachments ?? []).length > 0 &&
+        (message.attachments ?? []).every((att) => Boolean(att.folder_name)),
+    );
   const canRecallSelection = selectedForwardMessages.length > 0 &&
     selectedForwardMessages.every((message) => message.sender_id === currentUserId);
   const visiblePins = conversationPins.filter((pin) => {
@@ -849,14 +851,22 @@ export function ChatHome() {
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-1">
-              <button aria-label="Thu gọn thanh bên" className="hidden size-9 place-items-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] lg:grid" onClick={() => setIsSidebarCollapsed(true)} title="Thu gọn thanh bên" type="button">
+              <button
+                aria-label="Thu gọn thanh bên"
+                className="relative hidden size-9 place-items-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] lg:grid"
+                data-tooltip="Thu gọn thanh bên"
+                data-tooltip-pos="bottom"
+                onClick={() => setIsSidebarCollapsed(true)}
+                type="button"
+              >
                 <Icon className="size-[18px]" name="sidebar" />
               </button>
               <button
                 aria-label="Tạo nhóm chat mới"
-                className="grid size-9 place-items-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                className="relative grid size-9 place-items-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                data-tooltip="Tạo nhóm mới"
+                data-tooltip-pos="bottom"
                 onClick={() => setIsCreateGroupOpen(true)}
-                title="Tạo nhóm chat mới"
                 type="button"
               >
                 <Icon className="size-[18px]" name="users" />
@@ -1197,11 +1207,6 @@ export function ChatHome() {
                     {formatPresenceLabel(activePeerPresence)}
                   </span>
                 ) : null}
-                {activeConversation && presenceConnectionStatus === "error" ? (
-                  <span className="mt-1 block truncate text-[10px] text-[var(--status-error)]" role="status" title={presenceError ?? undefined}>
-                    Không tải được trạng thái hoạt động
-                  </span>
-                ) : null}
               </span>
             </div>
             <div className="flex shrink-0 items-center gap-1 sm:gap-2">
@@ -1216,10 +1221,11 @@ export function ChatHome() {
               {activeConversationView ? (
                 <button
                   aria-expanded={isConversationDetailsOpen}
-                  aria-label="Thông tin và tùy chỉnh đoạn chat"
-                  className="grid size-11 shrink-0 place-items-center rounded-full text-[var(--call-info)] transition-colors hover:bg-[var(--call-info)]/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                  aria-label="Thông tin đoạn chat"
+                  className="relative grid size-11 shrink-0 place-items-center rounded-full text-[var(--call-info)] transition-colors hover:bg-[var(--call-info)]/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                  data-tooltip="Thông tin đoạn chat"
+                  data-tooltip-pos="bottom"
                   onClick={() => setIsConversationDetailsOpen((open) => !open)}
-                  title="Thông tin và tùy chỉnh đoạn chat"
                   type="button"
                 >
                   <Icon className="size-[22px]" name="alert" />
@@ -1546,7 +1552,7 @@ export function ChatHome() {
                         )
                       ) : null}
                       <div
-                        className={`group/message relative flex min-w-0 w-fit flex-col ${isOwnMessage ? "items-end" : "items-start"} ${highlightedMessageId === message.id || isBulkSelected ? "rounded-2xl ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--chat-canvas)]" : ""}`}
+                        className={`group/message relative flex min-w-0 w-fit flex-col ${isOwnMessage ? "items-end" : "items-start"}`}
                         data-message-interaction="true"
                         data-message-side={isOwnMessage ? "own" : "incoming"}
                         data-actions-open={activeMessageActionsId === message.id ? "true" : "false"}
@@ -1572,6 +1578,12 @@ export function ChatHome() {
                               : `rounded-[18px] bg-[var(--message-incoming)] text-[var(--foreground)] ${
                                   !startsNewGroup ? "rounded-tl-[5px]" : ""
                                 } ${endsGroup ? "rounded-bl-[5px]" : "rounded-bl-[18px]"}`
+                          } ${
+                            highlightedMessageId === message.id || isBulkSelected
+                              ? `ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--chat-canvas)] ${
+                                  isAttachmentOnly || isEmojiOnlyMessage ? "rounded-2xl" : "rounded-[18px]"
+                                }`
+                              : ""
                           }`}
                           onDoubleClick={(event) => {
                             if (message.local_send_state || message.recalled_at) return;
@@ -1621,6 +1633,11 @@ export function ChatHome() {
                             >
                               <ChatAttachmentView
                                 attachment={attachment}
+                                deliveryStatus={
+                                  attachment.mime_type.startsWith("audio/") && isOwnMessage && !message.local_send_state && !message.body ? (
+                                    <MessageDeliveryIcon delivered={wasDelivered} />
+                                  ) : undefined
+                                }
                                 fillWidth={Boolean(message.body) && attachment.mime_type.startsWith("audio/")}
                                 isPending={Boolean(message.local_send_state)}
                                 isOwnMessage={isOwnMessage}
@@ -1632,12 +1649,12 @@ export function ChatHome() {
                           {hasAudioAttachment ? messageBody : null}
                           </>
                           )}
-                          {!message.body && isOwnMessage && !message.local_send_state ? (
+                          {!message.body && !hasAudioAttachment && isOwnMessage && !message.local_send_state ? (
                             <span className="mt-1 self-end">
                               <MessageDeliveryIcon delivered={wasDelivered} />
                             </span>
                           ) : null}
-                          {showMessageTime && !isEmojiOnlyMessage ? (
+                          {showMessageTime && !isEmojiOnlyMessage && (!hasAudioAttachment || message.body) ? (
                             <p className={`mt-1 text-xs leading-4 ${isOwnMessage ? "text-white" : "text-[var(--text-secondary)]"}`}>
                               {formattedMessageTime}
                             </p>
@@ -1650,6 +1667,11 @@ export function ChatHome() {
                             messageId={message.id}
                             onSelect={(emoji) => void reactToMessage(message, emoji)}
                           />
+                        ) : null}
+                        {showMessageTime && !isEmojiOnlyMessage && hasAudioAttachment && !message.body ? (
+                          <p className={`mt-1 text-xs leading-4 ${isOwnMessage ? "text-white" : "text-[var(--text-secondary)]"}`}>
+                            {formattedMessageTime}
+                          </p>
                         ) : null}
                         {!message.local_send_state && !message.recalled_at && selectedForwardMessages.length === 0 ? (
                           <MessageActionMenu
@@ -1743,6 +1765,7 @@ export function ChatHome() {
               <button
                 aria-label="Cuộn đến tin nhắn mới nhất"
                 className="absolute bottom-4 z-20 grid size-12 place-items-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--foreground)] shadow-lg transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                data-tooltip="Cuộn xuống dưới cùng"
                 style={{ left: "calc(50% - 1.5rem)", translate: "none" }}
                 onClick={() => {
                   shouldScrollToLatestRef.current = true;
@@ -1751,7 +1774,6 @@ export function ChatHome() {
                     behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
                   });
                 }}
-                title="Cuộn đến tin nhắn mới nhất"
                 type="button"
               >
                 <Icon className="size-6" name="down" />
@@ -1801,7 +1823,9 @@ export function ChatHome() {
               <div className="mb-2 flex shrink-0 items-center gap-3 rounded-lg bg-[#292929] px-3 py-2">
                 <button className="min-w-0 flex-1 text-left" onClick={() => navigateToMessage(replyTarget.id)} type="button">
                   <span className="block text-xs font-medium text-[#c2c2c2]">Đang trả lời</span>
-                  <span className="block truncate text-sm text-[#999999]">{getReplyPreviewText(replyTarget)}</span>
+                  <span className="block truncate text-sm text-[#999999]">
+                    <OpenMojiText text={getReplyPreviewText(replyTarget)} />
+                  </span>
                 </button>
                 <button aria-label="Bỏ trả lời" className="grid size-8 shrink-0 place-items-center rounded-full text-[var(--text-muted)] hover:bg-white/[0.06] hover:text-[var(--text-secondary)]" onClick={() => setReplyTarget(null)} type="button">×</button>
               </div>
@@ -2091,23 +2115,23 @@ export function ChatHome() {
                 </div>
                 <button
                   aria-label={isRecordingVoice ? "Dừng ghi âm" : isStartingVoiceRecording ? "Đang bật micrô" : "Ghi âm tin nhắn thoại"}
-                  className="grid size-9 place-items-center rounded-full text-[#168cff] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[#64b5ff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-10"
+                  className="relative grid size-9 place-items-center rounded-full text-[#168cff] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[#64b5ff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-10"
+                  data-tooltip={isRecordingVoice ? "Dừng ghi âm" : isStartingVoiceRecording ? "Đang bật micrô" : "Ghi âm tin nhắn thoại"}
                   disabled={isStartingVoiceRecording || Boolean(activeVoicePreview) || (!activeConversation && !isRecordingVoice)}
                   onClick={() => void toggleVoiceRecording()}
-                  title={isRecordingVoice ? "Dừng ghi âm" : isStartingVoiceRecording ? "Đang bật micrô" : "Ghi âm tin nhắn thoại"}
                   type="button"
                 >
                   <Icon className="size-[23px]" name="composer-mic" />
                 </button>
                 <button
                   aria-label="Chọn ảnh hoặc video"
-                  className="grid size-9 place-items-center rounded-full text-[#168cff] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[#64b5ff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-10"
+                  className="relative grid size-9 place-items-center rounded-full text-[#168cff] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[#64b5ff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-10"
+                  data-tooltip="Đính kèm ảnh hoặc video"
                   disabled={!activeConversation}
                   onClick={() => {
                     setIsComposerMenuOpen(false);
                     mediaFileInputRef.current?.click();
                   }}
-                  title="Chọn ảnh hoặc video"
                   type="button"
                 >
                   <Icon className="size-[23px]" name="image-stack" />
@@ -2117,13 +2141,13 @@ export function ChatHome() {
                     aria-expanded={isAttachmentMenuOpen}
                     aria-haspopup="menu"
                     aria-label="Đính kèm tệp hoặc thư mục"
-                    className="grid size-9 place-items-center rounded-full text-[#168cff] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[#64b5ff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-10"
+                    className="relative grid size-9 place-items-center rounded-full text-[#168cff] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[#64b5ff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-10"
+                    data-tooltip="Đính kèm tệp"
                     disabled={!activeConversation}
                     onClick={() => {
                       setIsComposerMenuOpen(false);
                       setIsAttachmentMenuOpen((open) => !open);
                     }}
-                    title="Đính kèm tệp hoặc thư mục"
                     type="button"
                   >
                     <Icon className="size-[23px]" name="paperclip-bold" />
@@ -2200,7 +2224,8 @@ export function ChatHome() {
                   ref={emojiPickerButtonRef}
                   aria-expanded={isEmojiPickerOpen}
                   aria-label="Chọn biểu tượng cảm xúc"
-                  className="mb-0.5 order-2 grid size-9 shrink-0 place-items-center rounded-full text-[#168cff] transition-colors hover:bg-white/10 hover:text-[#64b5ff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                  className="relative mb-0.5 order-2 grid size-9 shrink-0 place-items-center rounded-full text-[#168cff] transition-colors hover:bg-white/10 hover:text-[#64b5ff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                  data-tooltip="Chọn biểu tượng cảm xúc"
                   disabled={!activeConversation}
                   onClick={() => {
                     setIsEmojiPickerOpen(true);
@@ -2220,7 +2245,8 @@ export function ChatHome() {
                 {draft.trim() || selectedAttachments.length > 0 ? (
                   <button
                     aria-label="Gửi tin nhắn"
-                    className="mb-0.5 order-3 grid size-9 shrink-0 place-items-center rounded-full bg-[var(--accent-strong)] text-white transition-colors hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-not-allowed disabled:bg-[var(--surface-elevated)] disabled:text-[var(--text-muted)] sm:size-10"
+                    className="relative mb-0.5 order-3 grid size-9 shrink-0 place-items-center rounded-full bg-[var(--accent-strong)] text-white transition-colors hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-not-allowed disabled:bg-[var(--surface-elevated)] disabled:text-[var(--text-muted)] sm:size-10"
+                    data-tooltip="Gửi tin nhắn"
                     disabled={!activeConversation}
                     onMouseDown={(event) => event.preventDefault()}
                     type="submit"

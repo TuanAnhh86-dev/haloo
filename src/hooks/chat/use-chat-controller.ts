@@ -647,10 +647,11 @@ export function useChatController() {
   }, [currentUserId, search]);
 
   useEffect(() => {
-    if (!activeId || !currentUserId || !activeRecipientId) return;
+    if (!activeId || !currentUserId) return;
     const conversationId = activeId;
     const userId = currentUserId;
     const recipientId = activeRecipientId;
+    const isGroup = activeConversation?.kind === "group";
 
     let isActive = true;
     async function loadMessages() {
@@ -666,6 +667,7 @@ export function useChatController() {
       const { messages: recentMessages, hasMore, error } = await fetchRecentMessages(
         client,
         conversationId,
+        userId,
       );
 
       if (!isActive) return;
@@ -718,7 +720,7 @@ export function useChatController() {
             .filter((message) => message.sender_id === userId)
             .map((message) => message.id),
         ),
-        fetchRecipientReadAt(client, conversationId, recipientId),
+        fetchRecipientReadAt(client, conversationId, recipientId, isGroup, userId),
       ]);
       if (!isActive) return;
       setDeliveredMessageIds((current) => mergeIds(current, receiptResult.messageIds));
@@ -730,13 +732,14 @@ export function useChatController() {
     return () => {
       isActive = false;
     };
-  }, [activeId, currentUserId, activeRecipientId, isThreadOpen, messageReloadAttempt, reconcilePendingMessages]);
+  }, [activeId, currentUserId, activeRecipientId, activeConversation?.kind, isThreadOpen, messageReloadAttempt, reconcilePendingMessages]);
 
   useEffect(() => {
-    if (!activeId || !currentUserId || !activeRecipientId) return;
+    if (!activeId || !currentUserId) return;
     const conversationId = activeId;
     const userId = currentUserId;
     const recipientId = activeRecipientId;
+    const isGroup = activeConversation?.kind === "group";
 
     let isActive = true;
     const maybeClient = createClient();
@@ -750,8 +753,8 @@ export function useChatController() {
       syncInFlight = true;
       try {
         const catchupResult = latestLoadedMessage
-          ? await fetchMessagesAfter(client, conversationId, latestLoadedMessage)
-          : await fetchRecentMessages(client, conversationId);
+          ? await fetchMessagesAfter(client, conversationId, latestLoadedMessage, userId)
+          : await fetchRecentMessages(client, conversationId, userId);
         const recentMessages = catchupResult.messages;
         const error = catchupResult.error;
         if (!isActive || error) return;
@@ -790,7 +793,7 @@ export function useChatController() {
           .map((message) => message.id);
         const [receiptResult, readResult] = await Promise.all([
           fetchDeliveredMessageIds(client, conversationId, userId, ownLoadedMessageIds),
-          fetchRecipientReadAt(client, conversationId, recipientId),
+          fetchRecipientReadAt(client, conversationId, recipientId, isGroup, userId),
         ]);
         if (!isActive) return;
         if (!receiptResult.error) {
@@ -1001,11 +1004,19 @@ export function useChatController() {
           if (!isActive) return;
 
           const row = payload.new as Record<string, unknown>;
-          if (row.conversation_id !== conversationId || row.user_id !== recipientId) return;
+          if (row.conversation_id !== conversationId || row.user_id === userId) return;
 
-          setRecipientLastReadAt(
-            typeof row.last_read_at === "string" ? row.last_read_at : null,
-          );
+          const readAt = typeof row.last_read_at === "string" ? row.last_read_at : null;
+          if (isGroup) {
+            if (readAt) {
+              setRecipientLastReadAt((current) => {
+                if (!current) return readAt;
+                return Date.parse(readAt) > Date.parse(current) ? readAt : current;
+              });
+            }
+          } else if (row.user_id === recipientId) {
+            setRecipientLastReadAt(readAt);
+          }
         },
       )
       .subscribe((status) => {
@@ -1032,7 +1043,7 @@ export function useChatController() {
       }
       void client.removeChannel(channel);
     };
-  }, [activeId, currentUserId, activeRecipientId, isThreadOpen, reconcilePendingMessages, removePendingMessage, reloadInteractions]);
+  }, [activeId, currentUserId, activeRecipientId, activeConversation?.kind, isThreadOpen, reconcilePendingMessages, removePendingMessage, reloadInteractions]);
 
   useEffect(() => {
     if (isLoadingMessages) return;
@@ -1188,6 +1199,7 @@ export function useChatController() {
         client,
         conversationId,
         oldestMessage,
+        currentUserId,
       );
       if (activeIdRef.current !== conversationId) return;
       if (error) {

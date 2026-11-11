@@ -39,9 +39,10 @@ export async function GET(request: NextRequest) {
       ? new URL("/forgot-password?error=confirmation", requestUrl.origin)
       : new URL("/login?error=confirmation", requestUrl.origin);
   const isSignupConfirmation =
-    destination.pathname === "/" ||
+    requestUrl.searchParams.get("type") === "signup" ||
     (destination.pathname === "/login" &&
-      destination.searchParams.get("confirmed") === "1");
+      destination.searchParams.get("confirmed") === "1") ||
+    (typeof requestedNext === "string" && requestedNext.includes("confirmed=1"));
 
   if (isSignupConfirmation) {
     destination = new URL("/login?confirmed=1", requestUrl.origin);

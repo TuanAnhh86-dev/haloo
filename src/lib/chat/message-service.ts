@@ -70,11 +70,21 @@ export async function attachMessageFiles(
   supabase: SupabaseBrowserClient,
   conversationId: string,
   messages: ChatMessage[],
+  userId?: string | null,
 ) {
-  const hiddenResult = await supabase
-    .from("message_hidden_for_users")
-    .select("message_id")
-    .eq("conversation_id", conversationId);
+  let hiddenResult;
+  if (userId) {
+    hiddenResult = await supabase
+      .from("message_hidden_for_users")
+      .select("message_id")
+      .eq("conversation_id", conversationId)
+      .eq("user_id", userId);
+  } else {
+    hiddenResult = await supabase
+      .from("message_hidden_for_users")
+      .select("message_id")
+      .eq("conversation_id", conversationId);
+  }
   const hiddenIds = new Set((hiddenResult.data ?? []).map((row) => row.message_id as string));
   const visibleMessages = messages.filter((message) => !hiddenIds.has(message.id));
   const attachmentMap = await fetchMessageAttachments(
@@ -91,6 +101,7 @@ export async function attachMessageFiles(
 export async function fetchRecentMessages(
   supabase: SupabaseBrowserClient,
   conversationId: string,
+  userId?: string | null,
 ) {
   let { data, error } = await supabase
     .from("messages")
@@ -113,7 +124,7 @@ export async function fetchRecentMessages(
   const messages = error ? [] : sortMessages(normalizeMessageRows(data as unknown[] | null));
 
   return {
-    messages: error ? [] : await attachMessageFiles(supabase, conversationId, messages),
+    messages: error ? [] : await attachMessageFiles(supabase, conversationId, messages, userId),
     hasMore: !error && (data ?? []).length === MESSAGE_PAGE_SIZE,
     error,
   };
@@ -123,6 +134,7 @@ export async function fetchOlderMessages(
   supabase: SupabaseBrowserClient,
   conversationId: string,
   cursor: MessageCursor,
+  userId?: string | null,
 ) {
   let { data, error } = await supabase
     .from("messages")
@@ -151,7 +163,7 @@ export async function fetchOlderMessages(
   const messages = error ? [] : sortMessages(normalizeMessageRows(data as unknown[] | null));
 
   return {
-    messages: error ? [] : await attachMessageFiles(supabase, conversationId, messages),
+    messages: error ? [] : await attachMessageFiles(supabase, conversationId, messages, userId),
     hasMore: !error && (data ?? []).length === MESSAGE_PAGE_SIZE,
     error,
   };
@@ -161,6 +173,7 @@ export async function fetchMessagesAfter(
   supabase: SupabaseBrowserClient,
   conversationId: string,
   cursor: MessageCursor,
+  userId?: string | null,
 ) {
   const messages: ChatMessage[] = [];
   let nextCursor = cursor;
@@ -201,7 +214,7 @@ export async function fetchMessagesAfter(
   }
 
   return {
-    messages: await attachMessageFiles(supabase, conversationId, messages),
+    messages: await attachMessageFiles(supabase, conversationId, messages, userId),
     error: null,
   };
 }
@@ -243,8 +256,28 @@ export async function fetchDeliveredMessageIds(
 export async function fetchRecipientReadAt(
   supabase: SupabaseBrowserClient,
   conversationId: string,
-  recipientId: string,
+  recipientId: string | null,
+  isGroup = false,
+  currentUserId?: string | null,
 ) {
+  if (isGroup && currentUserId) {
+    const { data, error } = await supabase
+      .from("conversation_members")
+      .select("last_read_at")
+      .eq("conversation_id", conversationId)
+      .neq("user_id", currentUserId)
+      .order("last_read_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    return {
+      lastReadAt: error ? null : (data?.last_read_at as string | null | undefined) ?? null,
+      error,
+    };
+  }
+
+  if (!recipientId) return { lastReadAt: null, error: null };
+
   const { data, error } = await supabase
     .from("conversation_members")
     .select("last_read_at")

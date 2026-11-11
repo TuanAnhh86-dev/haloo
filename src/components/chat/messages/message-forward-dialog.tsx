@@ -52,7 +52,23 @@ export function MessageForwardDialog({
         </header>
         <div className="p-4">
           <div className="mb-3 max-h-28 space-y-1 overflow-y-auto rounded-lg bg-[var(--surface-elevated)] p-3 text-xs text-[var(--text-secondary)]">
-            {messages.slice(0, 4).map((message) => <p className="truncate" key={message.id}><OpenMojiText text={message.attachments?.length ? `Tệp đính kèm · ${message.attachments.length} tệp` : message.body} /></p>)}
+            {messages.slice(0, 4).map((message) => {
+              const isVoice = message.attachments?.some(
+                (att) =>
+                  att.mime_type.startsWith("audio/") ||
+                  att.file_name.toLowerCase().startsWith("tin-nhan-thoai-"),
+              );
+              const preview = isVoice
+                ? "Tin nhắn thoại"
+                : message.attachments?.length
+                  ? `Tệp đính kèm · ${message.attachments.length} tệp`
+                  : message.body;
+              return (
+                <p className="truncate" key={message.id}>
+                  <OpenMojiText text={preview} />
+                </p>
+              );
+            })}
             {messages.length > 4 ? <p>và {messages.length - 4} tin nhắn khác</p> : null}
           </div>
           <input aria-label="Tìm hội thoại nhận" className="h-10 w-full rounded-lg bg-[var(--surface-input)] px-3 text-sm text-[var(--foreground)] outline-none placeholder:text-[var(--text-secondary)] focus:ring-2 focus:ring-[var(--accent)]" onChange={(event) => setSearch(event.target.value)} placeholder="Tìm người hoặc hội thoại" value={search} />
