@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import type { ReactNode } from "react";
 import { Geist, Geist_Mono } from "next/font/google";
 import { AuthSessionVault } from "@/components/auth/auth-session-vault";
 import { ThemeProvider } from "@/components/theme/theme-provider";
@@ -19,7 +20,11 @@ export const metadata: Metadata = {
   description: "Trò chuyện cùng Haloo.",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default function RootLayout({
+  children,
+}: Readonly<{
+  children: ReactNode;
+}>) {
   return (
     <html
       lang="vi"
