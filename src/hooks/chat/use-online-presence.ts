@@ -31,10 +31,10 @@ type PresenceConnection = {
 function isTrackedPresence(value: unknown): value is TrackedPresence {
   if (!value || typeof value !== "object") return false;
   const presence = value as Record<string, unknown>;
-  return typeof presence.user_id === "string" &&
-    typeof presence.session_id === "string" &&
-    (presence.status === "online" || presence.status === "away") &&
-    typeof presence.is_visible === "boolean";
+  return (
+    typeof presence.user_id === "string" &&
+    (presence.status === "online" || presence.status === "away" || typeof presence.status === "string")
+  );
 }
 
 function sameStatusMap(
@@ -61,7 +61,11 @@ function mergeLastSeen(
   return next;
 }
 
-export function useOnlinePresence(userId: string | null, activePeerId?: string | null) {
+export function useOnlinePresence(
+  userId: string | null,
+  activePeerId?: string | null,
+  peerIds?: string[],
+) {
   const client = useMemo(() => createClient(), []);
   const [, setPresenceClock] = useState(0);
   const subscribeToPeerRef = useRef<((targetUserId: string) => void) | null>(null);
@@ -99,6 +103,7 @@ export function useOnlinePresence(userId: string | null, activePeerId?: string |
     let awayTimer: number | null = null;
     let trackQueue = Promise.resolve();
     const peerChannelsMap = new Map<string, ReturnType<typeof activeClient.channel>>();
+    const peerRetryTimers = new Map<string, number>();
     const sessionId = crypto.randomUUID();
 
     const setConnection = (status: PresenceConnection["status"], error: string | null = null) => {
@@ -110,8 +115,41 @@ export function useOnlinePresence(userId: string | null, activePeerId?: string |
       );
     };
 
+    function updatePeerFromChannel(channel: ReturnType<typeof activeClient.channel>, targetUserId: string) {
+      if (!active) return;
+      let nextStatus: PresenceStatus | null = null;
+      const states = channel.presenceState<TrackedPresence>();
+      for (const entries of Object.values(states)) {
+        for (const entry of entries) {
+          if (!isTrackedPresence(entry) || entry.user_id !== targetUserId) continue;
+          if (entry.status === "online") {
+            nextStatus = "online";
+            break;
+          }
+        }
+        if (nextStatus === "online") break;
+      }
+      setLivePresence((current) => {
+        const statuses = current.userId === activeUserId ? { ...current.statuses } : {};
+        if (nextStatus) {
+          statuses[targetUserId] = nextStatus;
+        } else {
+          delete statuses[targetUserId];
+        }
+        return current.userId === activeUserId && sameStatusMap(current.statuses, statuses)
+          ? current
+          : { userId: activeUserId, statuses, synced: true };
+      });
+    }
+
     function subscribeToPeer(targetUserId: string) {
-      if (!active || !targetUserId || targetUserId === activeUserId || peerChannelsMap.has(targetUserId)) return;
+      if (!active || !targetUserId || targetUserId === activeUserId) return;
+      const existingChannel = peerChannelsMap.get(targetUserId);
+      if (existingChannel) {
+        updatePeerFromChannel(existingChannel, targetUserId);
+        return;
+      }
+
       const channel = activeClient.channel(`${PRESENCE_TOPIC}:${targetUserId}`, {
         config: {
           private: true,
@@ -119,32 +157,30 @@ export function useOnlinePresence(userId: string | null, activePeerId?: string |
         },
       });
       peerChannelsMap.set(targetUserId, channel);
+
+      const onPresenceEvent = () => updatePeerFromChannel(channel, targetUserId);
+
       channel
-        .on("presence", { event: "sync" }, () => {
-          if (!active) return;
-          let nextStatus: PresenceStatus | null = null;
-          const states = channel.presenceState<TrackedPresence>();
-          for (const entries of Object.values(states)) {
-            for (const entry of entries) {
-              if (!isTrackedPresence(entry) || entry.user_id !== targetUserId) continue;
-              nextStatus = "online";
-            }
-          }
-          setLivePresence((current) => {
-            const statuses = current.userId === activeUserId ? { ...current.statuses } : {};
-            if (nextStatus) statuses[targetUserId] = nextStatus;
-            else delete statuses[targetUserId];
-            return current.userId === activeUserId && sameStatusMap(current.statuses, statuses)
-              ? current
-              : { userId: activeUserId, statuses, synced: true };
-          });
-        })
+        .on("presence", { event: "sync" }, onPresenceEvent)
+        .on("presence", { event: "join" }, onPresenceEvent)
+        .on("presence", { event: "leave" }, onPresenceEvent)
         .subscribe((status) => {
           if (!active) return;
+          if (status === "SUBSCRIBED") {
+            updatePeerFromChannel(channel, targetUserId);
+            return;
+          }
           if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-            // Peer channel timeouts should not crash user connection; gracefully cleanup so it can retry later
             peerChannelsMap.delete(targetUserId);
             void activeClient.removeChannel(channel);
+            // Auto retry in background to keep presence connection resilient
+            const existingTimer = peerRetryTimers.get(targetUserId);
+            if (existingTimer) window.clearTimeout(existingTimer);
+            const timer = window.setTimeout(() => {
+              peerRetryTimers.delete(targetUserId);
+              if (active) subscribeToPeer(targetUserId);
+            }, 3000 + Math.random() * 1500);
+            peerRetryTimers.set(targetUserId, timer);
           }
         });
     }
@@ -166,6 +202,7 @@ export function useOnlinePresence(userId: string | null, activePeerId?: string |
       }
       heartbeatInFlight = true;
       try {
+        publishPresence(true);
         await activeClient.rpc("heartbeat_presence", {
           p_session_id: sessionId,
           p_is_visible: isVisible,
@@ -252,6 +289,19 @@ export function useOnlinePresence(userId: string | null, activePeerId?: string |
         publishPresence(true);
         void sendHeartbeat();
         refreshLastSeen();
+        for (const [peerId, peerChan] of peerChannelsMap.entries()) {
+          updatePeerFromChannel(peerChan, peerId);
+        }
+      }
+    }
+
+    function handleFocus() {
+      isVisible = document.visibilityState === "visible";
+      publishPresence(true);
+      void sendHeartbeat();
+      refreshLastSeen();
+      for (const [peerId, peerChan] of peerChannelsMap.entries()) {
+        updatePeerFromChannel(peerChan, peerId);
       }
     }
 
@@ -261,6 +311,9 @@ export function useOnlinePresence(userId: string | null, activePeerId?: string |
       publishPresence(true);
       void sendHeartbeat();
       refreshLastSeen();
+      for (const [peerId, peerChan] of peerChannelsMap.entries()) {
+        updatePeerFromChannel(peerChan, peerId);
+      }
     }
 
     const ownPresenceChannel = activeClient.channel(`${PRESENCE_TOPIC}:${activeUserId}`, {
@@ -293,7 +346,25 @@ export function useOnlinePresence(userId: string | null, activePeerId?: string |
         }
       });
 
-    // Subscribe to top direct contacts with slight stagger to prevent join rate limiting
+    // Subscribe immediately to active peer if provided
+    if (activePeerId && activePeerId !== activeUserId) {
+      subscribeToPeer(activePeerId);
+    }
+
+    // Subscribe to visible peer contacts
+    if (peerIds?.length) {
+      let delay = 0;
+      for (const peerId of peerIds) {
+        if (!peerId || peerId === activeUserId || peerId === activePeerId) continue;
+        const targetId = peerId;
+        window.setTimeout(() => {
+          if (active) subscribeToPeer(targetId);
+        }, delay);
+        delay += 40;
+      }
+    }
+
+    // Fallback: also subscribe to shared conversation members
     void activeClient
       .from("conversation_members")
       .select("user_id")
@@ -305,14 +376,14 @@ export function useOnlinePresence(userId: string | null, activePeerId?: string |
             distinctMembers.add(member.user_id);
           }
         }
-        const MAX_PEER_CHANNELS = 15;
+        const MAX_PEER_CHANNELS = 25;
         let count = 0;
         for (const memberId of distinctMembers) {
           if (count >= MAX_PEER_CHANNELS) break;
           const targetId = memberId;
           window.setTimeout(() => {
             if (active) subscribeToPeer(targetId);
-          }, count * 80);
+          }, count * 50);
           count++;
         }
       });
@@ -341,6 +412,7 @@ export function useOnlinePresence(userId: string | null, activePeerId?: string |
     refreshLastSeen();
 
     document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("focus", handleFocus);
     window.addEventListener("online", handleOnline);
     document.addEventListener("pointermove", handleActivity, { passive: true });
     document.addEventListener("pointerdown", handleActivity, { passive: true });
@@ -350,8 +422,13 @@ export function useOnlinePresence(userId: string | null, activePeerId?: string |
     awayTimer = window.setTimeout(updateActivityStatus, AWAY_AFTER_MS);
     const presenceClockTimer = window.setInterval(() => {
       setPresenceClock(Date.now());
-      refreshLastSeen();
-    }, 60_000);
+      if (document.visibilityState === "visible") {
+        refreshLastSeen();
+        for (const [peerId, peerChan] of peerChannelsMap.entries()) {
+          updatePeerFromChannel(peerChan, peerId);
+        }
+      }
+    }, 15_000);
 
     return () => {
       active = false;
@@ -359,8 +436,11 @@ export function useOnlinePresence(userId: string | null, activePeerId?: string |
       subscribeToPeerRef.current = null;
       if (heartbeatTimer !== null) window.clearTimeout(heartbeatTimer);
       if (awayTimer !== null) window.clearTimeout(awayTimer);
+      for (const timer of peerRetryTimers.values()) window.clearTimeout(timer);
+      peerRetryTimers.clear();
       window.clearInterval(presenceClockTimer);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("focus", handleFocus);
       window.removeEventListener("online", handleOnline);
       document.removeEventListener("pointermove", handleActivity);
       document.removeEventListener("pointerdown", handleActivity);
@@ -374,13 +454,29 @@ export function useOnlinePresence(userId: string | null, activePeerId?: string |
       peerChannelsMap.clear();
       void activeClient.removeChannel(lastSeenChannel);
     };
-  }, [client, userId]);
+  }, [client, userId, activePeerId, peerIds]);
 
   // When active peer changes, subscribe dynamically
   useEffect(() => {
     if (!activePeerId || !userId || activePeerId === userId) return;
     subscribeToPeerRef.current?.(activePeerId);
   }, [activePeerId, userId]);
+
+  // When visible peer list changes, subscribe dynamically
+  useEffect(() => {
+    if (!peerIds?.length || !userId) return;
+    const subscribe = subscribeToPeerRef.current;
+    if (!subscribe) return;
+    let delay = 0;
+    for (const peerId of peerIds) {
+      if (!peerId || peerId === userId) continue;
+      const targetId = peerId;
+      window.setTimeout(() => {
+        subscribe(targetId);
+      }, delay);
+      delay += 40;
+    }
+  }, [peerIds, userId]);
 
   const connection = !userId
     ? { userId, status: "idle" as const, error: null }

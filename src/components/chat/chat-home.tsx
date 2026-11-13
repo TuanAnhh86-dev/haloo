@@ -227,10 +227,19 @@ export function ChatHome() {
     saveSelectedFolders, recallSelectedMessages, deleteSelectedMessages,
   } = useChatController();
   const activePeerId = activeConversation?.kind === "direct" ? activeConversation.participant.id : null;
+  const conversationPeerIds = useMemo(() => {
+    const ids: string[] = [];
+    for (const conv of conversations) {
+      if (conv.kind === "direct" && conv.participant?.id) {
+        ids.push(conv.participant.id);
+      }
+    }
+    return ids;
+  }, [conversations]);
   const {
     presenceByUserId,
     presenceSynced,
-  } = useOnlinePresence(currentUserId, activePeerId);
+  } = useOnlinePresence(currentUserId, activePeerId, conversationPeerIds);
   const currentUserPresence = currentUserId ? presenceByUserId[currentUserId] ?? null : null;
   const activePeerPresence = activePeerId
     ? getPresenceForUser(presenceByUserId, presenceSynced, activePeerId)
