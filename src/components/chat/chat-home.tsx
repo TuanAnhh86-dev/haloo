@@ -1163,7 +1163,7 @@ export function ChatHome() {
             setDragTargetZone(null);
           }}
         >
-          <header className="flex h-[72px] shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 sm:h-[88px] sm:px-5">
+          <header className="relative z-30 flex h-[72px] shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 sm:h-[88px] sm:px-5">
             <div className="flex min-w-0 items-center gap-3">
               <button
                 aria-label="Quay lại danh sách"
@@ -1223,6 +1223,7 @@ export function ChatHome() {
                 <ConversationCall
                   conversationId={activeConversationView.id}
                   currentUserId={currentUserId}
+                  currentUserProfile={currentProfile}
                   isGroup={activeConversationView.kind === "group"}
                   participant={activeConversationView.participant}
                 />
@@ -1234,6 +1235,7 @@ export function ChatHome() {
                   className="relative grid size-11 shrink-0 place-items-center rounded-full text-[var(--call-info)] transition-colors hover:bg-[var(--call-info)]/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                   data-tooltip="Thông tin đoạn chat"
                   data-tooltip-pos="bottom"
+                  data-tooltip-align="right"
                   onClick={() => setIsConversationDetailsOpen((open) => !open)}
                   type="button"
                 >

@@ -605,7 +605,7 @@ button.motion-card {
 
 [data-tooltip]::after {
   position: absolute;
-  z-index: 60;
+  z-index: 100;
   bottom: calc(100% + 0.45rem);
   left: 50%;
   max-width: min(22rem, calc(100vw - 2rem));
@@ -636,11 +636,10 @@ button.motion-card {
 [data-tooltip]:hover::after,
 [data-tooltip]:focus-visible::after {
   transform: translate(-50%, 0) scale(1);
-  opacity: 1;
+  opacity: 1 !important;
 }
 
-[data-tooltip=""]::after,
-button:disabled[data-tooltip]::after {
+[data-tooltip=""]::after {
   display: none !important;
 }
 
@@ -654,6 +653,20 @@ button:disabled[data-tooltip]::after {
 [data-tooltip-pos="bottom"]:hover::after,
 [data-tooltip-pos="bottom"]:focus-visible::after {
   transform: translate(-50%, 0) scale(1);
+  opacity: 1 !important;
+}
+
+/* Tooltip positioned at the bottom and aligned to the right (e.g. for rightmost buttons) */
+[data-tooltip-pos="bottom"][data-tooltip-align="right"]::after {
+  left: auto;
+  right: 0;
+  transform: translate(0, -0.18rem) scale(0.98);
+}
+
+[data-tooltip-pos="bottom"][data-tooltip-align="right"]:hover::after,
+[data-tooltip-pos="bottom"][data-tooltip-align="right"]:focus-visible::after {
+  transform: translate(0, 0) scale(1);
+  opacity: 1 !important;
 }
 
 /* Tooltip positioned to the right */
@@ -668,6 +681,7 @@ button:disabled[data-tooltip]::after {
 [data-tooltip-pos="right"]:hover::after,
 [data-tooltip-pos="right"]:focus-visible::after {
   transform: translate(0, -50%) scale(1);
+  opacity: 1 !important;
 }
 
 /* Tooltip positioned to the left */
@@ -682,6 +696,7 @@ button:disabled[data-tooltip]::after {
 [data-tooltip-pos="left"]:hover::after,
 [data-tooltip-pos="left"]:focus-visible::after {
   transform: translate(0, -50%) scale(1);
+  opacity: 1 !important;
 }
 
 @media (max-width: 767px) {
