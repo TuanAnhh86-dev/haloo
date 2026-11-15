@@ -661,6 +661,7 @@ button.motion-card {
   left: auto;
   right: 0;
   transform: translate(0, -0.18rem) scale(0.98);
+  transform-origin: top right;
 }
 
 [data-tooltip-pos="bottom"][data-tooltip-align="right"]:hover::after,
@@ -699,6 +700,12 @@ button.motion-card {
   opacity: 1 !important;
 }
 
+@media (hover: none) and (pointer: coarse) {
+  [data-tooltip]::after {
+    display: none !important;
+  }
+}
+
 @media (max-width: 767px) {
   .chat-ui-scale[data-mobile-keyboard-open="true"] .chat-composer-safe-area {
     padding-bottom: env(safe-area-inset-bottom, 0px);
@@ -707,10 +714,6 @@ button.motion-card {
   [data-message-quick-reaction] {
     opacity: 1 !important;
     pointer-events: auto !important;
-  }
-
-  [data-tooltip]::after {
-    display: none;
   }
 
   [data-message-action-toolbar] {

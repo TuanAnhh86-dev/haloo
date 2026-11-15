@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import { Icon } from "@/components/chat/shared/chat-icons";
 import { ProfileAvatar } from "@/components/chat/shared/user-avatar";
 import { createClient } from "@/lib/supabase/client";
@@ -76,9 +77,69 @@ export function ConversationCall({
   const [channelAttempt, setChannelAttempt] = useState(0);
   const [canRetryCallChannel, setCanRetryCallChannel] = useState(false);
   const [audioDeviceLabel, setAudioDeviceLabel] = useState<string>("Micrô và loa mặc định");
+  const isMounted = useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false,
+  );
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const channelErrorRef = useRef<string | null>(null);
 
   const isScreenSharing = Boolean(screenStream);
+
+  // Listen to browser fullscreen changes
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const updateFullscreen = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener("fullscreenchange", updateFullscreen);
+    return () => {
+      document.removeEventListener("fullscreenchange", updateFullscreen);
+    };
+  }, []);
+
+  const enterFullscreen = useCallback(async () => {
+    if (typeof document === "undefined") return;
+    try {
+      if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+        await document.documentElement.requestFullscreen();
+      }
+    } catch {
+      // Graceful fallback if browser restricts auto-fullscreen
+    }
+  }, []);
+
+  const exitFullscreen = useCallback(async () => {
+    if (typeof document === "undefined") return;
+    try {
+      if (document.fullscreenElement && document.exitFullscreen) {
+        await document.exitFullscreen();
+      }
+    } catch {
+      // Graceful fallback
+    }
+  }, []);
+
+  const toggleFullscreen = useCallback(async () => {
+    if (typeof document === "undefined") return;
+    if (!document.fullscreenElement) {
+      await enterFullscreen();
+    } else {
+      await exitFullscreen();
+    }
+  }, [enterFullscreen, exitFullscreen]);
+
+  // Lock body scroll when a call modal is open
+  useEffect(() => {
+    if (session) {
+      const originalOverflow = document.body.style.overflow;
+      document.body.style.overflow = "hidden";
+      return () => {
+        document.body.style.overflow = originalOverflow;
+      };
+    }
+  }, [session]);
 
   const updateSession = useCallback((next: CallSession | null) => {
     sessionRef.current = next;
@@ -87,6 +148,9 @@ export function ConversationCall({
   }, []);
 
   const clearMedia = useCallback(() => {
+    if (typeof document !== "undefined" && document.fullscreenElement && document.exitFullscreen) {
+      void document.exitFullscreen().catch(() => {});
+    }
     for (const connection of peerConnectionsRef.current.values()) {
       connection.onicecandidate = null;
       connection.ontrack = null;
@@ -112,15 +176,18 @@ export function ConversationCall({
   useEffect(() => {
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.enumerateDevices) return;
     const fetchDevices = () => {
+      const cleanLabel = (label: string) =>
+        label.replace(/^(Default|Communications)\s*-\s*/i, "").trim();
+
       navigator.mediaDevices
         .enumerateDevices()
         .then((devices) => {
           const audioInput = devices.find((d) => d.kind === "audioinput" && d.label);
           const audioOutput = devices.find((d) => d.kind === "audiooutput" && d.label);
           if (audioInput?.label) {
-            setAudioDeviceLabel(audioInput.label);
+            setAudioDeviceLabel(cleanLabel(audioInput.label) || audioInput.label);
           } else if (audioOutput?.label) {
-            setAudioDeviceLabel(audioOutput.label);
+            setAudioDeviceLabel(cleanLabel(audioOutput.label) || audioOutput.label);
           } else {
             setAudioDeviceLabel("Thiết bị âm thanh hệ thống");
           }
@@ -195,6 +262,9 @@ export function ConversationCall({
         screenStreamRef.current
           .getTracks()
           .forEach((track) => connection.addTrack(track, screenStreamRef.current!));
+      }
+      if (!connection.getTransceivers().some((t) => t.receiver.track.kind === "video")) {
+        connection.addTransceiver("video", { direction: "sendrecv" });
       }
       connection.onicecandidate = (event) => {
         if (!event.candidate || sessionRef.current?.id !== call.id) return;
@@ -396,7 +466,7 @@ export function ConversationCall({
   }, [session?.id, session?.startedAt, session?.status]);
 
   const primaryParticipant = members[0] ?? participant;
-  const elapsedLabel = `${Math.floor(elapsedSeconds / 60)}:${String(elapsedSeconds % 60).padStart(2, "0")}`;
+  const elapsedLabel = `${String(Math.floor(elapsedSeconds / 60)).padStart(2, "0")}:${String(elapsedSeconds % 60).padStart(2, "0")}`;
 
   async function startCall(media: CallMedia) {
     if (!participant.id) return;
@@ -436,6 +506,7 @@ export function ConversationCall({
       setIsCameraOff(true);
       setIsMuted(false);
       updateSession(call);
+      void enterFullscreen();
       const target = isGroup ? undefined : primaryParticipant.id;
       const channel = channelRef.current;
       const status = await channel.send({
@@ -488,6 +559,7 @@ export function ConversationCall({
       setIsCameraOff(true);
       setIsMuted(false);
       updateSession({ ...current, status: "active", startedAt: Date.now() });
+      void enterFullscreen();
       const channel = channelRef.current;
       const status = await channel!.send({
         type: "broadcast",
@@ -511,6 +583,7 @@ export function ConversationCall({
   async function declineCall() {
     const current = sessionRef.current;
     if (!current) return;
+    void exitFullscreen();
     try {
       const status = await channelRef.current?.send({
         type: "broadcast",
@@ -526,6 +599,7 @@ export function ConversationCall({
 
   async function endCall() {
     const current = sessionRef.current;
+    void exitFullscreen();
     if (current) {
       try {
         const status = await channelRef.current?.send({
@@ -554,7 +628,9 @@ export function ConversationCall({
     }
     setScreenStream(null);
     for (const connection of peerConnectionsRef.current.values()) {
-      const videoSender = connection.getSenders().find((s) => s.track?.kind === "video");
+      const videoSender =
+        connection.getTransceivers().find((t) => t.receiver.track.kind === "video")?.sender ??
+        connection.getSenders().find((s) => s.track?.kind === "video");
       if (videoSender) {
         const cameraTrack = !isCameraOff ? localStreamRef.current?.getVideoTracks()[0] ?? null : null;
         void videoSender.replaceTrack(cameraTrack);
@@ -583,7 +659,9 @@ export function ConversationCall({
       };
 
       for (const connection of peerConnectionsRef.current.values()) {
-        const videoSender = connection.getSenders().find((s) => s.track?.kind === "video");
+        const videoSender =
+          connection.getTransceivers().find((t) => t.receiver.track.kind === "video")?.sender ??
+          connection.getSenders().find((s) => s.track?.kind === "video");
         if (videoSender) {
           await videoSender.replaceTrack(videoTrack);
         } else {
@@ -619,7 +697,9 @@ export function ConversationCall({
 
         if (videoTrack && !screenStreamRef.current) {
           for (const connection of peerConnectionsRef.current.values()) {
-            const videoSender = connection.getSenders().find((s) => s.track?.kind === "video");
+            const videoSender =
+              connection.getTransceivers().find((t) => t.receiver.track.kind === "video")?.sender ??
+              connection.getSenders().find((s) => s.track?.kind === "video");
             if (videoSender) {
               await videoSender.replaceTrack(videoTrack);
             } else if (cameraStream) {
@@ -637,7 +717,9 @@ export function ConversationCall({
       });
       if (!screenStreamRef.current) {
         for (const connection of peerConnectionsRef.current.values()) {
-          const videoSender = connection.getSenders().find((s) => s.track?.kind === "video");
+          const videoSender =
+            connection.getTransceivers().find((t) => t.receiver.track.kind === "video")?.sender ??
+            connection.getSenders().find((s) => s.track?.kind === "video");
           if (videoSender) {
             void videoSender.replaceTrack(null);
           }
@@ -721,56 +803,71 @@ export function ConversationCall({
         </div>
       ) : null}
 
-      {/* Fullscreen Voice Call Screen (Pure black #000000 matching Messenger reference) */}
-      {session ? (
-        <section
-          aria-label={session.media === "video" ? "Cuộc gọi video" : "Cuộc gọi thoại"}
-          aria-modal="true"
-          className="fixed inset-0 z-[100] flex h-[100dvh] min-h-0 w-screen flex-col overflow-hidden bg-black text-white select-none"
-          role="dialog"
-        >
-          {/* Top Header: Caller Profile (Left) & Device Toast (Right) */}
-          <header className="flex shrink-0 items-center justify-between px-6 pt-5 pb-3">
-            {/* Top-Left: Caller avatar, display name, encrypted badge */}
-            <div className="flex items-center gap-3">
-              <ProfileAvatar
-                className="size-10 shrink-0 text-sm ring-1 ring-white/10"
-                profile={currentUserProfile ?? { id: currentUserId, username: null, display_name: "Bạn", avatar_url: null }}
-              />
-              <div className="min-w-0">
-                <p className="truncate text-sm font-semibold text-white">
-                  {currentUserProfile?.display_name || "Bạn"}
-                </p>
-                <div className="flex items-center gap-1.5 text-xs text-[#a8adb4]">
-                  <Icon className="size-3 shrink-0 text-[#a8adb4]" name="lock" />
-                  <span>Được mã hóa đầu cuối</span>
+      {/* Fullscreen Voice Call Screen (Pure black #000000 portaled directly to document.body) */}
+      {isMounted && session && typeof document !== "undefined" ?
+        createPortal(
+          <section
+            aria-label={session.media === "video" ? "Cuộc gọi video" : "Cuộc gọi thoại"}
+            aria-modal="true"
+            className="fixed inset-0 z-[99999] flex h-[100dvh] min-h-0 w-screen flex-col overflow-hidden bg-black text-white select-none"
+            role="dialog"
+          >
+            {/* Top Header: Caller Profile (Left) & Device Toast (Right) */}
+            <header className="flex shrink-0 items-center justify-between px-6 pt-5 pb-3">
+              {/* Top-Left: Caller avatar, display name, encrypted badge */}
+              <div className="flex items-center gap-3">
+                <ProfileAvatar
+                  className="size-10 shrink-0 text-sm ring-1 ring-white/10"
+                  profile={currentUserProfile ?? { id: currentUserId, username: null, display_name: "Bạn", avatar_url: null }}
+                />
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold text-white">
+                    {currentUserProfile?.display_name || "Bạn"}
+                  </p>
+                  <div className="flex items-center gap-1.5 text-xs text-[#a8adb4]">
+                    <Icon className="size-3 shrink-0 text-[#a8adb4]" name="lock" />
+                    <span>Được mã hóa đầu cuối</span>
+                  </div>
                 </div>
               </div>
-            </div>
 
-            {/* Top-Right: Device Pill & More button */}
-            <div className="flex items-center gap-3">
-              <div className="hidden sm:flex items-center gap-2.5 rounded-2xl bg-[#242424] px-3.5 py-2 text-xs text-white border border-white/5 shadow-md max-w-[min(26rem,calc(100vw-10rem))]">
-                <Icon className="size-4 shrink-0 text-white/80" name="headphones" />
-                <span className="truncate">
-                  Micrô và loa được kết nối: <span className="font-normal text-white/90">{audioDeviceLabel}</span>
-                </span>
+              {/* Top-Right: Device Pill, Fullscreen Toggle & More button */}
+              <div className="flex items-center gap-3">
+                <div
+                  className="hidden sm:flex items-center gap-2.5 rounded-2xl bg-[#242424] px-3.5 py-2 text-xs text-white border border-white/5 shadow-md max-w-[min(26rem,calc(100vw-10rem))]"
+                  title={`Micrô và loa được kết nối: ${audioDeviceLabel}`}
+                >
+                  <Icon className="size-4 shrink-0 text-white/80" name="headphones" />
+                  <span className="truncate">
+                    Micrô và loa được kết nối: <span className="font-normal text-white/90">{audioDeviceLabel}</span>
+                  </span>
+                </div>
+                <button
+                  aria-label={isFullscreen ? "Thu nhỏ màn hình" : "Toàn màn hình"}
+                  className="relative grid size-9 shrink-0 place-items-center rounded-full text-white/80 transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                  data-tooltip={isFullscreen ? "Thu nhỏ màn hình" : "Toàn màn hình"}
+                  data-tooltip-pos="bottom"
+                  data-tooltip-align="right"
+                  onClick={() => void toggleFullscreen()}
+                  type="button"
+                >
+                  <Icon className="size-4" name={isFullscreen ? "minimize" : "maximize"} />
+                </button>
+                <button
+                  aria-label="Tùy chọn cuộc gọi"
+                  className="relative grid size-9 shrink-0 place-items-center rounded-full text-white/80 transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                  data-tooltip="Tùy chọn khác"
+                  data-tooltip-pos="bottom"
+                  data-tooltip-align="right"
+                  onClick={() => {
+                    setCallNotice("Các tùy chọn cài đặt nâng cao sẽ sớm được bổ sung.");
+                  }}
+                  type="button"
+                >
+                  <Icon className="size-5" name="more" />
+                </button>
               </div>
-              <button
-                aria-label="Tùy chọn cuộc gọi"
-                className="grid size-9 shrink-0 place-items-center rounded-full text-white/80 transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-                data-tooltip="Tùy chọn khác"
-                data-tooltip-pos="bottom"
-                data-tooltip-align="right"
-                onClick={() => {
-                  setCallNotice("Các tùy chọn cài đặt nâng cao sẽ sớm được bổ sung.");
-                }}
-                type="button"
-              >
-                <Icon className="size-5" name="more" />
-              </button>
-            </div>
-          </header>
+            </header>
 
           {/* Call Notice / Error banner */}
           {callError || callNotice ? (
@@ -802,7 +899,7 @@ export function ConversationCall({
                   muted
                   playsInline
                   ref={(el) => {
-                    if (el) el.srcObject = screenStream;
+                    if (el && el.srcObject !== screenStream) el.srcObject = screenStream;
                   }}
                 />
                 <div className="absolute bottom-3 left-3 flex items-center gap-2 rounded-lg bg-black/70 px-3 py-1.5 text-xs text-white backdrop-blur-md">
@@ -810,18 +907,19 @@ export function ConversationCall({
                   <span>Bạn đang chia sẻ màn hình</span>
                 </div>
               </div>
-            ) : Object.values(remoteStreams).some((s) => s.getVideoTracks().length > 0) ? (
+            ) : Object.values(remoteStreams).some((s) => s.getVideoTracks().some((t) => t.enabled && !t.muted)) ? (
               <div className="relative flex max-h-[68vh] w-full max-w-5xl items-center justify-center overflow-hidden rounded-2xl border border-white/10 bg-black">
                 {Object.entries(remoteStreams)
-                  .filter(([, s]) => s.getVideoTracks().length > 0)
+                  .filter(([, s]) => s.getVideoTracks().some((t) => t.enabled && !t.muted))
                   .map(([peerId, stream]) => (
                     <video
                       autoPlay
                       className="max-h-[68vh] w-auto max-w-full object-contain"
                       key={peerId}
+                      muted
                       playsInline
                       ref={(el) => {
-                        if (el) el.srcObject = stream;
+                        if (el && el.srcObject !== stream) el.srcObject = stream;
                       }}
                     />
                   ))}
@@ -953,7 +1051,7 @@ export function ConversationCall({
                 <div className="flex justify-center pt-1">
                   <button
                     aria-label={session.status === "outgoing" ? "Hủy cuộc gọi" : "Kết thúc cuộc gọi"}
-                    className="grid size-14 sm:size-16 place-items-center rounded-full bg-[#ff3b30] text-white shadow-xl transition-all hover:bg-[#e0352b] hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                    className="relative grid size-14 sm:size-16 place-items-center rounded-full bg-[#ff3b30] text-white shadow-xl transition-all hover:bg-[#e0352b] hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                     data-tooltip={session.status === "outgoing" ? "Hủy cuộc gọi" : "Kết thúc cuộc gọi"}
                     data-tooltip-pos="top"
                     onClick={() => void endCall()}
@@ -965,7 +1063,8 @@ export function ConversationCall({
               </div>
             )}
           </footer>
-        </section>
+        </section>,
+        document.body,
       ) : null}
     </>
   );
