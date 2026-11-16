@@ -74,6 +74,7 @@ export function MessageActionMenu({
   const [burstId, setBurstId] = useState(0);
   const [burstPosition, setBurstPosition] = useState<{ left: number; top: number } | null>(null);
   const [burstEmoji, setBurstEmoji] = useState<string | null>(null);
+  const [menuPlacement, setMenuPlacement] = useState<"below" | "above">("below");
   const isFolderMessage = Boolean(message.attachments?.some((attachment) => attachment.folder_name));
   const imageCount = message.attachments?.filter((attachment) => attachment.file_kind === "image").length ?? 0;
   const supportsSave = isFolderMessage || imageCount > 0;
@@ -179,6 +180,7 @@ export function MessageActionMenu({
       const spaceBelow = Math.max(0, viewport.bottom - rect.bottom - 8);
       const placement = spaceBelow >= 280 || spaceBelow >= spaceAbove ? "below" : "above";
       const availableSpace = placement === "below" ? spaceBelow : spaceAbove;
+      setMenuPlacement(placement);
       region.dataset.menuPlacement = placement;
       region.style.setProperty("--message-menu-max-height", `${Math.max(64, Math.min(352, availableSpace))}px`);
     }
@@ -259,7 +261,15 @@ export function MessageActionMenu({
             <Icon className="size-[18px]" name="more" />
           </ActionButton>
           {isOpen ? (
-            <div aria-label="Thao tác tin nhắn" data-message-action-menu="true" className={`absolute ${isOwn ? "left-0" : "right-0"} top-full z-40 mt-1 w-[min(12rem,calc(100vw-1.5rem))] overflow-y-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-1 shadow-xl`} role="menu" style={{ maxHeight: "var(--message-menu-max-height, 22rem)" }}>
+            <div
+              aria-label="Thao tác tin nhắn"
+              data-message-action-menu="true"
+              className={`absolute ${isOwn ? "left-0" : "right-0"} ${
+                menuPlacement === "above" ? "bottom-full mb-1.5" : "top-full mt-1.5"
+              } z-50 w-[min(13rem,calc(100vw-2rem))] overflow-y-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-1 shadow-2xl`}
+              role="menu"
+              style={{ maxHeight: "var(--message-menu-max-height, 22rem)" }}
+            >
               <Action label="Trả lời tin nhắn" onClick={() => { setPickerOpen(false); onReply(); }} />
               {supportsCopy ? <Action label="Sao chép" onClick={() => { setPickerOpen(false); onCopy(); }} /> : null}
               {supportsSave ? <Action label={saveLabel} onClick={() => { setPickerOpen(false); onSave(); }} /> : null}

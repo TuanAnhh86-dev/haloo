@@ -402,11 +402,11 @@ export function ChatAttachmentView({
 
   if (isActuallyVideo) {
     return (
-      <div className="w-[min(18rem,68vw)] overflow-hidden rounded-xl bg-black/20" ref={previewRef}>
+      <div className="w-[min(20rem,calc(100vw-4.5rem))] max-w-full overflow-hidden rounded-2xl bg-black/30 shadow-md" ref={previewRef}>
         {url ? (
           <video
             aria-label={attachment.file_name}
-            className="max-h-64 w-full bg-black"
+            className="max-h-72 w-full max-w-full bg-black object-contain"
             controls
             preload="metadata"
             src={url}

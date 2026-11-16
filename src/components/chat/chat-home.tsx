@@ -1464,7 +1464,12 @@ export function ChatHome() {
                 const isBulkSelected = selectedForwardMessages.some((item) => item.id === message.id);
 
                 return (
-                  <div className={`flex w-full flex-col ${!endsGroup ? "gap-0.5" : "gap-1.5"}`} key={message.client_message_id ?? message.id}>
+                  <div
+                    className={`flex w-full flex-col ${!endsGroup ? "gap-0.5" : "gap-1.5"} ${
+                      activeMessageActionsId === message.id ? "relative z-30" : ""
+                    }`}
+                    key={message.client_message_id ?? message.id}
+                  >
                     {startsNewDay ? (
                       <div
                         aria-label={formatMessageDate(message.created_at)}
@@ -1481,7 +1486,9 @@ export function ChatHome() {
                     <div
                       id={`message-${message.id}`}
                       data-message-index={index}
-                      className={`touch-pan-y flex w-full items-end gap-2 ${isOwnMessage ? "justify-end" : "justify-start"}`}
+                      className={`touch-pan-y flex w-full items-end gap-2 ${isOwnMessage ? "justify-end" : "justify-start"} ${
+                        activeMessageActionsId === message.id ? "relative z-30" : ""
+                      }`}
                       onContextMenu={(event) => {
                         if (message.local_send_state || message.recalled_at) return;
                         if ((event.target as HTMLElement).closest("button, a, input, video, [role='button']")) return;
@@ -1564,14 +1571,16 @@ export function ChatHome() {
                         )
                       ) : null}
                       <div
-                        className={`group/message relative flex min-w-0 w-fit flex-col ${isOwnMessage ? "items-end" : "items-start"}`}
+                        className={`group/message relative flex min-w-0 w-fit flex-col ${isOwnMessage ? "items-end" : "items-start"} ${
+                          activeMessageActionsId === message.id ? "z-30" : ""
+                        }`}
                         data-message-interaction="true"
                         data-message-side={isOwnMessage ? "own" : "incoming"}
                         data-actions-open={activeMessageActionsId === message.id ? "true" : "false"}
                         style={{
                           maxWidth: hasAudioAttachment
-                            ? `min(72%, 27rem, calc(100% - ${isOwnMessage ? "9rem" : "11.5rem"}))`
-                            : `min(72%, calc(100% - ${isOwnMessage ? "9rem" : "11.5rem"}))`,
+                            ? "min(85%, 27rem)"
+                            : "min(85%, 26rem)",
                         }}
                       >
                         <div className="relative w-fit min-w-0 max-w-full">
@@ -1636,11 +1645,7 @@ export function ChatHome() {
                           {images.length ? <ImageGrid attachments={images} isPending={Boolean(message.local_send_state)} onOpenImage={setLightboxAttachment} onDoubleClickImage={() => setReplyTarget(message)} /> : null}
                           {otherFiles.map((attachment) => (
                             <div
-                              className={
-                                attachment.mime_type.startsWith("audio/")
-                                  ? `flex w-full min-w-0 max-w-full ${isOwnMessage ? "justify-end" : "justify-start"}`
-                                  : "w-full min-w-0"
-                              }
+                              className={`flex w-full min-w-0 max-w-full ${isOwnMessage ? "justify-end" : "justify-start"}`}
                               key={attachment.id}
                             >
                               <ChatAttachmentView
@@ -2213,7 +2218,7 @@ export function ChatHome() {
                   <div
                     ref={emojiPickerRef}
                     aria-label="Chọn biểu tượng cảm xúc"
-                    className="absolute bottom-[calc(100%+0.65rem)] left-0 z-20 grid max-h-[min(20rem,50dvh)] w-[min(19rem,calc(100vw-5rem))] grid-cols-5 gap-1 overflow-y-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-2 shadow-md sm:grid-cols-6"
+                    className="absolute bottom-[calc(100%+0.65rem)] right-0 z-40 grid max-h-[min(22rem,50dvh)] w-[min(19rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] grid-cols-5 gap-1 overflow-y-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-2 shadow-2xl sm:grid-cols-6"
                     role="dialog"
                   >
                     {EMOJI_CATALOG.map(({ emoji, name }) => (
