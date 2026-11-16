@@ -58,8 +58,12 @@ export async function proxy(request: NextRequest) {
     return response;
   }
 
-  if (pathname === "/" && !isAuthenticated) {
-    return redirectWithAuthCookies(new URL("/login", request.url));
+  if ((pathname === "/" || pathname.startsWith("/call")) && !isAuthenticated) {
+    const loginUrl = new URL("/login", request.url);
+    if (pathname.startsWith("/call")) {
+      loginUrl.searchParams.set("next", pathname + request.nextUrl.search);
+    }
+    return redirectWithAuthCookies(loginUrl);
   }
 
   const isAddingAccount =
