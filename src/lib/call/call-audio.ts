@@ -1,5 +1,5 @@
 // Web Audio API Ringtone & Audio Tone Synthesizer
-// Clean, dependency-free audio generator that works across all modern browsers.
+// Clean, dependency-free audio generator that works across all modern browsers (Desktop & Mobile).
 
 export function startOutgoingRing(): () => void {
   if (typeof window === "undefined") return () => {};
@@ -17,6 +17,15 @@ export function startOutgoingRing(): () => void {
   } catch {
     return () => {};
   }
+
+  // Mobile browser auto-resume on first user touch
+  const unlock = () => {
+    if (ctx && ctx.state === "suspended") {
+      void ctx.resume();
+    }
+  };
+  window.addEventListener("touchstart", unlock, { once: true, passive: true });
+  window.addEventListener("click", unlock, { once: true, passive: true });
 
   const playPulse = () => {
     if (isStopped || !ctx) return;
@@ -58,6 +67,8 @@ export function startOutgoingRing(): () => void {
 
   return () => {
     isStopped = true;
+    window.removeEventListener("touchstart", unlock);
+    window.removeEventListener("click", unlock);
     if (timer) window.clearInterval(timer);
     if (ctx) {
       void ctx.close().catch(() => {});
@@ -82,6 +93,15 @@ export function startIncomingRing(): () => void {
   } catch {
     return () => {};
   }
+
+  // Mobile browser auto-resume on first user touch
+  const unlock = () => {
+    if (ctx && ctx.state === "suspended") {
+      void ctx.resume();
+    }
+  };
+  window.addEventListener("touchstart", unlock, { once: true, passive: true });
+  window.addEventListener("click", unlock, { once: true, passive: true });
 
   const playChimes = () => {
     if (isStopped || !ctx) return;
@@ -126,6 +146,8 @@ export function startIncomingRing(): () => void {
 
   return () => {
     isStopped = true;
+    window.removeEventListener("touchstart", unlock);
+    window.removeEventListener("click", unlock);
     if (timer) window.clearInterval(timer);
     if (ctx) {
       void ctx.close().catch(() => {});

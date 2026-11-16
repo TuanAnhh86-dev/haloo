@@ -32,6 +32,16 @@ type CallToast = {
   isError?: boolean;
 };
 
+// Robust public STUN servers for cross-device & mobile networks
+const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
+  { urls: "stun:stun.l.google.com:19302" },
+  { urls: "stun:stun1.l.google.com:19302" },
+  { urls: "stun:stun2.l.google.com:19302" },
+  { urls: "stun:stun3.l.google.com:19302" },
+  { urls: "stun:stun4.l.google.com:19302" },
+  { urls: "stun:stun.relay.metered.ca:80" },
+];
+
 function RemoteAudio({ stream }: { stream: MediaStream }) {
   const audioRef = useRef<HTMLAudioElement>(null);
 
@@ -39,7 +49,19 @@ function RemoteAudio({ stream }: { stream: MediaStream }) {
     const audio = audioRef.current;
     if (audio) {
       audio.srcObject = stream;
-      audio.play().catch(() => {});
+      const playPromise = audio.play();
+      if (playPromise !== undefined) {
+        playPromise.catch(() => {
+          // Mobile browser policy: resume playback on user touch/click
+          const resumeAudio = () => {
+            audio.play().catch(() => {});
+            window.removeEventListener("touchstart", resumeAudio);
+            window.removeEventListener("click", resumeAudio);
+          };
+          window.addEventListener("touchstart", resumeAudio, { once: true, passive: true });
+          window.addEventListener("click", resumeAudio, { once: true, passive: true });
+        });
+      }
     }
     return () => {
       if (audio) audio.srcObject = null;
@@ -94,10 +116,11 @@ function CallScreenContent() {
   const screenStreamRef = useRef<MediaStream | null>(null);
   const peerConnectionRef = useRef<RTCPeerConnection | null>(null);
   const queuedCandidatesRef = useRef<RTCIceCandidateInit[]>([]);
-  const iceServersRef = useRef<RTCIceServer[]>([{ urls: "stun:stun.l.google.com:19302" }]);
+  const iceServersRef = useRef<RTCIceServer[]>(DEFAULT_ICE_SERVERS);
   const callEndedRef = useRef(false);
   const stopRingRef = useRef<(() => void) | null>(null);
   const ringIntervalRef = useRef<number | null>(null);
+  const joinIntervalRef = useRef<number | null>(null);
   const callTimeoutRef = useRef<number | null>(null);
 
   const isScreenSharing = Boolean(screenStream);
@@ -226,6 +249,10 @@ function CallScreenContent() {
       window.clearInterval(ringIntervalRef.current);
       ringIntervalRef.current = null;
     }
+    if (joinIntervalRef.current) {
+      window.clearInterval(joinIntervalRef.current);
+      joinIntervalRef.current = null;
+    }
     if (callTimeoutRef.current) {
       window.clearTimeout(callTimeoutRef.current);
       callTimeoutRef.current = null;
@@ -327,18 +354,14 @@ function CallScreenContent() {
     if (!client || !conversationId || !currentUser) return;
     let active = true;
 
-    // 1. Channel for conversation
-    const channel = client.channel(`chat-call:${conversationId}`, {
-      config: { broadcast: { ack: true } },
-    });
+    // 1. Channel for conversation (Primary channel authorized by Supabase RLS)
+    const channel = client.channel(`chat-call:${conversationId}`);
     channelRef.current = channel;
 
     // 2. Personal channel if remote user is known
     let targetUserChannel: ReturnType<typeof client.channel> | null = null;
     if (remoteUserId) {
-      targetUserChannel = client.channel(`user-call:${remoteUserId}`, {
-        config: { broadcast: { ack: true } },
-      });
+      targetUserChannel = client.channel(`user-call:${remoteUserId}`);
       userChannelRef.current = targetUserChannel;
       targetUserChannel.subscribe();
     }
@@ -440,7 +463,10 @@ function CallScreenContent() {
           stopAllRinging();
           setCallStatus("connected");
           const pc = await getOrCreatePeerConnection();
-          const offer = await pc.createOffer();
+          const offer = await pc.createOffer({
+            offerToReceiveAudio: true,
+            offerToReceiveVideo: true,
+          });
           await pc.setLocalDescription(offer);
           await sendSignal({
             type: "offer",
@@ -526,7 +552,9 @@ function CallScreenContent() {
           });
           if (turnRes.ok) {
             const { iceServers } = (await turnRes.json()) as { iceServers: RTCIceServer[] };
-            iceServersRef.current = [{ urls: "stun:stun.l.google.com:19302" }, ...iceServers];
+            if (iceServers && iceServers.length > 0) {
+              iceServersRef.current = [...DEFAULT_ICE_SERVERS, ...iceServers];
+            }
           }
         } catch {
           // Use default STUN fallback
@@ -575,13 +603,29 @@ function CallScreenContent() {
             }, 45000);
           } else {
             setStatusText("Đang kết nối...");
-            // Callee sends join signal
-            await sendSignal({
-              type: "join",
-              callId,
-              conversationId,
-              from: currentUser.id,
-            });
+            // Callee sends join signal immediately and retries every 2 seconds until connected
+            const broadcastJoin = async () => {
+              if (callEndedRef.current) return;
+              await sendSignal({
+                type: "join",
+                callId,
+                conversationId,
+                from: currentUser.id,
+              });
+            };
+
+            await broadcastJoin();
+
+            joinIntervalRef.current = window.setInterval(() => {
+              if (callStatus === "connected" || callEndedRef.current) {
+                if (joinIntervalRef.current) {
+                  window.clearInterval(joinIntervalRef.current);
+                  joinIntervalRef.current = null;
+                }
+                return;
+              }
+              void broadcastJoin();
+            }, 2000);
           }
         } catch (mediaErr) {
           showToast(
@@ -618,6 +662,7 @@ function CallScreenContent() {
     handleClose,
     showToast,
     stopAllRinging,
+    callStatus,
   ]);
 
   // Toggle Microphone
@@ -747,18 +792,18 @@ function CallScreenContent() {
   return (
     <div className="flex h-[100dvh] min-h-screen w-screen flex-col justify-between overflow-hidden bg-black text-white select-none">
       {/* Top Header: Caller Profile (Left) & Controls (Right) */}
-      <header className="flex shrink-0 items-center justify-between px-6 pt-5 pb-3">
+      <header className="flex shrink-0 items-center justify-between px-4 sm:px-6 pt-[max(1rem,env(safe-area-inset-top))] pb-3">
         {/* Left: Current User Profile & Encrypted Indicator */}
         <div className="flex items-center gap-3">
           <ProfileAvatar
-            className="size-10 shrink-0 text-sm ring-1 ring-white/10"
+            className="size-9 sm:size-10 shrink-0 text-xs sm:text-sm ring-1 ring-white/10"
             profile={currentUser ?? { id: "user", username: null, display_name: "Bạn", avatar_url: null }}
           />
           <div className="min-w-0">
-            <p className="truncate text-sm font-semibold text-white tracking-tight">
+            <p className="truncate text-xs sm:text-sm font-semibold text-white tracking-tight">
               {currentUser?.display_name || "Bạn"}
             </p>
-            <div className="flex items-center gap-1.5 text-xs text-[#a8adb4]">
+            <div className="flex items-center gap-1.5 text-[11px] sm:text-xs text-[#a8adb4]">
               <Icon className="size-3 shrink-0 text-[#a8adb4]" name="lock" />
               <span>Được mã hóa đầu cuối</span>
             </div>
@@ -766,10 +811,10 @@ function CallScreenContent() {
         </div>
 
         {/* Right: Fullscreen toggle & More options button */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2">
           <button
             aria-label={isFullscreen ? "Thu nhỏ màn hình" : "Toàn màn hình"}
-            className="relative grid size-9 shrink-0 place-items-center rounded-full text-white/80 transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+            className="relative grid size-9 shrink-0 place-items-center rounded-full text-white/80 transition-colors hover:bg-white/10 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
             data-tooltip={isFullscreen ? "Thu nhỏ" : "Toàn màn hình"}
             data-tooltip-pos="bottom"
             data-tooltip-align="right"
@@ -781,7 +826,7 @@ function CallScreenContent() {
 
           <button
             aria-label="Tùy chọn cuộc gọi"
-            className="relative grid size-9 shrink-0 place-items-center rounded-full text-white/80 transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+            className="relative grid size-9 shrink-0 place-items-center rounded-full text-white/80 transition-colors hover:bg-white/10 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
             data-tooltip="Tùy chọn khác"
             data-tooltip-pos="bottom"
             data-tooltip-align="right"
@@ -796,10 +841,10 @@ function CallScreenContent() {
       </header>
 
       {/* Floating Toast Notification Container (Top Right - Messenger style) */}
-      <div className="fixed top-16 right-6 z-50 flex flex-col items-end gap-2.5 max-w-sm pointer-events-none">
+      <div className="fixed top-14 sm:top-16 right-4 sm:right-6 z-50 flex flex-col items-end gap-2 max-w-[calc(100vw-2rem)] sm:max-w-sm pointer-events-none">
         {toasts.map((toast) => (
           <div
-            className="pointer-events-auto flex items-center gap-3 rounded-2xl bg-[#242526]/95 backdrop-blur-md px-4 py-2.5 text-xs text-[#e4e6eb] border border-white/10 shadow-2xl transition-all duration-300 animate-in fade-in slide-in-from-top-2"
+            className="pointer-events-auto flex items-center gap-3 rounded-2xl bg-[#242526]/95 backdrop-blur-md px-3.5 sm:px-4 py-2 sm:py-2.5 text-xs text-[#e4e6eb] border border-white/10 shadow-2xl transition-all duration-300 animate-in fade-in slide-in-from-top-2"
             key={toast.id}
           >
             <Icon
@@ -820,7 +865,7 @@ function CallScreenContent() {
       </div>
 
       {/* Main Canvas: Avatar & Name or Active Video */}
-      <main className="relative flex min-h-0 flex-1 flex-col items-center justify-center p-6">
+      <main className="relative flex min-h-0 flex-1 flex-col items-center justify-center p-4 sm:p-6">
         {screenStream ? (
           <div className="relative flex max-h-[72vh] w-full max-w-5xl items-center justify-center overflow-hidden rounded-2xl border border-white/10 bg-black shadow-2xl">
             <video
@@ -858,21 +903,21 @@ function CallScreenContent() {
             <div className="relative flex items-center justify-center">
               {callStatus !== "connected" && callStatus !== "ended" ? (
                 <>
-                  <div className="absolute size-44 sm:size-52 rounded-full bg-blue-500/15 animate-ping" />
-                  <div className="absolute size-40 sm:size-48 rounded-full border border-blue-500/30 animate-pulse" />
+                  <div className="absolute size-36 sm:size-52 rounded-full bg-blue-500/15 animate-ping" />
+                  <div className="absolute size-32 sm:size-48 rounded-full border border-blue-500/30 animate-pulse" />
                 </>
               ) : null}
               <ProfileAvatar
-                className="size-36 sm:size-44 text-5xl rounded-full shadow-2xl ring-2 ring-white/10 relative z-10"
+                className="size-32 sm:size-44 text-4xl sm:text-5xl rounded-full shadow-2xl ring-2 ring-white/10 relative z-10"
                 profile={
                   remoteUser ?? { id: "remote", username: null, display_name: "Đoạn chat", avatar_url: null }
                 }
               />
             </div>
-            <h2 className="mt-5 text-2xl sm:text-3xl font-semibold text-white tracking-tight">
+            <h2 className="mt-4 sm:mt-5 text-xl sm:text-3xl font-semibold text-white tracking-tight">
               {remoteUser?.display_name || "Đoạn chat"}
             </h2>
-            <p className="mt-2 text-sm text-[#999999]" role="status">
+            <p className="mt-1.5 sm:mt-2 text-xs sm:text-sm text-[#999999]" role="status">
               {callStatus === "connected" ? elapsedLabel : statusText}
             </p>
           </div>
@@ -880,7 +925,7 @@ function CallScreenContent() {
 
         {/* Local Video PiP Tile (when Camera is enabled) */}
         {!isCameraOff && localStream ? (
-          <div className="fixed bottom-28 right-6 z-40 h-44 w-32 overflow-hidden rounded-2xl border border-white/20 bg-[#1e1e1e] shadow-2xl">
+          <div className="fixed bottom-24 right-4 sm:bottom-28 sm:right-6 z-40 h-36 w-26 sm:h-44 sm:w-32 overflow-hidden rounded-2xl border border-white/20 bg-[#1e1e1e] shadow-2xl">
             <video
               autoPlay
               className="h-full w-full object-cover scale-x-[-1]"
@@ -903,12 +948,12 @@ function CallScreenContent() {
       </main>
 
       {/* Bottom Footer Controls */}
-      <footer className="flex shrink-0 flex-col items-center gap-4 pb-8 pt-3">
-        <div className="flex items-center justify-center gap-4 sm:gap-6">
+      <footer className="flex shrink-0 flex-col items-center gap-3 sm:gap-4 pb-[max(1.75rem,env(safe-area-inset-bottom))] pt-2 px-4">
+        <div className="flex items-center justify-center gap-3 sm:gap-6">
           {/* Button 1: Share screen */}
           <button
             aria-label={isScreenSharing ? "Dừng chia sẻ màn hình" : "Chia sẻ màn hình"}
-            className={`relative grid size-12 sm:size-14 place-items-center rounded-full transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
+            className={`relative grid size-12 sm:size-14 place-items-center rounded-full transition-all active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
               isScreenSharing
                 ? "bg-[var(--accent)] text-white hover:bg-[var(--accent-strong)]"
                 : "bg-[#3a3b3c] text-white hover:bg-[#4e4f50]"
@@ -924,7 +969,7 @@ function CallScreenContent() {
           {/* Button 2: Add person */}
           <button
             aria-label="Thêm người"
-            className="relative grid size-12 sm:size-14 place-items-center rounded-full bg-[#3a3b3c] text-white transition-all hover:bg-[#4e4f50] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+            className="relative grid size-12 sm:size-14 place-items-center rounded-full bg-[#3a3b3c] text-white transition-all hover:bg-[#4e4f50] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
             data-tooltip="Thêm người"
             data-tooltip-pos="top"
             onClick={() => {
@@ -939,7 +984,7 @@ function CallScreenContent() {
           <button
             aria-label={isCameraOff ? "Bật camera" : "Tắt camera"}
             aria-pressed={!isCameraOff}
-            className={`relative grid size-12 sm:size-14 place-items-center rounded-full transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
+            className={`relative grid size-12 sm:size-14 place-items-center rounded-full transition-all active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
               isCameraOff
                 ? "bg-[#3a3b3c] text-white hover:bg-[#4e4f50]"
                 : "bg-white text-black hover:bg-white/90"
@@ -956,7 +1001,7 @@ function CallScreenContent() {
           <button
             aria-label={isMuted ? "Bật micro" : "Tắt micro"}
             aria-pressed={!isMuted}
-            className={`relative grid size-12 sm:size-14 place-items-center rounded-full transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
+            className={`relative grid size-12 sm:size-14 place-items-center rounded-full transition-all active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
               isMuted
                 ? "bg-[#3a3b3c] text-[#ff6b6b] hover:bg-[#4e4f50]"
                 : "bg-[#3a3b3c] text-white hover:bg-[#4e4f50]"
@@ -971,7 +1016,7 @@ function CallScreenContent() {
         </div>
 
         {/* Centered Red End Call Button */}
-        <div className="flex justify-center pt-1">
+        <div className="flex justify-center pt-0.5">
           <button
             aria-label="Kết thúc cuộc gọi"
             className="relative grid size-14 sm:size-16 place-items-center rounded-full bg-[#ff3b30] text-white shadow-xl transition-all hover:bg-[#e0352b] hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
@@ -980,7 +1025,7 @@ function CallScreenContent() {
             onClick={() => void endCall()}
             type="button"
           >
-            <Icon className="size-7 rotate-[135deg]" name="phone" />
+            <Icon className="size-6 sm:size-7 rotate-[135deg]" name="phone" />
           </button>
         </div>
       </footer>

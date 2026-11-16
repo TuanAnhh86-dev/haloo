@@ -6,7 +6,7 @@ import { Icon } from "@/components/chat/shared/chat-icons";
 import { ProfileAvatar } from "@/components/chat/shared/user-avatar";
 import { createClient } from "@/lib/supabase/client";
 import { startIncomingRing } from "@/lib/call/call-audio";
-import type { UserProfile } from "@/types/chat";
+import type { Conversation, UserProfile } from "@/types/chat";
 
 type CallMedia = "audio" | "video";
 
@@ -32,16 +32,19 @@ type IncomingCall = {
 
 export function IncomingCallNotifier({
   currentUserId,
+  conversations = [],
 }: {
   currentUserId: string | null;
+  conversations?: Conversation[];
 }) {
   const router = useRouter();
   const client = useMemo(() => createClient(), []);
   const [incomingCall, setIncomingCall] = useState<IncomingCall | null>(null);
   const stopRingRef = useRef<(() => void) | null>(null);
   const timeoutRef = useRef<number | null>(null);
+  const activeNotificationRef = useRef<Notification | null>(null);
 
-  // Stop ring helper
+  // Stop ring and clear system notification
   const stopRinging = useCallback(() => {
     if (stopRingRef.current) {
       stopRingRef.current();
@@ -50,6 +53,10 @@ export function IncomingCallNotifier({
     if (timeoutRef.current) {
       window.clearTimeout(timeoutRef.current);
       timeoutRef.current = null;
+    }
+    if (activeNotificationRef.current) {
+      activeNotificationRef.current.close();
+      activeNotificationRef.current = null;
     }
   }, []);
 
@@ -60,35 +67,89 @@ export function IncomingCallNotifier({
     };
   }, [stopRinging]);
 
-  // Subscribe to personal incoming call channel
+  // Request browser notification permission for system notification bar
   useEffect(() => {
-    if (!client || !currentUserId) return;
-    let active = true;
+    if (typeof window === "undefined" || !("Notification" in window)) return;
+    if (Notification.permission === "default") {
+      const handleUserGesture = () => {
+        void Notification.requestPermission();
+      };
+      window.addEventListener("click", handleUserGesture, { once: true, passive: true });
+      window.addEventListener("touchstart", handleUserGesture, { once: true, passive: true });
+      return () => {
+        window.removeEventListener("click", handleUserGesture);
+        window.removeEventListener("touchstart", handleUserGesture);
+      };
+    }
+  }, []);
 
-    const channel = client.channel(`user-call:${currentUserId}`, {
-      config: { broadcast: { ack: true } },
-    });
+  // Accept incoming call
+  const acceptCall = useCallback(() => {
+    if (!incomingCall) return;
+    stopRinging();
 
-    channel.on("broadcast", { event: "signal" }, ({ payload }) => {
-      if (!active || !payload || typeof payload !== "object") return;
-      const signal = payload as CallSignal;
+    const { callId, conversationId, media } = incomingCall;
+    setIncomingCall(null);
 
-      if (signal.from === currentUserId) return;
+    const isMobile =
+      typeof window !== "undefined" &&
+      (/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) ||
+        window.innerWidth < 768);
+
+    const url = `/call?conversationId=${encodeURIComponent(conversationId)}&callId=${encodeURIComponent(callId)}&role=callee&media=${media}`;
+
+    if (isMobile) {
+      router.push(url);
+    } else {
+      const windowFeatures = "width=1280,height=750,menubar=no,toolbar=no,location=no,status=no,resizable=yes";
+      const win = window.open(url, `haloo_call_${conversationId}`, windowFeatures);
+      if (!win) {
+        router.push(url);
+      }
+    }
+  }, [incomingCall, router, stopRinging]);
+
+  // Signal handler
+  const handleSignal = useCallback(
+    (signal: CallSignal) => {
+      if (!currentUserId || signal.from === currentUserId) return;
       if (signal.to && signal.to !== currentUserId) return;
 
       if (signal.type === "invite" && signal.conversationId) {
-        // Start ringing
+        // Start ringtone
         stopRinging();
         stopRingRef.current = startIncomingRing();
 
-        setIncomingCall({
+        const callData: IncomingCall = {
           callId: signal.callId,
           conversationId: signal.conversationId,
           from: signal.from,
           name: signal.name || "Người dùng Haloo",
           avatar: signal.avatar ?? null,
           media: signal.media || "audio",
-        });
+        };
+        setIncomingCall(callData);
+
+        // Show System Notification on device notification bar (PC & Mobile)
+        if (typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted") {
+          try {
+            const notif = new Notification(`Cuộc gọi đến từ ${callData.name}`, {
+              body: callData.media === "video" ? "Cuộc gọi video đến trên Haloo" : "Cuộc gọi thoại đến trên Haloo",
+              icon: callData.avatar || "/favicon.ico",
+              badge: "/favicon.ico",
+              tag: `haloo-call-${callData.callId}`,
+              requireInteraction: true,
+            });
+            notif.onclick = () => {
+              window.focus();
+              acceptCall();
+              notif.close();
+            };
+            activeNotificationRef.current = notif;
+          } catch {
+            // Mobile browser might require ServiceWorker for notification
+          }
+        }
 
         // Auto timeout after 45 seconds
         timeoutRef.current = window.setTimeout(() => {
@@ -109,31 +170,48 @@ export function IncomingCallNotifier({
           return current;
         });
       }
-    });
+    },
+    [acceptCall, currentUserId, stopRinging],
+  );
 
-    channel.subscribe();
+  // Subscribe to all conversations + personal channel
+  useEffect(() => {
+    if (!client || !currentUserId) return;
+    let active = true;
+
+    // Build unique list of conversation channels
+    const convIds = Array.from(new Set(conversations.map((c) => c.id).filter(Boolean)));
+    const channels: ReturnType<typeof client.channel>[] = [];
+
+    // 1. Personal user channel
+    const userChannel = client.channel(`user-call:${currentUserId}`);
+    userChannel.on("broadcast", { event: "signal" }, ({ payload }) => {
+      if (active && payload && typeof payload === "object") {
+        handleSignal(payload as CallSignal);
+      }
+    });
+    userChannel.subscribe();
+    channels.push(userChannel);
+
+    // 2. Conversation channels (guaranteed authorized by Supabase RLS policies)
+    for (const convId of convIds) {
+      const chatChannel = client.channel(`chat-call:${convId}`);
+      chatChannel.on("broadcast", { event: "signal" }, ({ payload }) => {
+        if (active && payload && typeof payload === "object") {
+          handleSignal(payload as CallSignal);
+        }
+      });
+      chatChannel.subscribe();
+      channels.push(chatChannel);
+    }
 
     return () => {
       active = false;
-      client.removeChannel(channel);
+      for (const ch of channels) {
+        client.removeChannel(ch);
+      }
     };
-  }, [client, currentUserId, stopRinging]);
-
-  // Accept incoming call
-  const acceptCall = useCallback(() => {
-    if (!incomingCall) return;
-    stopRinging();
-
-    const { callId, conversationId, media } = incomingCall;
-    setIncomingCall(null);
-
-    const url = `/call?conversationId=${encodeURIComponent(conversationId)}&callId=${encodeURIComponent(callId)}&role=callee&media=${media}`;
-    const windowFeatures = "width=1280,height=750,menubar=no,toolbar=no,location=no,status=no,resizable=yes";
-    const win = window.open(url, `haloo_call_${conversationId}`, windowFeatures);
-    if (!win) {
-      router.push(url);
-    }
-  }, [incomingCall, router, stopRinging]);
+  }, [client, conversations, currentUserId, handleSignal]);
 
   // Decline incoming call
   const declineCall = useCallback(async () => {
@@ -143,33 +221,29 @@ export function IncomingCallNotifier({
     const { callId, conversationId, from } = incomingCall;
     setIncomingCall(null);
 
-    try {
-      const userChannel = client.channel(`user-call:${from}`);
-      await userChannel.subscribe();
-      await userChannel.send({
-        type: "broadcast",
-        event: "signal",
-        payload: {
-          type: "reject",
-          callId,
-          conversationId,
-          from: currentUserId,
-          to: from,
-        } satisfies CallSignal,
-      });
+    const payload: CallSignal = {
+      type: "reject",
+      callId,
+      conversationId,
+      from: currentUserId,
+      to: from,
+    };
 
+    try {
       const chatChannel = client.channel(`chat-call:${conversationId}`);
       await chatChannel.subscribe();
       await chatChannel.send({
         type: "broadcast",
         event: "signal",
-        payload: {
-          type: "reject",
-          callId,
-          conversationId,
-          from: currentUserId,
-          to: from,
-        } satisfies CallSignal,
+        payload,
+      });
+
+      const userChannel = client.channel(`user-call:${from}`);
+      await userChannel.subscribe();
+      await userChannel.send({
+        type: "broadcast",
+        event: "signal",
+        payload,
       });
     } catch {
       // Ignore broadcast errors on decline
@@ -189,7 +263,7 @@ export function IncomingCallNotifier({
     <div
       aria-label="Cuộc gọi đến"
       aria-live="assertive"
-      className="fixed top-5 right-5 z-[9999] w-84 max-w-[calc(100vw-2.5rem)] rounded-2xl border border-white/10 bg-[#242526]/95 p-4 text-white shadow-2xl backdrop-blur-xl transition-all duration-300 animate-in fade-in slide-in-from-top-4"
+      className="fixed top-4 right-4 sm:top-5 sm:right-5 z-[9999] w-84 max-w-[calc(100vw-2rem)] rounded-2xl border border-white/10 bg-[#242526]/95 p-4 text-white shadow-2xl backdrop-blur-xl transition-all duration-300 animate-in fade-in slide-in-from-top-4"
       role="alertdialog"
     >
       <div className="flex items-center gap-3.5">
@@ -198,7 +272,7 @@ export function IncomingCallNotifier({
           <span className="absolute -inset-1 rounded-full bg-emerald-500/30 animate-ping" />
           <span className="absolute -inset-0.5 rounded-full border border-emerald-500/50" />
           <ProfileAvatar
-            className="size-13 rounded-full text-base font-semibold ring-2 ring-emerald-500 relative z-10"
+            className="size-12 sm:size-13 rounded-full text-base font-semibold ring-2 ring-emerald-500 relative z-10"
             profile={callerProfile}
           />
         </div>
@@ -223,22 +297,22 @@ export function IncomingCallNotifier({
       </div>
 
       {/* Action Buttons */}
-      <div className="mt-4 flex items-center justify-end gap-3 pt-1 border-t border-white/5">
+      <div className="mt-4 flex items-center justify-end gap-3 pt-2 border-t border-white/5">
         {/* Decline button */}
         <button
           aria-label="Từ chối cuộc gọi"
-          className="flex items-center gap-2 rounded-xl bg-[#3a3b3c] px-3.5 py-2 text-xs font-medium text-white transition-all hover:bg-[#ff3b30] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+          className="flex items-center gap-2 rounded-xl bg-[#3a3b3c] px-3.5 py-2 text-xs font-medium text-white transition-all hover:bg-[#ff3b30] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
           onClick={() => void declineCall()}
           type="button"
         >
-          <Icon className="size-4 rotate-[135deg] text-red-400 group-hover:text-white" name="phone" />
+          <Icon className="size-4 rotate-[135deg] text-red-400" name="phone" />
           <span>Từ chối</span>
         </button>
 
         {/* Accept button */}
         <button
           aria-label="Trả lời cuộc gọi"
-          className="flex items-center gap-2 rounded-xl bg-[#31a24c] px-4 py-2 text-xs font-semibold text-white shadow-lg transition-all hover:bg-[#288a3f] hover:scale-102 active:scale-98 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+          className="flex items-center gap-2 rounded-xl bg-[#31a24c] px-4 py-2 text-xs font-semibold text-white shadow-lg transition-all hover:bg-[#288a3f] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
           onClick={acceptCall}
           type="button"
         >

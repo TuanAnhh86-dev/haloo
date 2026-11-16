@@ -2585,7 +2585,7 @@ export function ChatHome() {
           }}
         />
       ) : null}
-      <IncomingCallNotifier currentUserId={currentUserId} />
+      <IncomingCallNotifier conversations={conversations} currentUserId={currentUserId} />
     </main>
   );
 }

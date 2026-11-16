@@ -86,14 +86,24 @@ export function ConversationCall({
     };
   }, [client, conversationId, currentUserId, participant.display_name]);
 
-  // Open separate Messenger-style Call Window / Page
+  // Open separate Messenger-style Call Window / Page (Responsive: full-page on mobile, popup on desktop)
   const openCallWindow = useCallback(
     (callId: string, role: "caller" | "callee", media: CallMedia) => {
+      const isMobile =
+        typeof window !== "undefined" &&
+        (/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) ||
+          window.innerWidth < 768);
+
       const url = `/call?conversationId=${encodeURIComponent(conversationId)}&callId=${encodeURIComponent(callId)}&role=${role}&media=${media}`;
-      const windowFeatures = "width=1280,height=750,menubar=no,toolbar=no,location=no,status=no,resizable=yes";
-      const win = window.open(url, `haloo_call_${conversationId}`, windowFeatures);
-      if (!win) {
+
+      if (isMobile) {
         router.push(url);
+      } else {
+        const windowFeatures = "width=1280,height=750,menubar=no,toolbar=no,location=no,status=no,resizable=yes";
+        const win = window.open(url, `haloo_call_${conversationId}`, windowFeatures);
+        if (!win) {
+          router.push(url);
+        }
       }
     },
     [conversationId, router],
