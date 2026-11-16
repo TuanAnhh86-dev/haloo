@@ -23,6 +23,7 @@ import { MessageForwardDialog } from "@/components/chat/messages/message-forward
 import { isEmojiOnlyText, OpenMojiComposerInput, OpenMojiText } from "@/components/chat/messages/openmoji-text";
 import { CreateGroupDialog } from "@/components/chat/create-group-dialog";
 import { ConversationCall } from "@/components/chat/conversation-call";
+import { IncomingCallNotifier } from "@/components/chat/incoming-call-notifier";
 import { ConversationDetailsPanel } from "@/components/chat/conversation-details-panel";
 import { BrandMark } from "@/components/brand/brand-mark";
 import { AccountMenu } from "@/components/account/account-menu";
@@ -2584,6 +2585,7 @@ export function ChatHome() {
           }}
         />
       ) : null}
+      <IncomingCallNotifier currentUserId={currentUserId} />
     </main>
   );
 }

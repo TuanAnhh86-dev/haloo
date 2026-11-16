@@ -12,10 +12,12 @@ type CallMedia = "audio" | "video";
 type CallSignal = {
   type: "invite" | "join" | "reject" | "busy" | "end" | "leave" | "offer" | "answer" | "ice";
   callId: string;
+  conversationId?: string;
   from: string;
   to?: string;
   media?: CallMedia;
   name?: string;
+  avatar?: string | null;
 };
 
 type IncomingCallInfo = {
@@ -102,26 +104,57 @@ export function ConversationCall({
       if (!participant.id) return;
       const callId = crypto.randomUUID();
 
-      // Broadcast invite to the conversation
+      const signalPayload: CallSignal = {
+        type: "invite",
+        callId,
+        conversationId,
+        from: currentUserId,
+        to: participant.id,
+        media,
+        name: currentUserProfile?.display_name || "Bạn",
+        avatar: currentUserProfile?.avatar_url || null,
+      };
+
+      // Broadcast invite to participant's personal user channel
+      try {
+        const userChannel = client?.channel(`user-call:${participant.id}`);
+        if (userChannel) {
+          await userChannel.subscribe();
+          await userChannel.send({
+            type: "broadcast",
+            event: "signal",
+            payload: signalPayload,
+          });
+        }
+      } catch {
+        // Ignore user channel error
+      }
+
+      // Broadcast invite to the conversation channel
       if (channelRef.current) {
-        void channelRef.current.send({
-          type: "broadcast",
-          event: "signal",
-          payload: {
-            type: "invite",
-            callId,
-            from: currentUserId,
-            to: participant.id,
-            media,
-            name: currentUserProfile?.display_name || "Bạn",
-          } satisfies CallSignal,
-        });
+        try {
+          await channelRef.current.send({
+            type: "broadcast",
+            event: "signal",
+            payload: signalPayload,
+          });
+        } catch {
+          // Ignore conversation channel error
+        }
       }
 
       // Open dedicated call window
       openCallWindow(callId, "caller", media);
     },
-    [participant.id, currentUserId, currentUserProfile?.display_name, openCallWindow],
+    [
+      participant.id,
+      currentUserId,
+      currentUserProfile?.display_name,
+      currentUserProfile?.avatar_url,
+      conversationId,
+      client,
+      openCallWindow,
+    ],
   );
 
   const acceptIncomingCall = useCallback(() => {
