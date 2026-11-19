@@ -87,6 +87,12 @@ function CallScreenContent() {
   const [statusText, setStatusText] = useState<string>(role === "caller" ? "Đang gọi..." : "Đang kết nối...");
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
+  // References to eliminate unwanted useEffect restarts
+  const currentUserRef = useRef<UserProfile | null>(currentUser);
+  const remoteUserIdRef = useRef<string | null>(remoteUserId);
+  const callStatusRef = useRef(callStatus);
+  const roleRef = useRef(role);
+
   // Toast Notification System
   const [toasts, setToasts] = useState<CallToast[]>([]);
 
@@ -102,6 +108,8 @@ function CallScreenContent() {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
+  const showToastRef = useRef(showToast);
+
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [screenStream, setScreenStream] = useState<MediaStream | null>(null);
   const [remoteStreams, setRemoteStreams] = useState<Record<string, MediaStream>>({});
@@ -111,7 +119,6 @@ function CallScreenContent() {
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   const channelRef = useRef<ReturnType<NonNullable<typeof client>["channel"]> | null>(null);
-  const userChannelRef = useRef<ReturnType<NonNullable<typeof client>["channel"]> | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
   const peerConnectionRef = useRef<RTCPeerConnection | null>(null);
@@ -122,8 +129,104 @@ function CallScreenContent() {
   const ringIntervalRef = useRef<number | null>(null);
   const joinIntervalRef = useRef<number | null>(null);
   const callTimeoutRef = useRef<number | null>(null);
+  const isCreatingOfferRef = useRef(false);
 
   const isScreenSharing = Boolean(screenStream);
+
+  // Stop Ring helper
+  const stopAllRinging = useCallback(() => {
+    if (stopRingRef.current) {
+      stopRingRef.current();
+      stopRingRef.current = null;
+    }
+    if (ringIntervalRef.current) {
+      window.clearInterval(ringIntervalRef.current);
+      ringIntervalRef.current = null;
+    }
+    if (joinIntervalRef.current) {
+      window.clearInterval(joinIntervalRef.current);
+      joinIntervalRef.current = null;
+    }
+    if (callTimeoutRef.current) {
+      window.clearTimeout(callTimeoutRef.current);
+      callTimeoutRef.current = null;
+    }
+  }, []);
+
+  const stopAllRingingRef = useRef(stopAllRinging);
+
+  // Close call helper
+  const handleClose = useCallback(
+    (reason?: string) => {
+      if (callEndedRef.current) return;
+      callEndedRef.current = true;
+
+      stopAllRinging();
+      setCallStatus("ended");
+      if (reason) setStatusText(reason);
+
+      // Stop streams
+      localStreamRef.current?.getTracks().forEach((t) => t.stop());
+      localStreamRef.current = null;
+      screenStreamRef.current?.getTracks().forEach((t) => t.stop());
+      screenStreamRef.current = null;
+
+      // Close peer connection
+      if (peerConnectionRef.current) {
+        peerConnectionRef.current.close();
+        peerConnectionRef.current = null;
+      }
+
+      if (typeof document !== "undefined" && document.fullscreenElement && document.exitFullscreen) {
+        void document.exitFullscreen().catch(() => {});
+      }
+
+      // Try closing window (if popup) or navigate back after 1.5 seconds
+      window.setTimeout(() => {
+        if (window.opener) {
+          window.close();
+        } else {
+          router.push("/");
+        }
+      }, 1500);
+    },
+    [router, stopAllRinging],
+  );
+
+  const handleCloseRef = useRef(handleClose);
+
+  // Keep latest refs in effect (satisfies react-hooks/refs)
+  useEffect(() => {
+    currentUserRef.current = currentUser;
+    remoteUserIdRef.current = remoteUserId;
+    callStatusRef.current = callStatus;
+    roleRef.current = role;
+    showToastRef.current = showToast;
+    stopAllRingingRef.current = stopAllRinging;
+    handleCloseRef.current = handleClose;
+  });
+
+  // End Call button action
+  const endCall = useCallback(async () => {
+    stopAllRinging();
+    if (channelRef.current) {
+      try {
+        await channelRef.current.send({
+          type: "broadcast",
+          event: "signal",
+          payload: {
+            type: "end",
+            callId,
+            conversationId,
+            from: currentUserRef.current?.id || "",
+          } satisfies CallSignal,
+        });
+      } catch {
+        // Ignore send errors on hangup
+      }
+    }
+    handleClose("Cuộc gọi đã kết thúc");
+  }, [callId, conversationId, handleClose, stopAllRinging]);
 
   // Fetch current user and conversation participant
   useEffect(() => {
@@ -206,7 +309,7 @@ function CallScreenContent() {
     }
   }, []);
 
-  // Detect audio devices on start and show sleek toast
+  // Detect audio devices on start and show toast
   useEffect(() => {
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.enumerateDevices) return;
     let reported = false;
@@ -239,26 +342,6 @@ function CallScreenContent() {
     };
   }, [showToast]);
 
-  // Stop Ring helper
-  const stopAllRinging = useCallback(() => {
-    if (stopRingRef.current) {
-      stopRingRef.current();
-      stopRingRef.current = null;
-    }
-    if (ringIntervalRef.current) {
-      window.clearInterval(ringIntervalRef.current);
-      ringIntervalRef.current = null;
-    }
-    if (joinIntervalRef.current) {
-      window.clearInterval(joinIntervalRef.current);
-      joinIntervalRef.current = null;
-    }
-    if (callTimeoutRef.current) {
-      window.clearTimeout(callTimeoutRef.current);
-      callTimeoutRef.current = null;
-    }
-  }, []);
-
   // Duration timer
   useEffect(() => {
     if (callStatus !== "connected") return;
@@ -272,101 +355,17 @@ function CallScreenContent() {
     elapsedSeconds % 60,
   ).padStart(2, "0")}`;
 
-  // Close call helper
-  const handleClose = useCallback(
-    (reason?: string) => {
-      if (callEndedRef.current) return;
-      callEndedRef.current = true;
-
-      stopAllRinging();
-      setCallStatus("ended");
-      if (reason) setStatusText(reason);
-
-      // Stop streams
-      localStreamRef.current?.getTracks().forEach((t) => t.stop());
-      localStreamRef.current = null;
-      screenStreamRef.current?.getTracks().forEach((t) => t.stop());
-      screenStreamRef.current = null;
-
-      // Close peer connection
-      if (peerConnectionRef.current) {
-        peerConnectionRef.current.close();
-        peerConnectionRef.current = null;
-      }
-
-      if (typeof document !== "undefined" && document.fullscreenElement && document.exitFullscreen) {
-        void document.exitFullscreen().catch(() => {});
-      }
-
-      // Try closing window (if popup) or navigate back after 1.5 seconds
-      window.setTimeout(() => {
-        if (window.opener) {
-          window.close();
-        } else {
-          router.push("/");
-        }
-      }, 1500);
-    },
-    [router, stopAllRinging],
-  );
-
-  // End Call button action
-  const endCall = useCallback(async () => {
-    stopAllRinging();
-    if (channelRef.current && currentUser) {
-      try {
-        await channelRef.current.send({
-          type: "broadcast",
-          event: "signal",
-          payload: {
-            type: "end",
-            callId,
-            conversationId,
-            from: currentUser.id,
-          } satisfies CallSignal,
-        });
-      } catch {
-        // Ignore send errors on hangup
-      }
-    }
-    if (userChannelRef.current && currentUser && remoteUserId) {
-      try {
-        await userChannelRef.current.send({
-          type: "broadcast",
-          event: "signal",
-          payload: {
-            type: "end",
-            callId,
-            conversationId,
-            from: currentUser.id,
-            to: remoteUserId,
-          } satisfies CallSignal,
-        });
-      } catch {
-        // Ignore
-      }
-    }
-    handleClose("Cuộc gọi đã kết thúc");
-  }, [callId, conversationId, currentUser, handleClose, remoteUserId, stopAllRinging]);
-
-  // WebRTC Setup & Realtime Signaling
+  // Dedicated WebRTC Setup & Room Signaling (STABLE LIFECYCLE)
   useEffect(() => {
-    if (!client || !conversationId || !currentUser) return;
+    if (!client || !conversationId || !callId) return;
     let active = true;
 
-    // 1. Channel for conversation (Primary channel authorized by Supabase RLS)
+    // Single room channel dedicated to this conversation call
     const channel = client.channel(`chat-call:${conversationId}`);
     channelRef.current = channel;
 
-    // 2. Personal channel if remote user is known
-    let targetUserChannel: ReturnType<typeof client.channel> | null = null;
-    if (remoteUserId) {
-      targetUserChannel = client.channel(`user-call:${remoteUserId}`);
-      userChannelRef.current = targetUserChannel;
-      targetUserChannel.subscribe();
-    }
-
     const sendSignal = async (signal: CallSignal) => {
+      if (!active || callEndedRef.current) return;
       try {
         await channel.send({
           type: "broadcast",
@@ -374,17 +373,18 @@ function CallScreenContent() {
           payload: signal,
         });
       } catch {
-        // Ignore send error
+        // Ignore send errors during transitions
       }
-      if (targetUserChannel && remoteUserId) {
+    };
+
+    const flushIceCandidates = async (pc: RTCPeerConnection) => {
+      const candidates = queuedCandidatesRef.current;
+      queuedCandidatesRef.current = [];
+      for (const cand of candidates) {
         try {
-          await targetUserChannel.send({
-            type: "broadcast",
-            event: "signal",
-            payload: signal,
-          });
+          await pc.addIceCandidate(cand);
         } catch {
-          // Ignore send error
+          // Ignore duplicate or late candidate
         }
       }
     };
@@ -408,97 +408,123 @@ function CallScreenContent() {
       }
 
       pc.onicecandidate = (event) => {
-        if (!event.candidate || !active) return;
+        if (!event.candidate || !active || callEndedRef.current) return;
         void sendSignal({
           type: "ice",
           callId,
           conversationId,
-          from: currentUser.id,
+          from: currentUserRef.current?.id || "",
           candidate: event.candidate.toJSON(),
         });
       };
 
       pc.ontrack = (event) => {
-        if (!active) return;
+        if (!active || callEndedRef.current) return;
         const stream = event.streams[0] ?? new MediaStream([event.track]);
         setRemoteStreams((prev) => ({ ...prev, remote: stream }));
-        stopAllRinging();
+        stopAllRingingRef.current();
         setCallStatus("connected");
       };
 
       pc.onconnectionstatechange = () => {
-        if (!active) return;
+        if (!active || callEndedRef.current) return;
         if (pc.connectionState === "connected") {
-          stopAllRinging();
+          stopAllRingingRef.current();
           setCallStatus("connected");
-        } else if (pc.connectionState === "failed" || pc.connectionState === "disconnected") {
-          showToast("Đang tối ưu lại kết nối mạng...", "info");
+        } else if (pc.connectionState === "failed") {
+          // If connection failed, attempt ICE restart
+          void (async () => {
+            try {
+              const offer = await pc.createOffer({ iceRestart: true });
+              await pc.setLocalDescription(offer);
+              await sendSignal({
+                type: "offer",
+                callId,
+                conversationId,
+                from: currentUserRef.current?.id || "",
+                description: pc.localDescription?.toJSON(),
+              });
+            } catch {
+              // Ignore restart error
+            }
+          })();
         }
       };
 
       return pc;
     };
 
-    const flushIceCandidates = async (pc: RTCPeerConnection) => {
-      const candidates = queuedCandidatesRef.current;
-      queuedCandidatesRef.current = [];
-      for (const cand of candidates) {
-        try {
-          await pc.addIceCandidate(cand);
-        } catch {
-          // Ignore duplicate or late candidate
-        }
-      }
-    };
-
-    // Listen to signals
+    // Listen to signals on room channel
     channel.on("broadcast", { event: "signal" }, ({ payload }) => {
-      if (!active || !payload || typeof payload !== "object") return;
+      if (!active || callEndedRef.current || !payload || typeof payload !== "object") return;
       const signal = payload as CallSignal;
-      if (signal.callId !== callId || signal.from === currentUser.id) return;
+      if (signal.callId !== callId) return;
+
+      const currentUid = currentUserRef.current?.id;
+      if (currentUid && signal.from === currentUid) return;
 
       void (async () => {
         if (signal.type === "join") {
-          // Callee joined: caller creates offer
-          stopAllRinging();
+          // Callee joined room: Caller stops ringing and creates offer
+          stopAllRingingRef.current();
           setCallStatus("connected");
+
+          if (isCreatingOfferRef.current) return;
+          isCreatingOfferRef.current = true;
+
           const pc = await getOrCreatePeerConnection();
           const offer = await pc.createOffer({
             offerToReceiveAudio: true,
             offerToReceiveVideo: true,
           });
           await pc.setLocalDescription(offer);
+          isCreatingOfferRef.current = false;
+
           await sendSignal({
             type: "offer",
             callId,
             conversationId,
-            from: currentUser.id,
+            from: currentUid || "",
             description: pc.localDescription?.toJSON(),
           });
           return;
         }
 
         if (signal.type === "offer" && signal.description) {
-          // Callee receives offer: set remote description, create answer
-          stopAllRinging();
+          // Callee receives offer: create answer
+          stopAllRingingRef.current();
           setCallStatus("connected");
+
           const pc = await getOrCreatePeerConnection();
-          await pc.setRemoteDescription(signal.description);
+          if (pc.signalingState !== "stable" && pc.signalingState !== "have-local-offer") {
+            try {
+              await Promise.all([
+                pc.setLocalDescription({ type: "rollback" }),
+                pc.setRemoteDescription(signal.description),
+              ]);
+            } catch {
+              await pc.setRemoteDescription(signal.description);
+            }
+          } else {
+            await pc.setRemoteDescription(signal.description);
+          }
+
           await flushIceCandidates(pc);
           const answer = await pc.createAnswer();
           await pc.setLocalDescription(answer);
+
           await sendSignal({
             type: "answer",
             callId,
             conversationId,
-            from: currentUser.id,
+            from: currentUid || "",
             description: pc.localDescription?.toJSON(),
           });
           return;
         }
 
         if (signal.type === "answer" && signal.description) {
-          stopAllRinging();
+          stopAllRingingRef.current();
           const pc = peerConnectionRef.current;
           if (pc && pc.signalingState === "have-local-offer") {
             await pc.setRemoteDescription(signal.description);
@@ -523,25 +549,24 @@ function CallScreenContent() {
         }
 
         if (signal.type === "reject" || signal.type === "busy") {
-          stopAllRinging();
-          handleClose(signal.type === "busy" ? "Người nhận đang bận" : "Cuộc gọi bị từ chối");
+          stopAllRingingRef.current();
+          handleCloseRef.current(signal.type === "busy" ? "Người nhận đang bận" : "Cuộc gọi bị từ chối");
           return;
         }
 
         if (signal.type === "end" || signal.type === "leave") {
-          stopAllRinging();
-          handleClose("Cuộc gọi đã kết thúc");
+          stopAllRingingRef.current();
+          handleCloseRef.current("Cuộc gọi đã kết thúc");
         }
-      })().catch((err: unknown) => {
-        if (active) {
-          showToast(err instanceof Error ? err.message : "Lỗi kết nối cuộc gọi", "info", true);
-        }
+      })().catch(() => {
+        // Ignore internal signal handling errors to prevent crash
       });
     });
 
     // Subscribe to channel
     channel.subscribe(async (status) => {
-      if (!active) return;
+      if (!active || callEndedRef.current) return;
+
       if (status === "SUBSCRIBED") {
         // Fetch TURN credentials
         try {
@@ -557,7 +582,7 @@ function CallScreenContent() {
             }
           }
         } catch {
-          // Use default STUN fallback
+          // STUN fallback
         }
 
         // Get local audio media (default voice call, camera OFF)
@@ -569,55 +594,61 @@ function CallScreenContent() {
           localStreamRef.current = stream;
           setLocalStream(stream);
 
-          if (role === "caller") {
+          if (roleRef.current === "caller") {
             setStatusText("Đang gọi...");
             // Start outgoing ringing tone
             stopRingRef.current = startOutgoingRing();
 
             const broadcastInvite = async () => {
-              if (callEndedRef.current) return;
+              if (callEndedRef.current || callStatusRef.current === "connected") return;
               await sendSignal({
                 type: "invite",
                 callId,
                 conversationId,
-                from: currentUser.id,
-                to: remoteUserId ?? undefined,
+                from: currentUserRef.current?.id || "",
+                to: remoteUserIdRef.current ?? undefined,
                 media: initialMedia,
-                name: currentUser.display_name,
-                avatar: currentUser.avatar_url,
+                name: currentUserRef.current?.display_name,
+                avatar: currentUserRef.current?.avatar_url,
               });
             };
 
-            // Send invite immediately
             await broadcastInvite();
 
             // Resend invite pulse every 2.5 seconds until answered
             ringIntervalRef.current = window.setInterval(() => {
+              if (callStatusRef.current === "connected" || callEndedRef.current) {
+                if (ringIntervalRef.current) {
+                  window.clearInterval(ringIntervalRef.current);
+                  ringIntervalRef.current = null;
+                }
+                return;
+              }
               void broadcastInvite();
             }, 2500);
 
             // Timeout after 45 seconds if no answer
             callTimeoutRef.current = window.setTimeout(() => {
-              stopAllRinging();
-              handleClose("Người nhận không trả lời");
+              stopAllRingingRef.current();
+              handleCloseRef.current("Người nhận không trả lời");
             }, 45000);
           } else {
             setStatusText("Đang kết nối...");
-            // Callee sends join signal immediately and retries every 2 seconds until connected
+            // Callee sends join signal immediately and retries until connected
             const broadcastJoin = async () => {
-              if (callEndedRef.current) return;
+              if (callEndedRef.current || callStatusRef.current === "connected") return;
               await sendSignal({
                 type: "join",
                 callId,
                 conversationId,
-                from: currentUser.id,
+                from: currentUserRef.current?.id || "",
               });
             };
 
             await broadcastJoin();
 
             joinIntervalRef.current = window.setInterval(() => {
-              if (callStatus === "connected" || callEndedRef.current) {
+              if (callStatusRef.current === "connected" || callEndedRef.current) {
                 if (joinIntervalRef.current) {
                   window.clearInterval(joinIntervalRef.current);
                   joinIntervalRef.current = null;
@@ -625,10 +656,10 @@ function CallScreenContent() {
                 return;
               }
               void broadcastJoin();
-            }, 2000);
+            }, 1800);
           }
         } catch (mediaErr) {
-          showToast(
+          showToastRef.current(
             mediaErr instanceof DOMException && mediaErr.name === "NotAllowedError"
               ? "Vui lòng cho phép quyền truy cập Micro để đàm thoại."
               : "Không thể mở micro thiết bị.",
@@ -636,34 +667,16 @@ function CallScreenContent() {
             true,
           );
         }
-      } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-        showToast("Đang kết nối lại dịch vụ đàm thoại...", "info");
       }
     });
 
     return () => {
       active = false;
-      stopAllRinging();
+      stopAllRingingRef.current();
       client.removeChannel(channel);
       channelRef.current = null;
-      if (targetUserChannel) {
-        client.removeChannel(targetUserChannel);
-        userChannelRef.current = null;
-      }
     };
-  }, [
-    client,
-    conversationId,
-    callId,
-    currentUser,
-    role,
-    initialMedia,
-    remoteUserId,
-    handleClose,
-    showToast,
-    stopAllRinging,
-    callStatus,
-  ]);
+  }, [client, conversationId, callId, initialMedia]);
 
   // Toggle Microphone
   const toggleMicrophone = useCallback(() => {
@@ -790,13 +803,13 @@ function CallScreenContent() {
   );
 
   return (
-    <div className="flex h-[100dvh] min-h-screen w-screen flex-col justify-between overflow-hidden bg-black text-white select-none">
+    <div className="fixed inset-0 h-[100dvh] max-h-[100dvh] w-full flex flex-col justify-between overflow-hidden bg-black text-white select-none">
       {/* Top Header: Caller Profile (Left) & Controls (Right) */}
-      <header className="flex shrink-0 items-center justify-between px-4 sm:px-6 pt-[max(1rem,env(safe-area-inset-top))] pb-3">
+      <header className="flex shrink-0 items-center justify-between px-3 sm:px-6 pt-[max(0.75rem,env(safe-area-inset-top))] pb-1 sm:pb-3">
         {/* Left: Current User Profile & Encrypted Indicator */}
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5 sm:gap-3">
           <ProfileAvatar
-            className="size-9 sm:size-10 shrink-0 text-xs sm:text-sm ring-1 ring-white/10"
+            className="size-8 sm:size-10 shrink-0 text-xs sm:text-sm ring-1 ring-white/10"
             profile={currentUser ?? { id: "user", username: null, display_name: "Bạn", avatar_url: null }}
           />
           <div className="min-w-0">
@@ -811,10 +824,10 @@ function CallScreenContent() {
         </div>
 
         {/* Right: Fullscreen toggle & More options button */}
-        <div className="flex items-center gap-1.5 sm:gap-2">
+        <div className="flex items-center gap-1 sm:gap-2">
           <button
             aria-label={isFullscreen ? "Thu nhỏ màn hình" : "Toàn màn hình"}
-            className="relative grid size-9 shrink-0 place-items-center rounded-full text-white/80 transition-colors hover:bg-white/10 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+            className="relative grid size-8 sm:size-9 shrink-0 place-items-center rounded-full text-white/80 transition-colors hover:bg-white/10 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
             data-tooltip={isFullscreen ? "Thu nhỏ" : "Toàn màn hình"}
             data-tooltip-pos="bottom"
             data-tooltip-align="right"
@@ -826,7 +839,7 @@ function CallScreenContent() {
 
           <button
             aria-label="Tùy chọn cuộc gọi"
-            className="relative grid size-9 shrink-0 place-items-center rounded-full text-white/80 transition-colors hover:bg-white/10 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+            className="relative grid size-8 sm:size-9 shrink-0 place-items-center rounded-full text-white/80 transition-colors hover:bg-white/10 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
             data-tooltip="Tùy chọn khác"
             data-tooltip-pos="bottom"
             data-tooltip-align="right"
@@ -841,10 +854,10 @@ function CallScreenContent() {
       </header>
 
       {/* Floating Toast Notification Container (Top Right - Messenger style) */}
-      <div className="fixed top-14 sm:top-16 right-4 sm:right-6 z-50 flex flex-col items-end gap-2 max-w-[calc(100vw-2rem)] sm:max-w-sm pointer-events-none">
+      <div className="fixed top-12 sm:top-16 right-3 sm:right-6 z-50 flex flex-col items-end gap-2 max-w-[calc(100vw-1.5rem)] sm:max-w-sm pointer-events-none">
         {toasts.map((toast) => (
           <div
-            className="pointer-events-auto flex items-center gap-3 rounded-2xl bg-[#242526]/95 backdrop-blur-md px-3.5 sm:px-4 py-2 sm:py-2.5 text-xs text-[#e4e6eb] border border-white/10 shadow-2xl transition-all duration-300 animate-in fade-in slide-in-from-top-2"
+            className="pointer-events-auto flex items-center gap-2.5 sm:gap-3 rounded-2xl bg-[#242526]/95 backdrop-blur-md px-3 sm:px-4 py-2 sm:py-2.5 text-xs text-[#e4e6eb] border border-white/10 shadow-2xl transition-all duration-300 animate-in fade-in slide-in-from-top-2"
             key={toast.id}
           >
             <Icon
@@ -865,12 +878,12 @@ function CallScreenContent() {
       </div>
 
       {/* Main Canvas: Avatar & Name or Active Video */}
-      <main className="relative flex min-h-0 flex-1 flex-col items-center justify-center p-4 sm:p-6">
+      <main className="relative flex min-h-0 flex-1 flex-col items-center justify-center p-3 sm:p-6 my-auto">
         {screenStream ? (
-          <div className="relative flex max-h-[72vh] w-full max-w-5xl items-center justify-center overflow-hidden rounded-2xl border border-white/10 bg-black shadow-2xl">
+          <div className="relative flex max-h-[70vh] w-full max-w-5xl items-center justify-center overflow-hidden rounded-2xl border border-white/10 bg-black shadow-2xl">
             <video
               autoPlay
-              className="max-h-[72vh] w-auto max-w-full object-contain"
+              className="max-h-[70vh] w-auto max-w-full object-contain"
               muted
               playsInline
               ref={(el) => {
@@ -883,11 +896,11 @@ function CallScreenContent() {
             </div>
           </div>
         ) : hasRemoteVideo ? (
-          <div className="relative flex max-h-[72vh] w-full max-w-5xl items-center justify-center overflow-hidden rounded-2xl border border-white/10 bg-black shadow-2xl">
+          <div className="relative flex max-h-[70vh] w-full max-w-5xl items-center justify-center overflow-hidden rounded-2xl border border-white/10 bg-black shadow-2xl">
             {Object.entries(remoteStreams).map(([id, stream]) => (
               <video
                 autoPlay
-                className="max-h-[72vh] w-auto max-w-full object-contain"
+                className="max-h-[70vh] w-auto max-w-full object-contain"
                 key={id}
                 muted
                 playsInline
@@ -903,18 +916,18 @@ function CallScreenContent() {
             <div className="relative flex items-center justify-center">
               {callStatus !== "connected" && callStatus !== "ended" ? (
                 <>
-                  <div className="absolute size-36 sm:size-52 rounded-full bg-blue-500/15 animate-ping" />
-                  <div className="absolute size-32 sm:size-48 rounded-full border border-blue-500/30 animate-pulse" />
+                  <div className="absolute size-32 sm:size-48 md:size-56 rounded-full bg-blue-500/15 animate-ping" />
+                  <div className="absolute size-28 sm:size-44 md:size-52 rounded-full border border-blue-500/30 animate-pulse" />
                 </>
               ) : null}
               <ProfileAvatar
-                className="size-32 sm:size-44 text-4xl sm:text-5xl rounded-full shadow-2xl ring-2 ring-white/10 relative z-10"
+                className="size-28 sm:size-40 md:size-48 text-3xl sm:text-5xl rounded-full shadow-2xl ring-2 ring-white/10 relative z-10"
                 profile={
                   remoteUser ?? { id: "remote", username: null, display_name: "Đoạn chat", avatar_url: null }
                 }
               />
             </div>
-            <h2 className="mt-4 sm:mt-5 text-xl sm:text-3xl font-semibold text-white tracking-tight">
+            <h2 className="mt-3 sm:mt-5 text-xl sm:text-3xl font-semibold text-white tracking-tight">
               {remoteUser?.display_name || "Đoạn chat"}
             </h2>
             <p className="mt-1.5 sm:mt-2 text-xs sm:text-sm text-[#999999]" role="status">
@@ -925,7 +938,7 @@ function CallScreenContent() {
 
         {/* Local Video PiP Tile (when Camera is enabled) */}
         {!isCameraOff && localStream ? (
-          <div className="fixed bottom-24 right-4 sm:bottom-28 sm:right-6 z-40 h-36 w-26 sm:h-44 sm:w-32 overflow-hidden rounded-2xl border border-white/20 bg-[#1e1e1e] shadow-2xl">
+          <div className="fixed bottom-24 right-3 sm:bottom-28 sm:right-6 z-40 h-32 w-24 sm:h-44 sm:w-32 overflow-hidden rounded-2xl border border-white/20 bg-[#1e1e1e] shadow-2xl">
             <video
               autoPlay
               className="h-full w-full object-cover scale-x-[-1]"
@@ -948,12 +961,12 @@ function CallScreenContent() {
       </main>
 
       {/* Bottom Footer Controls */}
-      <footer className="flex shrink-0 flex-col items-center gap-3 sm:gap-4 pb-[max(1.75rem,env(safe-area-inset-bottom))] pt-2 px-4">
-        <div className="flex items-center justify-center gap-3 sm:gap-6">
+      <footer className="flex shrink-0 flex-col items-center gap-2.5 sm:gap-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-1 px-3">
+        <div className="flex items-center justify-center gap-2.5 sm:gap-6">
           {/* Button 1: Share screen */}
           <button
             aria-label={isScreenSharing ? "Dừng chia sẻ màn hình" : "Chia sẻ màn hình"}
-            className={`relative grid size-12 sm:size-14 place-items-center rounded-full transition-all active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
+            className={`relative grid size-11 sm:size-14 place-items-center rounded-full transition-all active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
               isScreenSharing
                 ? "bg-[var(--accent)] text-white hover:bg-[var(--accent-strong)]"
                 : "bg-[#3a3b3c] text-white hover:bg-[#4e4f50]"
@@ -969,7 +982,7 @@ function CallScreenContent() {
           {/* Button 2: Add person */}
           <button
             aria-label="Thêm người"
-            className="relative grid size-12 sm:size-14 place-items-center rounded-full bg-[#3a3b3c] text-white transition-all hover:bg-[#4e4f50] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+            className="relative grid size-11 sm:size-14 place-items-center rounded-full bg-[#3a3b3c] text-white transition-all hover:bg-[#4e4f50] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
             data-tooltip="Thêm người"
             data-tooltip-pos="top"
             onClick={() => {
@@ -984,7 +997,7 @@ function CallScreenContent() {
           <button
             aria-label={isCameraOff ? "Bật camera" : "Tắt camera"}
             aria-pressed={!isCameraOff}
-            className={`relative grid size-12 sm:size-14 place-items-center rounded-full transition-all active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
+            className={`relative grid size-11 sm:size-14 place-items-center rounded-full transition-all active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
               isCameraOff
                 ? "bg-[#3a3b3c] text-white hover:bg-[#4e4f50]"
                 : "bg-white text-black hover:bg-white/90"
@@ -1001,7 +1014,7 @@ function CallScreenContent() {
           <button
             aria-label={isMuted ? "Bật micro" : "Tắt micro"}
             aria-pressed={!isMuted}
-            className={`relative grid size-12 sm:size-14 place-items-center rounded-full transition-all active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
+            className={`relative grid size-11 sm:size-14 place-items-center rounded-full transition-all active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
               isMuted
                 ? "bg-[#3a3b3c] text-[#ff6b6b] hover:bg-[#4e4f50]"
                 : "bg-[#3a3b3c] text-white hover:bg-[#4e4f50]"
@@ -1019,7 +1032,7 @@ function CallScreenContent() {
         <div className="flex justify-center pt-0.5">
           <button
             aria-label="Kết thúc cuộc gọi"
-            className="relative grid size-14 sm:size-16 place-items-center rounded-full bg-[#ff3b30] text-white shadow-xl transition-all hover:bg-[#e0352b] hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+            className="relative grid size-13 sm:size-16 place-items-center rounded-full bg-[#ff3b30] text-white shadow-xl transition-all hover:bg-[#e0352b] hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
             data-tooltip="Kết thúc cuộc gọi"
             data-tooltip-pos="top"
             onClick={() => void endCall()}
@@ -1037,7 +1050,7 @@ export default function CallPage() {
   return (
     <Suspense
       fallback={
-        <div className="flex h-screen w-screen items-center justify-center bg-black text-white">
+        <div className="fixed inset-0 flex h-[100dvh] w-screen items-center justify-center bg-black text-white">
           <p className="text-sm text-white/70">Đang khởi tạo cuộc gọi...</p>
         </div>
       }

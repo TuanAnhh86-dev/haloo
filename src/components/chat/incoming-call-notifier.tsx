@@ -183,7 +183,7 @@ export function IncomingCallNotifier({
     const convIds = Array.from(new Set(conversations.map((c) => c.id).filter(Boolean)));
     const channels: ReturnType<typeof client.channel>[] = [];
 
-    // 1. Personal user channel
+    // 1. Personal user channel (Primary inbox for all incoming call invites)
     const userChannel = client.channel(`user-call:${currentUserId}`);
     userChannel.on("broadcast", { event: "signal" }, ({ payload }) => {
       if (active && payload && typeof payload === "object") {
@@ -193,8 +193,9 @@ export function IncomingCallNotifier({
     userChannel.subscribe();
     channels.push(userChannel);
 
-    // 2. Conversation channels (guaranteed authorized by Supabase RLS policies)
-    for (const convId of convIds) {
+    // 2. Active conversation channels fallback (limit to at most 3 recent conversations to prevent socket congestion)
+    const recentConvIds = convIds.slice(0, 3);
+    for (const convId of recentConvIds) {
       const chatChannel = client.channel(`chat-call:${convId}`);
       chatChannel.on("broadcast", { event: "signal" }, ({ payload }) => {
         if (active && payload && typeof payload === "object") {

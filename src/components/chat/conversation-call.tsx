@@ -129,12 +129,23 @@ export function ConversationCall({
       try {
         const userChannel = client?.channel(`user-call:${participant.id}`);
         if (userChannel) {
-          await userChannel.subscribe();
-          await userChannel.send({
-            type: "broadcast",
-            event: "signal",
-            payload: signalPayload,
-          });
+          if (userChannel.state === "joined") {
+            void userChannel.send({
+              type: "broadcast",
+              event: "signal",
+              payload: signalPayload,
+            });
+          } else {
+            userChannel.subscribe((status) => {
+              if (status === "SUBSCRIBED") {
+                void userChannel.send({
+                  type: "broadcast",
+                  event: "signal",
+                  payload: signalPayload,
+                });
+              }
+            });
+          }
         }
       } catch {
         // Ignore user channel error
