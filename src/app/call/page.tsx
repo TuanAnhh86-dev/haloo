@@ -78,20 +78,23 @@ function CallScreenContent() {
   const callId = searchParams.get("callId") ?? "";
   const role: CallRole = (searchParams.get("role") as CallRole) ?? "caller";
   const initialMedia: CallMedia = (searchParams.get("media") as CallMedia) ?? "audio";
+  const recipientId = searchParams.get("recipientId") ?? "";
 
   const client = useMemo(() => createClient(), []);
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [remoteUser, setRemoteUser] = useState<UserProfile | null>(null);
-  const [remoteUserId, setRemoteUserId] = useState<string | null>(null);
+  const [remoteUserId, setRemoteUserId] = useState<string | null>(recipientId || null);
   const [callStatus, setCallStatus] = useState<"connecting" | "ringing" | "connected" | "ended">("connecting");
   const [statusText, setStatusText] = useState<string>(role === "caller" ? "Đang gọi..." : "Đang kết nối...");
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
   // References to eliminate unwanted useEffect restarts
   const currentUserRef = useRef<UserProfile | null>(currentUser);
-  const remoteUserIdRef = useRef<string | null>(remoteUserId);
+  const remoteUserIdRef = useRef<string | null>(recipientId || remoteUserId);
   const callStatusRef = useRef(callStatus);
   const roleRef = useRef(role);
+  const elapsedSecondsRef = useRef(0);
+  const loggedCallMessageRef = useRef(false);
 
   // Toast Notification System
   const [toasts, setToasts] = useState<CallToast[]>([]);
@@ -119,6 +122,7 @@ function CallScreenContent() {
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   const channelRef = useRef<ReturnType<NonNullable<typeof client>["channel"]> | null>(null);
+  const userChannelRef = useRef<ReturnType<NonNullable<typeof client>["channel"]> | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
   const peerConnectionRef = useRef<RTCPeerConnection | null>(null);
@@ -155,6 +159,33 @@ function CallScreenContent() {
 
   const stopAllRingingRef = useRef(stopAllRinging);
 
+  // Log call summary message in conversation chat history
+  const logCallSummaryMessage = useCallback(
+    async (summaryText: string) => {
+      if (loggedCallMessageRef.current || !client || !conversationId) return;
+      loggedCallMessageRef.current = true;
+
+      const currentUid = currentUserRef.current?.id;
+      if (!currentUid) return;
+
+      try {
+        await client.from("messages").insert({
+          conversation_id: conversationId,
+          sender_id: currentUid,
+          client_message_id: `call-log-${callId}`,
+          body: summaryText,
+        });
+      } catch (err) {
+        if (process.env.NODE_ENV === "development") {
+          console.error("[call] failed to insert call log message:", err);
+        }
+      }
+    },
+    [client, conversationId, callId],
+  );
+
+  const logCallSummaryMessageRef = useRef(logCallSummaryMessage);
+
   // Close call helper
   const handleClose = useCallback(
     (reason?: string) => {
@@ -164,6 +195,31 @@ function CallScreenContent() {
       stopAllRinging();
       setCallStatus("ended");
       if (reason) setStatusText(reason);
+
+      // Record call outcome message into chat conversation (caller records history)
+      if (roleRef.current === "caller") {
+        const wasConnected = callStatusRef.current === "connected" || elapsedSecondsRef.current > 0;
+        let messageText = "";
+
+        if (wasConnected) {
+          const secs = elapsedSecondsRef.current;
+          const mins = Math.floor(secs / 60);
+          const remSecs = secs % 60;
+          const durationText =
+            mins > 0
+              ? `${mins} phút${remSecs > 0 ? ` ${remSecs} giây` : ""}`
+              : `${secs} giây`;
+          messageText = `📞 Cuộc gọi thoại kết thúc · ${durationText}`;
+        } else if (reason === "Cuộc gọi bị từ chối") {
+          messageText = "📞 Cuộc gọi thoại bị từ chối";
+        } else if (reason === "Người nhận đang bận") {
+          messageText = "📞 Cuộc gọi thoại · Người nhận đang bận";
+        } else {
+          messageText = "📞 Cuộc gọi thoại nhỡ";
+        }
+
+        void logCallSummaryMessageRef.current(messageText);
+      }
 
       // Stop streams
       localStreamRef.current?.getTracks().forEach((t) => t.stop());
@@ -201,10 +257,39 @@ function CallScreenContent() {
     remoteUserIdRef.current = remoteUserId;
     callStatusRef.current = callStatus;
     roleRef.current = role;
+    elapsedSecondsRef.current = elapsedSeconds;
     showToastRef.current = showToast;
     stopAllRingingRef.current = stopAllRinging;
     handleCloseRef.current = handleClose;
+    logCallSummaryMessageRef.current = logCallSummaryMessage;
   });
+
+  // Window beforeunload safety to ensure call log message is recorded
+  useEffect(() => {
+    const handleBeforeUnload = () => {
+      if (roleRef.current === "caller" && !loggedCallMessageRef.current) {
+        const wasConnected = callStatusRef.current === "connected" || elapsedSecondsRef.current > 0;
+        let messageText = "";
+        if (wasConnected) {
+          const secs = elapsedSecondsRef.current;
+          const mins = Math.floor(secs / 60);
+          const remSecs = secs % 60;
+          const durationText =
+            mins > 0
+              ? `${mins} phút${remSecs > 0 ? ` ${remSecs} giây` : ""}`
+              : `${secs} giây`;
+          messageText = `📞 Cuộc gọi thoại kết thúc · ${durationText}`;
+        } else {
+          messageText = "📞 Cuộc gọi thoại nhỡ";
+        }
+        void logCallSummaryMessageRef.current(messageText);
+      }
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => {
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+    };
+  }, []);
 
   // End Call button action
   const endCall = useCallback(async () => {
@@ -251,20 +336,28 @@ function CallScreenContent() {
       }
 
       // Find the other member in the conversation
-      const { data: members } = await supabase
-        .from("conversation_members")
-        .select("user_id")
-        .eq("conversation_id", conversationId)
-        .neq("user_id", user.id);
+      const targetMemberId = recipientId;
+      let finalTargetId = targetMemberId;
 
-      if (active && members && members.length > 0) {
-        const otherId = members[0].user_id;
-        setRemoteUserId(otherId);
+      if (!finalTargetId) {
+        const { data: members } = await supabase
+          .from("conversation_members")
+          .select("user_id")
+          .eq("conversation_id", conversationId)
+          .neq("user_id", user.id);
+
+        if (members && members.length > 0) {
+          finalTargetId = members[0].user_id;
+        }
+      }
+
+      if (active && finalTargetId) {
+        setRemoteUserId(finalTargetId);
 
         const { data: otherProfile } = await supabase
           .from("profiles")
           .select("id, username, display_name, avatar_url")
-          .eq("id", otherId)
+          .eq("id", finalTargetId)
           .maybeSingle();
 
         if (active && otherProfile) {
@@ -278,7 +371,23 @@ function CallScreenContent() {
     return () => {
       active = false;
     };
-  }, [client, conversationId]);
+  }, [client, conversationId, recipientId]);
+
+  // Set up personal direct channel to recipient so PC or mobile rings immediately
+  useEffect(() => {
+    if (!client || role !== "caller") return;
+    const targetId = recipientId || remoteUserId;
+    if (!targetId) return;
+
+    const userChan = client.channel(`user-call:${targetId}`);
+    userChan.subscribe();
+    userChannelRef.current = userChan;
+
+    return () => {
+      client.removeChannel(userChan);
+      userChannelRef.current = null;
+    };
+  }, [client, role, recipientId, remoteUserId]);
 
   // Fullscreen management
   useEffect(() => {
@@ -601,7 +710,7 @@ function CallScreenContent() {
 
             const broadcastInvite = async () => {
               if (callEndedRef.current || callStatusRef.current === "connected") return;
-              await sendSignal({
+              const invitePayload: CallSignal = {
                 type: "invite",
                 callId,
                 conversationId,
@@ -610,7 +719,23 @@ function CallScreenContent() {
                 media: initialMedia,
                 name: currentUserRef.current?.display_name,
                 avatar: currentUserRef.current?.avatar_url,
-              });
+              };
+
+              // 1. Send to room channel
+              await sendSignal(invitePayload);
+
+              // 2. Also send directly to callee's personal user channel to ring PC or phone!
+              if (userChannelRef.current && userChannelRef.current.state === "joined") {
+                try {
+                  await userChannelRef.current.send({
+                    type: "broadcast",
+                    event: "signal",
+                    payload: invitePayload,
+                  });
+                } catch {
+                  // ignore
+                }
+              }
             };
 
             await broadcastInvite();

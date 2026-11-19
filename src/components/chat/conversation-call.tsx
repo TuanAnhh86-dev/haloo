@@ -94,7 +94,7 @@ export function ConversationCall({
         (/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) ||
           window.innerWidth < 768);
 
-      const url = `/call?conversationId=${encodeURIComponent(conversationId)}&callId=${encodeURIComponent(callId)}&role=${role}&media=${media}`;
+      const url = `/call?conversationId=${encodeURIComponent(conversationId)}&callId=${encodeURIComponent(callId)}&role=${role}&media=${media}&recipientId=${encodeURIComponent(participant.id)}`;
 
       if (isMobile) {
         router.push(url);
@@ -106,7 +106,7 @@ export function ConversationCall({
         }
       }
     },
-    [conversationId, router],
+    [conversationId, participant.id, router],
   );
 
   const startCall = useCallback(
@@ -125,33 +125,38 @@ export function ConversationCall({
         avatar: currentUserProfile?.avatar_url || null,
       };
 
-      // Broadcast invite to participant's personal user channel
+      // 1. Broadcast invite to participant's personal user channel (wait briefly to ensure delivery before navigation)
       try {
         const userChannel = client?.channel(`user-call:${participant.id}`);
         if (userChannel) {
-          if (userChannel.state === "joined") {
-            void userChannel.send({
-              type: "broadcast",
-              event: "signal",
-              payload: signalPayload,
-            });
-          } else {
-            userChannel.subscribe((status) => {
-              if (status === "SUBSCRIBED") {
-                void userChannel.send({
-                  type: "broadcast",
-                  event: "signal",
-                  payload: signalPayload,
-                });
-              }
-            });
-          }
+          await new Promise<void>((resolve) => {
+            if (userChannel.state === "joined") {
+              void userChannel.send({
+                type: "broadcast",
+                event: "signal",
+                payload: signalPayload,
+              }).finally(() => resolve());
+            } else {
+              userChannel.subscribe((status) => {
+                if (status === "SUBSCRIBED") {
+                  void userChannel.send({
+                    type: "broadcast",
+                    event: "signal",
+                    payload: signalPayload,
+                  }).finally(() => resolve());
+                } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+                  resolve();
+                }
+              });
+            }
+            setTimeout(resolve, 600);
+          });
         }
       } catch {
         // Ignore user channel error
       }
 
-      // Broadcast invite to the conversation channel
+      // 2. Also broadcast invite to the conversation channel
       if (channelRef.current) {
         try {
           await channelRef.current.send({
@@ -164,7 +169,7 @@ export function ConversationCall({
         }
       }
 
-      // Open dedicated call window
+      // 3. Open dedicated call window
       openCallWindow(callId, "caller", media);
     },
     [

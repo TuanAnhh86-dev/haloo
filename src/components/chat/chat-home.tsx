@@ -1433,16 +1433,54 @@ export function ChatHome() {
                 const images = files.filter((attachment) => attachment.file_kind === "image");
                 const otherFiles = files.filter((attachment) => attachment.file_kind !== "image");
                 const hasAudioAttachment = files.some((attachment) => attachment.mime_type.startsWith("audio/"));
+                const isCallLog = Boolean(message.body?.startsWith("📞 Cuộc gọi thoại"));
+                const isMissedCall =
+                  isCallLog &&
+                  (message.body?.includes("nhỡ") ||
+                    message.body?.includes("từ chối") ||
+                    message.body?.includes("bận"));
+                const callDetail = isCallLog && message.body?.includes("·")
+                  ? message.body.split("·")[1]?.trim()
+                  : null;
                 const messageBody = message.body ? (
                   <div className={isOwnMessage && !hasAudioAttachment ? "flex items-end gap-3" : ""}>
-                    <p className="min-w-0 max-w-full whitespace-pre-wrap [overflow-wrap:anywhere] text-[15px] leading-relaxed sm:text-base">
-                      <OpenMojiText enlargeEmojiOnly text={message.body} />
-                      {isOwnMessage && hasAudioAttachment && !message.local_send_state ? (
-                        <span className="ml-1 inline-flex align-middle">
-                          <MessageDeliveryIcon delivered={wasDelivered} />
-                        </span>
-                      ) : null}
-                    </p>
+                    {isCallLog ? (
+                      <div className="flex items-center gap-3 py-1 px-1">
+                        <div
+                          className={`grid size-10 shrink-0 place-items-center rounded-full ${
+                            isMissedCall ? "bg-red-500/20 text-red-400" : "bg-emerald-500/20 text-emerald-400"
+                          }`}
+                        >
+                          <Icon
+                            className={`size-5 ${isMissedCall ? "rotate-[135deg]" : "fill-current"}`}
+                            name="phone"
+                          />
+                        </div>
+                        <div className="min-w-0 pr-1">
+                          <p className={`text-sm font-semibold tracking-tight ${isMissedCall ? "text-red-400" : "text-white"}`}>
+                            {message.body?.includes("nhỡ")
+                              ? "Cuộc gọi thoại nhỡ"
+                              : message.body?.includes("từ chối")
+                                ? "Cuộc gọi bị từ chối"
+                                : message.body?.includes("bận")
+                                  ? "Người nhận bận"
+                                  : "Cuộc gọi thoại kết thúc"}
+                          </p>
+                          <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                            {callDetail ?? (isMissedCall ? "Không có phản hồi" : "Cuộc gọi thoại")}
+                          </p>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="min-w-0 max-w-full whitespace-pre-wrap [overflow-wrap:anywhere] text-[15px] leading-relaxed sm:text-base">
+                        <OpenMojiText enlargeEmojiOnly text={message.body} />
+                        {isOwnMessage && hasAudioAttachment && !message.local_send_state ? (
+                          <span className="ml-1 inline-flex align-middle">
+                            <MessageDeliveryIcon delivered={wasDelivered} />
+                          </span>
+                        ) : null}
+                      </p>
+                    )}
                     {isOwnMessage && !hasAudioAttachment && !message.local_send_state ? (
                       <MessageDeliveryIcon delivered={wasDelivered} />
                     ) : null}

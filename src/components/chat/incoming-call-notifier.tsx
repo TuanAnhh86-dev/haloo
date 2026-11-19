@@ -88,7 +88,7 @@ export function IncomingCallNotifier({
     if (!incomingCall) return;
     stopRinging();
 
-    const { callId, conversationId, media } = incomingCall;
+    const { callId, conversationId, media, from } = incomingCall;
     setIncomingCall(null);
 
     const isMobile =
@@ -96,7 +96,7 @@ export function IncomingCallNotifier({
       (/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) ||
         window.innerWidth < 768);
 
-    const url = `/call?conversationId=${encodeURIComponent(conversationId)}&callId=${encodeURIComponent(callId)}&role=callee&media=${media}`;
+    const url = `/call?conversationId=${encodeURIComponent(conversationId)}&callId=${encodeURIComponent(callId)}&role=callee&media=${media}&recipientId=${encodeURIComponent(from)}`;
 
     if (isMobile) {
       router.push(url);
