@@ -175,7 +175,6 @@ export function AttachmentFileBadge({
 export function ChatAttachmentView({
   attachment,
   isPending,
-  isOwnMessage = false,
   onOpenImage,
   onDoubleClickImage,
   hideImageFileName = false,
@@ -448,9 +447,7 @@ export function ChatAttachmentView({
     return (
       <div
         aria-label={`Tin nhắn thoại: ${attachment.file_name}`}
-        className={`group/voice relative flex ${fillWidth ? "w-full" : "w-fit"} max-w-full items-center gap-2.5 rounded-full ${
-          isOwnMessage ? "bg-[#9747ff]" : "bg-[#9747ff]"
-        } px-2.5 py-1.5 text-white shadow-sm select-none transition-transform`}
+        className={`group/voice relative flex ${fillWidth ? "w-full" : "w-fit"} max-w-full items-center gap-3 rounded-full bg-[#9747ff] py-1.5 pl-1.5 pr-4 text-white shadow-md select-none transition-transform`}
         ref={previewRef}
       >
         {url ? (
@@ -600,8 +597,8 @@ export function ChatAttachmentView({
                 const isPlayed = audioDuration > 0 && (index + 1) / 7 <= progress;
                 return (
                   <span
-                    className={`size-2 shrink-0 rounded-full transition-all duration-100 ${
-                      isPlayed ? "bg-white scale-110" : "bg-white/40"
+                    className={`w-1.5 h-2.5 shrink-0 rounded-full transition-all duration-100 ${
+                      isPlayed ? "bg-white" : "bg-white/40"
                     }`}
                     key={index}
                   />
@@ -611,7 +608,7 @@ export function ChatAttachmentView({
             <span
               aria-label={hasAudioMetadata ? undefined : "Đang tải thời lượng"}
               aria-live={audioPlaybackError || !hasAudioMetadata ? "polite" : "off"}
-              className={`shrink-0 font-sans text-xs sm:text-sm font-semibold tabular-nums text-white pr-2.5 ${audioPlaybackError ? "text-red-200" : ""}`}
+              className={`shrink-0 font-sans text-sm font-semibold tabular-nums text-white pl-0.5 ${audioPlaybackError ? "text-red-200" : ""}`}
               role={
                 audioPlaybackError
                   ? "alert"
@@ -629,20 +626,10 @@ export function ChatAttachmentView({
                     : "…"}
             </span>
             {deliveryStatus ? (
-              <span className="shrink-0 flex items-center pr-1.5 text-white">
+              <span className="shrink-0 flex items-center text-white ml-0.5">
                 {deliveryStatus}
               </span>
             ) : null}
-            <button
-              aria-label={`Tải xuống ${attachment.file_name}`}
-              className="opacity-0 group-hover/voice:opacity-100 focus-visible:opacity-100 grid size-6 shrink-0 place-items-center rounded-full text-white/80 hover:bg-white/20 hover:text-white transition-opacity -ml-1 mr-1"
-              title="Tải tin nhắn thoại xuống"
-              disabled={isDownloading || isPending || !attachment.storage_path}
-              onClick={() => void downloadAttachment()}
-              type="button"
-            >
-              {isDownloading ? "…" : <Icon className="size-3.5" name="download" />}
-            </button>
           </>
         ) : (
           <>

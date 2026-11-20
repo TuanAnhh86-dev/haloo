@@ -43,29 +43,15 @@ export function IncomingCallNotifier({
   const stopRingRef = useRef<(() => void) | null>(null);
   const timeoutRef = useRef<number | null>(null);
   const activeNotificationRef = useRef<Notification | null>(null);
+  const originalTitleRef = useRef<string>("");
+  const titleFlashIntervalRef = useRef<number | null>(null);
 
-  // Stop ring and clear system notification
-  const stopRinging = useCallback(() => {
-    if (stopRingRef.current) {
-      stopRingRef.current();
-      stopRingRef.current = null;
-    }
-    if (timeoutRef.current) {
-      window.clearTimeout(timeoutRef.current);
-      timeoutRef.current = null;
-    }
-    if (activeNotificationRef.current) {
-      activeNotificationRef.current.close();
-      activeNotificationRef.current = null;
+  // Register service worker for reliable web push & system notifications (Android / PC)
+  useEffect(() => {
+    if (typeof window !== "undefined" && "serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
     }
   }, []);
-
-  // Cleanup on unmount
-  useEffect(() => {
-    return () => {
-      stopRinging();
-    };
-  }, [stopRinging]);
 
   // Request browser notification permission for system notification bar
   useEffect(() => {
@@ -83,12 +69,67 @@ export function IncomingCallNotifier({
     }
   }, []);
 
+  const stopTitleFlash = useCallback(() => {
+    if (titleFlashIntervalRef.current) {
+      window.clearInterval(titleFlashIntervalRef.current);
+      titleFlashIntervalRef.current = null;
+    }
+    if (originalTitleRef.current && typeof document !== "undefined") {
+      document.title = originalTitleRef.current;
+      originalTitleRef.current = "";
+    }
+  }, []);
+
+  const startTitleFlash = useCallback((name: string) => {
+    if (typeof document === "undefined") return;
+    if (!originalTitleRef.current) {
+      originalTitleRef.current = document.title;
+    }
+    let flag = false;
+    if (titleFlashIntervalRef.current) window.clearInterval(titleFlashIntervalRef.current);
+    titleFlashIntervalRef.current = window.setInterval(() => {
+      flag = !flag;
+      document.title = flag ? `📞 [CUỘC GỌI ĐẾN] ${name}` : `🔔 ${name} đang gọi bạn...`;
+    }, 800);
+  }, []);
+
+  // Stop ring, clear notification, stop vibration and restore title
+  const stopRinging = useCallback(() => {
+    if (stopRingRef.current) {
+      stopRingRef.current();
+      stopRingRef.current = null;
+    }
+    if (timeoutRef.current) {
+      window.clearTimeout(timeoutRef.current);
+      timeoutRef.current = null;
+    }
+    if (activeNotificationRef.current) {
+      activeNotificationRef.current.close();
+      activeNotificationRef.current = null;
+    }
+    stopTitleFlash();
+    if (typeof navigator !== "undefined" && "vibrate" in navigator) {
+      try {
+        navigator.vibrate(0);
+      } catch {
+        // ignore
+      }
+    }
+  }, [stopTitleFlash]);
+
+  // Cleanup on unmount
+  useEffect(() => {
+    return () => {
+      stopRinging();
+    };
+  }, [stopRinging]);
+
   // Accept incoming call
   const acceptCall = useCallback(() => {
     if (!incomingCall) return;
     stopRinging();
 
-    const { callId, conversationId, media, from } = incomingCall;
+    const { callId, conversationId, media, from, name, avatar } = incomingCall;
     setIncomingCall(null);
 
     const isMobile =
@@ -96,7 +137,7 @@ export function IncomingCallNotifier({
       (/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) ||
         window.innerWidth < 768);
 
-    const url = `/call?conversationId=${encodeURIComponent(conversationId)}&callId=${encodeURIComponent(callId)}&role=callee&media=${media}&recipientId=${encodeURIComponent(from)}`;
+    const url = `/call?conversationId=${encodeURIComponent(conversationId)}&callId=${encodeURIComponent(callId)}&role=callee&media=${media}&recipientId=${encodeURIComponent(from)}&callerId=${encodeURIComponent(from)}&callerName=${encodeURIComponent(name)}&callerAvatar=${encodeURIComponent(avatar || "")}&recipientName=${encodeURIComponent(name)}&recipientAvatar=${encodeURIComponent(avatar || "")}`;
 
     if (isMobile) {
       router.push(url);
@@ -108,6 +149,56 @@ export function IncomingCallNotifier({
       }
     }
   }, [incomingCall, router, stopRinging]);
+
+  const acceptCallRef = useRef(acceptCall);
+  useEffect(() => {
+    acceptCallRef.current = acceptCall;
+  });
+
+  // Show system notification outside browser (Android mobile and Desktop)
+  const showOutsideNotification = useCallback(
+    async (callData: IncomingCall) => {
+      if (typeof window === "undefined" || !("Notification" in window) || Notification.permission !== "granted") {
+        return;
+      }
+
+      const title = `📞 Cuộc gọi đến từ ${callData.name}`;
+      const options: NotificationOptions = {
+        body: callData.media === "video" ? "Cuộc gọi video đến qua Haloo" : "Cuộc gọi thoại đến qua Haloo",
+        icon: callData.avatar || "/logo-transparent.png",
+        badge: "/favicon.ico",
+        tag: `haloo-call-${callData.callId}`,
+        requireInteraction: true,
+        data: {
+          url: `/call?conversationId=${encodeURIComponent(callData.conversationId)}&callId=${encodeURIComponent(callData.callId)}&role=callee&media=${callData.media}&recipientId=${encodeURIComponent(callData.from)}`,
+        },
+      };
+
+      // ServiceWorker showNotification works on mobile Chrome and does not throw Illegal constructor
+      if ("serviceWorker" in navigator) {
+        try {
+          const reg = await navigator.serviceWorker.ready;
+          await reg.showNotification(title, options);
+          return;
+        } catch {
+          // Fallback to classic Notification if serviceWorker throws
+        }
+      }
+
+      try {
+        const notif = new Notification(title, options);
+        notif.onclick = () => {
+          window.focus();
+          acceptCallRef.current();
+          notif.close();
+        };
+        activeNotificationRef.current = notif;
+      } catch {
+        // Ignore mobile browser restrictions
+      }
+    },
+    [],
+  );
 
   // Signal handler
   const handleSignal = useCallback(
@@ -130,26 +221,18 @@ export function IncomingCallNotifier({
         };
         setIncomingCall(callData);
 
-        // Show System Notification on device notification bar (PC & Mobile)
-        if (typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted") {
+        // Flash title and vibrate device
+        startTitleFlash(callData.name);
+        if (typeof navigator !== "undefined" && "vibrate" in navigator) {
           try {
-            const notif = new Notification(`Cuộc gọi đến từ ${callData.name}`, {
-              body: callData.media === "video" ? "Cuộc gọi video đến trên Haloo" : "Cuộc gọi thoại đến trên Haloo",
-              icon: callData.avatar || "/favicon.ico",
-              badge: "/favicon.ico",
-              tag: `haloo-call-${callData.callId}`,
-              requireInteraction: true,
-            });
-            notif.onclick = () => {
-              window.focus();
-              acceptCall();
-              notif.close();
-            };
-            activeNotificationRef.current = notif;
+            navigator.vibrate([400, 200, 400, 200, 800]);
           } catch {
-            // Mobile browser might require ServiceWorker for notification
+            // ignore
           }
         }
+
+        // Show System Notification on device notification bar (PC & Mobile)
+        void showOutsideNotification(callData);
 
         // Auto timeout after 45 seconds
         timeoutRef.current = window.setTimeout(() => {
@@ -171,35 +254,52 @@ export function IncomingCallNotifier({
         });
       }
     },
-    [acceptCall, currentUserId, stopRinging],
+    [currentUserId, showOutsideNotification, startTitleFlash, stopRinging],
   );
 
-  // Subscribe to all conversations + personal channel
+  const handleSignalRef = useRef(handleSignal);
+  useEffect(() => {
+    handleSignalRef.current = handleSignal;
+  });
+
+  // 1. Personal user channel: ALWAYS SUBSCRIBED, NEVER TORN DOWN by conversations array changes
   useEffect(() => {
     if (!client || !currentUserId) return;
     let active = true;
 
-    // Build unique list of conversation channels
-    const convIds = Array.from(new Set(conversations.map((c) => c.id).filter(Boolean)));
-    const channels: ReturnType<typeof client.channel>[] = [];
-
-    // 1. Personal user channel (Primary inbox for all incoming call invites)
     const userChannel = client.channel(`user-call:${currentUserId}`);
     userChannel.on("broadcast", { event: "signal" }, ({ payload }) => {
       if (active && payload && typeof payload === "object") {
-        handleSignal(payload as CallSignal);
+        handleSignalRef.current(payload as CallSignal);
       }
     });
     userChannel.subscribe();
-    channels.push(userChannel);
 
-    // 2. Active conversation channels fallback (limit to at most 3 recent conversations to prevent socket congestion)
-    const recentConvIds = convIds.slice(0, 3);
-    for (const convId of recentConvIds) {
+    return () => {
+      active = false;
+      client.removeChannel(userChannel);
+    };
+  }, [client, currentUserId]);
+
+  // 2. Active conversation channels fallback (stable key so it doesn't tear down on every message)
+  const convIdsKey = useMemo(() => {
+    return Array.from(new Set(conversations.map((c) => c.id).filter(Boolean)))
+      .slice(0, 5)
+      .sort()
+      .join(",");
+  }, [conversations]);
+
+  useEffect(() => {
+    if (!client || !currentUserId || !convIdsKey) return;
+    let active = true;
+    const convIds = convIdsKey.split(",").filter(Boolean);
+    const channels: ReturnType<typeof client.channel>[] = [];
+
+    for (const convId of convIds) {
       const chatChannel = client.channel(`chat-call:${convId}`);
       chatChannel.on("broadcast", { event: "signal" }, ({ payload }) => {
         if (active && payload && typeof payload === "object") {
-          handleSignal(payload as CallSignal);
+          handleSignalRef.current(payload as CallSignal);
         }
       });
       chatChannel.subscribe();
@@ -212,7 +312,7 @@ export function IncomingCallNotifier({
         client.removeChannel(ch);
       }
     };
-  }, [client, conversations, currentUserId, handleSignal]);
+  }, [client, convIdsKey, currentUserId]);
 
   // Decline incoming call
   const declineCall = useCallback(async () => {

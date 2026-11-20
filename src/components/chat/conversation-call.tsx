@@ -94,7 +94,7 @@ export function ConversationCall({
         (/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) ||
           window.innerWidth < 768);
 
-      const url = `/call?conversationId=${encodeURIComponent(conversationId)}&callId=${encodeURIComponent(callId)}&role=${role}&media=${media}&recipientId=${encodeURIComponent(participant.id)}`;
+      const url = `/call?conversationId=${encodeURIComponent(conversationId)}&callId=${encodeURIComponent(callId)}&role=${role}&media=${media}&recipientId=${encodeURIComponent(participant.id)}&callerId=${encodeURIComponent(currentUserId)}&callerName=${encodeURIComponent(currentUserProfile?.display_name || "")}&callerAvatar=${encodeURIComponent(currentUserProfile?.avatar_url || "")}&recipientName=${encodeURIComponent(participant.display_name || "")}&recipientAvatar=${encodeURIComponent(participant.avatar_url || "")}`;
 
       if (isMobile) {
         router.push(url);
@@ -106,7 +106,16 @@ export function ConversationCall({
         }
       }
     },
-    [conversationId, participant.id, router],
+    [
+      conversationId,
+      currentUserId,
+      currentUserProfile?.avatar_url,
+      currentUserProfile?.display_name,
+      participant.avatar_url,
+      participant.display_name,
+      participant.id,
+      router,
+    ],
   );
 
   const startCall = useCallback(

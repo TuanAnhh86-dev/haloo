@@ -79,22 +79,50 @@ function CallScreenContent() {
   const role: CallRole = (searchParams.get("role") as CallRole) ?? "caller";
   const initialMedia: CallMedia = (searchParams.get("media") as CallMedia) ?? "audio";
   const recipientId = searchParams.get("recipientId") ?? "";
+  const callerId = searchParams.get("callerId") ?? "";
+  const callerName = searchParams.get("callerName") ?? "";
+  const callerAvatar = searchParams.get("callerAvatar") ?? "";
+  const initialRecipientName = searchParams.get("recipientName") ?? "";
+  const initialRecipientAvatar = searchParams.get("recipientAvatar") ?? "";
+
+  const initialCallerProfile: UserProfile | null = callerId
+    ? {
+        id: callerId,
+        username: null,
+        display_name: callerName || (role === "caller" ? "Bạn" : "Người dùng"),
+        avatar_url: callerAvatar || null,
+      }
+    : null;
+
+  const initialRecipientProfile: UserProfile | null = recipientId
+    ? {
+        id: recipientId,
+        username: null,
+        display_name: initialRecipientName || "Người dùng Haloo",
+        avatar_url: initialRecipientAvatar || null,
+      }
+    : null;
 
   const client = useMemo(() => createClient(), []);
-  const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
-  const [remoteUser, setRemoteUser] = useState<UserProfile | null>(null);
+  const [currentUser, setCurrentUser] = useState<UserProfile | null>(
+    role === "caller" ? initialCallerProfile : null,
+  );
+  const [remoteUser, setRemoteUser] = useState<UserProfile | null>(
+    role === "caller" ? initialRecipientProfile : initialCallerProfile,
+  );
   const [remoteUserId, setRemoteUserId] = useState<string | null>(recipientId || null);
   const [callStatus, setCallStatus] = useState<"connecting" | "ringing" | "connected" | "ended">("connecting");
   const [statusText, setStatusText] = useState<string>(role === "caller" ? "Đang gọi..." : "Đang kết nối...");
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
   // References to eliminate unwanted useEffect restarts
-  const currentUserRef = useRef<UserProfile | null>(currentUser);
+  const currentUserRef = useRef<UserProfile | null>(currentUser ?? initialCallerProfile);
   const remoteUserIdRef = useRef<string | null>(recipientId || remoteUserId);
   const callStatusRef = useRef(callStatus);
   const roleRef = useRef(role);
   const elapsedSecondsRef = useRef(0);
   const loggedCallMessageRef = useRef(false);
+  const sendSignalRef = useRef<((signal: CallSignal) => Promise<void>) | null>(null);
 
   // Toast Notification System
   const [toasts, setToasts] = useState<CallToast[]>([]);
@@ -165,23 +193,31 @@ function CallScreenContent() {
       if (loggedCallMessageRef.current || !client || !conversationId) return;
       loggedCallMessageRef.current = true;
 
-      const currentUid = currentUserRef.current?.id;
+      const currentUid = currentUserRef.current?.id || callerId;
       if (!currentUid) return;
 
+      const isValidUuid = (id: string): boolean =>
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id);
+
+      const safeClientMessageId = isValidUuid(callId) ? callId : crypto.randomUUID();
+
       try {
-        await client.from("messages").insert({
+        const { error } = await client.from("messages").insert({
           conversation_id: conversationId,
           sender_id: currentUid,
-          client_message_id: `call-log-${callId}`,
+          client_message_id: safeClientMessageId,
           body: summaryText,
         });
+        if (error && process.env.NODE_ENV === "development") {
+          console.error("[call] failed to insert call log message:", error);
+        }
       } catch (err) {
         if (process.env.NODE_ENV === "development") {
           console.error("[call] failed to insert call log message:", err);
         }
       }
     },
-    [client, conversationId, callId],
+    [client, conversationId, callId, callerId],
   );
 
   const logCallSummaryMessageRef = useRef(logCallSummaryMessage);
@@ -485,6 +521,7 @@ function CallScreenContent() {
         // Ignore send errors during transitions
       }
     };
+    sendSignalRef.current = sendSignal;
 
     const flushIceCandidates = async (pc: RTCPeerConnection) => {
       const candidates = queuedCandidatesRef.current;
@@ -714,18 +751,18 @@ function CallScreenContent() {
                 type: "invite",
                 callId,
                 conversationId,
-                from: currentUserRef.current?.id || "",
+                from: currentUserRef.current?.id || callerId,
                 to: remoteUserIdRef.current ?? undefined,
                 media: initialMedia,
-                name: currentUserRef.current?.display_name,
-                avatar: currentUserRef.current?.avatar_url,
+                name: currentUserRef.current?.display_name || callerName || "Người dùng Haloo",
+                avatar: currentUserRef.current?.avatar_url || callerAvatar || null,
               };
 
               // 1. Send to room channel
               await sendSignal(invitePayload);
 
               // 2. Also send directly to callee's personal user channel to ring PC or phone!
-              if (userChannelRef.current && userChannelRef.current.state === "joined") {
+              if (userChannelRef.current) {
                 try {
                   await userChannelRef.current.send({
                     type: "broadcast",
@@ -766,7 +803,7 @@ function CallScreenContent() {
                 type: "join",
                 callId,
                 conversationId,
-                from: currentUserRef.current?.id || "",
+                from: currentUserRef.current?.id || callerId,
               });
             };
 
@@ -800,8 +837,9 @@ function CallScreenContent() {
       stopAllRingingRef.current();
       client.removeChannel(channel);
       channelRef.current = null;
+      sendSignalRef.current = null;
     };
-  }, [client, conversationId, callId, initialMedia]);
+  }, [client, conversationId, callId, initialMedia, callerId, callerName, callerAvatar]);
 
   // Toggle Microphone
   const toggleMicrophone = useCallback(() => {
@@ -866,7 +904,7 @@ function CallScreenContent() {
   }, [isCameraOff, showToast]);
 
   // Toggle Screen Share
-  const stopScreenShare = useCallback(() => {
+  const stopScreenShare = useCallback(async () => {
     if (screenStreamRef.current) {
       screenStreamRef.current.getTracks().forEach((t) => t.stop());
       screenStreamRef.current = null;
@@ -879,17 +917,40 @@ function CallScreenContent() {
         pc.getSenders().find((s) => s.track?.kind === "video");
       if (videoSender) {
         const cameraTrack = !isCameraOff ? localStreamRef.current?.getVideoTracks()[0] ?? null : null;
-        void videoSender.replaceTrack(cameraTrack);
+        await videoSender.replaceTrack(cameraTrack);
+      }
+      try {
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        await sendSignalRef.current?.({
+          type: "offer",
+          callId,
+          conversationId,
+          from: currentUserRef.current?.id || callerId,
+          description: pc.localDescription?.toJSON(),
+        });
+      } catch {
+        // ignore
       }
     }
     showToast("Đã dừng chia sẻ màn hình", "screen-share");
-  }, [isCameraOff, showToast]);
+  }, [callId, callerId, conversationId, isCameraOff, showToast]);
 
   const toggleScreenShare = useCallback(async () => {
     if (screenStreamRef.current) {
-      stopScreenShare();
+      void stopScreenShare();
       return;
     }
+
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices ||
+      typeof navigator.mediaDevices.getDisplayMedia !== "function"
+    ) {
+      showToast("Thiết bị hoặc trình duyệt này không hỗ trợ chia sẻ màn hình.", "screen-share", true);
+      return;
+    }
+
     try {
       const displayStream = await navigator.mediaDevices.getDisplayMedia({
         video: true,
@@ -903,7 +964,7 @@ function CallScreenContent() {
       showToast("Bạn đang chia sẻ màn hình", "screen-share");
 
       videoTrack.onended = () => {
-        stopScreenShare();
+        void stopScreenShare();
       };
 
       const pc = peerConnectionRef.current;
@@ -916,12 +977,26 @@ function CallScreenContent() {
         } else {
           pc.addTrack(videoTrack, displayStream);
         }
+
+        try {
+          const offer = await pc.createOffer();
+          await pc.setLocalDescription(offer);
+          await sendSignalRef.current?.({
+            type: "offer",
+            callId,
+            conversationId,
+            from: currentUserRef.current?.id || callerId,
+            description: pc.localDescription?.toJSON(),
+          });
+        } catch {
+          // ignore
+        }
       }
     } catch (err) {
       if (err instanceof DOMException && err.name === "NotAllowedError") return;
-      showToast("Không thể chia sẻ màn hình.", "screen-share", true);
+      showToast("Không thể chia sẻ màn hình trên thiết bị này.", "screen-share", true);
     }
-  }, [stopScreenShare, showToast]);
+  }, [callId, callerId, conversationId, stopScreenShare, showToast]);
 
   const hasRemoteVideo = Object.values(remoteStreams).some((s) =>
     s.getVideoTracks().some((t) => t.enabled && !t.muted),
