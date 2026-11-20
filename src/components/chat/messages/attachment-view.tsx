@@ -443,26 +443,14 @@ export function ChatAttachmentView({
   }
 
   if (isAudio) {
-    const waveformSeed = Array.from(attachment.id).reduce((seed, character) => seed + character.charCodeAt(0), 0);
-    const waveform = Array.from({ length: 36 }, (_, index) => {
-      const height = 6 + ((waveformSeed + index * 13 + index * index * 3) % 16);
-      const progress = audioDuration > 0 ? audioCurrentTime / audioDuration : 0;
-      return { height, played: index / 36 <= progress };
-    });
+    const progress = audioDuration > 0 ? audioCurrentTime / audioDuration : 0;
 
     return (
       <div
         aria-label={`Tin nhắn thoại: ${attachment.file_name}`}
-        className={`flex ${fillWidth ? "w-full" : "w-96"} min-w-0 max-w-full items-center gap-2.5 rounded-2xl border px-3 py-2.5 ${
-          isOwnMessage
-            ? "border-white/10 text-white"
-            : "border-white/10 text-white"
-        }`}
-        style={{
-          background: isOwnMessage
-            ? "var(--voice-outgoing-gradient)"
-            : "var(--voice-incoming-gradient)",
-        }}
+        className={`group/voice relative flex ${fillWidth ? "w-full" : "w-fit"} max-w-full items-center gap-2.5 rounded-full ${
+          isOwnMessage ? "bg-[#9747ff]" : "bg-[#9747ff]"
+        } px-2.5 py-1.5 text-white shadow-sm select-none transition-transform`}
         ref={previewRef}
       >
         {url ? (
@@ -531,11 +519,7 @@ export function ChatAttachmentView({
             />
             <button
               aria-label={isAudioPlaying ? "Tạm dừng tin nhắn thoại" : "Phát tin nhắn thoại"}
-              className={`grid size-10 shrink-0 place-items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
-                isOwnMessage
-                  ? "bg-white/15 text-white hover:bg-white/25"
-                  : "bg-black/[0.08] text-[var(--foreground)] hover:bg-black/[0.14]"
-              }`}
+              className="grid size-8 shrink-0 place-items-center rounded-full bg-white text-[#9747ff] shadow-sm transition-transform hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
               onClick={() => {
                 const audio = audioRef.current;
                 if (!audio) return;
@@ -558,7 +542,15 @@ export function ChatAttachmentView({
               }}
               type="button"
             >
-              <Icon className="size-[17px]" name={isAudioPlaying ? "pause" : "play"} />
+              {isAudioPlaying ? (
+                <svg className="size-3.5 fill-current" viewBox="0 0 24 24">
+                  <path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" />
+                </svg>
+              ) : (
+                <svg className="size-3.5 fill-current translate-x-0.5" viewBox="0 0 24 24">
+                  <path d="M8 5v14l11-7z" />
+                </svg>
+              )}
             </button>
             <div
               aria-label="Thanh tiến trình phát âm thanh"
@@ -567,7 +559,7 @@ export function ChatAttachmentView({
                   ? `${formatAudioTime(audioCurrentTime)} / ${formatAudioTime(audioDuration)}`
                   : "Đang tải thời lượng"
               }
-              className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-[3px] overflow-hidden rounded-md py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
+              className="flex cursor-pointer items-center gap-1.5 px-1 py-1 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
               onClick={(event) => {
                 const audio = audioRef.current;
                 const total = audioDuration > 0 ? audioDuration : (Number.isFinite(audio?.duration) ? (audio?.duration ?? 0) : 0);
@@ -604,20 +596,22 @@ export function ChatAttachmentView({
               aria-valuemax={Math.round(audioDuration || 1)}
               tabIndex={0}
             >
-              {waveform.map(({ height, played }, index) => (
-                <span
-                  className={`w-[2px] shrink-0 rounded-full transition-colors ${
-                      played ? "bg-white" : "bg-white/40"
-                  }`}
-                  key={index}
-                  style={{ height }}
-                />
-              ))}
+              {Array.from({ length: 7 }, (_, index) => {
+                const isPlayed = audioDuration > 0 && (index + 1) / 7 <= progress;
+                return (
+                  <span
+                    className={`size-2 shrink-0 rounded-full transition-all duration-100 ${
+                      isPlayed ? "bg-white scale-110" : "bg-white/40"
+                    }`}
+                    key={index}
+                  />
+                );
+              })}
             </div>
             <span
               aria-label={hasAudioMetadata ? undefined : "Đang tải thời lượng"}
               aria-live={audioPlaybackError || !hasAudioMetadata ? "polite" : "off"}
-              className={`shrink-0 font-mono text-xs tabular-nums ${audioPlaybackError ? "text-red-100" : ""}`}
+              className={`shrink-0 font-sans text-xs sm:text-sm font-semibold tabular-nums text-white pr-2.5 ${audioPlaybackError ? "text-red-200" : ""}`}
               role={
                 audioPlaybackError
                   ? "alert"
@@ -630,27 +624,25 @@ export function ChatAttachmentView({
                 ? "Lỗi phát"
                 : hasAudioMetadata
                   ? formatAudioTime(audioCurrentTime > 0 || isAudioPlaying ? audioCurrentTime : audioDuration)
-                  : "…"}
+                  : attachment.duration_seconds
+                    ? formatAudioTime(attachment.duration_seconds)
+                    : "…"}
             </span>
+            {deliveryStatus ? (
+              <span className="shrink-0 flex items-center pr-1.5 text-white">
+                {deliveryStatus}
+              </span>
+            ) : null}
             <button
               aria-label={`Tải xuống ${attachment.file_name}`}
-              className={`grid size-8 shrink-0 place-items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:opacity-50 ${
-                isOwnMessage
-                  ? "text-white/80 hover:bg-white/15 hover:text-white"
-                  : "text-[var(--text-secondary)] hover:bg-black/[0.08] hover:text-[var(--foreground)]"
-              }`}
+              className="opacity-0 group-hover/voice:opacity-100 focus-visible:opacity-100 grid size-6 shrink-0 place-items-center rounded-full text-white/80 hover:bg-white/20 hover:text-white transition-opacity -ml-1 mr-1"
               title="Tải tin nhắn thoại xuống"
               disabled={isDownloading || isPending || !attachment.storage_path}
               onClick={() => void downloadAttachment()}
               type="button"
             >
-              {isDownloading ? "…" : <Icon className="size-4" name="download" />}
+              {isDownloading ? "…" : <Icon className="size-3.5" name="download" />}
             </button>
-            {deliveryStatus ? (
-              <span className="shrink-0 flex items-center -ml-0.5 text-white">
-                {deliveryStatus}
-              </span>
-            ) : null}
           </>
         ) : (
           <>

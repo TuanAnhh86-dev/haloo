@@ -151,6 +151,88 @@ function BulkActionButton({
   );
 }
 
+function VoiceRecordingWaveform({ stream }: { stream: MediaStream | null }) {
+  const [levels, setLevels] = useState<number[]>(() => Array.from({ length: 26 }, () => 0.1));
+
+  useEffect(() => {
+    if (!stream) return;
+    let audioContext: AudioContext | null = null;
+    let animationFrameId: number | null = null;
+
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      audioContext = new AudioCtx();
+      if (audioContext.state === "suspended") {
+        void audioContext.resume();
+      }
+      const source = audioContext.createMediaStreamSource(stream);
+      const analyser = audioContext.createAnalyser();
+      analyser.fftSize = 64;
+      analyser.smoothingTimeConstant = 0.4;
+      source.connect(analyser);
+
+      const bufferLength = analyser.frequencyBinCount;
+      const dataArray = new Uint8Array(bufferLength);
+      const barCount = 26;
+
+      const renderFrame = () => {
+        analyser.getByteFrequencyData(dataArray);
+        let total = 0;
+        for (let i = 0; i < bufferLength; i++) {
+          total += dataArray[i];
+        }
+        const avg = total / bufferLength / 255;
+
+        const nextLevels = Array.from({ length: barCount }, (_, i) => {
+          const distFromCenter = Math.abs(i - (barCount - 1) / 2) / ((barCount - 1) / 2);
+          const centerWeight = Math.max(0, 1 - distFromCenter * 1.15);
+          const binIndex = Math.floor((i / barCount) * bufferLength);
+          const raw = (dataArray[binIndex] || 0) / 255;
+          const level = Math.max(0.1, (raw * 0.75 + avg * 0.25) * centerWeight * 1.6);
+          return Math.min(1, level);
+        });
+
+        setLevels(nextLevels);
+        animationFrameId = requestAnimationFrame(renderFrame);
+      };
+
+      animationFrameId = requestAnimationFrame(renderFrame);
+    } catch {
+      // AudioContext unavailable
+    }
+
+    return () => {
+      if (animationFrameId !== null) cancelAnimationFrame(animationFrameId);
+      if (audioContext && audioContext.state !== "closed") {
+        void audioContext.close().catch(() => {});
+      }
+    };
+  }, [stream]);
+
+  return (
+    <div className="flex h-8 flex-1 items-center justify-center gap-[3px] overflow-hidden px-1">
+      {levels.map((level, index) => {
+        const isDot = level <= 0.18;
+        const height = isDot ? 3.5 : Math.max(4, Math.round(level * 22));
+        return (
+          <span
+            className={`shrink-0 rounded-full transition-all duration-75 ${
+              isDot ? "size-1 sm:size-1.5 bg-white/40" : "w-1 bg-white"
+            }`}
+            key={index}
+            style={{
+              height: isDot ? undefined : `${height}px`,
+            }}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
 export function ChatHome() {
   const chatRootRef = useRef<HTMLElement>(null);
   const [isForwardingMessage, setIsForwardingMessage] = useState(false);
@@ -188,6 +270,7 @@ export function ChatHome() {
   const voicePreviewAudioRef = useRef<HTMLAudioElement>(null);
   const voicePreviewUrlsRef = useRef(new Map<string, string>());
   const shouldSendOnRecordStopRef = useRef(false);
+  const shouldDiscardVoiceRef = useRef(false);
   const isMountedRef = useRef(true);
   const [isRecordingVoice, setIsRecordingVoice] = useState(false);
   const [isStartingVoiceRecording, setIsStartingVoiceRecording] = useState(false);
@@ -196,6 +279,9 @@ export function ChatHome() {
     Record<string, VoicePreviewDraft>
   >({});
   const [voiceError, setVoiceError] = useState<string | null>(null);
+  const initialLoadedMessageIdsRef = useRef<Set<string>>(new Set());
+  const conversationForInitialIdsRef = useRef<string | null>(null);
+  const animatedMessageIdsRef = useRef<Set<string>>(new Set());
   const [isAttachmentMenuOpen, setIsAttachmentMenuOpen] = useState(false);
   const attachmentMenuRef = useRef<HTMLDivElement>(null);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
@@ -227,6 +313,24 @@ export function ChatHome() {
     clearSelectedMessages, copySelectedMessages, saveMessageAttachments,
     saveSelectedFolders, recallSelectedMessages, deleteSelectedMessages,
   } = useChatController();
+
+  useEffect(() => {
+    if (conversationForInitialIdsRef.current !== activeId) {
+      conversationForInitialIdsRef.current = activeId;
+      initialLoadedMessageIdsRef.current = new Set(messages.map((m) => m.client_message_id ?? m.id));
+      animatedMessageIdsRef.current.clear();
+      return;
+    }
+
+    for (const msg of messages) {
+      const key = msg.client_message_id ?? msg.id;
+      if (!initialLoadedMessageIdsRef.current.has(key) && !initialLoadedMessageIdsRef.current.has(msg.id)) {
+        initialLoadedMessageIdsRef.current.add(key);
+        initialLoadedMessageIdsRef.current.add(msg.id);
+        animatedMessageIdsRef.current.add(key);
+      }
+    }
+  }, [activeId, messages]);
   const activePeerId = activeConversation?.kind === "direct" ? activeConversation.participant.id : null;
   const conversationPeerIds = useMemo(() => {
     const ids: string[] = [];
@@ -566,14 +670,17 @@ export function ChatHome() {
 
   useEffect(() => {
     if (!isRecordingVoice) return;
-    function handleEnterWhileRecording(event: globalThis.KeyboardEvent) {
+    function handleKeyDownWhileRecording(event: globalThis.KeyboardEvent) {
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
         event.preventDefault();
         sendCurrentRecording();
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        discardCurrentRecording();
       }
     }
-    window.addEventListener("keydown", handleEnterWhileRecording, true);
-    return () => window.removeEventListener("keydown", handleEnterWhileRecording, true);
+    window.addEventListener("keydown", handleKeyDownWhileRecording, true);
+    return () => window.removeEventListener("keydown", handleKeyDownWhileRecording, true);
   }, [isRecordingVoice]);
 
   useEffect(() => () => {
@@ -595,8 +702,30 @@ export function ChatHome() {
   function sendCurrentRecording() {
     const recorder = voiceRecorderRef.current;
     if (recorder?.state !== "recording") return;
+    shouldDiscardVoiceRef.current = false;
     shouldSendOnRecordStopRef.current = true;
     recorder.stop();
+  }
+
+  function discardCurrentRecording() {
+    shouldDiscardVoiceRef.current = true;
+    shouldSendOnRecordStopRef.current = false;
+    const recorder = voiceRecorderRef.current;
+    if (recorder?.state === "recording") {
+      try {
+        recorder.stop();
+      } catch {
+        // ignore
+      }
+    }
+    voiceStreamRef.current?.getTracks().forEach((track) => track.stop());
+    voiceStreamRef.current = null;
+    voiceRecorderRef.current = null;
+    voiceChunksRef.current = [];
+    voiceStartedAtRef.current = null;
+    setIsRecordingVoice(false);
+    setVoiceRecordingSeconds(0);
+    setVoiceError(null);
   }
 
   function sendVoicePreview() {
@@ -635,6 +764,7 @@ export function ChatHome() {
     }
 
     setVoiceError(null);
+    shouldDiscardVoiceRef.current = false;
     setIsStartingVoiceRecording(true);
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
       setVoiceError("Trình duyệt này chưa hỗ trợ ghi âm.");
@@ -689,6 +819,13 @@ export function ChatHome() {
         voiceRecorderRef.current = null;
         if (!isMountedRef.current) return;
         setIsRecordingVoice(false);
+        if (shouldDiscardVoiceRef.current) {
+          shouldDiscardVoiceRef.current = false;
+          shouldSendOnRecordStopRef.current = false;
+          voiceChunksRef.current = [];
+          voiceStartedAtRef.current = null;
+          return;
+        }
         const duration = voiceStartedAtRef.current === null
           ? 0
           : Math.floor((Date.now() - voiceStartedAtRef.current) / 1000);
@@ -1500,6 +1637,8 @@ export function ChatHome() {
                 );
                 const isBulkSelectable = canSelectForBulkActions(message);
                 const isBulkSelected = selectedForwardMessages.some((item) => item.id === message.id);
+                const messageKey = message.client_message_id ?? message.id;
+                const isRecentPop = animatedMessageIdsRef.current.has(messageKey) || Boolean(message.local_send_state);
 
                 return (
                   <div
@@ -1526,7 +1665,7 @@ export function ChatHome() {
                       data-message-index={index}
                       className={`touch-pan-y flex w-full items-end gap-2 ${isOwnMessage ? "justify-end" : "justify-start"} ${
                         activeMessageActionsId === message.id ? "relative z-30" : ""
-                      }`}
+                      } ${isRecentPop ? (isOwnMessage ? "animate-message-pop-own" : "animate-message-pop-incoming") : ""}`}
                       onContextMenu={(event) => {
                         if (message.local_send_state || message.recalled_at) return;
                         if ((event.target as HTMLElement).closest("button, a, input, video, [role='button']")) return;
@@ -1971,53 +2110,53 @@ export function ChatHome() {
                 type="file"
               />
               {isRecordingVoice ? (
-                <div className="flex min-h-12 w-full min-w-0 items-center gap-2 sm:min-h-[66px]">
-                  <div className="flex h-12 min-w-0 flex-1 items-center gap-3 rounded-full px-3 text-white sm:h-[66px] sm:px-4"
-                    style={{ background: "var(--voice-preview-gradient)" }}
-                  >
+                <div className="flex h-12 w-full min-w-0 items-center justify-between gap-2 rounded-full border border-white/10 bg-[#181818] px-1.5 py-1 text-white shadow-lg sm:h-13">
                   <button
-                    aria-label="Dừng ghi âm"
-                    className="grid size-9 shrink-0 place-items-center rounded-full bg-white text-[#087cff] transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white sm:size-11"
-                    onClick={() => void toggleVoiceRecording()}
-                    title="Dừng ghi âm"
+                    aria-label="Hủy ghi âm"
+                    className="grid size-9 shrink-0 place-items-center rounded-full bg-[#ff453a] text-white shadow-sm transition-transform hover:bg-[#e0382e] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ff453a] sm:size-10"
+                    onClick={discardCurrentRecording}
+                    title="Hủy ghi âm"
                     type="button"
                   >
-                    <span aria-hidden="true" className="size-3 rounded-sm bg-current" />
+                    <Icon className="size-5" name="trash" />
                   </button>
-                  <span aria-hidden="true" className="size-2.5 shrink-0 animate-pulse rounded-full bg-[#ff4444] motion-reduce:animate-none" />
-                  <span className="min-w-0 flex-1 truncate text-sm font-medium text-white/90">Đang ghi âm</span>
-                  <span aria-live="off" className="shrink-0 rounded-full bg-white px-3 py-1.5 font-mono text-sm tabular-nums text-[#087cff]">
+
+                  <VoiceRecordingWaveform stream={voiceStreamRef.current} />
+
+                  <span aria-live="off" className="shrink-0 font-mono text-sm font-semibold tabular-nums text-white/90 px-1.5 sm:text-[15px]">
                     {formatVoiceDuration(voiceRecordingSeconds)}
                   </span>
-                  </div>
+
                   <button
                     aria-label="Gửi tin nhắn thoại"
-                    className="grid size-10 shrink-0 place-items-center rounded-full text-[var(--call-accent)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--call-accent)] sm:size-12"
+                    className="grid size-9 shrink-0 place-items-center rounded-full bg-gradient-to-tr from-[#0866ff] to-[#00a6ff] text-white shadow-md transition-transform hover:brightness-110 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0866ff] sm:size-10"
                     disabled={!activeConversation}
                     onClick={sendCurrentRecording}
                     title="Gửi tin nhắn thoại"
                     type="button"
                   >
-                    <Icon className="size-7 fill-current" name="send" />
+                    <svg className="size-4.5 sm:size-5 fill-current text-white -rotate-12 translate-x-0.5" viewBox="0 0 24 24">
+                      <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" />
+                    </svg>
                   </button>
                 </div>
               ) : (
                 <>
               {activeVoicePreview ? (
-                <div className="flex min-h-12 w-full min-w-0 items-center gap-2 sm:min-h-[66px]">
-                  <div className="relative flex h-12 min-w-0 flex-1 items-center gap-3 overflow-hidden rounded-full px-3 text-white sm:h-[66px] sm:px-4"
-                    style={{ background: "var(--voice-preview-gradient)" }}
+                <div className="flex h-12 w-full min-w-0 items-center justify-between gap-2 rounded-full border border-white/10 bg-[#181818] px-1.5 py-1 text-white shadow-lg sm:h-13">
+                  <button
+                    aria-label="Hủy bản ghi âm"
+                    className="grid size-9 shrink-0 place-items-center rounded-full bg-[#ff453a] text-white shadow-sm transition-transform hover:bg-[#e0382e] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ff453a] sm:size-10"
+                    onClick={discardVoicePreview}
+                    title="Hủy bản ghi âm"
+                    type="button"
                   >
-                    <span
-                      aria-hidden="true"
-                      className="absolute inset-y-0 left-0 bg-white/10 transition-[width]"
-                      style={{
-                        width: `${Math.min(1, activeVoicePreview.currentTime / Math.max(activeVoicePreview.duration, 1)) * 100}%`,
-                      }}
-                    />
+                    <Icon className="size-5" name="trash" />
+                  </button>
+
                   <button
                     aria-label={activeVoicePreview.isPlaying ? "Tạm dừng nghe thử" : "Nghe lại tin nhắn thoại"}
-                    className="relative z-10 grid size-9 shrink-0 place-items-center rounded-full bg-white text-[#087cff] transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white sm:size-11"
+                    className="grid size-9 shrink-0 place-items-center rounded-full bg-white/15 text-white transition-transform hover:bg-white/25 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white sm:size-10"
                     onClick={() => {
                       const audio = voicePreviewAudioRef.current;
                       if (!audio) return;
@@ -2040,6 +2179,7 @@ export function ChatHome() {
                   >
                     <Icon className="size-[18px]" name={activeVoicePreview.isPlaying ? "pause" : "replay"} />
                   </button>
+
                   <audio
                     aria-label="Nghe thử tin nhắn thoại"
                     className="sr-only"
@@ -2094,30 +2234,48 @@ export function ChatHome() {
                     ref={voicePreviewAudioRef}
                     src={activeVoicePreview.url}
                   />
-                    <span aria-live="polite" className="relative z-10 ml-auto rounded-full bg-white px-3 py-1.5 font-mono text-sm tabular-nums text-[#087cff] sm:text-base">
-                      {formatVoiceDuration(activeVoicePreview.isPlaying
-                        ? activeVoicePreview.currentTime
-                        : activeVoicePreview.duration)}
-                    </span>
+
+                  <div
+                    aria-label="Tiến trình nghe thử"
+                    className="relative flex h-2 flex-1 cursor-pointer items-center overflow-hidden rounded-full bg-white/20"
+                    onClick={(event) => {
+                      const audio = voicePreviewAudioRef.current;
+                      if (!audio) return;
+                      const rect = event.currentTarget.getBoundingClientRect();
+                      const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+                      const total = activeVoicePreview.duration || audio.duration || 0;
+                      if (total > 0) {
+                        const target = ratio * total;
+                        try { audio.currentTime = target; } catch { /* ignore */ }
+                      }
+                    }}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="h-full bg-white transition-[width] duration-75"
+                      style={{
+                        width: `${Math.min(1, activeVoicePreview.currentTime / Math.max(activeVoicePreview.duration, 1)) * 100}%`,
+                      }}
+                    />
                   </div>
+
+                  <span aria-live="polite" className="shrink-0 font-mono text-sm font-semibold tabular-nums text-white/90 px-1.5 sm:text-[15px]">
+                    {formatVoiceDuration(activeVoicePreview.isPlaying
+                      ? activeVoicePreview.currentTime
+                      : activeVoicePreview.duration)}
+                  </span>
+
                   <button
                     aria-label="Gửi tin nhắn thoại"
-                    className="grid size-10 shrink-0 place-items-center rounded-full text-[var(--call-accent)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--call-accent)] sm:size-12"
+                    className="grid size-9 shrink-0 place-items-center rounded-full bg-gradient-to-tr from-[#0866ff] to-[#00a6ff] text-white shadow-md transition-transform hover:brightness-110 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0866ff] sm:size-10"
                     disabled={!activeConversation}
                     onClick={sendVoicePreview}
                     title="Gửi tin nhắn thoại"
                     type="button"
                   >
-                    <Icon className="size-7 fill-current" name="send" />
-                  </button>
-                  <button
-                    aria-label="Hủy bản ghi âm"
-                    className="grid size-8 shrink-0 place-items-center rounded-full bg-[var(--call-accent)]/15 text-[var(--call-accent)] transition-colors hover:bg-[var(--call-accent)]/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--call-accent)] sm:size-9"
-                    onClick={discardVoicePreview}
-                    title="Hủy bản ghi âm"
-                    type="button"
-                  >
-                    ×
+                    <svg className="size-4.5 sm:size-5 fill-current text-white -rotate-12 translate-x-0.5" viewBox="0 0 24 24">
+                      <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" />
+                    </svg>
                   </button>
                 </div>
               ) : null}
