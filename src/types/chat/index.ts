@@ -11,6 +11,8 @@ export type Conversation = {
   title?: string | null;
   avatar_url?: string | null;
   avatar_path?: string | null;
+  members?: UserProfile[];
+  memberCount?: number;
   preferences?: ConversationPreferences;
   participant: UserProfile;
   lastMessage: string;

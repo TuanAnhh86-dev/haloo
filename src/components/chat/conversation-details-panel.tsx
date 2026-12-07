@@ -2,9 +2,11 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ProfileAvatar } from "@/components/chat/shared/user-avatar";
+import { ConversationAvatar } from "@/components/chat/shared/conversation-avatar";
 import { Icon } from "@/components/chat/shared/chat-icons";
 import { CHAT_ATTACHMENT_BUCKET } from "@/lib/chat/chat-utils";
-import { formatPresenceLabel, getPresenceForUser, type UserPresence } from "@/lib/chat/presence";
+import { PresenceLabel } from "@/components/chat/shared/presence-label";
+import { getPresenceForUser, type UserPresence } from "@/lib/chat/presence";
 import { createClient } from "@/lib/supabase/client";
 import type { ChatAttachment, ChatMessage, Conversation, ConversationPreferences, UserProfile } from "@/types/chat";
 
@@ -53,7 +55,18 @@ export function ConversationDetailsPanel({
   const [preferences, setPreferences] = useState<ConversationPreferences>(
     conversation.preferences ?? DEFAULT_PREFERENCES,
   );
-  const [members, setMembers] = useState<UserProfile[]>([]);
+  const [memberProfiles, setMemberProfiles] = useState<{ conversationId: string; profiles: UserProfile[] }>({
+    conversationId: "",
+    profiles: [],
+  });
+  const members = memberProfiles.conversationId === conversation.id
+    ? memberProfiles.profiles
+    : conversation.members ?? [];
+  const [groupAdminState, setGroupAdminState] = useState<{ conversationId: string; isAdmin: boolean }>({
+    conversationId: "",
+    isAdmin: false,
+  });
+  const isGroupAdmin = groupAdminState.conversationId === conversation.id && groupAdminState.isAdmin;
   const [draftName, setDraftName] = useState(
     conversation.kind === "group"
       ? conversation.title ?? ""
@@ -65,7 +78,16 @@ export function ConversationDetailsPanel({
   const [isSavingName, setIsSavingName] = useState(false);
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null  );
+  const [notice, setNotice] = useState<string | null>(null);
+  const conversationKindRef = useRef(conversation.kind);
+  const conversationTitleRef = useRef(conversation.title);
+  const onPreferencesChangeRef = useRef(onPreferencesChange);
+
+  useEffect(() => {
+    conversationKindRef.current = conversation.kind;
+    conversationTitleRef.current = conversation.title;
+    onPreferencesChangeRef.current = onPreferencesChange;
+  }, [conversation.kind, conversation.title, onPreferencesChange]);
 
   useEffect(() => {
     if (!client) return;
@@ -98,40 +120,42 @@ export function ConversationDetailsPanel({
           }
           if (!active) return;
           setPreferences(next);
-          setDraftName(conversation.kind === "group" ? conversation.title ?? "" : next.nickname ?? "");
-          onPreferencesChange(next);
+          setDraftName(
+            conversationKindRef.current === "group"
+              ? conversationTitleRef.current ?? ""
+              : next.nickname ?? "",
+          );
+          onPreferencesChangeRef.current(next);
         }
       });
 
     void client
       .from("conversation_members")
-      .select("user_id")
+      .select("user_id, role")
       .eq("conversation_id", conversation.id)
       .then(async ({ data }) => {
-        if (!active || !data?.length) return;
+        if (!active) return;
+        setGroupAdminState({
+          conversationId: conversation.id,
+          isAdmin: Boolean(data?.some((member) => member.user_id === currentUserId && member.role === "admin")),
+        });
+        if (!data?.length) {
+          setMemberProfiles({ conversationId: conversation.id, profiles: [] });
+          return;
+        }
         const { data: profiles } = await client
           .from("profiles")
           .select("id, username, display_name, avatar_url")
           .in("id", data.map((member) => member.user_id));
-        if (active && profiles) setMembers(profiles as UserProfile[]);
+        if (active && profiles) {
+          setMemberProfiles({ conversationId: conversation.id, profiles: profiles as UserProfile[] });
+        }
       });
 
     return () => {
       active = false;
     };
-  }, [
-    client,
-    conversation.id,
-    conversation.kind,
-    conversation.preferences?.avatar_path,
-    conversation.preferences?.emoji,
-    conversation.preferences?.muted,
-    conversation.preferences?.nickname,
-    conversation.preferences?.theme,
-    conversation.title,
-    currentUserId,
-    onPreferencesChange,
-  ]);
+  }, [client, conversation.id, currentUserId]);
 
   async function savePreferences(patch: Partial<ConversationPreferences>) {
     if (!client) {
@@ -159,8 +183,13 @@ export function ConversationDetailsPanel({
   }
 
   async function saveName() {
+    if (conversation.kind === "group" && !isGroupAdmin) {
+      setError("Chỉ quản trị viên mới có thể đổi tên hoặc ảnh nhóm.");
+      return;
+    }
     const cleanName = draftName.trim();
-    if (cleanName.length < 2 || cleanName.length > 80) {
+    const maxLength = conversation.kind === "group" ? 80 : 40;
+    if (cleanName.length < 2 || cleanName.length > maxLength) {
       setError(conversation.kind === "group"
         ? "Tên nhóm cần dài từ 2 đến 80 ký tự."
         : "Biệt danh cần dài từ 2 đến 40 ký tự.");
@@ -191,6 +220,10 @@ export function ConversationDetailsPanel({
   }
 
   async function changePhoto(file: File) {
+    if (conversation.kind === "group" && !isGroupAdmin) {
+      setError("Chỉ quản trị viên mới có thể đổi tên hoặc ảnh nhóm.");
+      return;
+    }
     if (!client) {
       setError("Dịch vụ chat chưa được cấu hình.");
       return;
@@ -299,8 +332,11 @@ export function ConversationDetailsPanel({
       </header>
       <div className="chat-scrollbar min-h-0 flex-1 overflow-y-auto px-4 pb-6">
         <div className="flex flex-col items-center py-6 text-center">
-          <ProfileAvatar
+          <ConversationAvatar
             className="size-24 text-3xl"
+            isGroup={conversation.kind === "group"}
+            memberCount={conversation.memberCount ?? members.length}
+            members={members}
             profile={{ ...conversation.participant, display_name: displayName, avatar_url: displayAvatar }}
           />
           <h3 className="mt-3 max-w-full truncate text-lg font-bold text-[var(--foreground)]">{displayName}</h3>
@@ -340,6 +376,7 @@ export function ConversationDetailsPanel({
                 <input
                   aria-label={conversation.kind === "group" ? "Tên đoạn chat" : "Biệt danh trong đoạn chat"}
                   className="min-w-0 flex-1 rounded-lg bg-[var(--surface-input)] px-3 py-2 text-sm text-[var(--foreground)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                  disabled={conversation.kind === "group" && !isGroupAdmin}
                   maxLength={conversation.kind === "group" ? 80 : 40}
                   onChange={(event) => setDraftName(event.target.value)}
                   value={draftName}
@@ -347,7 +384,7 @@ export function ConversationDetailsPanel({
                 <button
                   aria-label={conversation.kind === "group" ? "Lưu tên nhóm" : "Lưu biệt danh"}
                   className="rounded-lg px-2 py-2 text-sm font-medium text-[var(--accent)] hover:bg-[var(--surface-elevated)] disabled:opacity-50"
-                  disabled={isSavingName || draftName.trim() === (conversation.kind === "group" ? conversation.title : preferences.nickname)}
+                  disabled={isSavingName || (conversation.kind === "group" && !isGroupAdmin) || draftName.trim() === (conversation.kind === "group" ? conversation.title : preferences.nickname)}
                   onClick={() => void saveName()}
                   type="button"
                 >
@@ -356,13 +393,16 @@ export function ConversationDetailsPanel({
               </div>
               <button
                 className="flex min-h-11 w-full items-center gap-3 rounded-lg px-2 text-left text-sm font-medium text-[var(--foreground)] hover:bg-[var(--surface-elevated)] disabled:opacity-50"
-                disabled={isUploadingPhoto}
+                disabled={isUploadingPhoto || (conversation.kind === "group" && !isGroupAdmin)}
                 onClick={() => photoInputRef.current?.click()}
                 type="button"
               >
                 <Icon className="size-5 text-[var(--text-secondary)]" name="image" />
                 {isUploadingPhoto ? "Đang tải ảnh…" : "Thay đổi ảnh"}
               </button>
+              {conversation.kind === "group" && !isGroupAdmin ? (
+                <p className="px-2 text-xs leading-5 text-[var(--text-secondary)]">Chỉ quản trị viên được sửa tên và ảnh nhóm.</p>
+              ) : null}
               <input
                 accept="image/*"
                 className="hidden"
@@ -429,9 +469,11 @@ export function ConversationDetailsPanel({
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm text-[var(--foreground)]">{member.display_name}</span>
                       {presence.status !== "unknown" ? (
-                        <span className="mt-0.5 block truncate text-xs text-[var(--text-secondary)]" title={formatPresenceLabel(presence)}>
-                          {formatPresenceLabel(presence)}
-                        </span>
+                        <PresenceLabel
+                          className="mt-0.5 block truncate text-xs text-[var(--text-secondary)]"
+                          presence={presence}
+                          showTitle
+                        />
                       ) : null}
                     </span>
                     {member.id === currentUserId ? <span className="text-xs text-[var(--text-secondary)]">Bạn</span> : null}

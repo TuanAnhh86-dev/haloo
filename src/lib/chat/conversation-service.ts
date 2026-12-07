@@ -76,28 +76,55 @@ export async function loadDirectConversations(
     ...row,
     avatar_path: row.avatar_path ?? null,
   }));
-  const unreadCountResults = await Promise.all(conversationRows.map(async (row) => {
-    const latestMessage = row.messages?.[0];
-    if (!latestMessage) return [row.id, 0] as const;
-    const lastReadAt = lastReadAtByConversation.get(row.id) ?? null;
-    if (
-      lastReadAt &&
-      Date.parse(lastReadAt) >= Date.parse(latestMessage.created_at)
-    ) {
-      return [row.id, 0] as const;
-    }
+  const unreadCountByConversation = new Map<string, number>();
+  const conversationIdsNeedingCount = conversationRows
+    .filter((row) => {
+      const latestMessage = row.messages?.[0];
+      if (!latestMessage) return false;
+      const lastReadAt = lastReadAtByConversation.get(row.id) ?? null;
+      return !(
+        lastReadAt &&
+        Date.parse(lastReadAt) >= Date.parse(latestMessage.created_at)
+      );
+    })
+    .map((row) => row.id);
 
-    const result = await countUnreadMessages(
-      supabase,
-      row.id,
-      currentUserId,
-      lastReadAt,
+  if (conversationIdsNeedingCount.length > 0) {
+    const { data: unreadRows, error: unreadError } = await supabase.rpc(
+      "get_unread_message_counts",
+      { p_conversation_ids: conversationIdsNeedingCount },
     );
-    return [row.id, result.error ? null : result.count] as const;
-  }));
-  const unreadCountByConversation = new Map(
-    unreadCountResults.map(([conversationId, count]) => [conversationId, count ?? 0]),
-  );
+    if (!unreadError && Array.isArray(unreadRows)) {
+      for (const row of unreadRows as Array<{ conversation_id: string; unread_count: number | string }>) {
+        if (typeof row.conversation_id === "string") {
+          const parsedCount = Number(row.unread_count);
+          unreadCountByConversation.set(
+            row.conversation_id,
+            Number.isFinite(parsedCount) && parsedCount > 0 ? parsedCount : 0,
+          );
+        }
+      }
+    } else {
+      // Keep the list usable on projects where the new batch RPC has not been migrated yet.
+      const fallbackRows = await Promise.all(conversationIdsNeedingCount.map(async (conversationId) => {
+        const result = await countUnreadMessages(
+          supabase,
+          conversationId,
+          currentUserId,
+          lastReadAtByConversation.get(conversationId) ?? null,
+        );
+        return [conversationId, result.error ? 0 : result.count] as const;
+      }));
+      for (const [conversationId, count] of fallbackRows) {
+        unreadCountByConversation.set(conversationId, count);
+      }
+      if (unreadError && process.env.NODE_ENV === "development") {
+        console.error(
+          `[chat] failed to count unread messages: ${describeSupabaseError(unreadError)}`,
+        );
+      }
+    }
+  }
 
   const preferencesResult = await supabase
     .from("conversation_preferences")
@@ -151,19 +178,24 @@ export async function loadDirectConversations(
   const memberResult = await supabase
     .from("conversation_members")
     .select("conversation_id, user_id")
-    .in("conversation_id", conversationIds)
-    .neq("user_id", currentUserId);
+    .in("conversation_id", conversationIds);
 
   if (memberResult.error) {
     return { conversations: [], error: true };
   }
 
   const counterpartByConversation = new Map<string, string>();
+  const memberIdsByConversation = new Map<string, string[]>();
   for (const member of memberResult.data ?? []) {
-    counterpartByConversation.set(member.conversation_id, member.user_id);
+    const members = memberIdsByConversation.get(member.conversation_id) ?? [];
+    members.push(member.user_id);
+    memberIdsByConversation.set(member.conversation_id, members);
+    if (member.user_id !== currentUserId) {
+      counterpartByConversation.set(member.conversation_id, member.user_id);
+    }
   }
 
-  const counterpartIds = [...new Set(counterpartByConversation.values())];
+  const counterpartIds = [...new Set((memberResult.data ?? []).map((member) => member.user_id))];
   let profileById = new Map<string, UserProfile>();
 
   if (counterpartIds.length > 0) {
@@ -211,12 +243,20 @@ export async function loadDirectConversations(
       const avatarUrl = row.avatar_path
         ? signedAvatarByPath.get(row.avatar_path) ?? row.avatar_url ?? null
         : row.avatar_url ?? null;
+      const members = (memberIdsByConversation.get(row.id) ?? [])
+        .flatMap((memberId) => {
+          const profile = profileById.get(memberId);
+          return profile ? [profile] : [];
+        })
+        .sort((a, b) => a.display_name.localeCompare(b.display_name, "vi"));
       return [{
         id: row.id,
         kind: "group",
         title: groupTitle,
         avatar_url: avatarUrl,
         avatar_path: row.avatar_path ?? null,
+        members,
+        memberCount: memberIdsByConversation.get(row.id)?.length ?? members.length,
         preferences: preferencesByConversation.get(row.id),
         participant: {
           id: row.id,

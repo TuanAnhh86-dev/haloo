@@ -1,9 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { Icon } from "@/components/chat/shared/chat-icons";
-import { ProfileAvatar } from "@/components/chat/shared/user-avatar";
 import { createClient } from "@/lib/supabase/client";
 import type { UserProfile } from "@/types/chat";
 
@@ -20,13 +19,6 @@ type CallSignal = {
   avatar?: string | null;
 };
 
-type IncomingCallInfo = {
-  callId: string;
-  from: string;
-  name: string;
-  media: CallMedia;
-};
-
 export function ConversationCall({
   conversationId,
   currentUserId,
@@ -41,50 +33,6 @@ export function ConversationCall({
 }) {
   const router = useRouter();
   const client = useMemo(() => createClient(), []);
-  const channelRef = useRef<ReturnType<NonNullable<typeof client>["channel"]> | null>(null);
-  const [incomingCall, setIncomingCall] = useState<IncomingCallInfo | null>(null);
-  const [callNotice, setCallNotice] = useState<string | null>(null);
-
-  // Subscribe to call signaling for this conversation (no private: true to avoid 1006 error)
-  useEffect(() => {
-    if (!client || !conversationId) return;
-    let active = true;
-
-    const channel = client.channel(`chat-call:${conversationId}`, {
-      config: { broadcast: { ack: true } },
-    });
-    channelRef.current = channel;
-
-    channel.on("broadcast", { event: "signal" }, ({ payload }) => {
-      if (!active || !payload || typeof payload !== "object") return;
-      const signal = payload as CallSignal;
-      if (signal.from === currentUserId) return;
-
-      if (signal.type === "invite") {
-        setIncomingCall({
-          callId: signal.callId,
-          from: signal.from,
-          name: signal.name || participant.display_name,
-          media: signal.media || "audio",
-        });
-      } else if (signal.type === "end" || signal.type === "reject" || signal.type === "busy") {
-        setIncomingCall((current) => (current?.callId === signal.callId ? null : current));
-      }
-    });
-
-    channel.subscribe((status) => {
-      if (!active) return;
-      if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-        // Silently retry or reconnect in background
-      }
-    });
-
-    return () => {
-      active = false;
-      client.removeChannel(channel);
-      channelRef.current = null;
-    };
-  }, [client, conversationId, currentUserId, participant.display_name]);
 
   // Open separate Messenger-style Call Window / Page (Responsive: full-page on mobile, popup on desktop)
   const openCallWindow = useCallback(
@@ -134,49 +82,41 @@ export function ConversationCall({
         avatar: currentUserProfile?.avatar_url || null,
       };
 
-      // 1. Broadcast invite to participant's personal user channel (wait briefly to ensure delivery before navigation)
-      try {
-        const userChannel = client?.channel(`user-call:${participant.id}`);
-        if (userChannel) {
-          await new Promise<void>((resolve) => {
-            if (userChannel.state === "joined") {
-              void userChannel.send({
-                type: "broadcast",
-                event: "signal",
-                payload: signalPayload,
-              }).finally(() => resolve());
-            } else {
-              userChannel.subscribe((status) => {
-                if (status === "SUBSCRIBED") {
-                  void userChannel.send({
-                    type: "broadcast",
-                    event: "signal",
-                    payload: signalPayload,
-                  }).finally(() => resolve());
-                } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-                  resolve();
-                }
-              });
-            }
-            setTimeout(resolve, 600);
-          });
-        }
-      } catch {
-        // Ignore user channel error
-      }
-
-      // 2. Also broadcast invite to the conversation channel
-      if (channelRef.current) {
+      const sendTemporarySignal = async (topic: string) => {
+        if (!client) return;
+        const temporaryChannel = client.channel(topic);
         try {
-          await channelRef.current.send({
-            type: "broadcast",
-            event: "signal",
-            payload: signalPayload,
+          const isSubscribed = temporaryChannel.state === "joined" || await new Promise<boolean>((resolve) => {
+            let settled = false;
+            const finish = (subscribed: boolean) => {
+              if (settled) return;
+              settled = true;
+              window.clearTimeout(timeoutId);
+              resolve(subscribed);
+            };
+            const timeoutId = window.setTimeout(() => finish(false), 1200);
+            temporaryChannel.subscribe((status) => {
+              if (status === "SUBSCRIBED") finish(true);
+              else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") finish(false);
+            });
           });
+          if (isSubscribed) {
+            await temporaryChannel.send({
+              type: "broadcast",
+              event: "signal",
+              payload: signalPayload,
+            });
+          }
         } catch {
-          // Ignore conversation channel error
+          // Try the other signaling channel if this one is unavailable.
+        } finally {
+          await client.removeChannel(temporaryChannel).catch(() => {});
         }
-      }
+      };
+
+      // Send through the target's personal channel and the conversation fallback.
+      await sendTemporarySignal(`user-call:${participant.id}`);
+      await sendTemporarySignal(`chat-call:${conversationId}`);
 
       // 3. Open dedicated call window
       openCallWindow(callId, "caller", media);
@@ -191,36 +131,6 @@ export function ConversationCall({
       openCallWindow,
     ],
   );
-
-  const acceptIncomingCall = useCallback(() => {
-    if (!incomingCall) return;
-    const { callId, media } = incomingCall;
-    setIncomingCall(null);
-    openCallWindow(callId, "callee", media);
-  }, [incomingCall, openCallWindow]);
-
-  const declineIncomingCall = useCallback(async () => {
-    if (!incomingCall) return;
-    const { callId, from } = incomingCall;
-    setIncomingCall(null);
-
-    if (channelRef.current) {
-      try {
-        await channelRef.current.send({
-          type: "broadcast",
-          event: "signal",
-          payload: {
-            type: "reject",
-            callId,
-            from: currentUserId,
-            to: from,
-          } satisfies CallSignal,
-        });
-      } catch {
-        // Ignore send errors
-      }
-    }
-  }, [incomingCall, currentUserId]);
 
   return (
     <>
@@ -248,66 +158,6 @@ export function ConversationCall({
         </button>
       </div>
 
-      {/* Notice alert if any */}
-      {callNotice ? (
-        <div className="absolute right-4 top-[76px] z-40 flex max-w-[min(26rem,calc(100vw-2rem))] items-start gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-4 py-3 text-sm shadow-lg">
-          <p className="text-[var(--text-secondary)]" role="status">
-            {callNotice}
-          </p>
-          <button
-            aria-label="Đóng thông báo"
-            className="shrink-0 rounded-md p-1 text-[var(--text-secondary)] hover:bg-white/10"
-            onClick={() => setCallNotice(null)}
-            type="button"
-          >
-            <Icon className="size-4" name="close" />
-          </button>
-        </div>
-      ) : null}
-
-      {/* Incoming Call Toast / Notification Banner */}
-      {incomingCall ? (
-        <div
-          aria-label="Thông báo cuộc gọi đến"
-          className="fixed top-6 right-6 z-[99999] flex items-center gap-4 rounded-2xl border border-white/15 bg-[#1e1e1e]/95 p-4 text-white shadow-2xl backdrop-blur-xl animate-in fade-in slide-in-from-top-4"
-          role="alertdialog"
-        >
-          <ProfileAvatar
-            className="size-12 shrink-0 text-base ring-2 ring-[var(--accent)]"
-            profile={participant}
-          />
-          <div className="min-w-0 pr-3">
-            <p className="truncate font-semibold text-sm text-white">
-              {incomingCall.name || participant.display_name}
-            </p>
-            <p className="text-xs text-white/70">
-              {incomingCall.media === "video" ? "Cuộc gọi video đến…" : "Cuộc gọi thoại đến…"}
-            </p>
-          </div>
-          <div className="flex items-center gap-2.5 shrink-0">
-            <button
-              aria-label="Từ chối cuộc gọi"
-              className="grid size-10 place-items-center rounded-full bg-[#ff3b30] text-white shadow-md transition-all hover:bg-[#e0352b] hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-              data-tooltip="Từ chối"
-              data-tooltip-pos="bottom"
-              onClick={() => void declineIncomingCall()}
-              type="button"
-            >
-              <Icon className="size-5 rotate-[135deg]" name="phone" />
-            </button>
-            <button
-              aria-label="Trả lời cuộc gọi"
-              className="grid size-10 place-items-center rounded-full bg-[#34c759] text-white shadow-md transition-all hover:bg-[#2fb34f] hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-              data-tooltip="Trả lời"
-              data-tooltip-pos="bottom"
-              onClick={() => void acceptIncomingCall()}
-              type="button"
-            >
-              <Icon className="size-5 fill-current" name="phone" />
-            </button>
-          </div>
-        </div>
-      ) : null}
     </>
   );
 }

@@ -5,7 +5,7 @@ import { describeSupabaseError } from "@/lib/chat/chat-utils";
 import { createClient } from "@/lib/supabase/client";
 import type { UserPresence } from "@/lib/chat/presence";
 
-const PRESENCE_TOPIC = "haloo:online-presence";
+const PRESENCE_TOPIC_PREFIX = "haloo:presence:";
 const HEARTBEAT_INTERVAL_MS = 25_000;
 const AWAY_AFTER_MS = 5 * 60_000;
 
@@ -26,10 +26,12 @@ type PresenceConnection = {
   error: string | null;
 };
 
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-export function useOnlinePresence(userId: string | null, ..._unused: unknown[]) {
+export function useOnlinePresence(userId: string | null, observedUserIds: readonly string[] = []) {
   const client = useMemo(() => createClient(), []);
-  const [, setClock] = useState(0);
+  const observedUserIdsKey = useMemo(
+    () => [...new Set([...(userId ? [userId] : []), ...observedUserIds])].sort().join(","),
+    [observedUserIds, userId],
+  );
 
   const [connection, setConnection] = useState<PresenceConnection>({
     userId: null,
@@ -39,17 +41,20 @@ export function useOnlinePresence(userId: string | null, ..._unused: unknown[]) 
 
   // Realtime presence state: userId -> "online" | "away"
   const [onlineUsers, setOnlineUsers] = useState<Record<string, "online" | "away">>({});
-  const [isPresenceSynced, setIsPresenceSynced] = useState(false);
+  const [presenceSyncedKey, setPresenceSyncedKey] = useState("");
+  const isPresenceSynced = Boolean(userId) && presenceSyncedKey === observedUserIdsKey;
 
   // Database last_seen state: userId -> ISO string timestamp
   const [lastSeenMap, setLastSeenMap] = useState<Record<string, string>>({});
-  const [isLastSeenLoaded, setIsLastSeenLoaded] = useState(false);
+  const [lastSeenLoadedKey, setLastSeenLoadedKey] = useState("");
+  const isLastSeenLoaded = Boolean(userId) && lastSeenLoadedKey === observedUserIdsKey;
 
   useEffect(() => {
     if (!client || !userId) return;
 
     const activeClient = client;
     const activeUserId = userId;
+    const userIds = observedUserIdsKey.split(",").filter(Boolean);
     const sessionId = crypto.randomUUID();
 
     let active = true;
@@ -59,27 +64,24 @@ export function useOnlinePresence(userId: string | null, ..._unused: unknown[]) 
     let currentStatus: "online" | "away" = "online";
     let isVisible = typeof document !== "undefined" ? document.visibilityState === "visible" : true;
 
-    // 1. Setup single shared presence channel
-    const presenceChannel = activeClient.channel(PRESENCE_TOPIC, {
-      config: {
-        presence: { key: activeUserId },
-      },
-    });
+    const presenceChannels = new Map<string, ReturnType<typeof activeClient.channel>>();
+    let synchronizedChannelCount = 0;
 
-    const trackCurrentPresence = async (status: "online" | "away") => {
-      if (!active || presenceChannel.state !== "joined") return;
+    async function trackCurrentPresence(status: "online" | "away") {
+      const ownPresenceChannel = presenceChannels.get(activeUserId);
+      if (!active || !ownPresenceChannel || ownPresenceChannel.state !== "joined") return;
       try {
-        await presenceChannel.track({
+        await ownPresenceChannel.track({
           user_id: activeUserId,
           status,
           online_at: new Date().toISOString(),
         } satisfies TrackedPresence);
       } catch {
-        // Will retry on next heartbeat/transition
+        // Will retry on the next heartbeat or status change.
       }
-    };
+    }
 
-    const sendDatabaseHeartbeat = async () => {
+    async function sendDatabaseHeartbeat() {
       if (!active) return;
       try {
         await activeClient.rpc("heartbeat_presence", {
@@ -88,65 +90,76 @@ export function useOnlinePresence(userId: string | null, ..._unused: unknown[]) 
           p_is_active: currentStatus === "online",
         });
       } catch {
-        // Ignore transient heartbeat errors
+        // Ignore transient heartbeat errors.
       }
-    };
+    }
 
-    const parsePresenceState = () => {
-      if (!active) return;
-      const state = presenceChannel.presenceState<TrackedPresence>();
-      const nextOnline: Record<string, "online" | "away"> = {};
+    for (const subjectUserId of userIds) {
+      const presenceChannel = activeClient.channel(`${PRESENCE_TOPIC_PREFIX}${subjectUserId}`, {
+        config: { presence: { key: subjectUserId } },
+      });
 
-      for (const [key, presences] of Object.entries(state)) {
-        if (!presences || presences.length === 0) continue;
-        const entry = presences[presences.length - 1];
-        const status = entry?.status === "away" ? "away" : "online";
-        nextOnline[key] = status;
-        if (entry?.user_id) {
-          nextOnline[entry.user_id] = status;
+      const syncTopicState = () => {
+        if (!active) return;
+        const presences = Object.values(presenceChannel.presenceState<TrackedPresence>()).flat();
+        const entry = presences.find((presence) => presence.user_id === subjectUserId);
+        if (entry) {
+          setOnlineUsers((current) => ({
+            ...current,
+            [subjectUserId]: entry.status === "away" ? "away" : "online",
+          }));
+          if (entry.online_at) {
+            setLastSeenMap((current) => ({ ...current, [subjectUserId]: current[subjectUserId] ?? entry.online_at }));
+          }
+        } else {
+          setOnlineUsers((current) => {
+            if (!current[subjectUserId]) return current;
+            const next = { ...current };
+            delete next[subjectUserId];
+            return next;
+          });
         }
-      }
+      };
 
-      setOnlineUsers(nextOnline);
-      setIsPresenceSynced(true);
-    };
-
-    presenceChannel
-      .on("presence", { event: "sync" }, () => {
-        parsePresenceState();
-      })
-      .on("presence", { event: "join" }, ({ key, newPresences }) => {
-        if (!active) return;
-        const entry = (newPresences as unknown as TrackedPresence[])?.[0];
-        const status = entry?.status === "away" ? "away" : "online";
-        setOnlineUsers((prev) => ({
-          ...prev,
-          [key]: status,
-          ...(entry?.user_id ? { [entry.user_id]: status } : {}),
-        }));
-      })
-      .on("presence", { event: "leave" }, ({ key }) => {
-        if (!active) return;
-        const nowIso = new Date().toISOString();
-        setOnlineUsers((prev) => {
-          if (!prev[key]) return prev;
-          const copy = { ...prev };
-          delete copy[key];
-          return copy;
+      presenceChannel
+        .on("presence", { event: "sync" }, syncTopicState)
+        .on("presence", { event: "join" }, ({ newPresences }) => {
+          if (!active) return;
+          const entry = (newPresences as unknown as TrackedPresence[])?.find(
+            (presence) => presence.user_id === subjectUserId,
+          );
+          if (entry) {
+            setOnlineUsers((current) => ({
+              ...current,
+              [subjectUserId]: entry.status === "away" ? "away" : "online",
+            }));
+            if (entry.online_at) setLastSeenMap((current) => ({ ...current, [subjectUserId]: current[subjectUserId] ?? entry.online_at }));
+          }
+        })
+        .on("presence", { event: "leave" }, () => {
+          if (!active) return;
+          setOnlineUsers((current) => {
+            if (!current[subjectUserId]) return current;
+            const next = { ...current };
+            delete next[subjectUserId];
+            return next;
+          });
+          setLastSeenMap((current) => ({ ...current, [subjectUserId]: new Date().toISOString() }));
         });
-        setLastSeenMap((prev) => ({
-          ...prev,
-          [key]: nowIso,
-        }));
-      })
-      .subscribe((status, error) => {
+
+      presenceChannels.set(subjectUserId, presenceChannel);
+      presenceChannel.subscribe((status, error) => {
         if (!active) return;
         if (status === "SUBSCRIBED") {
-          setConnection({ userId: activeUserId, status: "connected", error: null });
-          void trackCurrentPresence("online");
-          void sendDatabaseHeartbeat();
-          parsePresenceState();
-        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          synchronizedChannelCount += 1;
+          if (synchronizedChannelCount >= userIds.length) setPresenceSyncedKey(observedUserIdsKey);
+          syncTopicState();
+          if (subjectUserId === activeUserId) {
+            setConnection({ userId: activeUserId, status: "connected", error: null });
+            void trackCurrentPresence("online");
+            void sendDatabaseHeartbeat();
+          }
+        } else if (subjectUserId === activeUserId && (status === "CHANNEL_ERROR" || status === "TIMED_OUT")) {
           setConnection({
             userId: activeUserId,
             status: "connecting",
@@ -154,13 +167,37 @@ export function useOnlinePresence(userId: string | null, ..._unused: unknown[]) 
           });
         }
       });
+    }
+
+    const parsePresenceState = () => {
+      if (!active) return;
+      for (const [subjectUserId, presenceChannel] of presenceChannels) {
+        const presences = Object.values(presenceChannel.presenceState<TrackedPresence>()).flat();
+        const entry = presences.find((presence) => presence.user_id === subjectUserId);
+        if (entry) {
+          setOnlineUsers((current) => ({
+            ...current,
+            [subjectUserId]: entry.status === "away" ? "away" : "online",
+          }));
+        } else {
+          setOnlineUsers((current) => {
+            if (!current[subjectUserId]) return current;
+            const next = { ...current };
+            delete next[subjectUserId];
+            return next;
+          });
+        }
+      }
+      if (synchronizedChannelCount >= userIds.length) setPresenceSyncedKey(observedUserIdsKey);
+    };
 
     // 2. Fetch and listen to database user_presence table for accurate last_seen
     const fetchDatabasePresence = async () => {
       try {
         const { data, error } = await activeClient
           .from("user_presence")
-          .select("user_id, last_seen");
+          .select("user_id, last_seen")
+          .in("user_id", userIds);
 
         if (active && !error && data) {
           const map: Record<string, string> = {};
@@ -170,7 +207,7 @@ export function useOnlinePresence(userId: string | null, ..._unused: unknown[]) 
             }
           }
           setLastSeenMap((prev) => ({ ...map, ...prev }));
-          setIsLastSeenLoaded(true);
+          setLastSeenLoadedKey(observedUserIdsKey);
         }
       } catch {
         // Fallback to memory
@@ -181,14 +218,14 @@ export function useOnlinePresence(userId: string | null, ..._unused: unknown[]) 
 
     // 3. Realtime postgres changes subscription on user_presence table
     const dbPresenceChannel = activeClient
-      .channel("user-presence:table-sync")
+      .channel(`user-presence:table-sync:${activeUserId}`)
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "user_presence" },
         (payload) => {
           if (!active || payload.eventType === "DELETE") return;
           const row = payload.new as Partial<LastSeenRow>;
-          if (row?.user_id && row?.last_seen) {
+          if (row?.user_id && userIds.includes(row.user_id) && row.last_seen) {
             setLastSeenMap((prev) => ({
               ...prev,
               [row.user_id!]: row.last_seen!,
@@ -252,11 +289,6 @@ export function useOnlinePresence(userId: string | null, ..._unused: unknown[]) 
       }
     }, HEARTBEAT_INTERVAL_MS);
 
-    // Refresh clock every 15s to update "X phút trước" relative time labels
-    const clockInterval = window.setInterval(() => {
-      setClock((c) => c + 1);
-    }, 15_000);
-
     window.addEventListener("focus", handleVisibility);
     document.addEventListener("visibilitychange", handleVisibility);
     document.addEventListener("pointerdown", handleUserActivity, { passive: true });
@@ -267,7 +299,6 @@ export function useOnlinePresence(userId: string | null, ..._unused: unknown[]) 
       active = false;
       if (heartbeatTimer !== null) window.clearInterval(heartbeatTimer);
       if (awayTimer !== null) window.clearTimeout(awayTimer);
-      window.clearInterval(clockInterval);
 
       window.removeEventListener("focus", handleVisibility);
       document.removeEventListener("visibilitychange", handleVisibility);
@@ -282,18 +313,26 @@ export function useOnlinePresence(userId: string | null, ..._unused: unknown[]) 
           // ignore
         }
       })();
-      void presenceChannel.untrack().catch(() => {});
-      activeClient.removeChannel(presenceChannel);
+      const ownPresenceChannel = presenceChannels.get(activeUserId);
+      if (ownPresenceChannel) void ownPresenceChannel.untrack().catch(() => {});
+      for (const channel of presenceChannels.values()) {
+        void activeClient.removeChannel(channel);
+      }
       activeClient.removeChannel(dbPresenceChannel);
     };
-  }, [client, userId]);
+  }, [client, observedUserIdsKey, userId]);
 
   // Combine live WebSocket presence and database last_seen
+  const observedUserIdSet = useMemo(
+    () => new Set(observedUserIdsKey.split(",").filter(Boolean)),
+    [observedUserIdsKey],
+  );
   const presenceByUserId = useMemo(() => {
     const result: Record<string, UserPresence> = {};
 
     // 1. Add all users from database last_seen
     for (const [id, lastSeenAt] of Object.entries(lastSeenMap)) {
+      if (!observedUserIdSet.has(id)) continue;
       result[id] = {
         status: "offline",
         lastSeen: lastSeenAt,
@@ -302,6 +341,7 @@ export function useOnlinePresence(userId: string | null, ..._unused: unknown[]) 
 
     // 2. Overlay live realtime online status
     for (const [id, status] of Object.entries(onlineUsers)) {
+      if (!observedUserIdSet.has(id)) continue;
       result[id] = {
         status: status === "online" ? "online" : "recent",
         lastSeen: result[id]?.lastSeen ?? null,
@@ -309,7 +349,7 @@ export function useOnlinePresence(userId: string | null, ..._unused: unknown[]) 
     }
 
     // 3. Ensure active user is marked online if connected
-    if (userId && connection.status === "connected") {
+    if (userId && connection.userId === userId && connection.status === "connected") {
       result[userId] = {
         status: "online",
         lastSeen: result[userId]?.lastSeen ?? new Date().toISOString(),
@@ -317,7 +357,7 @@ export function useOnlinePresence(userId: string | null, ..._unused: unknown[]) 
     }
 
     return result;
-  }, [connection.status, lastSeenMap, onlineUsers, userId]);
+  }, [connection.status, connection.userId, lastSeenMap, observedUserIdSet, onlineUsers, userId]);
 
   return {
     presenceByUserId,

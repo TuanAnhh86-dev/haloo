@@ -362,7 +362,7 @@ export function CreateGroupDialog({
               aria-label="Tìm kiếm người dùng"
               className="min-w-0 flex-1 bg-transparent text-sm text-white placeholder:text-white/50 outline-none"
               onChange={(event) => setSearchQuery(event.target.value)}
-              placeholder="Nhập tên, số điện thoại, hoặc danh sách số điện thoại"
+              placeholder="Tìm theo tên hoặc username"
               type="text"
               value={searchQuery}
             />

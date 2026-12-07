@@ -30,6 +30,28 @@ type IncomingCall = {
   media: CallMedia;
 };
 
+type BrowserClient = NonNullable<ReturnType<typeof createClient>>;
+type RealtimeChannel = ReturnType<BrowserClient["channel"]>;
+
+function waitForSubscribed(channel: RealtimeChannel, timeoutMs = 1200): Promise<boolean> {
+  if (channel.state === "joined") return Promise.resolve(true);
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (subscribed: boolean) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timeoutId);
+      resolve(subscribed);
+    };
+    const timeoutId = window.setTimeout(() => finish(false), timeoutMs);
+    channel.subscribe((status) => {
+      if (status === "SUBSCRIBED") finish(true);
+      else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") finish(false);
+    });
+  });
+}
+
 export function IncomingCallNotifier({
   currentUserId,
   conversations = [],
@@ -40,6 +62,7 @@ export function IncomingCallNotifier({
   const router = useRouter();
   const client = useMemo(() => createClient(), []);
   const [incomingCall, setIncomingCall] = useState<IncomingCall | null>(null);
+  const activeCallIdRef = useRef<string | null>(null);
   const stopRingRef = useRef<(() => void) | null>(null);
   const timeoutRef = useRef<number | null>(null);
   const activeNotificationRef = useRef<Notification | null>(null);
@@ -95,6 +118,7 @@ export function IncomingCallNotifier({
 
   // Stop ring, clear notification, stop vibration and restore title
   const stopRinging = useCallback(() => {
+    activeCallIdRef.current = null;
     if (stopRingRef.current) {
       stopRingRef.current();
       stopRingRef.current = null;
@@ -207,8 +231,11 @@ export function IncomingCallNotifier({
       if (signal.to && signal.to !== currentUserId) return;
 
       if (signal.type === "invite" && signal.conversationId) {
+        if (activeCallIdRef.current === signal.callId) return;
+        activeCallIdRef.current = signal.callId;
         // Start ringtone
         stopRinging();
+        activeCallIdRef.current = signal.callId;
         stopRingRef.current = startIncomingRing();
 
         const callData: IncomingCall = {
@@ -330,24 +357,28 @@ export function IncomingCallNotifier({
       to: from,
     };
 
-    try {
-      const chatChannel = client.channel(`chat-call:${conversationId}`);
-      await chatChannel.subscribe();
-      await chatChannel.send({
-        type: "broadcast",
-        event: "signal",
-        payload,
-      });
+    let chatChannel: RealtimeChannel | null = null;
+    let userChannel: RealtimeChannel | null = null;
 
-      const userChannel = client.channel(`user-call:${from}`);
-      await userChannel.subscribe();
-      await userChannel.send({
-        type: "broadcast",
-        event: "signal",
-        payload,
-      });
+    try {
+      const channels = [
+        client.channel(`chat-call:${conversationId}`),
+        client.channel(`user-call:${from}`),
+      ];
+      [chatChannel, userChannel] = channels;
+      await Promise.allSettled(channels.map(async (channel) => {
+        if (await waitForSubscribed(channel)) {
+          await channel.send({ type: "broadcast", event: "signal", payload });
+        }
+      }));
     } catch {
       // Ignore broadcast errors on decline
+    } finally {
+      await Promise.allSettled(
+        [chatChannel, userChannel]
+          .filter((channel): channel is RealtimeChannel => channel !== null)
+          .map((channel) => client.removeChannel(channel)),
+      );
     }
   }, [client, currentUserId, incomingCall, stopRinging]);
 

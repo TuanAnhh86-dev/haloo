@@ -447,7 +447,7 @@ export function ChatAttachmentView({
     return (
       <div
         aria-label={`Tin nhắn thoại: ${attachment.file_name}`}
-        className={`group/voice relative flex ${fillWidth ? "w-full" : "w-fit"} max-w-full items-center gap-3 rounded-full bg-[#9747ff] py-1.5 pl-1.5 pr-4 text-white shadow-md select-none transition-transform`}
+        className={`group/voice relative flex ${fillWidth ? "w-full" : "w-fit"} max-w-full items-center gap-3 rounded-full bg-[var(--voice-message)] py-1.5 pl-1.5 pr-4 text-white select-none transition-colors`}
         ref={previewRef}
       >
         {url ? (

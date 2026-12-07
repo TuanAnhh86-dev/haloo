@@ -12,6 +12,8 @@ import type {
 import { useChatController } from "@/hooks/chat/use-chat-controller";
 import { Icon } from "@/components/chat/shared/chat-icons";
 import { ProfileAvatar } from "@/components/chat/shared/user-avatar";
+import { ConversationAvatar } from "@/components/chat/shared/conversation-avatar";
+import { ConversationSearch } from "@/components/chat/conversation-search";
 import { AttachmentFileBadge, ChatAttachmentView, AttachmentLightbox, FolderAttachmentView, ImageGrid } from "@/components/chat/messages/attachment-view";
 import { MessageDeliveryIcon } from "@/components/chat/messages/message-status";
 import { MessageActionMenu } from "@/components/chat/messages/message-action-menu";
@@ -28,6 +30,7 @@ import { ConversationDetailsPanel } from "@/components/chat/conversation-details
 import { BrandMark } from "@/components/brand/brand-mark";
 import { AccountMenu } from "@/components/account/account-menu";
 import { useOnlinePresence } from "@/hooks/chat/use-online-presence";
+import { PresenceLabel } from "@/components/chat/shared/presence-label";
 import { formatPresenceLabel, getPresenceForUser } from "@/lib/chat/presence";
 import type { ChatMessage, ConversationPreferences } from "@/types/chat";
 import {
@@ -177,25 +180,26 @@ function VoiceRecordingWaveform({ stream }: { stream: MediaStream | null }) {
       const bufferLength = analyser.frequencyBinCount;
       const dataArray = new Uint8Array(bufferLength);
       const barCount = 26;
+      const minimumUpdateInterval = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 240 : 80;
+      let lastUpdateAt = 0;
 
-      const renderFrame = () => {
+      const renderFrame = (now: number) => {
         analyser.getByteFrequencyData(dataArray);
-        let total = 0;
-        for (let i = 0; i < bufferLength; i++) {
-          total += dataArray[i];
+        if (now - lastUpdateAt >= minimumUpdateInterval) {
+          lastUpdateAt = now;
+          let total = 0;
+          for (let i = 0; i < bufferLength; i++) total += dataArray[i];
+          const avg = total / bufferLength / 255;
+          const nextLevels = Array.from({ length: barCount }, (_, i) => {
+            const distFromCenter = Math.abs(i - (barCount - 1) / 2) / ((barCount - 1) / 2);
+            const centerWeight = Math.max(0, 1 - distFromCenter * 1.15);
+            const binIndex = Math.floor((i / barCount) * bufferLength);
+            const raw = (dataArray[binIndex] || 0) / 255;
+            const level = Math.max(0.1, (raw * 0.75 + avg * 0.25) * centerWeight * 1.6);
+            return Math.min(1, level);
+          });
+          setLevels(nextLevels);
         }
-        const avg = total / bufferLength / 255;
-
-        const nextLevels = Array.from({ length: barCount }, (_, i) => {
-          const distFromCenter = Math.abs(i - (barCount - 1) / 2) / ((barCount - 1) / 2);
-          const centerWeight = Math.max(0, 1 - distFromCenter * 1.15);
-          const binIndex = Math.floor((i / barCount) * bufferLength);
-          const raw = (dataArray[binIndex] || 0) / 255;
-          const level = Math.max(0.1, (raw * 0.75 + avg * 0.25) * centerWeight * 1.6);
-          return Math.min(1, level);
-        });
-
-        setLevels(nextLevels);
         animationFrameId = requestAnimationFrame(renderFrame);
       };
 
@@ -243,6 +247,10 @@ export function ChatHome() {
   const [isResizingSidebar, setIsResizingSidebar] = useState(false);
   const [isCreateGroupOpen, setIsCreateGroupOpen] = useState(false);
   const [isConversationDetailsOpen, setIsConversationDetailsOpen] = useState(false);
+  const pendingSearchTargetRef = useRef<{
+    conversationId: string;
+    messageId: string;
+  } | null>(null);
   const [conversationOverrides, setConversationOverrides] = useState<Record<string, {
     title?: string;
     avatar_url?: string | null;
@@ -288,7 +296,7 @@ export function ChatHome() {
   const [dragTargetZone, setDragTargetZone] = useState<"direct" | "composer" | null>(null);
   const dragCounterRef = useRef(0);
   const {
-    currentUserId, currentProfile, isLoadingProfile, profileError, conversations, isLoadingConversations,
+    currentUserId, currentProfile, isLoadingProfile, conversations, isLoadingConversations,
     conversationListError, activeId, isThreadOpen, messages, activeMessageActionsId,
     copyStatus, isLoadingMessages, messageError, isMessageLoadError,
     hasOlderMessages, isLoadingOlderMessages, olderMessagesError, deliveredMessageIds,
@@ -331,20 +339,29 @@ export function ChatHome() {
       }
     }
   }, [activeId, messages]);
+  useEffect(() => {
+    const pendingSearchTarget = pendingSearchTargetRef.current;
+    if (!pendingSearchTarget || activeId !== pendingSearchTarget.conversationId || isLoadingMessages) return;
+    const { messageId } = pendingSearchTarget;
+    pendingSearchTargetRef.current = null;
+    void navigateToMessage(messageId);
+  }, [activeId, isLoadingMessages, navigateToMessage]);
   const activePeerId = activeConversation?.kind === "direct" ? activeConversation.participant.id : null;
-  const conversationPeerIds = useMemo(() => {
-    const ids: string[] = [];
-    for (const conv of conversations) {
-      if (conv.kind === "direct" && conv.participant?.id) {
-        ids.push(conv.participant.id);
-      }
+  const presenceUserIds = useMemo(() => {
+    const ids = conversations.flatMap((conversation) => conversation.kind === "group"
+      ? (conversation.members ?? []).map((member) => member.id)
+      : conversation.participant?.id ? [conversation.participant.id] : []);
+    if (activeConversation?.kind === "group") {
+      ids.push(...(activeConversation.members ?? []).map((member) => member.id));
+    } else if (activePeerId) {
+      ids.push(activePeerId);
     }
-    return ids;
-  }, [conversations]);
+    return [...new Set(ids)].slice(0, 60);
+  }, [activeConversation, activePeerId, conversations]);
   const {
     presenceByUserId,
     presenceSynced,
-  } = useOnlinePresence(currentUserId, activePeerId, conversationPeerIds);
+  } = useOnlinePresence(currentUserId, presenceUserIds);
   const currentUserPresence = currentUserId ? presenceByUserId[currentUserId] ?? null : null;
   const activePeerPresence = activePeerId
     ? getPresenceForUser(presenceByUserId, presenceSynced, activePeerId)
@@ -449,8 +466,23 @@ export function ChatHome() {
     const matches = draft.match(/(https?:\/\/[^\s<>"{}|\\^`[\]]+|www\.[^\s<>"{}|\\^`[\]]+)/gi);
     return matches ? Array.from(new Set(matches)) : [];
   }, [draft]);
-  const imageGallery = messages.flatMap((message) =>
-    (message.attachments ?? []).filter((attachment) => attachment.file_kind === "image"),
+  const imageGallery = useMemo(
+    () => messages.flatMap((message) =>
+      (message.attachments ?? []).filter((attachment) => attachment.file_kind === "image"),
+    ),
+    [messages],
+  );
+  const messagesById = useMemo(
+    () => new Map(messages.map((message) => [message.id, message])),
+    [messages],
+  );
+  const pinsByMessageId = useMemo(
+    () => new Map(conversationPins.map((pin) => [pin.message_id, pin])),
+    [conversationPins],
+  );
+  const selectedForwardIdSet = useMemo(
+    () => new Set(selectedForwardMessages.map((message) => message.id)),
+    [selectedForwardMessages],
   );
   const selectedMessagesHaveText = selectedForwardMessages.some(
     (message) => Boolean(message.body?.trim()),
@@ -467,10 +499,13 @@ export function ChatHome() {
     );
   const canRecallSelection = selectedForwardMessages.length > 0 &&
     selectedForwardMessages.every((message) => message.sender_id === currentUserId);
-  const visiblePins = conversationPins.filter((pin) => {
-    const message = messages.find((item) => item.id === pin.message_id) ?? pin.message;
-    return !message?.recalled_at;
-  });
+  const visiblePins = useMemo(
+    () => conversationPins.filter((pin) => {
+      const message = messagesById.get(pin.message_id) ?? pin.message;
+      return !message?.recalled_at;
+    }),
+    [conversationPins, messagesById],
+  );
   const isPinnedPanelOpen = expandedPinnedConversationId === activeId;
 
   function getSidebarResizeBounds() {
@@ -1022,11 +1057,11 @@ export function ChatHome() {
           </header>
 
           <div className="px-3 pb-3 sm:px-4">
-            <label className="chat-search-field flex h-10 min-w-0 items-center gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-input)] px-3 text-[var(--text-secondary)]">
+            <div className="chat-search-field flex h-10 min-w-0 items-center gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-input)] px-3 text-[var(--text-secondary)]">
               <Icon className="size-[18px] shrink-0" name="search" />
               <input
                 ref={searchInputRef}
-                aria-label="Tìm người dùng"
+                aria-label="Tìm liên hệ, nhóm, tin nhắn hoặc tệp"
                 className="min-w-0 flex-1 bg-transparent text-sm text-[var(--foreground)] placeholder:text-[var(--text-muted)]"
                 onChange={(event) => {
                   const value = event.target.value;
@@ -1038,74 +1073,51 @@ export function ChatHome() {
                     setIsSearching(false);
                   }
                 }}
-              placeholder="Tìm người dùng"
+                placeholder="Tìm người, nhóm, tin nhắn, tệp"
                 value={search}
               />
-            </label>
+              {search ? (
+                <button
+                  aria-label="Xóa tìm kiếm"
+                  className="grid size-7 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                  onClick={() => {
+                    setSearch("");
+                    setSearchResults([]);
+                    setSearchError(null);
+                    setIsSearching(false);
+                    window.requestAnimationFrame(() => searchInputRef.current?.focus({ preventScroll: true }));
+                  }}
+                  type="button"
+                >
+                  <Icon className="size-4" name="close" />
+                </button>
+              ) : null}
+            </div>
           </div>
 
           <div aria-busy={isLoadingConversations} className="chat-scrollbar min-h-0 flex-1 overflow-y-auto px-2 pb-3 sm:px-2.5">
             {normalizedSearch ? (
-              <>
-                <div className="mb-2 flex items-center justify-between px-3 pt-2">
-                  <span className="text-xs font-semibold uppercase tracking-[0.1em] text-[var(--text-secondary)]">
-                    Người dùng
-                  </span>
-                  <span className="text-xs text-[var(--text-secondary)]">
-                    {searchResults.length}
-                  </span>
-                </div>
-                {Array.from(normalizedSearch).length < 2 ? (
-                  <p className="px-3 py-4 text-sm leading-5 text-[var(--text-secondary)]">
-                    Nhập ít nhất 2 ký tự để tìm người dùng.
-                  </p>
-                ) : null}
-                {Array.from(normalizedSearch).length >= 2 && isLoadingProfile ? (
-                  <p className="px-3 py-4 text-sm text-[var(--text-secondary)]" role="status">Đang tải tài khoản…</p>
-                ) : null}
-                {Array.from(normalizedSearch).length >= 2 && !isLoadingProfile && !currentUserId ? (
-                  <p className="px-3 py-4 text-sm leading-5 text-[var(--status-error)]" role="alert">
-                    {profileError ?? "Cần đăng nhập để tìm người dùng."}
-                  </p>
-                ) : null}
-                {isSearching ? (
-                  <p className="px-3 py-4 text-sm text-[var(--text-secondary)]" role="status">Đang tìm…</p>
-                ) : null}
-                {searchError ? (
-                  <p className="mx-2 my-3 border-l-2 border-[var(--status-error)] bg-[var(--surface-elevated)] px-3 py-2 text-sm leading-5 text-[var(--status-error)]" role="alert">
-                    {searchError}
-                  </p>
-                ) : null}
-                {currentUserId && !isSearching && !searchError && Array.from(normalizedSearch).length >= 2 && searchResults.length === 0 ? (
-                  <p className="px-3 py-4 text-sm leading-5 text-[var(--text-secondary)]">
-                    Không tìm thấy người dùng phù hợp.
-                  </p>
-                ) : null}
-                <div className="space-y-1">
-                  {searchResults.map((profile) => (
-                    <button
-                      className="motion-card flex min-h-[68px] w-full items-center gap-3 border-b border-[var(--border-subtle)] px-3 text-left transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)] disabled:cursor-wait disabled:opacity-60"
-                      disabled={openingUserId !== null}
-                      key={profile.id}
-                      onClick={() => void openDirectConversation(profile)}
-                      type="button"
-                    >
-                      <ProfileAvatar className="size-12 text-sm" profile={profile} />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-semibold text-[var(--foreground)]">
-                          {profile.display_name}
-                        </span>
-                        <span className="mt-1 block truncate text-xs text-[var(--text-secondary)]">
-                          {profile.username ? `@${profile.username}` : "Người dùng Haloo"}
-                        </span>
-                      </span>
-                      <span className="text-xs text-[var(--text-secondary)]">
-                        {openingUserId === profile.id ? "Đang mở…" : "Nhắn tin"}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </>
+              <ConversationSearch
+                contacts={searchResults}
+                contactsError={searchError}
+                contactsLoading={isSearching}
+                conversations={conversations}
+                currentProfile={currentProfile}
+                currentUserId={currentUserId}
+                isUserLoading={isLoadingProfile}
+                openingUserId={openingUserId}
+                onOpenContact={(profile) => void openDirectConversation(profile)}
+                onOpenConversation={openConversation}
+                onOpenMessage={(conversationId, messageId) => {
+                  if (activeId === conversationId && !isLoadingMessages) {
+                    void navigateToMessage(messageId);
+                    return;
+                  }
+                  pendingSearchTargetRef.current = { conversationId, messageId };
+                  openConversation(conversationId);
+                }}
+                query={normalizedSearch}
+              />
             ) : (
               <>
                 <div className="mb-2 flex items-center justify-between px-3 pt-3">
@@ -1154,8 +1166,11 @@ export function ChatHome() {
                         type="button"
                       >
                         <span className="relative shrink-0">
-                          <ProfileAvatar
+                          <ConversationAvatar
                             className="size-12 text-sm"
+                            isGroup={conversation.kind === "group"}
+                            memberCount={conversation.memberCount}
+                            members={conversation.members}
                             profile={{ ...conversation.participant, display_name: displayName, avatar_url: avatarUrl }}
                           />
                           {peerPresence && peerPresence.status !== "unknown" ? (
@@ -1314,7 +1329,13 @@ export function ChatHome() {
               </button>
               {activeConversation ? (
                 <span className="relative shrink-0">
-                  <ProfileAvatar className="size-11 text-sm" profile={activeConversationView!.participant} />
+                  <ConversationAvatar
+                    className="size-11 text-sm"
+                    isGroup={activeConversationView!.kind === "group"}
+                    memberCount={activeConversationView!.memberCount}
+                    members={activeConversationView!.members}
+                    profile={activeConversationView!.participant}
+                  />
                   {activePeerPresence && activePeerPresence.status !== "unknown" ? (
                     <span
                       aria-hidden="true"
@@ -1343,16 +1364,15 @@ export function ChatHome() {
                   </span>
                 ) : null}
                 {activePeerPresence ? (
-                  <span
+                  <PresenceLabel
                     className={`mt-1 block truncate text-[10px] ${
                       activePeerPresence.status === "recent"
                         ? "text-[var(--presence-away-text)]"
                         : "text-[var(--text-secondary)]"
                     }`}
+                    presence={activePeerPresence}
                     role="status"
-                  >
-                    {formatPresenceLabel(activePeerPresence)}
-                  </span>
+                  />
                 ) : null}
               </span>
             </div>
@@ -1397,7 +1417,7 @@ export function ChatHome() {
                   <span className="block truncate text-xs text-[var(--foreground)]">
                     <OpenMojiText text={(() => {
                       const pin = visiblePins[0];
-                      const message = messages.find((item) => item.id === pin.message_id) ?? pin.message;
+                      const message = messagesById.get(pin.message_id) ?? pin.message;
                       const folder = message?.attachments?.find((attachment) => attachment.folder_name)?.folder_name;
                       return folder ? `Thư mục: ${folder}` : message?.body || message?.attachments?.[0]?.file_name || "Tệp đính kèm";
                     })()} />
@@ -1410,7 +1430,7 @@ export function ChatHome() {
                 <div className="min-h-0 overflow-hidden">
                   <div className="max-h-[min(16rem,30dvh)] space-y-1 overflow-y-auto border-t border-[var(--border-subtle)] px-2 py-2 sm:px-4" aria-label="Danh sách tin nhắn đã ghim">
                     {visiblePins.map((pin) => {
-                      const loadedMessage = messages.find((item) => item.id === pin.message_id);
+                      const loadedMessage = messagesById.get(pin.message_id);
                       const pinMessage = loadedMessage ?? pin.message;
                       const folder = pinMessage?.attachments?.find((attachment) => attachment.folder_name)?.folder_name;
                       const preview = folder ? `Thư mục: ${folder}` : pinMessage?.body || pinMessage?.attachments?.[0]?.file_name || "Tệp đính kèm";
@@ -1472,22 +1492,12 @@ export function ChatHome() {
                 ) {
                   void loadOlderMessages();
                 }
-                const isNearBottom =
-                  element.scrollHeight - element.scrollTop - element.clientHeight < 120;
+                const distanceFromBottom =
+                  element.scrollHeight - element.scrollTop - element.clientHeight;
+                const isNearBottom = distanceFromBottom < 120;
                 shouldScrollToLatestRef.current = isNearBottom;
-                const viewport = element.getBoundingClientRect();
-                let lastVisibleMessageIndex = -1;
-                for (const messageElement of element.querySelectorAll<HTMLElement>("[data-message-index]")) {
-                  const bounds = messageElement.getBoundingClientRect();
-                  if (bounds.bottom > viewport.top && bounds.top < viewport.bottom) {
-                    lastVisibleMessageIndex = Number(messageElement.dataset.messageIndex);
-                  }
-                }
-                const newerMessageCount = lastVisibleMessageIndex < 0
-                  ? 0
-                  : Math.max(0, messages.length - lastVisibleMessageIndex - 1);
                 setShowJumpToLatest((visible) =>
-                  isNearBottom ? false : visible || newerMessageCount > 10,
+                  isNearBottom ? false : visible || distanceFromBottom > 600,
                 );
               }}
               role="region"
@@ -1623,8 +1633,11 @@ export function ChatHome() {
                     ) : null}
                   </div>
                 ) : null;
-                const replyMessage = messages.find((item) => item.id === message.reply_to_message_id);
-                const isPinned = conversationPins.some((pin) => pin.message_id === message.id);
+                const replyMessage = message.reply_to_message_id
+                  ? messagesById.get(message.reply_to_message_id)
+                  : undefined;
+                const pinEntry = pinsByMessageId.get(message.id);
+                const isPinned = Boolean(pinEntry);
                 const isAttachmentOnly = !message.body && Boolean(message.attachments?.length) &&
                   !message.reply_to_message_id && !message.forwarded_from_message_id && !message.recalled_at;
                 const isEmojiOnlyMessage = Boolean(
@@ -1636,7 +1649,7 @@ export function ChatHome() {
                   !message.recalled_at,
                 );
                 const isBulkSelectable = canSelectForBulkActions(message);
-                const isBulkSelected = selectedForwardMessages.some((item) => item.id === message.id);
+                const isBulkSelected = selectedForwardIdSet.has(message.id);
                 const messageKey = message.client_message_id ?? message.id;
                 const isRecentPop = animatedMessageIdsRef.current.has(messageKey) || Boolean(message.local_send_state);
 
@@ -1872,7 +1885,7 @@ export function ChatHome() {
                             isOpen={activeMessageActionsId === message.id}
                             isOwn={isOwnMessage}
                             isPinned={isPinned}
-                            canUnpin={conversationPins.find((pin) => pin.message_id === message.id)?.pinned_by === currentUserId}
+                            canUnpin={pinEntry?.pinned_by === currentUserId}
                             currentUserId={currentUserId}
                             quickReactions={[
                               activePreferences.emoji,
@@ -2059,13 +2072,6 @@ export function ChatHome() {
                   return;
                 }
                 handleSend(event);
-                if (activeVoicePreview && activeId) {
-                  setVoicePreviewsByConversation((current) => {
-                    const next = { ...current };
-                    delete next[activeId];
-                    return next;
-                  });
-                }
               }}
             >
               <input
@@ -2110,10 +2116,10 @@ export function ChatHome() {
                 type="file"
               />
               {isRecordingVoice ? (
-                <div className="flex h-12 w-full min-w-0 items-center justify-between gap-2 rounded-full border border-white/10 bg-[#181818] px-1.5 py-1 text-white shadow-lg sm:h-13">
+                <div className="voice-composer flex h-[58px] w-full min-w-0 items-center justify-between gap-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-input)] px-1.5 py-1.5 text-[var(--foreground)]">
                   <button
                     aria-label="Hủy ghi âm"
-                    className="grid size-9 shrink-0 place-items-center rounded-full bg-[#ff453a] text-white shadow-sm transition-transform hover:bg-[#e0382e] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ff453a] sm:size-10"
+                    className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--status-error)]/15 text-[var(--status-error)] transition-colors hover:bg-[var(--status-error)]/25 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-10"
                     onClick={discardCurrentRecording}
                     title="Hủy ghi âm"
                     type="button"
@@ -2121,32 +2127,34 @@ export function ChatHome() {
                     <Icon className="size-5" name="trash" />
                   </button>
 
+                  <span className="hidden shrink-0 items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] sm:flex">
+                    <span aria-hidden="true" className="voice-recording-dot size-2 rounded-full bg-[var(--status-error)]" />
+                    Đang ghi
+                  </span>
                   <VoiceRecordingWaveform stream={voiceStreamRef.current} />
 
-                  <span aria-live="off" className="shrink-0 font-mono text-sm font-semibold tabular-nums text-white/90 px-1.5 sm:text-[15px]">
+                  <span aria-label="Thời lượng ghi âm" aria-live="off" className="shrink-0 rounded-lg bg-[var(--surface-elevated)] px-2 py-1 font-mono text-sm font-semibold tabular-nums text-[var(--foreground)] sm:text-[15px]">
                     {formatVoiceDuration(voiceRecordingSeconds)}
                   </span>
 
                   <button
-                    aria-label="Gửi tin nhắn thoại"
-                    className="grid size-9 shrink-0 place-items-center rounded-full bg-gradient-to-tr from-[#0866ff] to-[#00a6ff] text-white shadow-md transition-transform hover:brightness-110 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0866ff] sm:size-10"
-                    disabled={!activeConversation}
-                    onClick={sendCurrentRecording}
-                    title="Gửi tin nhắn thoại"
+                    aria-label="Dừng ghi âm để nghe lại"
+                    className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--accent)] text-white transition-colors hover:bg-[var(--accent-strong)] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-10"
+                    data-tooltip="Dừng và nghe lại"
+                    onClick={() => void toggleVoiceRecording()}
+                    title="Dừng và nghe lại"
                     type="button"
                   >
-                    <svg className="size-4.5 sm:size-5 fill-current text-white -rotate-12 translate-x-0.5" viewBox="0 0 24 24">
-                      <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" />
-                    </svg>
+                    <span aria-hidden="true" className="size-3 rounded-[2px] bg-current" />
                   </button>
                 </div>
               ) : (
                 <>
               {activeVoicePreview ? (
-                <div className="flex h-12 w-full min-w-0 items-center justify-between gap-2 rounded-full border border-white/10 bg-[#181818] px-1.5 py-1 text-white shadow-lg sm:h-13">
+                <div className="voice-composer flex h-[58px] w-full min-w-0 items-center justify-between gap-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-input)] px-1.5 py-1.5 text-[var(--foreground)]">
                   <button
                     aria-label="Hủy bản ghi âm"
-                    className="grid size-9 shrink-0 place-items-center rounded-full bg-[#ff453a] text-white shadow-sm transition-transform hover:bg-[#e0382e] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ff453a] sm:size-10"
+                    className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--status-error)]/15 text-[var(--status-error)] transition-colors hover:bg-[var(--status-error)]/25 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-10"
                     onClick={discardVoicePreview}
                     title="Hủy bản ghi âm"
                     type="button"
@@ -2156,7 +2164,7 @@ export function ChatHome() {
 
                   <button
                     aria-label={activeVoicePreview.isPlaying ? "Tạm dừng nghe thử" : "Nghe lại tin nhắn thoại"}
-                    className="grid size-9 shrink-0 place-items-center rounded-full bg-white/15 text-white transition-transform hover:bg-white/25 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white sm:size-10"
+                    className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)] text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-10"
                     onClick={() => {
                       const audio = voicePreviewAudioRef.current;
                       if (!audio) return;
@@ -2237,7 +2245,10 @@ export function ChatHome() {
 
                   <div
                     aria-label="Tiến trình nghe thử"
-                    className="relative flex h-2 flex-1 cursor-pointer items-center overflow-hidden rounded-full bg-white/20"
+                    aria-valuemax={Math.round(activeVoicePreview.duration || 1)}
+                    aria-valuemin={0}
+                    aria-valuenow={Math.round(activeVoicePreview.currentTime)}
+                    className="relative flex h-2 flex-1 cursor-pointer items-center overflow-hidden rounded-full bg-[var(--border-subtle)]"
                     onClick={(event) => {
                       const audio = voicePreviewAudioRef.current;
                       if (!audio) return;
@@ -2249,17 +2260,31 @@ export function ChatHome() {
                         try { audio.currentTime = target; } catch { /* ignore */ }
                       }
                     }}
+                    onKeyDown={(event) => {
+                      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+                      event.preventDefault();
+                      const audio = voicePreviewAudioRef.current;
+                      if (!audio) return;
+                      const total = activeVoicePreview.duration || audio.duration || 0;
+                      if (total <= 0) return;
+                      const change = event.key === "ArrowLeft" ? -3 : 3;
+                      const nextTime = Math.max(0, Math.min(total, activeVoicePreview.currentTime + change));
+                      try { audio.currentTime = nextTime; } catch { /* Ignore seek errors */ }
+                      if (activeId) updateVoicePreview(activeId, (preview) => ({ ...preview, currentTime: nextTime }));
+                    }}
+                    role="slider"
+                    tabIndex={0}
                   >
                     <span
                       aria-hidden="true"
-                      className="h-full bg-white transition-[width] duration-75"
+                      className="h-full bg-[var(--accent)] transition-[width] duration-75"
                       style={{
                         width: `${Math.min(1, activeVoicePreview.currentTime / Math.max(activeVoicePreview.duration, 1)) * 100}%`,
                       }}
                     />
                   </div>
 
-                  <span aria-live="polite" className="shrink-0 font-mono text-sm font-semibold tabular-nums text-white/90 px-1.5 sm:text-[15px]">
+                  <span aria-live="polite" className="shrink-0 font-mono text-sm font-semibold tabular-nums text-[var(--foreground)] px-1.5 sm:text-[15px]">
                     {formatVoiceDuration(activeVoicePreview.isPlaying
                       ? activeVoicePreview.currentTime
                       : activeVoicePreview.duration)}
@@ -2267,7 +2292,7 @@ export function ChatHome() {
 
                   <button
                     aria-label="Gửi tin nhắn thoại"
-                    className="grid size-9 shrink-0 place-items-center rounded-full bg-gradient-to-tr from-[#0866ff] to-[#00a6ff] text-white shadow-md transition-transform hover:brightness-110 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0866ff] sm:size-10"
+                    className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--accent)] text-white transition-colors hover:bg-[var(--accent-strong)] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-10"
                     disabled={!activeConversation}
                     onClick={sendVoicePreview}
                     title="Gửi tin nhắn thoại"
@@ -2441,7 +2466,7 @@ export function ChatHome() {
                   data-tooltip="Chọn biểu tượng cảm xúc"
                   disabled={!activeConversation}
                   onClick={() => {
-                    setIsEmojiPickerOpen(true);
+                    setIsEmojiPickerOpen((open) => !open);
                     setIsComposerMenuOpen(false);
                   }}
                   type="button"
@@ -2602,7 +2627,13 @@ export function ChatHome() {
                   ? "pt-1 text-center text-xs text-[var(--text-secondary)]"
                   : "sr-only"
               }
-            >          
+            >
+              {[
+                copyStatus,
+                pendingSendCount > 0 ? `Đang gửi ${pendingSendCount} tin nhắn…` : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
             </p>
           </div>
           ) : null}

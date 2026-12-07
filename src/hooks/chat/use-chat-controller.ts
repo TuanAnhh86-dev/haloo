@@ -130,6 +130,8 @@ export function useChatController() {
   const quickReactionSaveVersionRef = useRef(0);
   const committedQuickReactionsRef = useRef<string[]>([...QUICK_REACTION_DEFAULTS]);
   const activeIdRef = useRef<string | null>(null);
+  const isThreadOpenRef = useRef(isThreadOpen);
+  const conversationsRef = useRef(conversations);
   const loadedMessagesRef = useRef<ChatMessage[] | null>(null);
   const pendingMessagesRef = useRef(new Map<string, ChatMessage[]>());
   const sendQueuesRef = useRef(new Map<string, Promise<void>>());
@@ -301,6 +303,23 @@ export function useChatController() {
       count: pending.count - 1,
     });
   }
+
+  useEffect(() => {
+    isThreadOpenRef.current = isThreadOpen;
+  }, [isThreadOpen]);
+
+  useEffect(() => {
+    conversationsRef.current = conversations;
+  }, [conversations]);
+
+  useEffect(() => {
+    if (!isThreadOpen || !activeId || !currentUserId) return;
+    const latestMessage = loadedMessagesRef.current?.at(-1);
+    if (!latestMessage) return;
+    const client = createClient();
+    if (!client) return;
+    void markConversationRead(client, activeId, currentUserId, latestMessage.created_at);
+  }, [activeId, currentUserId, isThreadOpen]);
 
   useEffect(() => {
     function retryStagedAttachmentCleanup() {
@@ -477,6 +496,12 @@ export function useChatController() {
             incomingMessage.conversation_id,
             userId,
           );
+          const hasConversation = conversationsRef.current.some(
+            (conversation) => conversation.id === incomingMessage.conversation_id,
+          );
+          if (!hasConversation) {
+            setConversationReloadAttempt((attempt) => attempt + 1);
+          }
           setConversations((current) => {
             const existing = current.find(
               (conversation) => conversation.id === incomingMessage.conversation_id,
@@ -484,7 +509,7 @@ export function useChatController() {
             if (!existing) return current;
             if (shouldKeepConversationPreview(existing, incomingMessage)) return current;
 
-            const isOpen = isThreadOpen && activeIdRef.current === incomingMessage.conversation_id;
+            const isOpen = isThreadOpenRef.current && activeIdRef.current === incomingMessage.conversation_id;
             const isIncomingFromOtherUser =
               incomingMessage.sender_id !== null && incomingMessage.sender_id !== userId;
             const unreadMessageCount = isOpen
@@ -554,7 +579,7 @@ export function useChatController() {
       isActive = false;
       void client.removeChannel(channel);
     };
-  }, [currentUserId, isThreadOpen]);
+  }, [currentUserId]);
 
   useEffect(() => {
     if (!currentUserId) return;
@@ -702,7 +727,7 @@ export function useChatController() {
       setIsLoadingMessages(false);
       void markMessagesDelivered(client, recentMessages, conversationId, userId);
       const latestMessage = recentMessages[recentMessages.length - 1];
-      if (isThreadOpen && latestMessage) {
+      if (isThreadOpenRef.current && latestMessage) {
         void markConversationRead(
           client,
           conversationId,
@@ -732,7 +757,7 @@ export function useChatController() {
     return () => {
       isActive = false;
     };
-  }, [activeId, currentUserId, activeRecipientId, activeConversation?.kind, isThreadOpen, messageReloadAttempt, reconcilePendingMessages]);
+  }, [activeId, currentUserId, activeRecipientId, activeConversation?.kind, messageReloadAttempt, reconcilePendingMessages]);
 
   useEffect(() => {
     if (!activeId || !currentUserId) return;
@@ -779,7 +804,7 @@ export function useChatController() {
         );
         void markMessagesDelivered(client, newMessages, conversationId, userId);
         const latestMessage = recentMessages[recentMessages.length - 1];
-        if (isThreadOpen && latestMessage) {
+        if (isThreadOpenRef.current && latestMessage) {
           void markConversationRead(
             client,
             conversationId,
@@ -846,6 +871,9 @@ export function useChatController() {
               typeof row.client_message_id === "string" ? row.client_message_id : null,
             body: row.body,
             created_at: row.created_at,
+            reply_to_message_id: typeof row.reply_to_message_id === "string" ? row.reply_to_message_id : null,
+            forwarded_from_message_id: typeof row.forwarded_from_message_id === "string" ? row.forwarded_from_message_id : null,
+            recalled_at: typeof row.recalled_at === "string" ? row.recalled_at : null,
           };
 
           if (incomingMessage.client_message_id) {
@@ -894,7 +922,7 @@ export function useChatController() {
             ];
           });
           if (incomingMessage.sender_id !== userId) {
-            if (isThreadOpen) {
+            if (isThreadOpenRef.current) {
               void markConversationRead(
                 client,
                 conversationId,
@@ -1043,7 +1071,7 @@ export function useChatController() {
       }
       void client.removeChannel(channel);
     };
-  }, [activeId, currentUserId, activeRecipientId, activeConversation?.kind, isThreadOpen, reconcilePendingMessages, removePendingMessage, reloadInteractions]);
+  }, [activeId, currentUserId, activeRecipientId, activeConversation?.kind, reconcilePendingMessages, removePendingMessage, reloadInteractions]);
 
   useEffect(() => {
     if (isLoadingMessages) return;
@@ -1892,7 +1920,7 @@ export function useChatController() {
         operation.attachmentIds[index] = id;
         const storagePath = `${targetConversationId}/${currentUserId}/${operation.clientMessageId}/${id}`;
         const destination = client.storage.from(CHAT_ATTACHMENT_BUCKET);
-        const alreadyUploaded = await destination.download(storagePath);
+        const alreadyUploaded = await destination.info(storagePath);
         if (alreadyUploaded.error || !alreadyUploaded.data) {
           let fileData: Blob | null = sourceAttachment.local_file ?? null;
           if (!fileData) {
@@ -1908,7 +1936,7 @@ export function useChatController() {
             cacheControl: "3600", contentType: sourceAttachment.mime_type, upsert: true,
           });
           if (uploaded.error && !uploaded.error.message.includes("already exists")) {
-            const confirmedUpload = await destination.download(storagePath);
+            const confirmedUpload = await destination.info(storagePath);
             if (confirmedUpload.error || !confirmedUpload.data) throw uploaded.error;
           }
         }
@@ -2507,7 +2535,7 @@ export function useChatController() {
       return "Ảnh đã chỉnh sửa có định dạng chưa được hỗ trợ.";
     }
     if (file.size < 1 || file.size > MAX_ATTACHMENT_FILE_SIZE) {
-      return "Ảnh đã chỉnh sửa vượt quá giới hạn 25 MB.";
+      return `Ảnh đã chỉnh sửa vượt quá giới hạn ${formatFileSize(MAX_ATTACHMENT_FILE_SIZE)}.`;
     }
     if (!createClient()) {
       return SUPABASE_CONFIG_ERROR;
@@ -2565,7 +2593,7 @@ export function useChatController() {
       return "Bản ghi âm có định dạng chưa được hỗ trợ.";
     }
     if (file.size < 1 || file.size > MAX_ATTACHMENT_FILE_SIZE) {
-      return "Bản ghi âm vượt quá giới hạn 25 MB.";
+      return `Bản ghi âm vượt quá giới hạn ${formatFileSize(MAX_ATTACHMENT_FILE_SIZE)}.`;
     }
     if (!createClient()) {
       return SUPABASE_CONFIG_ERROR;

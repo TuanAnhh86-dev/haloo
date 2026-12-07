@@ -32,6 +32,26 @@ type CallToast = {
   isError?: boolean;
 };
 
+function buildCallSummary(
+  media: CallMedia,
+  wasConnected: boolean,
+  elapsedSeconds: number,
+  reason?: string,
+) {
+  const mediaLabel = media === "video" ? "video" : "thoại";
+  if (wasConnected) {
+    const minutes = Math.floor(elapsedSeconds / 60);
+    const seconds = elapsedSeconds % 60;
+    const duration = minutes > 0
+      ? `${minutes} phút${seconds > 0 ? ` ${seconds} giây` : ""}`
+      : `${seconds} giây`;
+    return `📞 Cuộc gọi ${mediaLabel} kết thúc · ${duration}`;
+  }
+  if (reason === "Cuộc gọi bị từ chối") return `📞 Cuộc gọi ${mediaLabel} bị từ chối`;
+  if (reason === "Người nhận đang bận") return `📞 Cuộc gọi ${mediaLabel} · Người nhận đang bận`;
+  return `📞 Cuộc gọi ${mediaLabel} nhỡ`;
+}
+
 // Robust public STUN servers for cross-device & mobile networks
 const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
   { urls: "stun:stun.l.google.com:19302" },
@@ -122,6 +142,7 @@ function CallScreenContent() {
   const roleRef = useRef(role);
   const elapsedSecondsRef = useRef(0);
   const loggedCallMessageRef = useRef(false);
+  const callLogMessageIdRef = useRef<string | null>(null);
   const sendSignalRef = useRef<((signal: CallSignal) => Promise<void>) | null>(null);
 
   // Toast Notification System
@@ -190,34 +211,40 @@ function CallScreenContent() {
   // Log call summary message in conversation chat history
   const logCallSummaryMessage = useCallback(
     async (summaryText: string) => {
-      if (loggedCallMessageRef.current || !client || !conversationId) return;
-      loggedCallMessageRef.current = true;
-
+      if (loggedCallMessageRef.current || !conversationId) return;
       const currentUid = currentUserRef.current?.id || callerId;
       if (!currentUid) return;
 
-      const isValidUuid = (id: string): boolean =>
-        /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id);
-
-      const safeClientMessageId = isValidUuid(callId) ? callId : crypto.randomUUID();
+      loggedCallMessageRef.current = true;
+      const isValidUuid = (id: string) =>
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+      const clientMessageId = callLogMessageIdRef.current ??
+        (isValidUuid(callId) ? callId : crypto.randomUUID());
+      callLogMessageIdRef.current = clientMessageId;
 
       try {
-        const { error } = await client.from("messages").insert({
-          conversation_id: conversationId,
-          sender_id: currentUid,
-          client_message_id: safeClientMessageId,
-          body: summaryText,
+        const response = await fetch("/api/calls/log", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            conversationId,
+            clientMessageId,
+            message: summaryText,
+          }),
+          keepalive: true,
         });
-        if (error && process.env.NODE_ENV === "development") {
-          console.error("[call] failed to insert call log message:", error);
+        if (!response.ok && process.env.NODE_ENV === "development") {
+          console.warn(`[call] failed to save call log (HTTP ${response.status})`);
         }
+        if (!response.ok) loggedCallMessageRef.current = false;
       } catch (err) {
+        loggedCallMessageRef.current = false;
         if (process.env.NODE_ENV === "development") {
           console.error("[call] failed to insert call log message:", err);
         }
       }
     },
-    [client, conversationId, callId, callerId],
+    [conversationId, callId, callerId],
   );
 
   const logCallSummaryMessageRef = useRef(logCallSummaryMessage);
@@ -235,26 +262,9 @@ function CallScreenContent() {
       // Record call outcome message into chat conversation (caller records history)
       if (roleRef.current === "caller") {
         const wasConnected = callStatusRef.current === "connected" || elapsedSecondsRef.current > 0;
-        let messageText = "";
-
-        if (wasConnected) {
-          const secs = elapsedSecondsRef.current;
-          const mins = Math.floor(secs / 60);
-          const remSecs = secs % 60;
-          const durationText =
-            mins > 0
-              ? `${mins} phút${remSecs > 0 ? ` ${remSecs} giây` : ""}`
-              : `${secs} giây`;
-          messageText = `📞 Cuộc gọi thoại kết thúc · ${durationText}`;
-        } else if (reason === "Cuộc gọi bị từ chối") {
-          messageText = "📞 Cuộc gọi thoại bị từ chối";
-        } else if (reason === "Người nhận đang bận") {
-          messageText = "📞 Cuộc gọi thoại · Người nhận đang bận";
-        } else {
-          messageText = "📞 Cuộc gọi thoại nhỡ";
-        }
-
-        void logCallSummaryMessageRef.current(messageText);
+        void logCallSummaryMessageRef.current(
+          buildCallSummary(initialMedia, wasConnected, elapsedSecondsRef.current, reason),
+        );
       }
 
       // Stop streams
@@ -282,7 +292,7 @@ function CallScreenContent() {
         }
       }, 1500);
     },
-    [router, stopAllRinging],
+    [initialMedia, router, stopAllRinging],
   );
 
   const handleCloseRef = useRef(handleClose);
@@ -300,32 +310,23 @@ function CallScreenContent() {
     logCallSummaryMessageRef.current = logCallSummaryMessage;
   });
 
-  // Window beforeunload safety to ensure call log message is recorded
+  // Keep the call summary idempotent when the browser closes or backgrounds the tab.
   useEffect(() => {
-    const handleBeforeUnload = () => {
+    const handlePageExit = () => {
       if (roleRef.current === "caller" && !loggedCallMessageRef.current) {
         const wasConnected = callStatusRef.current === "connected" || elapsedSecondsRef.current > 0;
-        let messageText = "";
-        if (wasConnected) {
-          const secs = elapsedSecondsRef.current;
-          const mins = Math.floor(secs / 60);
-          const remSecs = secs % 60;
-          const durationText =
-            mins > 0
-              ? `${mins} phút${remSecs > 0 ? ` ${remSecs} giây` : ""}`
-              : `${secs} giây`;
-          messageText = `📞 Cuộc gọi thoại kết thúc · ${durationText}`;
-        } else {
-          messageText = "📞 Cuộc gọi thoại nhỡ";
-        }
-        void logCallSummaryMessageRef.current(messageText);
+        void logCallSummaryMessageRef.current(
+          buildCallSummary(initialMedia, wasConnected, elapsedSecondsRef.current),
+        );
       }
     };
-    window.addEventListener("beforeunload", handleBeforeUnload);
+    window.addEventListener("beforeunload", handlePageExit);
+    window.addEventListener("pagehide", handlePageExit);
     return () => {
-      window.removeEventListener("beforeunload", handleBeforeUnload);
+      window.removeEventListener("beforeunload", handlePageExit);
+      window.removeEventListener("pagehide", handlePageExit);
     };
-  }, []);
+  }, [initialMedia]);
 
   // End Call button action
   const endCall = useCallback(async () => {
@@ -731,12 +732,46 @@ function CallScreenContent() {
           // STUN fallback
         }
 
-        // Get local audio media (default voice call, camera OFF)
+        // Get local media (enable camera on video call, falling back to audio-only if unavailable/denied)
         try {
-          const stream = await navigator.mediaDevices.getUserMedia({
-            audio: true,
-            video: false,
-          });
+          let stream: MediaStream;
+          if (initialMedia === "video") {
+            try {
+              stream = await navigator.mediaDevices.getUserMedia({
+                audio: true,
+                video: true,
+              });
+              if (active) setIsCameraOff(false);
+            } catch (videoErr) {
+              const deniedCamera =
+                videoErr instanceof DOMException &&
+                (videoErr.name === "NotAllowedError" || videoErr.name === "PermissionDeniedError");
+              showToastRef.current(
+                deniedCamera
+                  ? "Không có quyền truy cập camera, đang tiếp tục bằng cuộc gọi thoại."
+                  : "Không tìm thấy hoặc không mở được camera, đang tiếp tục bằng cuộc gọi thoại.",
+                "video-off",
+                true,
+              );
+              stream = await navigator.mediaDevices.getUserMedia({
+                audio: true,
+                video: false,
+              });
+              if (active) setIsCameraOff(true);
+            }
+          } else {
+            stream = await navigator.mediaDevices.getUserMedia({
+              audio: true,
+              video: false,
+            });
+            if (active) setIsCameraOff(true);
+          }
+
+          if (!active || callEndedRef.current) {
+            stream.getTracks().forEach((track) => track.stop());
+            return;
+          }
+
           localStreamRef.current = stream;
           setLocalStream(stream);
 

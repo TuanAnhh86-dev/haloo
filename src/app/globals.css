@@ -24,9 +24,7 @@
   --call-phone: #793cff;
   --call-video: #793cff;
   --call-info: #793cff;
-  --voice-preview-gradient: linear-gradient(110deg, #087cff 0%, #087cff 100%);
-  --voice-incoming-gradient: linear-gradient(115deg, #bf00ff 0%, #870cff 100%);
-  --voice-outgoing-gradient: linear-gradient(115deg, #6437ff 0%, #1766ff 100%);
+  --voice-message: #813bf3;
   --surface-hover: #333333;
   --focus-ring: #80b4ff;
   --status-error: #ffb4ab;
@@ -96,9 +94,7 @@
   --call-phone: #6734d8;
   --call-video: #6734d8;
   --call-info: #6734d8;
-  --voice-preview-gradient: linear-gradient(110deg, #0870e8 0%, #0870e8 100%);
-  --voice-incoming-gradient: linear-gradient(115deg, #9d00d6 0%, #6f10db 100%);
-  --voice-outgoing-gradient: linear-gradient(115deg, #5140dc 0%, #2359d6 100%);
+  --voice-message: #713bd1;
   --surface-hover: #dfe3e8;
   --focus-ring: #3979c6;
   --status-error: #a93232;
@@ -152,6 +148,18 @@
 .attachment-file-badge {
   background-color: color-mix(in srgb, var(--attachment-file-color) 18%, transparent);
   color: var(--attachment-file-color);
+}
+
+.voice-recording-dot {
+  animation: voice-recording-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes voice-recording-pulse {
+  50% { opacity: 0.42; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .voice-recording-dot { animation: none; }
 }
 
 .attachment-file-badge[data-tone="pdf"] { --attachment-file-color: var(--file-type-pdf); }
