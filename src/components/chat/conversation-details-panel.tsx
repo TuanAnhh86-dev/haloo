@@ -148,7 +148,10 @@ export function ConversationDetailsPanel({
           .select("id, username, display_name, avatar_url")
           .in("id", data.map((member) => member.user_id));
         if (active && profiles) {
-          setMemberProfiles({ conversationId: conversation.id, profiles: profiles as UserProfile[] });
+          const sortedProfiles = [...(profiles as UserProfile[])].sort((a, b) =>
+            a.display_name.localeCompare(b.display_name, "vi"),
+          );
+          setMemberProfiles({ conversationId: conversation.id, profiles: sortedProfiles });
         }
       });
 

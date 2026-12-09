@@ -179,6 +179,11 @@
   color: var(--file-type-folder);
 }
 
+.group-avatar-tile {
+  border: 1px solid color-mix(in srgb, var(--foreground) 20%, transparent);
+  box-shadow: 0 0 0 1.5px var(--surface-panel);
+}
+
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);

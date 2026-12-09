@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { Icon } from "@/components/chat/shared/chat-icons";
 import type { IconName } from "@/components/chat/shared/chat-icons";
@@ -119,6 +119,26 @@ function formatAudioTime(seconds: number) {
     : `${minutes}:${remainder}`;
 }
 
+function buildVoiceWaveformBars(seedSource: string, barCount = 24): number[] {
+  let hash = 2166136261;
+  for (let index = 0; index < seedSource.length; index += 1) {
+    hash ^= seedSource.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+
+  return Array.from({ length: barCount }, (_, index) => {
+    hash = Math.imul(hash ^ (index + 17), 1664525) + 1013904223;
+    const pseudo = ((hash >>> 0) % 1000) / 1000;
+    const position = index / Math.max(1, barCount - 1);
+    const speechEnvelope =
+      0.32 +
+      0.42 * Math.sin(position * Math.PI) +
+      0.24 * Math.abs(Math.sin(position * Math.PI * 3.1 + pseudo * 1.4));
+    const amplitude = Math.max(0.24, Math.min(1, speechEnvelope * (0.72 + pseudo * 0.42)));
+    return Math.round(6 + amplitude * 16);
+  });
+}
+
 function EditorIconButton({
   label,
   icon,
@@ -198,6 +218,8 @@ export function ChatAttachmentView({
 }) {
   const previewRef = useRef<HTMLDivElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
+  const voiceTrackRef = useRef<HTMLDivElement>(null);
+  const scrubPointerIdRef = useRef<number | null>(null);
   const openImageTimerRef = useRef<number | null>(null);
   const [isPreviewVisible, setIsPreviewVisible] = useState(false);
   const [audioMetadata, setAudioMetadata] = useState<{
@@ -215,7 +237,12 @@ export function ChatAttachmentView({
     : (attachment.duration_seconds ?? 0) > 0;
   const [audioCurrentTime, setAudioCurrentTime] = useState(0);
   const [isAudioPlaying, setIsAudioPlaying] = useState(false);
+  const [isScrubbingAudio, setIsScrubbingAudio] = useState(false);
   const [audioPlaybackError, setAudioPlaybackError] = useState(false);
+  const voiceWaveformBars = useMemo(
+    () => buildVoiceWaveformBars(`${attachment.id}:${attachment.file_name}`),
+    [attachment.file_name, attachment.id],
+  );
   const isAudio = attachment.mime_type.startsWith("audio/");
   const wantsPreview = isAudio || attachment.file_kind === "image" || attachment.file_kind === "video";
   const { url, isLoading, loadError } = useAttachmentUrl(
@@ -442,12 +469,40 @@ export function ChatAttachmentView({
   }
 
   if (isAudio) {
-    const progress = audioDuration > 0 ? audioCurrentTime / audioDuration : 0;
+    const resolvedTotalDuration = audioDuration > 0 ? audioDuration : 0;
+    const progress = resolvedTotalDuration > 0
+      ? Math.max(0, Math.min(1, audioCurrentTime / resolvedTotalDuration))
+      : 0;
+    const activeBarIndex = resolvedTotalDuration > 0 && (audioCurrentTime > 0 || isAudioPlaying || isScrubbingAudio)
+      ? Math.min(voiceWaveformBars.length - 1, Math.floor(progress * voiceWaveformBars.length))
+      : -1;
+
+    const getSeekTimeFromClientX = (clientX: number): number | null => {
+      const audio = audioRef.current;
+      const track = voiceTrackRef.current;
+      const total = audioDuration > 0 ? audioDuration : (Number.isFinite(audio?.duration) ? (audio?.duration ?? 0) : 0);
+      if (!audio || !track || total <= 0) return null;
+      const rect = track.getBoundingClientRect();
+      if (rect.width <= 0) return null;
+      const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      return ratio * total;
+    };
+
+    const applyAudioSeek = (targetTime: number) => {
+      const audio = audioRef.current;
+      setAudioCurrentTime(targetTime);
+      if (!audio) return;
+      try {
+        audio.currentTime = targetTime;
+      } catch {
+        // Ignore seek error if duration not yet resolved
+      }
+    };
 
     return (
       <div
         aria-label={`Tin nhắn thoại: ${attachment.file_name}`}
-        className={`group/voice relative flex ${fillWidth ? "w-full" : "w-fit"} max-w-full items-center gap-3 rounded-full bg-[var(--voice-message)] py-1.5 pl-1.5 pr-4 text-white select-none transition-colors`}
+        className={`group/voice relative flex ${fillWidth ? "w-full" : "w-fit"} max-w-full items-center gap-2.5 sm:gap-3 rounded-full bg-[var(--voice-message)] py-1.5 pl-1.5 pr-3.5 text-white shadow-sm ring-1 ring-black/10 select-none transition-colors`}
         ref={previewRef}
       >
         {url ? (
@@ -463,6 +518,7 @@ export function ChatAttachmentView({
                 });
                 setAudioCurrentTime(0);
                 setIsAudioPlaying(false);
+                setIsScrubbingAudio(false);
                 setAudioPlaybackError(false);
               }}
               onLoadedMetadata={(event) => {
@@ -502,6 +558,7 @@ export function ChatAttachmentView({
               }}
               onWaiting={() => setIsAudioPlaying(false)}
               onTimeUpdate={(event) => {
+                if (scrubPointerIdRef.current !== null) return;
                 const audio = audioRef.current;
                 const currentTime = event.currentTarget?.currentTime ?? audio?.currentTime ?? 0;
                 setAudioCurrentTime(currentTime);
@@ -516,7 +573,7 @@ export function ChatAttachmentView({
             />
             <button
               aria-label={isAudioPlaying ? "Tạm dừng tin nhắn thoại" : "Phát tin nhắn thoại"}
-              className="grid size-8 shrink-0 place-items-center rounded-full bg-white text-[#9747ff] shadow-sm transition-transform hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              className="grid size-8 sm:size-9 shrink-0 place-items-center rounded-full bg-white text-[var(--voice-message)] shadow-sm transition-transform hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
               onClick={() => {
                 const audio = audioRef.current;
                 if (!audio) return;
@@ -540,67 +597,103 @@ export function ChatAttachmentView({
               type="button"
             >
               {isAudioPlaying ? (
-                <svg className="size-3.5 fill-current" viewBox="0 0 24 24">
-                  <path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" />
+                <svg aria-hidden="true" className="size-3.5 fill-current" viewBox="0 0 24 24">
+                  <rect height="14" rx="1.5" width="4" x="6" y="5" />
+                  <rect height="14" rx="1.5" width="4" x="14" y="5" />
                 </svg>
               ) : (
-                <svg className="size-3.5 fill-current translate-x-0.5" viewBox="0 0 24 24">
-                  <path d="M8 5v14l11-7z" />
+                <svg aria-hidden="true" className="size-3.5 translate-x-0.5 fill-current" viewBox="0 0 24 24">
+                  <path d="M7.5 5.6a1.1 1.1 0 0 1 1.66-.95l10.2 6.4a1.1 1.1 0 0 1 0 1.9l-10.2 6.4A1.1 1.1 0 0 1 7.5 18.4V5.6Z" />
                 </svg>
               )}
             </button>
             <div
+              ref={voiceTrackRef}
               aria-label="Thanh tiến trình phát âm thanh"
+              aria-valuemax={Math.round(audioDuration || 1)}
+              aria-valuemin={0}
+              aria-valuenow={Math.round(audioCurrentTime)}
               aria-valuetext={
                 hasAudioMetadata
                   ? `${formatAudioTime(audioCurrentTime)} / ${formatAudioTime(audioDuration)}`
                   : "Đang tải thời lượng"
               }
-              className="flex cursor-pointer items-center gap-1.5 px-1 py-1 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
-              onClick={(event) => {
-                const audio = audioRef.current;
-                const total = audioDuration > 0 ? audioDuration : (Number.isFinite(audio?.duration) ? (audio?.duration ?? 0) : 0);
-                if (!audio || total <= 0) return;
-                const rect = event.currentTarget.getBoundingClientRect();
-                const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
-                const newTime = ratio * total;
-                try {
-                  audio.currentTime = newTime;
-                } catch {
-                  // Ignore seek error if duration not yet resolved
-                }
-                setAudioCurrentTime(newTime);
-              }}
+              className={`group/wave touch-none flex h-7 ${fillWidth ? "min-w-0 flex-1" : "min-w-[112px] sm:min-w-[136px]"} cursor-pointer items-center justify-between gap-[2px] rounded-full px-1 py-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/85`}
               onKeyDown={(event) => {
                 const audio = audioRef.current;
                 const total = audioDuration > 0 ? audioDuration : (Number.isFinite(audio?.duration) ? (audio?.duration ?? 0) : 0);
                 if (!audio || total <= 0) return;
                 if (event.key === "ArrowLeft") {
                   event.preventDefault();
-                  const targetTime = Math.max(0, audioCurrentTime - 3);
-                  try { audio.currentTime = targetTime; } catch { /* ignore */ }
-                  setAudioCurrentTime(targetTime);
+                  applyAudioSeek(Math.max(0, audioCurrentTime - 3));
                 } else if (event.key === "ArrowRight") {
                   event.preventDefault();
-                  const targetTime = Math.min(total, audioCurrentTime + 3);
-                  try { audio.currentTime = targetTime; } catch { /* ignore */ }
+                  applyAudioSeek(Math.min(total, audioCurrentTime + 3));
+                } else if (event.key === "Home") {
+                  event.preventDefault();
+                  applyAudioSeek(0);
+                } else if (event.key === "End") {
+                  event.preventDefault();
+                  applyAudioSeek(total);
+                }
+              }}
+              onPointerCancel={(event) => {
+                if (scrubPointerIdRef.current !== event.pointerId) return;
+                scrubPointerIdRef.current = null;
+                setIsScrubbingAudio(false);
+                if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                  event.currentTarget.releasePointerCapture(event.pointerId);
+                }
+              }}
+              onPointerDown={(event) => {
+                event.stopPropagation();
+                if (event.button !== 0 && event.pointerType === "mouse") return;
+                const targetTime = getSeekTimeFromClientX(event.clientX);
+                if (targetTime === null) return;
+                scrubPointerIdRef.current = event.pointerId;
+                event.currentTarget.setPointerCapture(event.pointerId);
+                setIsScrubbingAudio(true);
+                setAudioCurrentTime(targetTime);
+              }}
+              onPointerMove={(event) => {
+                if (scrubPointerIdRef.current !== event.pointerId) return;
+                const targetTime = getSeekTimeFromClientX(event.clientX);
+                if (targetTime !== null) {
                   setAudioCurrentTime(targetTime);
                 }
               }}
+              onPointerUp={(event) => {
+                if (scrubPointerIdRef.current !== event.pointerId) return;
+                const targetTime = getSeekTimeFromClientX(event.clientX);
+                scrubPointerIdRef.current = null;
+                setIsScrubbingAudio(false);
+                if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                  event.currentTarget.releasePointerCapture(event.pointerId);
+                }
+                if (targetTime !== null) {
+                  applyAudioSeek(targetTime);
+                }
+              }}
               role="slider"
-              aria-valuenow={Math.round(audioCurrentTime)}
-              aria-valuemin={0}
-              aria-valuemax={Math.round(audioDuration || 1)}
               tabIndex={0}
             >
-              {Array.from({ length: 7 }, (_, index) => {
-                const isPlayed = audioDuration > 0 && (index + 1) / 7 <= progress;
+              {voiceWaveformBars.map((height, index) => {
+                const barThreshold = (index + 0.5) / voiceWaveformBars.length;
+                const isPlayed = resolvedTotalDuration > 0 && progress >= barThreshold;
+                const isActiveHead = index === activeBarIndex;
                 return (
                   <span
-                    className={`w-1.5 h-2.5 shrink-0 rounded-full transition-all duration-100 ${
-                      isPlayed ? "bg-white" : "bg-white/40"
+                    className={`w-[2.5px] sm:w-[3px] shrink-0 rounded-full transition-[background-color,transform] duration-100 ${
+                      isActiveHead
+                        ? isScrubbingAudio
+                          ? "bg-white scale-y-125"
+                          : "bg-white scale-y-110"
+                        : isPlayed
+                          ? "bg-white"
+                          : "bg-white/35 group-hover/wave:bg-white/45"
                     }`}
                     key={index}
+                    style={{ height: `${height}px` }}
                   />
                 );
               })}
@@ -608,7 +701,7 @@ export function ChatAttachmentView({
             <span
               aria-label={hasAudioMetadata ? undefined : "Đang tải thời lượng"}
               aria-live={audioPlaybackError || !hasAudioMetadata ? "polite" : "off"}
-              className={`shrink-0 font-sans text-sm font-semibold tabular-nums text-white pl-0.5 ${audioPlaybackError ? "text-red-200" : ""}`}
+              className={`min-w-[2.45rem] shrink-0 text-right font-sans text-[13px] font-semibold tabular-nums tracking-tight text-white ${audioPlaybackError ? "text-red-200" : ""}`}
               role={
                 audioPlaybackError
                   ? "alert"
@@ -620,13 +713,13 @@ export function ChatAttachmentView({
               {audioPlaybackError
                 ? "Lỗi phát"
                 : hasAudioMetadata
-                  ? formatAudioTime(audioCurrentTime > 0 || isAudioPlaying ? audioCurrentTime : audioDuration)
+                  ? formatAudioTime(audioCurrentTime > 0 || isAudioPlaying || isScrubbingAudio ? audioCurrentTime : audioDuration)
                   : attachment.duration_seconds
                     ? formatAudioTime(attachment.duration_seconds)
                     : "…"}
             </span>
             {deliveryStatus ? (
-              <span className="shrink-0 flex items-center text-white ml-0.5">
+              <span className="ml-0.5 flex shrink-0 items-center text-white/95">
                 {deliveryStatus}
               </span>
             ) : null}
