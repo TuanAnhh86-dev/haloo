@@ -180,8 +180,8 @@
 }
 
 .group-avatar-tile {
-  border: 1px solid color-mix(in srgb, var(--foreground) 20%, transparent);
-  box-shadow: 0 0 0 1.5px var(--surface-panel);
+  border: 1px solid color-mix(in srgb, var(--foreground) 22%, transparent);
+  box-shadow: 0 0 0 1px var(--surface-panel);
 }
 
 @theme inline {
