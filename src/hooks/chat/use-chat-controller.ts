@@ -122,6 +122,7 @@ export function useChatController() {
   const shouldScrollToLatestRef = useRef(true);
   const pendingPrependScrollRestoreRef = useRef<{ scrollTop: number; scrollHeight: number } | null>(null);
   const copyFeedbackTimeoutRef = useRef<number | null>(null);
+  const highlightTimeoutRef = useRef<number | null>(null);
   const interactionLoadSequenceRef = useRef(new Map<string, number>());
   const unreadCountRevisionRef = useRef(new Map<string, number>());
   const reactionToggleQueuesRef = useRef(new Map<string, Promise<void>>());
@@ -1121,6 +1122,9 @@ export function useChatController() {
       if (copyFeedbackTimeoutRef.current !== null) {
         window.clearTimeout(copyFeedbackTimeoutRef.current);
       }
+      if (highlightTimeoutRef.current !== null) {
+        window.clearTimeout(highlightTimeoutRef.current);
+      }
     },
     [],
   );
@@ -1867,27 +1871,47 @@ export function useChatController() {
     }
   }
 
-  async function navigateToMessage(messageId: string) {
-    const existingElement = document.getElementById(`message-${messageId}`);
-    if (!existingElement && activeId) {
+  const navigateToMessage = useCallback(async (messageId: string) => {
+    shouldScrollToLatestRef.current = false;
+    const scrollTargetBehavior = (): ScrollBehavior =>
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+
+    const scrollMessageIntoView = () => {
+      const element = document.getElementById(`message-${messageId}`);
+      if (!element) return false;
+      element.scrollIntoView({ behavior: scrollTargetBehavior(), block: "center" });
+      return true;
+    };
+
+    const conversationId = activeIdRef.current ?? activeId;
+    if (!scrollMessageIntoView() && conversationId) {
       const client = createClient();
       if (client) {
         const { data, error } = await client.from("messages")
           .select("id, conversation_id, sender_id, client_message_id, body, created_at, reply_to_message_id, forwarded_from_message_id, recalled_at")
-          .eq("id", messageId).eq("conversation_id", activeId).maybeSingle();
-        if (!error && data) {
-          const [messageWithAttachments] = await attachMessageFiles(client, activeId, [data as ChatMessage]);
-          loadedMessagesRef.current = mergeConversationMessages(loadedMessagesRef.current ?? [], [messageWithAttachments], activeId);
-          setMessages((current) => mergeConversationMessages(current, [messageWithAttachments], activeId));
-          window.setTimeout(() => document.getElementById(`message-${messageId}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 60);
+          .eq("id", messageId).eq("conversation_id", conversationId).maybeSingle();
+        if (!error && data && (activeIdRef.current ?? activeId) === conversationId) {
+          const [messageWithAttachments] = await attachMessageFiles(client, conversationId, [data as ChatMessage]);
+          loadedMessagesRef.current = mergeConversationMessages(loadedMessagesRef.current ?? [], [messageWithAttachments], conversationId);
+          setMessages((current) => mergeConversationMessages(current, [messageWithAttachments], conversationId));
+          window.requestAnimationFrame(() => {
+            if (!scrollMessageIntoView()) {
+              window.setTimeout(scrollMessageIntoView, 80);
+            }
+          });
         }
       }
-    } else {
-      existingElement?.scrollIntoView({ behavior: "smooth", block: "center" });
     }
+
     setHighlightedMessageId(messageId);
-    window.setTimeout(() => setHighlightedMessageId((current) => current === messageId ? null : current), 1600);
-  }
+    if (highlightTimeoutRef.current !== null) {
+      window.clearTimeout(highlightTimeoutRef.current);
+    }
+    highlightTimeoutRef.current = window.setTimeout(() => {
+      setHighlightedMessageId((current) => (current === messageId ? null : current));
+      highlightTimeoutRef.current = null;
+    }, 2200);
+  }, [activeId]);
 
   async function forwardSingleMessage(message: ChatMessage, conversationIds: string[]) {
     if (!currentUserId || !message.id || message.local_send_state || message.recalled_at) {

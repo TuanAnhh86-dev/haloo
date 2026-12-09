@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
+import { AttachmentFileBadge } from "@/components/chat/messages/attachment-view";
 import { ConversationAvatar } from "@/components/chat/shared/conversation-avatar";
 import { Icon } from "@/components/chat/shared/chat-icons";
 import { ProfileAvatar } from "@/components/chat/shared/user-avatar";
@@ -380,9 +381,11 @@ export function ConversationSearch({
               : conversation?.participant.display_name ?? "Cuộc trò chuyện";
             return (
               <ResultButton key={file.id} label={`Mở tệp ${file.file_name} trong ${conversationName}`} onClick={() => onOpenMessage(file.conversation_id, file.message_id)}>
-                <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-[var(--accent)]/15 text-[var(--accent)]">
-                  <Icon className="size-5" name={file.file_kind === "image" ? "image" : file.mime_type.startsWith("audio/") ? "mic" : "file"} />
-                </span>
+                <AttachmentFileBadge
+                  className="size-10 rounded-lg text-[10px]"
+                  fileName={file.file_name}
+                  mimeType={file.mime_type}
+                />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-semibold text-[var(--foreground)]">{file.file_name}</span>
                   <span className="mt-0.5 block truncate text-xs text-[var(--text-secondary)]">{formatFileSize(Number(file.file_size) || 0)} · {senderName(file.sender_id)} · {conversationName}</span>

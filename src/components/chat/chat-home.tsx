@@ -1110,11 +1110,13 @@ export function ChatHome() {
                 onOpenConversation={openConversation}
                 onOpenMessage={(conversationId, messageId) => {
                   if (activeId === conversationId && !isLoadingMessages) {
+                    setIsThreadOpen(true);
                     void navigateToMessage(messageId);
                     return;
                   }
                   pendingSearchTargetRef.current = { conversationId, messageId };
                   openConversation(conversationId);
+                  shouldScrollToLatestRef.current = false;
                 }}
                 query={normalizedSearch}
               />
@@ -1696,7 +1698,7 @@ export function ChatHome() {
                           message.local_send_state ||
                           message.recalled_at ||
                           !(event.target as HTMLElement).closest("[data-message-bubble='true']") ||
-                          (event.target as HTMLElement).closest("button, a, input, video, [role='button']")
+                          (event.target as HTMLElement).closest("button, a, input, video, [role='button'], [role='slider']")
                         ) return;
 
                         const previousGesture = touchMessageGestureRef.current;
