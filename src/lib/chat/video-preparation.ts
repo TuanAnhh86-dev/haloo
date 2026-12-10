@@ -5,6 +5,8 @@ type DetectedMp4Codec = "hevc" | "avc" | "other";
 const HEVC_FOURCCS = ["hvc1", "hev1", "dvh1", "dvhe"];
 const AVC_FOURCCS = ["avc1", "avc3"];
 const STSD_MARKER = [0x73, 0x74, 0x73, 0x64]; // "stsd"
+const AUDIO_RESUME_TIMEOUT_MS = 400;
+const STALL_TIMEOUT_MS = 8_000;
 const RECORDER_MIME_CANDIDATES = [
   "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
   "video/mp4;codecs=avc1",
@@ -13,6 +15,12 @@ const RECORDER_MIME_CANDIDATES = [
   "video/webm;codecs=vp9,opus",
   "video/webm",
 ];
+
+function createAbortError() {
+  return typeof DOMException !== "undefined"
+    ? new DOMException("Chuẩn bị video đã bị hủy.", "AbortError")
+    : new Error("Chuẩn bị video đã bị hủy.");
+}
 
 function containsAsciiAt(bytes: Uint8Array, offset: number, ascii: string): boolean {
   if (offset + ascii.length > bytes.length) return false;
@@ -82,13 +90,22 @@ export async function prepareVideoAttachmentFile(
   file: File,
   mimeType: string,
   onProgress?: (percent: number) => void,
+  signal?: AbortSignal,
 ): Promise<{ file: File; mimeType: string; prepared: boolean }> {
+  if (signal?.aborted) {
+    throw createAbortError();
+  }
+
   if (!mimeType.startsWith("video/")) {
     return { file, mimeType, prepared: false };
   }
 
   const isOversized = file.size > MAX_ATTACHMENT_FILE_SIZE;
   const detectedCodec = await inspectMp4VideoCodec(file);
+  if (signal?.aborted) {
+    throw createAbortError();
+  }
+
   const isExoticContainer =
     mimeType === "video/hevc" ||
     mimeType === "video/x-msvideo" ||
@@ -133,20 +150,42 @@ export async function prepareVideoAttachmentFile(
 
     await new Promise<void>((resolve, reject) => {
       let settled = false;
-      const timerId = window.setTimeout(() => {
-        if (settled) return;
-        settled = true;
-        reject(new Error("Quá thời gian đọc khung hình video."));
-      }, 6000);
+      let emptyMetadataTimerId: number | null = null;
 
-      const finish = (err?: Error) => {
+      const cleanupListeners = () => {
+        window.clearTimeout(timerId);
+        if (emptyMetadataTimerId !== null) window.clearTimeout(emptyMetadataTimerId);
+        signal?.removeEventListener("abort", onAbort);
+      };
+
+      const finish = (err?: unknown) => {
         if (settled) return;
         settled = true;
-        window.clearTimeout(timerId);
+        cleanupListeners();
         if (err) reject(err);
         else resolve();
       };
 
+      const onAbort = () => finish(createAbortError());
+      if (signal?.aborted) {
+        finish(createAbortError());
+        return;
+      }
+      signal?.addEventListener("abort", onAbort, { once: true });
+
+      const timerId = window.setTimeout(() => {
+        finish(new Error("Quá thời gian đọc khung hình video."));
+      }, 6000);
+
+      video.onloadedmetadata = () => {
+        if (video.videoWidth === 0 || video.videoHeight === 0) {
+          emptyMetadataTimerId = window.setTimeout(() => {
+            if (video.videoWidth === 0 || video.videoHeight === 0) {
+              finish(new Error("Thiết bị không giải mã được luồng hình ảnh của video."));
+            }
+          }, 1500);
+        }
+      };
       video.onloadeddata = () => {
         if (video.videoWidth > 0 && video.videoHeight > 0) finish();
         else finish(new Error("Thiết bị không giải mã được luồng hình ảnh của video."));
@@ -189,16 +228,28 @@ export async function prepareVideoAttachmentFile(
       (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (AudioCtx) {
       try {
-        audioCtx = new AudioCtx();
-        if (audioCtx.state === "suspended") {
-          await audioCtx.resume().catch(() => {});
+        const candidateAudioCtx = new AudioCtx();
+        if (candidateAudioCtx.state === "suspended") {
+          let resumeTimerId: number | null = null;
+          await Promise.race([
+            candidateAudioCtx.resume().catch(() => {}),
+            new Promise<void>((resolve) => {
+              resumeTimerId = window.setTimeout(resolve, AUDIO_RESUME_TIMEOUT_MS);
+            }),
+          ]);
+          if (resumeTimerId !== null) window.clearTimeout(resumeTimerId);
         }
-        const source = audioCtx.createMediaElementSource(video);
-        const dest = audioCtx.createMediaStreamDestination();
-        source.connect(dest);
-        tracks.push(...dest.stream.getAudioTracks());
+        if (candidateAudioCtx.state === "running") {
+          const source = candidateAudioCtx.createMediaElementSource(video);
+          const dest = candidateAudioCtx.createMediaStreamDestination();
+          source.connect(dest);
+          tracks.push(...dest.stream.getAudioTracks());
+          audioCtx = candidateAudioCtx;
+        } else {
+          void candidateAudioCtx.close().catch(() => {});
+          video.muted = true;
+        }
       } catch {
-        // Fallback silently to muted playback if WebAudio capture is restricted
         video.muted = true;
       }
     } else {
@@ -225,54 +276,102 @@ export async function prepareVideoAttachmentFile(
       if (event.data && event.data.size > 0) chunks.push(event.data);
     };
 
-    const stopPromise = new Promise<Blob>((resolve, reject) => {
+    const convertedBlob = await new Promise<Blob>((resolve, reject) => {
+      let settled = false;
+      let lastVideoTime = -1;
+      let lastAdvanceAt = Date.now();
       const hardTimeoutMs = Math.max(30_000, Math.round(duration * 1500) + 20_000);
+
+      const cleanupAll = () => {
+        if (drawIntervalId !== null) {
+          window.clearInterval(drawIntervalId);
+          drawIntervalId = null;
+        }
+        window.clearTimeout(watchdogId);
+        signal?.removeEventListener("abort", onAbort);
+      };
+
+      const abortConversion = (error: unknown) => {
+        if (settled) return;
+        settled = true;
+        cleanupAll();
+        try {
+          if (recorder.state !== "inactive") recorder.stop();
+        } catch {
+          // Ignore recorder stop errors during abort
+        }
+        reject(error);
+      };
+
+      const onAbort = () => abortConversion(createAbortError());
+      if (signal?.aborted) {
+        abortConversion(createAbortError());
+        return;
+      }
+      signal?.addEventListener("abort", onAbort, { once: true });
+
       const watchdogId = window.setTimeout(() => {
-        if (recorder.state !== "inactive") recorder.stop();
-        reject(new Error("Quá thời gian chuyển đổi video."));
+        abortConversion(new Error("Quá thời gian chuyển đổi video."));
       }, hardTimeoutMs);
 
       recorder.onerror = () => {
-        window.clearTimeout(watchdogId);
-        reject(new Error("Trình duyệt gặp lỗi khi chuyển đổi video."));
+        abortConversion(new Error("Trình duyệt gặp lỗi khi chuyển đổi video."));
       };
+
       recorder.onstop = () => {
-        window.clearTimeout(watchdogId);
+        if (settled) return;
+        settled = true;
+        cleanupAll();
         const resolvedBaseType = targetMimeCandidate.split(";")[0];
         resolve(new Blob(chunks, { type: resolvedBaseType }));
       };
+
+      context.drawImage(video, 0, 0, outWidth, outHeight);
+      onProgress?.(1);
+      recorder.start(500);
+
+      drawIntervalId = window.setInterval(() => {
+        if (video.readyState >= 2) {
+          context.drawImage(video, 0, 0, outWidth, outHeight);
+        }
+        if (video.currentTime > lastVideoTime) {
+          lastVideoTime = video.currentTime;
+          lastAdvanceAt = Date.now();
+        } else if (Date.now() - lastAdvanceAt > STALL_TIMEOUT_MS) {
+          abortConversion(new Error("Quá trình chuyển đổi video bị treo."));
+          return;
+        }
+        if (duration > 0) {
+          onProgress?.(Math.min(99, Math.max(1, Math.round((video.currentTime / duration) * 100))));
+        }
+      }, 33);
+
+      video.onended = () => {
+        context.drawImage(video, 0, 0, outWidth, outHeight);
+        if (drawIntervalId !== null) {
+          window.clearInterval(drawIntervalId);
+          drawIntervalId = null;
+        }
+        if (recorder.state !== "inactive") recorder.stop();
+      };
+
+      video.onerror = () => {
+        abortConversion(new Error("Không thể phát hết video để chuyển đổi."));
+      };
+
+      video.currentTime = 0;
+      void video.play().catch(async () => {
+        if (settled || signal?.aborted) return;
+        // Fallback to muted playback if the browser blocked unmuted autoplay.
+        video.muted = true;
+        try {
+          await video.play();
+        } catch (retryError) {
+          abortConversion(retryError);
+        }
+      });
     });
 
-    context.drawImage(video, 0, 0, outWidth, outHeight);
-    onProgress?.(1);
-    recorder.start(500);
-
-    drawIntervalId = window.setInterval(() => {
-      if (video.readyState >= 2) {
-        context.drawImage(video, 0, 0, outWidth, outHeight);
-      }
-      if (duration > 0) {
-        onProgress?.(Math.min(99, Math.max(1, Math.round((video.currentTime / duration) * 100))));
-      }
-    }, 33);
-
-    video.currentTime = 0;
-    const playPromise = video.play();
-    await Promise.all([
-      playPromise,
-      new Promise<void>((resolve) => {
-        video.onended = () => resolve();
-      }),
-    ]);
-
-    context.drawImage(video, 0, 0, outWidth, outHeight);
-    if (drawIntervalId !== null) {
-      window.clearInterval(drawIntervalId);
-      drawIntervalId = null;
-    }
-    if (recorder.state !== "inactive") recorder.stop();
-
-    const convertedBlob = await stopPromise;
     if (convertedBlob.size <= 0 || convertedBlob.size > MAX_ATTACHMENT_FILE_SIZE) {
       if (isOversized) {
         throw new Error("Video sau khi nén vẫn vượt quá 50 MB.");
@@ -293,7 +392,7 @@ export async function prepareVideoAttachmentFile(
       prepared: true,
     };
   } catch (error) {
-    if (isOversized) {
+    if (signal?.aborted || isOversized) {
       throw error;
     }
     return { file, mimeType, prepared: false };
