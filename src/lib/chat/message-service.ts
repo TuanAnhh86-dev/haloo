@@ -253,6 +253,32 @@ export async function fetchDeliveredMessageIds(
   };
 }
 
+export async function fetchConversationReadStates(
+  supabase: SupabaseBrowserClient,
+  conversationId: string,
+  currentUserId: string,
+) {
+  const { data, error } = await supabase
+    .from("conversation_members")
+    .select("user_id, last_read_at")
+    .eq("conversation_id", conversationId)
+    .neq("user_id", currentUserId);
+
+  if (error) {
+    return { readAtByUserId: {} as Record<string, string | null>, error };
+  }
+
+  const readAtByUserId: Record<string, string | null> = {};
+  for (const row of data ?? []) {
+    if (typeof row.user_id === "string") {
+      readAtByUserId[row.user_id] =
+        typeof row.last_read_at === "string" ? row.last_read_at : null;
+    }
+  }
+
+  return { readAtByUserId, error: null };
+}
+
 export async function fetchRecipientReadAt(
   supabase: SupabaseBrowserClient,
   conversationId: string,

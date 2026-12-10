@@ -1,8 +1,14 @@
-export function MessageDeliveryIcon({ delivered }: { delivered: boolean }) {
+export function MessageDeliveryIcon({
+  delivered,
+  className = "text-white",
+}: {
+  delivered: boolean;
+  className?: string;
+}) {
   return (
     <svg
       aria-label={delivered ? "Đã nhận" : "Đã gửi"}
-      className="size-[19px] shrink-0 text-white"
+      className={`size-[19px] shrink-0 ${className}`}
       fill="none"
       role="img"
       stroke="currentColor"

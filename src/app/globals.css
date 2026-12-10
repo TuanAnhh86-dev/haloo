@@ -24,6 +24,10 @@
   --call-phone: #793cff;
   --call-video: #793cff;
   --call-info: #793cff;
+  --call-card-bg: #2b2c30;
+  --call-card-btn: #444549;
+  --call-card-btn-hover: #525358;
+  --call-card-icon-bg: #6b6d72;
   --voice-message: #813bf3;
   --surface-hover: #333333;
   --focus-ring: #80b4ff;
@@ -94,6 +98,10 @@
   --call-phone: #6734d8;
   --call-video: #6734d8;
   --call-info: #6734d8;
+  --call-card-bg: #e7e9ee;
+  --call-card-btn: #d5d8e0;
+  --call-card-btn-hover: #c9cdd6;
+  --call-card-icon-bg: #7a7d85;
   --voice-message: #713bd1;
   --surface-hover: #dfe3e8;
   --focus-ring: #3979c6;

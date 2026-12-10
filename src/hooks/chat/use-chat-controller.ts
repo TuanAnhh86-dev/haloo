@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { countUnreadMessages, loadDirectConversations } from "@/lib/chat/conversation-service";
 import {
@@ -25,11 +25,11 @@ import {
 } from "@/lib/chat/chat-utils";
 import {
   attachMessageFiles,
+  fetchConversationReadStates,
   fetchDeliveredMessageIds,
   fetchMessageAttachments,
   fetchMessagesAfter,
   fetchOlderMessages,
-  fetchRecipientReadAt,
   fetchRecentMessages,
   markConversationRead,
   markMessagesDelivered,
@@ -53,6 +53,27 @@ import type { ChatAttachment, ChatMessage, Conversation, RealtimeStatus, UserPro
 
 const STAGED_ATTACHMENT_CLEANUP_NOTICE =
   "Không thể dọn tệp đã bỏ do lỗi kết nối. Ứng dụng sẽ thử lại khi mạng ổn định.";
+
+function resolveLatestReadAt(
+  readAtByUserId: Record<string, string | null>,
+  isGroup: boolean,
+  recipientId: string | null,
+): string | null {
+  if (!isGroup && recipientId) {
+    return readAtByUserId[recipientId] ?? null;
+  }
+  let latest: string | null = null;
+  let latestTs = Number.NEGATIVE_INFINITY;
+  for (const value of Object.values(readAtByUserId)) {
+    if (!value) continue;
+    const parsed = Date.parse(value);
+    if (!Number.isNaN(parsed) && parsed > latestTs) {
+      latestTs = parsed;
+      latest = value;
+    }
+  }
+  return latest;
+}
 
 export function useChatController() {
   const supabaseConfigured = Boolean(getSupabaseConfig());
@@ -94,7 +115,9 @@ export function useChatController() {
   const [isLoadingOlderMessages, setIsLoadingOlderMessages] = useState(false);
   const [olderMessagesError, setOlderMessagesError] = useState<string | null>(null);
   const [deliveredMessageIds, setDeliveredMessageIds] = useState<Set<string>>(() => new Set());
+  const [memberReadAtByUserId, setMemberReadAtByUserId] = useState<Record<string, string | null>>({});
   const [recipientLastReadAt, setRecipientLastReadAt] = useState<string | null>(null);
+  const requestedMissingMemberIdsRef = useRef(new Set<string>());
   const [draft, setDraftState] = useState("");
   const [draftsByConversation, setDraftsByConversation] = useState<Record<string, string>>({});
   const [selectedAttachmentsByConversation, setSelectedAttachmentsByConversation] = useState<
@@ -348,6 +371,8 @@ export function useChatController() {
       if (!user) {
         setCurrentUserId(null);
         setCurrentProfile(null);
+        setMemberReadAtByUserId({});
+        setRecipientLastReadAt(null);
         const authError = "Không tải được tài khoản. Hãy đăng nhập lại.";
         setProfileError(authError);
         setConversationListError(authError);
@@ -737,7 +762,7 @@ export function useChatController() {
         );
       }
 
-      const [receiptResult, readResult] = await Promise.all([
+      const [receiptResult, readStatesResult] = await Promise.all([
         fetchDeliveredMessageIds(
           client,
           conversationId,
@@ -746,11 +771,14 @@ export function useChatController() {
             .filter((message) => message.sender_id === userId)
             .map((message) => message.id),
         ),
-        fetchRecipientReadAt(client, conversationId, recipientId, isGroup, userId),
+        fetchConversationReadStates(client, conversationId, userId),
       ]);
       if (!isActive) return;
       setDeliveredMessageIds((current) => mergeIds(current, receiptResult.messageIds));
-      setRecipientLastReadAt(readResult.lastReadAt);
+      setMemberReadAtByUserId(readStatesResult.readAtByUserId);
+      setRecipientLastReadAt(
+        resolveLatestReadAt(readStatesResult.readAtByUserId, Boolean(isGroup), recipientId),
+      );
       void syncRecentMessagesRef.current?.();
     }
 
@@ -817,9 +845,9 @@ export function useChatController() {
         const ownLoadedMessageIds = (loadedMessagesRef.current ?? [])
           .filter((message) => message.sender_id === userId)
           .map((message) => message.id);
-        const [receiptResult, readResult] = await Promise.all([
+        const [receiptResult, readStatesResult] = await Promise.all([
           fetchDeliveredMessageIds(client, conversationId, userId, ownLoadedMessageIds),
-          fetchRecipientReadAt(client, conversationId, recipientId, isGroup, userId),
+          fetchConversationReadStates(client, conversationId, userId),
         ]);
         if (!isActive) return;
         if (!receiptResult.error) {
@@ -827,7 +855,12 @@ export function useChatController() {
             mergeIds(current, receiptResult.messageIds),
           );
         }
-        if (!readResult.error) setRecipientLastReadAt(readResult.lastReadAt);
+        if (!readStatesResult.error) {
+          setMemberReadAtByUserId(readStatesResult.readAtByUserId);
+          setRecipientLastReadAt(
+            resolveLatestReadAt(readStatesResult.readAtByUserId, Boolean(isGroup), recipientId),
+          );
+        }
       } catch (error) {
         if (process.env.NODE_ENV === "development") {
           console.warn("[chat] realtime catch-up failed", error);
@@ -1033,9 +1066,24 @@ export function useChatController() {
           if (!isActive) return;
 
           const row = payload.new as Record<string, unknown>;
-          if (row.conversation_id !== conversationId || row.user_id === userId) return;
+          if (
+            row.conversation_id !== conversationId ||
+            row.user_id === userId ||
+            typeof row.user_id !== "string"
+          ) {
+            return;
+          }
 
+          const readerUserId = row.user_id;
           const readAt = typeof row.last_read_at === "string" ? row.last_read_at : null;
+          setMemberReadAtByUserId((current) => {
+            const existing = current[readerUserId] ?? null;
+            if (existing && readAt && Date.parse(readAt) < Date.parse(existing)) {
+              return current;
+            }
+            if (existing === readAt) return current;
+            return { ...current, [readerUserId]: readAt };
+          });
           if (isGroup) {
             if (readAt) {
               setRecipientLastReadAt((current) => {
@@ -1043,9 +1091,35 @@ export function useChatController() {
                 return Date.parse(readAt) > Date.parse(current) ? readAt : current;
               });
             }
-          } else if (row.user_id === recipientId) {
+          } else if (readerUserId === recipientId) {
             setRecipientLastReadAt(readAt);
           }
+        },
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "conversation_members",
+          filter: `conversation_id=eq.${conversationId}`,
+        },
+        () => {
+          if (!isActive) return;
+          setConversationReloadAttempt((attempt) => attempt + 1);
+        },
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "DELETE",
+          schema: "public",
+          table: "conversation_members",
+          filter: `conversation_id=eq.${conversationId}`,
+        },
+        () => {
+          if (!isActive) return;
+          setConversationReloadAttempt((attempt) => attempt + 1);
         },
       )
       .subscribe((status) => {
@@ -1156,6 +1230,7 @@ export function useChatController() {
     setActiveId(id);
     loadedMessagesRef.current = null;
     setDeliveredMessageIds(new Set());
+    setMemberReadAtByUserId({});
     setRecipientLastReadAt(null);
     setRealtimeStatus("connecting");
     setConversationError(null);
@@ -2205,6 +2280,7 @@ export function useChatController() {
       pendingPrependScrollRestoreRef.current = null;
       setMessages(pendingMessagesRef.current.get(data) ?? []);
       setDeliveredMessageIds(new Set());
+      setMemberReadAtByUserId({});
       setRecipientLastReadAt(null);
       setMessageError(null);
       setIsMessageLoadError(false);
@@ -2752,6 +2828,63 @@ export function useChatController() {
     messageInputRef.current?.focus({ preventScroll: true });
   }
 
+  useEffect(() => {
+    if (!activeConversation || activeConversation.kind !== "group" || isLoadingConversations) return;
+    const knownMemberIds = new Set((activeConversation.members ?? []).map((member) => member.id));
+    let hasMissingProfile = false;
+    for (const readerId of Object.keys(memberReadAtByUserId)) {
+      if (readerId && readerId !== currentUserId && !knownMemberIds.has(readerId)) {
+        if (!requestedMissingMemberIdsRef.current.has(readerId)) {
+          requestedMissingMemberIdsRef.current.add(readerId);
+          hasMissingProfile = true;
+        }
+      }
+    }
+    if (hasMissingProfile) {
+      queueMicrotask(() => setConversationReloadAttempt((attempt) => attempt + 1));
+    }
+  }, [activeConversation, currentUserId, isLoadingConversations, memberReadAtByUserId]);
+
+  const seenUserIdsByMessageId = useMemo(() => {
+    const byMessageId: Record<string, string[]> = {};
+    const readerTimestamps: Array<[string, number]> = [];
+    for (const [readerId, readAt] of Object.entries(memberReadAtByUserId)) {
+      if (!readAt || readerId === currentUserId) continue;
+      const timestamp = Date.parse(readAt);
+      if (!Number.isNaN(timestamp)) readerTimestamps.push([readerId, timestamp]);
+    }
+    if (readerTimestamps.length === 0 || messages.length === 0) return byMessageId;
+
+    const maxOwnTimestampBySender = new Map<string, number>();
+    const confirmedMessages: Array<{ message: ChatMessage; ts: number }> = [];
+    for (const message of messages) {
+      if (message.local_send_state) continue;
+      const ts = Date.parse(message.created_at);
+      if (Number.isNaN(ts)) continue;
+      confirmedMessages.push({ message, ts });
+      if (message.sender_id && message.sender_id !== currentUserId) {
+        const previous = maxOwnTimestampBySender.get(message.sender_id) ?? 0;
+        if (ts > previous) maxOwnTimestampBySender.set(message.sender_id, ts);
+      }
+    }
+
+    for (const [readerId, readTs] of readerTimestamps) {
+      const effectiveTs = Math.max(readTs, maxOwnTimestampBySender.get(readerId) ?? 0);
+      for (let index = confirmedMessages.length - 1; index >= 0; index -= 1) {
+        const { message, ts } = confirmedMessages[index];
+        if (ts <= effectiveTs) {
+          if (message.sender_id !== readerId) {
+            const existing = byMessageId[message.id];
+            if (existing) existing.push(readerId);
+            else byMessageId[message.id] = [readerId];
+          }
+          break;
+        }
+      }
+    }
+    return byMessageId;
+  }, [currentUserId, memberReadAtByUserId, messages]);
+
   const recipientReadTimestamp = recipientLastReadAt
     ? Date.parse(recipientLastReadAt)
     : Number.NaN;
@@ -2776,7 +2909,7 @@ export function useChatController() {
     highlightedMessageId, selectedForwardMessages,
     copyStatus, isLoadingMessages, messageError, isMessageLoadError,
     hasOlderMessages, isLoadingOlderMessages, olderMessagesError,
-    deliveredMessageIds, recipientLastReadAt, draft, attachmentNotice,
+    deliveredMessageIds, recipientLastReadAt, seenUserIdsByMessageId, draft, attachmentNotice,
     lightboxAttachment, isEmojiPickerOpen, isComposerMenuOpen,
     pendingSendCount, realtimeStatus, search, searchResults, isSearching,
     searchError, openingUserId, conversationError,

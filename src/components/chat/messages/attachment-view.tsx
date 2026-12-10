@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { PointerEvent as ReactPointerEvent } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
 import { Icon } from "@/components/chat/shared/chat-icons";
 import type { IconName } from "@/components/chat/shared/chat-icons";
 import {
@@ -168,6 +168,347 @@ function EditorIconButton({
     >
       <Icon className="size-4" name={icon} />
     </button>
+  );
+}
+
+function VideoAttachmentPlayer({ url, fileName }: { url: string; fileName: string }) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const trackRef = useRef<HTMLDivElement>(null);
+  const scrubPointerIdRef = useRef<number | null>(null);
+  const [duration, setDuration] = useState(0);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [hasEnded, setHasEnded] = useState(false);
+  const [isMuted, setIsMuted] = useState(false);
+  const [isScrubbing, setIsScrubbing] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [playbackError, setPlaybackError] = useState(false);
+
+  useEffect(() => {
+    function handleFullscreenChange() {
+      setIsFullscreen(document.fullscreenElement === containerRef.current);
+    }
+    document.addEventListener("fullscreenchange", handleFullscreenChange);
+    return () => document.removeEventListener("fullscreenchange", handleFullscreenChange);
+  }, []);
+
+  useEffect(() => {
+    if (!isPlaying || isScrubbing) return;
+    let frameId = 0;
+    const syncFrame = () => {
+      const video = videoRef.current;
+      if (video) {
+        setCurrentTime(video.currentTime);
+        if (Number.isFinite(video.duration) && video.duration > 0) {
+          setDuration(video.duration);
+        }
+        if (video.ended) {
+          setHasEnded(true);
+          setIsPlaying(false);
+          return;
+        }
+      }
+      frameId = window.requestAnimationFrame(syncFrame);
+    };
+    frameId = window.requestAnimationFrame(syncFrame);
+    return () => window.cancelAnimationFrame(frameId);
+  }, [isPlaying, isScrubbing]);
+
+  const resolvedDuration = Number.isFinite(duration) && duration > 0 ? duration : 0;
+  const displayTime = hasEnded && resolvedDuration > 0
+    ? resolvedDuration
+    : resolvedDuration > 0
+      ? Math.min(currentTime, resolvedDuration)
+      : currentTime;
+  const progress = hasEnded
+    ? 1
+    : resolvedDuration > 0
+      ? Math.max(0, Math.min(1, displayTime / resolvedDuration))
+      : 0;
+  const progressPercent = Math.round(progress * 1000) / 10;
+
+  const getSeekTimeFromClientX = (clientX: number): number | null => {
+    const track = trackRef.current;
+    const video = videoRef.current;
+    const total = resolvedDuration > 0
+      ? resolvedDuration
+      : (Number.isFinite(video?.duration) ? (video?.duration ?? 0) : 0);
+    if (!track || !video || total <= 0) return null;
+    const rect = track.getBoundingClientRect();
+    if (rect.width <= 0) return null;
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    return ratio * total;
+  };
+
+  const applyVideoSeek = (targetTime: number) => {
+    const video = videoRef.current;
+    const total = resolvedDuration > 0
+      ? resolvedDuration
+      : (Number.isFinite(video?.duration) ? (video?.duration ?? 0) : 0);
+    const clamped = total > 0 ? Math.max(0, Math.min(total, targetTime)) : Math.max(0, targetTime);
+    setCurrentTime(clamped);
+    setHasEnded(total > 0 && clamped >= total - 0.02);
+    if (!video) return;
+    try {
+      video.currentTime = clamped;
+    } catch {
+      // Ignore seek error while metadata loads
+    }
+  };
+
+  const togglePlay = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (video.paused || video.ended) {
+      if (hasEnded || video.ended || (resolvedDuration > 0 && video.currentTime >= resolvedDuration - 0.05)) {
+        try {
+          video.currentTime = 0;
+        } catch {
+          // Ignore reset error
+        }
+        setCurrentTime(0);
+      }
+      setHasEnded(false);
+      setPlaybackError(false);
+      void video.play().catch(() => {
+        setPlaybackError(true);
+        setIsPlaying(false);
+      });
+    } else {
+      video.pause();
+    }
+  };
+
+  const toggleMute = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    const nextMuted = !video.muted;
+    video.muted = nextMuted;
+    setIsMuted(nextMuted);
+  };
+
+  const toggleFullscreen = () => {
+    const container = containerRef.current;
+    const video = videoRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
+    if (document.fullscreenElement === container) {
+      void document.exitFullscreen().catch(() => {});
+      return;
+    }
+    if (container?.requestFullscreen) {
+      void container.requestFullscreen().catch(() => {
+        video?.webkitEnterFullscreen?.();
+      });
+      return;
+    }
+    video?.webkitEnterFullscreen?.();
+  };
+
+  const handleTrackPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    event.stopPropagation();
+    const targetTime = getSeekTimeFromClientX(event.clientX);
+    if (targetTime === null) return;
+    scrubPointerIdRef.current = event.pointerId;
+    setIsScrubbing(true);
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Ignore pointer capture errors
+    }
+    applyVideoSeek(targetTime);
+  };
+
+  const handleTrackPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (scrubPointerIdRef.current !== event.pointerId) return;
+    event.stopPropagation();
+    const targetTime = getSeekTimeFromClientX(event.clientX);
+    if (targetTime !== null) applyVideoSeek(targetTime);
+  };
+
+  const handleTrackPointerEnd = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (scrubPointerIdRef.current !== event.pointerId) return;
+    event.stopPropagation();
+    const targetTime = getSeekTimeFromClientX(event.clientX);
+    if (targetTime !== null) applyVideoSeek(targetTime);
+    scrubPointerIdRef.current = null;
+    setIsScrubbing(false);
+    try {
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      }
+    } catch {
+      // Ignore pointer capture errors
+    }
+  };
+
+  const handleTrackKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (resolvedDuration <= 0) return;
+    if (event.key === "ArrowRight" || event.key === "ArrowUp") {
+      event.preventDefault();
+      applyVideoSeek(displayTime + 5);
+    } else if (event.key === "ArrowLeft" || event.key === "ArrowDown") {
+      event.preventDefault();
+      applyVideoSeek(displayTime - 5);
+    }
+  };
+
+  return (
+    <div
+      className={`group/video relative w-full overflow-hidden bg-black select-none ${
+        isFullscreen ? "flex h-full w-full items-center justify-center" : ""
+      }`}
+      ref={containerRef}
+    >
+      <video
+        aria-label={fileName}
+        className={`w-full max-w-full cursor-pointer bg-black object-contain ${
+          isFullscreen ? "max-h-full" : "max-h-72"
+        }`}
+        onClick={togglePlay}
+        onDurationChange={(event) => {
+          const nextDuration = event.currentTarget.duration;
+          if (Number.isFinite(nextDuration) && nextDuration > 0) {
+            setDuration(nextDuration);
+          }
+        }}
+        onEnded={(event) => {
+          const video = event.currentTarget;
+          const nextDuration = Number.isFinite(video.duration) && video.duration > 0
+            ? video.duration
+            : video.currentTime;
+          if (nextDuration > 0) setDuration(nextDuration);
+          setCurrentTime(nextDuration);
+          setHasEnded(true);
+          setIsPlaying(false);
+        }}
+        onError={() => {
+          setPlaybackError(true);
+          setIsPlaying(false);
+        }}
+        onLoadedMetadata={(event) => {
+          const nextDuration = event.currentTarget.duration;
+          if (Number.isFinite(nextDuration) && nextDuration > 0) {
+            setDuration(nextDuration);
+          }
+        }}
+        onPause={() => setIsPlaying(false)}
+        onPlay={() => {
+          setPlaybackError(false);
+          setHasEnded(false);
+        }}
+        onPlaying={() => {
+          setHasEnded(false);
+          setIsPlaying(true);
+        }}
+        onTimeUpdate={(event) => {
+          if (scrubPointerIdRef.current !== null) return;
+          const video = event.currentTarget;
+          if (Number.isFinite(video.duration) && video.duration > 0) {
+            setDuration(video.duration);
+          }
+          if (video.ended) {
+            setHasEnded(true);
+            return;
+          }
+          setCurrentTime(video.currentTime);
+        }}
+        playsInline
+        preload="metadata"
+        ref={videoRef}
+        src={url}
+      />
+      {!isPlaying && !isScrubbing ? (
+        <button
+          aria-label={hasEnded ? `Phát lại ${fileName}` : `Phát ${fileName}`}
+          className="absolute left-1/2 top-1/2 grid size-12 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-black/70 text-white ring-1 ring-white/25 transition-transform hover:scale-105 hover:bg-black/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+          onClick={(event) => {
+            event.stopPropagation();
+            togglePlay();
+          }}
+          type="button"
+        >
+          <Icon className="size-6" name={hasEnded ? "replay" : "play"} />
+        </button>
+      ) : null}
+      <div
+        className={`absolute inset-x-0 bottom-0 bg-black/65 px-3 py-2 transition-opacity duration-150 ${
+          !isPlaying || isScrubbing || playbackError
+            ? "opacity-100"
+            : "opacity-90 sm:opacity-0 sm:group-hover/video:opacity-100 sm:group-focus-within/video:opacity-100"
+        }`}
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div
+          aria-label="Thanh tiến trình video"
+          aria-valuemax={Math.round(resolvedDuration)}
+          aria-valuemin={0}
+          aria-valuenow={Math.round(displayTime)}
+          aria-valuetext={`${formatAudioTime(displayTime)} / ${formatAudioTime(resolvedDuration)}`}
+          className="group/track flex h-5 w-full cursor-pointer touch-none items-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+          onKeyDown={handleTrackKeyDown}
+          onPointerCancel={handleTrackPointerEnd}
+          onPointerDown={handleTrackPointerDown}
+          onPointerMove={handleTrackPointerMove}
+          onPointerUp={handleTrackPointerEnd}
+          ref={trackRef}
+          role="slider"
+          tabIndex={resolvedDuration > 0 ? 0 : -1}
+        >
+          <div className="relative h-1.5 w-full rounded-full bg-white/30 transition-[height] group-hover/track:h-2">
+            <div
+              className="h-full rounded-full bg-white"
+              style={{ width: `${progressPercent}%` }}
+            />
+            {resolvedDuration > 0 && (isScrubbing || progress > 0) ? (
+              <span
+                aria-hidden="true"
+                className={`pointer-events-none absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow transition-opacity ${
+                  isScrubbing
+                    ? "opacity-100"
+                    : "opacity-0 group-hover/track:opacity-100 group-focus/track:opacity-100"
+                }`}
+                style={{ left: `${progressPercent}%` }}
+              />
+            ) : null}
+          </div>
+        </div>
+        <div className="mt-0.5 flex items-center justify-between gap-2 text-xs text-white">
+          <div className="flex items-center gap-2">
+            <button
+              aria-label={isPlaying ? `Tạm dừng ${fileName}` : `Phát ${fileName}`}
+              className="grid size-7 place-items-center rounded-full hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              onClick={togglePlay}
+              type="button"
+            >
+              <Icon className="size-4" name={isPlaying ? "pause" : "play"} />
+            </button>
+            <span className="tabular-nums text-[11px] font-medium text-white/95">
+              {playbackError
+                ? "Lỗi phát video"
+                : `${formatAudioTime(displayTime)} / ${formatAudioTime(resolvedDuration)}`}
+            </span>
+          </div>
+          <div className="flex items-center gap-1">
+            <button
+              aria-label={isMuted ? "Bật âm thanh" : "Tắt âm thanh"}
+              className="grid size-7 place-items-center rounded-full hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              onClick={toggleMute}
+              type="button"
+            >
+              <Icon className="size-4" name={isMuted ? "volume-off" : "volume"} />
+            </button>
+            <button
+              aria-label={isFullscreen ? "Thu nhỏ video" : "Phóng to toàn màn hình"}
+              className="grid size-7 place-items-center rounded-full hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              onClick={toggleFullscreen}
+              type="button"
+            >
+              <Icon className="size-4" name={isFullscreen ? "minimize" : "maximize"} />
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -430,13 +771,7 @@ export function ChatAttachmentView({
     return (
       <div className="w-[min(20rem,calc(100vw-4.5rem))] max-w-full overflow-hidden rounded-2xl bg-black/30 shadow-md" ref={previewRef}>
         {url ? (
-          <video
-            aria-label={attachment.file_name}
-            className="max-h-72 w-full max-w-full bg-black object-contain"
-            controls
-            preload="metadata"
-            src={url}
-          />
+          <VideoAttachmentPlayer fileName={attachment.file_name} url={url} />
         ) : (
           <div className="grid h-32 place-items-center text-xs text-[var(--text-secondary)]" role="status">
             {attachment.local_send_state === "failed"

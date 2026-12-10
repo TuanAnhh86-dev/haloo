@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import Image from "next/image";
+import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useCallback } from "react";
 import type {
@@ -10,6 +11,8 @@ import type {
   PointerEvent as ReactPointerEvent,
 } from "react";
 import { useChatController } from "@/hooks/chat/use-chat-controller";
+import { createClient } from "@/lib/supabase/client";
+import { startHalooCall, type CallMedia } from "@/lib/chat/call-launcher";
 import { Icon } from "@/components/chat/shared/chat-icons";
 import { ProfileAvatar } from "@/components/chat/shared/user-avatar";
 import { ConversationAvatar } from "@/components/chat/shared/conversation-avatar";
@@ -32,7 +35,7 @@ import { AccountMenu } from "@/components/account/account-menu";
 import { useOnlinePresence } from "@/hooks/chat/use-online-presence";
 import { PresenceLabel } from "@/components/chat/shared/presence-label";
 import { formatPresenceLabel, getPresenceForUser } from "@/lib/chat/presence";
-import type { ChatMessage, ConversationPreferences } from "@/types/chat";
+import type { ChatMessage, ConversationPreferences, UserProfile } from "@/types/chat";
 import {
   areMessagesInSameGroup,
   extractFilesFromDataTransfer,
@@ -238,6 +241,8 @@ function VoiceRecordingWaveform({ stream }: { stream: MediaStream | null }) {
 }
 
 export function ChatHome() {
+  const router = useRouter();
+  const callClient = useMemo(() => createClient(), []);
   const chatRootRef = useRef<HTMLElement>(null);
   const [isForwardingMessage, setIsForwardingMessage] = useState(false);
   const [forwardError, setForwardError] = useState<string | null>(null);
@@ -300,13 +305,13 @@ export function ChatHome() {
     conversationListError, activeId, isThreadOpen, messages, activeMessageActionsId,
     copyStatus, isLoadingMessages, messageError, isMessageLoadError,
     hasOlderMessages, isLoadingOlderMessages, olderMessagesError, deliveredMessageIds,
-    draft, attachmentNotice, lightboxAttachment, isEmojiPickerOpen,
+    seenUserIdsByMessageId, draft, attachmentNotice, lightboxAttachment, isEmojiPickerOpen,
     isComposerMenuOpen, pendingSendCount, search, searchResults,
     isSearching, searchError, openingUserId, conversationError, searchInputRef,
     messageInputRef, mediaFileInputRef, documentFileInputRef, folderFileInputRef, messagesEndRef,
     messagesScrollRef, shouldScrollToLatestRef, loadingOlderRef,
     showJumpToLatest, activeConversation, normalizedSearch,
-    selectedAttachments, seenMessageId, setIsThreadOpen, setActiveMessageActionsId,
+    selectedAttachments, setIsThreadOpen, setActiveMessageActionsId,
     quickReactionEmojis, isSavingQuickReactions, quickReactionPreferencesError,
     conversationPins, replyTarget, forwardTarget, actionError, highlightedMessageId,
     selectedForwardMessages, selectMessageForForward, startForwardSelectedMessages,
@@ -422,25 +427,58 @@ export function ChatHome() {
       window.clearTimeout(gesture.timer);
     }
   }, []);
-  const activeConversationView = activeConversation
-    ? {
-        ...activeConversation,
-        title: activeConversationOverride?.title ?? activeConversation.title,
-        avatar_url: activeConversationOverride?.avatar_url ?? activeConversation.avatar_url,
-        avatar_path: activeConversationOverride?.avatar_path ?? activeConversation.avatar_path,
-        preferences: activePreferences,
-        participant: {
-          ...activeConversation.participant,
-          display_name: activeConversation.kind === "group"
-            ? activeConversationOverride?.title ?? activeConversation.title ?? activeConversation.participant.display_name
-            : activePreferences.nickname || activeConversation.participant.display_name,
-          avatar_url: activeConversationOverride?.avatar_url ??
-            activePreferences.avatar_url ??
-            activeConversation.avatar_url ??
-            activeConversation.participant.avatar_url,
-        },
+  const activeConversationView = useMemo(
+    () =>
+      activeConversation
+        ? {
+            ...activeConversation,
+            title: activeConversationOverride?.title ?? activeConversation.title,
+            avatar_url: activeConversationOverride?.avatar_url ?? activeConversation.avatar_url,
+            avatar_path: activeConversationOverride?.avatar_path ?? activeConversation.avatar_path,
+            preferences: activePreferences,
+            participant: {
+              ...activeConversation.participant,
+              display_name: activeConversation.kind === "group"
+                ? activeConversationOverride?.title ?? activeConversation.title ?? activeConversation.participant.display_name
+                : activePreferences.nickname || activeConversation.participant.display_name,
+              avatar_url: activeConversationOverride?.avatar_url ??
+                activePreferences.avatar_url ??
+                activeConversation.avatar_url ??
+                activeConversation.participant.avatar_url,
+            },
+          }
+        : null,
+    [activeConversation, activeConversationOverride, activePreferences],
+  );
+  const membersById = useMemo(() => {
+    const map = new Map<string, UserProfile>();
+    if (activeConversationView?.members) {
+      for (const member of activeConversationView.members) {
+        map.set(member.id, member);
       }
-    : null;
+    }
+    if (activeConversationView?.kind !== "group" && activeConversationView?.participant) {
+      map.set(activeConversationView.participant.id, activeConversationView.participant);
+    }
+    return map;
+  }, [activeConversationView]);
+  const handleCallBack = useCallback(
+    (media: CallMedia) => {
+      if (!activeConversationView || !currentUserId) return;
+      void startHalooCall({
+        client: callClient,
+        router,
+        conversationId: activeConversationView.id,
+        isGroup: activeConversationView.kind === "group",
+        currentUserId,
+        currentUserProfile: currentProfile,
+        participant: activeConversationView.participant,
+        members: activeConversationView.members,
+        media,
+      });
+    },
+    [activeConversationView, callClient, currentProfile, currentUserId, router],
+  );
   const handlePreferencesChange = useCallback((preferences: ConversationPreferences) => {
     if (!activeId) return;
     setConversationOverrides((current) => ({
@@ -1385,6 +1423,7 @@ export function ChatHome() {
                   currentUserId={currentUserId}
                   currentUserProfile={currentProfile}
                   isGroup={activeConversationView.kind === "group"}
+                  members={activeConversationView.members}
                   participant={activeConversationView.participant}
                 />
               ) : null}
@@ -1575,71 +1614,81 @@ export function ChatHome() {
                   !isOwnMessage &&
                   (startsNewGroup || previousMessage?.sender_id === currentUserId);
                 const wasDelivered = deliveredMessageIds.has(message.id);
-                const wasSeen = !message.local_send_state && seenMessageId === message.id;
+                const seenReaders =
+                  !message.local_send_state && activeConversation
+                    ? (seenUserIdsByMessageId[message.id] ?? [])
+                        .map((readerId) =>
+                          membersById.get(readerId) ??
+                          (activeConversation.kind !== "group"
+                            ? activeConversation.participant
+                            : undefined),
+                        )
+                        .filter((profile): profile is UserProfile => Boolean(profile))
+                    : [];
+                const incomingSenderProfile =
+                  !isOwnMessage && activeConversation
+                    ? activeConversation.kind === "group" && message.sender_id
+                      ? membersById.get(message.sender_id) ?? activeConversation.participant
+                      : activeConversation.participant
+                    : null;
+                const showIncomingSenderName = Boolean(
+                  !isOwnMessage &&
+                    activeConversation?.kind === "group" &&
+                    showIncomingAvatar &&
+                    message.sender_id &&
+                    membersById.has(message.sender_id),
+                );
                 const showMessageTime = shouldShowMessageTime(messages, index);
                 const formattedMessageTime = formatMessageTime(message.created_at);
                 const { folders, files } = groupFolderAttachments(message.attachments ?? []);
                 const images = files.filter((attachment) => attachment.file_kind === "image");
                 const otherFiles = files.filter((attachment) => attachment.file_kind !== "image");
                 const hasAudioAttachment = files.some((attachment) => attachment.mime_type.startsWith("audio/"));
-                const isCallLog = Boolean(message.body?.startsWith("📞 Cuộc gọi thoại"));
+                const hasNonAudioAttachment =
+                  folders.length > 0 ||
+                  images.length > 0 ||
+                  otherFiles.some((attachment) => !attachment.mime_type.startsWith("audio/"));
+                const nextHasNonAudioAttachment = Boolean(
+                  nextMessage &&
+                    nextMessage.sender_id === currentUserId &&
+                    !nextMessage.local_send_state &&
+                    !nextMessage.recalled_at &&
+                    (nextMessage.attachments ?? []).some(
+                      (attachment) => !attachment.mime_type.startsWith("audio/"),
+                    ) &&
+                    getLocalDateKey(message.created_at) === getLocalDateKey(nextMessage.created_at),
+                );
+                const showOwnNonAudioAttachmentDeliveryTick =
+                  isOwnMessage &&
+                  !message.local_send_state &&
+                  !message.recalled_at &&
+                  hasNonAudioAttachment &&
+                  !nextHasNonAudioAttachment;
+                const isCallLog = Boolean(message.body?.startsWith("📞 Cuộc gọi ") && !message.recalled_at);
+                const isVideoCall = Boolean(message.body?.startsWith("📞 Cuộc gọi video"));
                 const isMissedCall =
                   isCallLog &&
-                  (message.body?.includes("nhỡ") ||
-                    message.body?.includes("từ chối") ||
-                    message.body?.includes("bận"));
+                  (message.body.includes("nhỡ") ||
+                    message.body.includes("từ chối") ||
+                    message.body.includes("bận"));
                 const callDetail = isCallLog && message.body?.includes("·")
                   ? message.body.split("·")[1]?.trim()
                   : null;
-                const messageBody = message.body ? (
-                  <div className={isOwnMessage && !hasAudioAttachment ? "flex items-end gap-3" : ""}>
-                    {isCallLog ? (
-                      <div className="flex items-center gap-3 py-1 px-1">
-                        <div
-                          className={`grid size-10 shrink-0 place-items-center rounded-full ${
-                            isMissedCall ? "bg-red-500/20 text-red-400" : "bg-emerald-500/20 text-emerald-400"
-                          }`}
-                        >
-                          <Icon
-                            className={`size-5 ${isMissedCall ? "rotate-[135deg]" : "fill-current"}`}
-                            name="phone"
-                          />
-                        </div>
-                        <div className="min-w-0 pr-1">
-                          <p className={`text-sm font-semibold tracking-tight ${isMissedCall ? "text-red-400" : "text-white"}`}>
-                            {message.body?.includes("nhỡ")
-                              ? "Cuộc gọi thoại nhỡ"
-                              : message.body?.includes("từ chối")
-                                ? "Cuộc gọi bị từ chối"
-                                : message.body?.includes("bận")
-                                  ? "Người nhận bận"
-                                  : "Cuộc gọi thoại kết thúc"}
-                          </p>
-                          <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                            {callDetail ?? (isMissedCall ? "Không có phản hồi" : "Cuộc gọi thoại")}
-                          </p>
-                        </div>
-                      </div>
-                    ) : (
-                      <p className="min-w-0 max-w-full whitespace-pre-wrap [overflow-wrap:anywhere] text-[15px] leading-relaxed sm:text-base">
-                        <OpenMojiText enlargeEmojiOnly text={message.body} />
-                        {isOwnMessage && hasAudioAttachment && !message.local_send_state ? (
-                          <span className="ml-1 inline-flex align-middle">
-                            <MessageDeliveryIcon delivered={wasDelivered} />
-                          </span>
-                        ) : null}
-                      </p>
-                    )}
-                    {isOwnMessage && !hasAudioAttachment && !message.local_send_state ? (
-                      <MessageDeliveryIcon delivered={wasDelivered} />
-                    ) : null}
-                  </div>
-                ) : null;
-                const replyMessage = message.reply_to_message_id
-                  ? messagesById.get(message.reply_to_message_id)
-                  : undefined;
-                const pinEntry = pinsByMessageId.get(message.id);
-                const isPinned = Boolean(pinEntry);
+                const callTitle = isCallLog
+                  ? message.body.includes("nhỡ")
+                    ? isVideoCall
+                      ? "Đã nhỡ cuộc gọi video"
+                      : "Đã nhỡ cuộc gọi thoại"
+                    : message.body.includes("từ chối")
+                      ? isVideoCall
+                        ? "Cuộc gọi video bị từ chối"
+                        : "Cuộc gọi thoại bị từ chối"
+                      : message.body.includes("bận")
+                        ? "Người nhận đang bận"
+                        : isVideoCall
+                          ? "Cuộc gọi video"
+                          : "Cuộc gọi thoại"
+                  : "";
                 const isAttachmentOnly = !message.body && Boolean(message.attachments?.length) &&
                   !message.reply_to_message_id && !message.forwarded_from_message_id && !message.recalled_at;
                 const isEmojiOnlyMessage = Boolean(
@@ -1650,6 +1699,70 @@ export function ChatHome() {
                   !message.forwarded_from_message_id &&
                   !message.recalled_at,
                 );
+                const messageBody = message.body ? (
+                  isCallLog ? (
+                    <div className="w-[min(17.5rem,72vw)] rounded-2xl border border-[var(--border-subtle)] bg-[var(--call-card-bg)] p-3.5 text-[var(--foreground)]">
+                      <div className="flex items-center gap-3">
+                        <div className="grid size-10 shrink-0 place-items-center rounded-full bg-[var(--call-card-icon-bg)] text-white">
+                          <Icon
+                            className={`size-5 ${!isMissedCall ? "fill-current" : ""}`}
+                            name={
+                              isVideoCall
+                                ? isMissedCall
+                                  ? "video-missed"
+                                  : "video"
+                                : isMissedCall
+                                  ? "phone-missed"
+                                  : "phone"
+                            }
+                          />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-[15px] font-semibold leading-snug text-[var(--foreground)]">
+                            {callTitle}
+                          </p>
+                          <p className="mt-0.5 text-xs tabular-nums text-[var(--text-secondary)]">
+                            {isMissedCall
+                              ? formattedMessageTime
+                              : callDetail
+                                ? `${callDetail} · ${formattedMessageTime}`
+                                : formattedMessageTime}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        className="mt-3 flex h-9 w-full items-center justify-center rounded-xl bg-[var(--call-card-btn)] px-4 text-sm font-semibold text-[var(--foreground)] transition-colors hover:bg-[var(--call-card-btn-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-50"
+                        disabled={!activeConversationView || !currentUserId}
+                        onClick={() => handleCallBack(isVideoCall ? "video" : "audio")}
+                        type="button"
+                      >
+                        Gọi lại
+                      </button>
+                    </div>
+                  ) : (
+                    <div className={isOwnMessage && !hasAudioAttachment && !hasNonAudioAttachment ? "flex items-end gap-3" : ""}>
+                      <p className="min-w-0 max-w-full whitespace-pre-wrap [overflow-wrap:anywhere] text-[15px] leading-relaxed sm:text-base">
+                        <OpenMojiText enlargeEmojiOnly text={message.body} />
+                        {isOwnMessage && hasAudioAttachment && !message.local_send_state ? (
+                          <span className="ml-1 inline-flex align-middle">
+                            <MessageDeliveryIcon delivered={wasDelivered} />
+                          </span>
+                        ) : null}
+                      </p>
+                      {isOwnMessage && !hasAudioAttachment && !hasNonAudioAttachment && !message.local_send_state ? (
+                        <MessageDeliveryIcon
+                          className={isEmojiOnlyMessage ? "text-[var(--text-secondary)]" : "text-white"}
+                          delivered={wasDelivered}
+                        />
+                      ) : null}
+                    </div>
+                  )
+                ) : null;
+                const replyMessage = message.reply_to_message_id
+                  ? messagesById.get(message.reply_to_message_id)
+                  : undefined;
+                const pinEntry = pinsByMessageId.get(message.id);
+                const isPinned = Boolean(pinEntry);
                 const isBulkSelectable = canSelectForBulkActions(message);
                 const isBulkSelected = selectedForwardIdSet.has(message.id);
                 const messageKey = message.client_message_id ?? message.id;
@@ -1683,7 +1796,7 @@ export function ChatHome() {
                       } ${isRecentPop ? (isOwnMessage ? "animate-message-pop-own" : "animate-message-pop-incoming") : ""}`}
                       onContextMenu={(event) => {
                         if (message.local_send_state || message.recalled_at) return;
-                        if ((event.target as HTMLElement).closest("button, a, input, video, [role='button']")) return;
+                        if ((event.target as HTMLElement).closest("button, a, input, video, [role='button'], [role='slider']")) return;
                         if (selectedForwardMessages.length > 0 && isBulkSelectable) {
                           event.preventDefault();
                           return;
@@ -1753,10 +1866,10 @@ export function ChatHome() {
                       }}
                     >
                       {!isOwnMessage && activeConversation ? (
-                        showIncomingAvatar ? (
+                        showIncomingAvatar && incomingSenderProfile ? (
                           <ProfileAvatar
                             className="mb-0.5 size-9 text-xs"
-                            profile={activeConversation.participant}
+                            profile={incomingSenderProfile}
                           />
                         ) : (
                           <span aria-hidden="true" className="size-9 shrink-0" />
@@ -1775,11 +1888,16 @@ export function ChatHome() {
                             : "min(85%, 26rem)",
                         }}
                       >
+                        {showIncomingSenderName && incomingSenderProfile ? (
+                          <span className="mb-1 ml-1 max-w-full truncate text-[11px] font-medium text-[var(--text-secondary)]">
+                            {incomingSenderProfile.display_name}
+                          </span>
+                        ) : null}
                         <div className="relative w-fit min-w-0 max-w-full">
                         <div
                           data-message-bubble="true"
-                          className={`${isAttachmentOnly ? "bg-transparent p-0" : isEmojiOnlyMessage ? "bg-transparent px-4 py-2.5 text-[var(--foreground)]" : "px-4 py-2.5 text-[var(--foreground)]"} ${
-                            isAttachmentOnly || isEmojiOnlyMessage ? "" :
+                          className={`${isAttachmentOnly || isCallLog ? "bg-transparent p-0" : isEmojiOnlyMessage ? "bg-transparent px-4 py-2.5 text-[var(--foreground)]" : "px-4 py-2.5 text-[var(--foreground)]"} ${
+                            isAttachmentOnly || isEmojiOnlyMessage || isCallLog ? "" :
                             isOwnMessage
                               ? `rounded-[18px] bg-[var(--message-outgoing)] text-white ${
                                   !startsNewGroup ? "rounded-tr-[5px]" : ""
@@ -1794,13 +1912,13 @@ export function ChatHome() {
                           } ${
                             highlightedMessageId === message.id || isBulkSelected
                               ? `ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--chat-canvas)] ${
-                                  isAttachmentOnly || isEmojiOnlyMessage ? "rounded-2xl" : "rounded-[18px]"
+                                  isAttachmentOnly || isEmojiOnlyMessage || isCallLog ? "rounded-2xl" : "rounded-[18px]"
                                 }`
                               : ""
                           }`}
                           onDoubleClick={(event) => {
                             if (message.local_send_state || message.recalled_at) return;
-                            if ((event.target as HTMLElement).closest("button, a, input, video, [role='button']")) return;
+                            if ((event.target as HTMLElement).closest("button, a, input, video, [role='button'], [role='slider']")) return;
                             event.preventDefault();
                             setReplyTarget(message);
                             setActiveMessageActionsId(null);
@@ -1858,13 +1976,16 @@ export function ChatHome() {
                           {hasAudioAttachment ? messageBody : null}
                           </>
                           )}
-                          {!message.body && !hasAudioAttachment && isOwnMessage && !message.local_send_state ? (
-                            <span className="mt-1 self-end">
-                              <MessageDeliveryIcon delivered={wasDelivered} />
-                            </span>
+                          {showOwnNonAudioAttachmentDeliveryTick ? (
+                            <div className="mt-1 flex w-full justify-end">
+                              <MessageDeliveryIcon
+                                className={isAttachmentOnly ? "text-[var(--text-secondary)]" : "text-white"}
+                                delivered={wasDelivered}
+                              />
+                            </div>
                           ) : null}
-                          {showMessageTime && !isEmojiOnlyMessage && (!hasAudioAttachment || message.body) ? (
-                            <p className={`mt-1 text-xs leading-4 ${isOwnMessage ? "text-white" : "text-[var(--text-secondary)]"}`}>
+                          {showMessageTime && !isEmojiOnlyMessage && !isCallLog && (!hasAudioAttachment || message.body) ? (
+                            <p className={`mt-1 text-xs leading-4 ${isOwnMessage && !isAttachmentOnly ? "text-white" : "text-[var(--text-secondary)]"}`}>
                               {formattedMessageTime}
                             </p>
                           ) : null}
@@ -1949,21 +2070,29 @@ export function ChatHome() {
                           </div>
                         ) : null}
                         {isPinned ? <span className="mr-1 mt-1 flex items-center gap-1 text-[10px] text-[var(--text-secondary)]" title="Tin nhắn đã ghim"><Icon className="size-3" name="pin" /> Đã ghim</span> : null}
-                        {wasSeen && activeConversation ? (
-                          <span
-                            aria-label={`Đã đọc bởi ${activeConversation.participant.display_name}`}
-                            className="mr-1 mt-1"
-                            role="img"
-                            title={`Đã đọc bởi ${activeConversation.participant.display_name}`}
-                          >
-                            <ProfileAvatar
-                              className="size-[18px] text-[7px] ring-1 ring-white/20"
-                              profile={activeConversation.participant}
-                            />
+                      </div>
+                    </div>
+                    {seenReaders.length > 0 ? (
+                      <div
+                        aria-label={`Đã đọc bởi ${seenReaders.map((reader) => reader.display_name).join(", ")}`}
+                        className="mr-1 mt-1 flex items-center justify-end gap-0.5"
+                        role="img"
+                        title={`Đã đọc bởi ${seenReaders.map((reader) => reader.display_name).join(", ")}`}
+                      >
+                        {seenReaders.slice(0, 5).map((reader) => (
+                          <ProfileAvatar
+                            className="size-[18px] text-[7px] ring-1 ring-[var(--chat-canvas)]"
+                            key={reader.id}
+                            profile={reader}
+                          />
+                        ))}
+                        {seenReaders.length > 5 ? (
+                          <span className="grid size-[18px] place-items-center rounded-full bg-[var(--surface-elevated)] text-[8px] font-semibold tabular-nums text-[var(--foreground)] ring-1 ring-[var(--chat-canvas)]">
+                            +{seenReaders.length - 5}
                           </span>
                         ) : null}
                       </div>
-                    </div>
+                    ) : null}
                   </div>
                 );
               })}
