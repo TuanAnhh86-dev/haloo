@@ -145,7 +145,7 @@ export function MessageActionMenu({
     if (longPressTimeoutRef.current !== null) window.clearTimeout(longPressTimeoutRef.current);
   }, []);
 
-  const toolbarPlacement = isOwn ? "right-full mr-1.5" : "left-full ml-1.5";
+  const toolbarPlacement = isOwn ? "right-full pr-2" : "left-full pl-2";
   const currentUserReaction = reactions.find((reaction) => reaction.user_id === currentUserId);
   const quickButtonEmoji = currentUserReaction?.reaction_emoji ?? "❤️";
   const reveal = isAttachmentScope
@@ -278,7 +278,7 @@ export function MessageActionMenu({
       <div
         data-message-action-toolbar={isAttachmentScope ? undefined : "true"}
         data-attachment-action-toolbar={isAttachmentScope ? "true" : undefined}
-        data-message-hover-control="true"
+        data-message-hover-control={isAttachmentScope ? undefined : "true"}
         data-reaction-picker-open={isQuickReactionPickerOpen ? "true" : undefined}
         className={`absolute ${toolbarPlacement} top-1/2 z-[90] flex -translate-y-1/2 flex-row gap-1.5 transition-opacity duration-100 ${reveal} ${
           isOpen || isQuickReactionPickerOpen || pickerOpen ? "pointer-events-auto opacity-100" : ""

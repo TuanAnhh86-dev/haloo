@@ -226,6 +226,8 @@ function VideoAttachmentPlayer({
   const scrubPointerIdRef = useRef<number | null>(null);
   const volumeScrubPointerIdRef = useRef<number | null>(null);
   const lastNonZeroVolumeRef = useRef(1);
+  const hasAutoSeekedPreviewRef = useRef(false);
+  const undecodableTimerRef = useRef<number | null>(null);
   const [duration, setDuration] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -239,7 +241,7 @@ function VideoAttachmentPlayer({
   const [hasUndecodableVideo, setHasUndecodableVideo] = useState(false);
   const [usePlainSrc, setUsePlainSrc] = useState(false);
   const [playbackError, setPlaybackError] = useState(false);
-  const previewSrc = url.startsWith("blob:") || url.includes("#") ? url : `${url}#t=0.001`;
+  const previewSrc = url.startsWith("blob:") || url.includes("#") ? url : `${url}#t=0.1`;
   const mediaSrc = usePlainSrc ? url : previewSrc;
 
   const inspectVideoFrameSupport = useCallback((video: HTMLVideoElement) => {
@@ -253,6 +255,10 @@ function VideoAttachmentPlayer({
     }
     if (video.readyState >= 2 && (video.videoWidth === 0 || video.videoHeight === 0)) {
       setHasUndecodableVideo(true);
+      if (!video.paused) {
+        video.pause();
+        setIsPlaying(false);
+      }
       return;
     }
     if (
@@ -263,7 +269,17 @@ function VideoAttachmentPlayer({
       quality.totalVideoFrames === 0
     ) {
       setHasUndecodableVideo(true);
+      video.pause();
+      setIsPlaying(false);
     }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (undecodableTimerRef.current !== null) {
+        window.clearTimeout(undecodableTimerRef.current);
+      }
+    };
   }, []);
 
   useEffect(() => {
@@ -561,9 +577,42 @@ function VideoAttachmentPlayer({
           inspectVideoFrameSupport(event.currentTarget);
         }}
         onLoadedMetadata={(event) => {
-          const nextDuration = event.currentTarget.duration;
+          const video = event.currentTarget;
+          const nextDuration = video.duration;
           if (Number.isFinite(nextDuration) && nextDuration > 0) {
             setDuration(nextDuration);
+            if (
+              url.startsWith("blob:") &&
+              !hasAutoSeekedPreviewRef.current &&
+              video.paused &&
+              video.currentTime === 0 &&
+              nextDuration > 0.3
+            ) {
+              hasAutoSeekedPreviewRef.current = true;
+              try {
+                video.currentTime = Math.min(0.15, nextDuration * 0.1);
+              } catch {
+                // Ignore seek error while metadata settles
+              }
+            }
+          }
+          if (video.videoWidth === 0 || video.videoHeight === 0) {
+            if (undecodableTimerRef.current !== null) {
+              window.clearTimeout(undecodableTimerRef.current);
+            }
+            undecodableTimerRef.current = window.setTimeout(() => {
+              const currentVideo = videoRef.current;
+              if (currentVideo && currentVideo.readyState >= 1 && (currentVideo.videoWidth === 0 || currentVideo.videoHeight === 0)) {
+                setHasUndecodableVideo(true);
+                if (!currentVideo.paused) {
+                  currentVideo.pause();
+                  setIsPlaying(false);
+                }
+              }
+              undecodableTimerRef.current = null;
+            }, 450);
+          } else {
+            inspectVideoFrameSupport(video);
           }
         }}
         onPause={() => setIsPlaying(false)}
@@ -680,7 +729,7 @@ function VideoAttachmentPlayer({
       ) : null}
       <div
         className={`absolute inset-x-0 bottom-0 bg-black/65 px-3 py-2 transition-opacity duration-150 ${
-          !isPlaying || isScrubbing || isAdjustingVolume || playbackError || hasUndecodableVideo
+          !isPlaying || !hasLoadedData || isScrubbing || isAdjustingVolume || playbackError || hasUndecodableVideo
             ? "opacity-100"
             : "opacity-90 sm:opacity-0 sm:group-hover/video:opacity-100 sm:group-focus-within/video:opacity-100"
         }`}
@@ -873,7 +922,7 @@ export function ChatAttachmentView({
   const isActuallyVideo =
     (attachment.file_kind === "video" || attachment.mime_type.startsWith("video/")) &&
     (attachment.mime_type.startsWith("video/") ||
-      /\.(mp4|m4v|webm|mov|mkv|avi|wmv|3gp)$/i.test(attachment.file_name));
+      /\.(mp4|m4v|webm|mov|mkv|avi|wmv|3gp|ts|mts|mpeg|mpg)$/i.test(attachment.file_name));
   const wantsPreview = !isRecalled && (isAudio || attachment.file_kind === "image" || isActuallyVideo);
   const { url, isLoading, loadError } = useAttachmentUrl(
     attachment,
@@ -881,9 +930,15 @@ export function ChatAttachmentView({
   );
   const [isDownloading, setIsDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState(false);
+  const uploadProgressSuffix =
+    typeof attachment.local_upload_progress === "number" && attachment.local_upload_progress > 0
+      ? ` ${attachment.local_upload_progress}%`
+      : "";
   const uploadStatus =
     attachment.local_send_state === "uploading"
-      ? "Đang tải lên…"
+      ? attachment.local_upload_phase === "preparing"
+        ? `Đang tối ưu video${uploadProgressSuffix}…`
+        : `Đang tải lên${uploadProgressSuffix}…`
       : attachment.local_send_state === "uploaded"
         ? "Đã tải lên"
         : attachment.local_send_state === "failed"

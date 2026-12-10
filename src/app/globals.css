@@ -659,7 +659,8 @@ button.motion-card {
   pointer-events: auto;
 }
 
-[data-message-action-toolbar][data-reaction-picker-open="true"] {
+[data-message-action-toolbar][data-reaction-picker-open="true"],
+[data-attachment-action-toolbar][data-reaction-picker-open="true"] {
   opacity: 0 !important;
   pointer-events: none !important;
 }
@@ -823,6 +824,15 @@ button.motion-card {
   [data-attachment-item][data-actions-open="true"] [data-attachment-action-toolbar] {
     opacity: 1 !important;
     pointer-events: auto !important;
+  }
+}
+
+@media (min-width: 768px) {
+  [data-attachment-item="true"]:hover [data-attachment-action-toolbar],
+  [data-attachment-item="true"]:focus-within [data-attachment-action-toolbar],
+  [data-attachment-item="true"][data-actions-open="true"] [data-attachment-action-toolbar] {
+    opacity: 1;
+    pointer-events: auto;
   }
 }
 

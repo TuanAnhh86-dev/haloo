@@ -9,6 +9,7 @@ import {
   MAX_ATTACHMENT_COUNT,
   MAX_ATTACHMENT_FILE_SIZE,
   MAX_ATTACHMENT_TOTAL_SIZE,
+  MAX_VIDEO_SOURCE_FILE_SIZE,
   describeSupabaseError,
   formatFileSize,
   getAttachmentKind,
@@ -23,6 +24,8 @@ import {
   scrollElementToLatest,
   type DroppedAttachmentItem,
 } from "@/lib/chat/chat-utils";
+import { uploadChatAttachmentWithProgress } from "@/lib/chat/resumable-upload";
+import { prepareVideoAttachmentFile } from "@/lib/chat/video-preparation";
 import {
   attachMessageFiles,
   fetchConversationReadStates,
@@ -1428,6 +1431,78 @@ export function useChatController() {
     return nextMessage;
   }
 
+  async function prepareAndUploadAttachment(
+    attachment: ChatAttachment,
+    client: SupabaseBrowserClient,
+    onStateUpdate: (update: Partial<ChatAttachment>) => void,
+  ) {
+    if (!attachment.local_file) {
+      throw new Error("Tệp tạm thời không còn trong phiên này. Hãy chọn tệp lại.");
+    }
+
+    let uploadFile = attachment.local_file;
+    let uploadMimeType = attachment.mime_type;
+
+    if (uploadMimeType.startsWith("video/")) {
+      const prepared = await prepareVideoAttachmentFile(
+        uploadFile,
+        uploadMimeType,
+        (percent) => {
+          onStateUpdate({
+            local_send_state: "uploading",
+            local_upload_phase: "preparing",
+            local_upload_progress: percent,
+            local_error: undefined,
+          });
+        },
+      );
+      if (prepared.prepared) {
+        uploadFile = prepared.file;
+        uploadMimeType = prepared.mimeType;
+        onStateUpdate({
+          local_file: uploadFile,
+          file_name: uploadFile.name,
+          file_size: uploadFile.size,
+          mime_type: uploadMimeType,
+          file_kind: getAttachmentKind(uploadMimeType),
+          local_send_state: "uploading",
+          local_upload_phase: "uploading",
+          local_upload_progress: 0,
+          local_error: undefined,
+        });
+      }
+    }
+
+    if (uploadFile.size < 1 || uploadFile.size > MAX_ATTACHMENT_FILE_SIZE) {
+      throw new Error(
+        `${uploadFile.name}: dung lượng vượt quá ${formatFileSize(MAX_ATTACHMENT_FILE_SIZE)}.`,
+      );
+    }
+
+    onStateUpdate({
+      local_send_state: "uploading",
+      local_upload_phase: "uploading",
+      local_upload_progress: 0,
+      local_error: undefined,
+    });
+
+    await uploadChatAttachmentWithProgress({
+      client,
+      bucket: CHAT_ATTACHMENT_BUCKET,
+      storagePath: attachment.storage_path,
+      file: uploadFile,
+      contentType: uploadMimeType,
+      onProgress: (percent) => {
+        onStateUpdate({
+          local_send_state: "uploading",
+          local_upload_phase: "uploading",
+          local_upload_progress: percent,
+          local_error: undefined,
+        });
+      },
+    });
+  }
+
   async function persistPendingAttachmentMessage(
     message: ChatMessage,
     client: SupabaseBrowserClient,
@@ -1469,56 +1544,23 @@ export function useChatController() {
             });
             continue;
           }
-          if (!currentAttachment.local_file) {
-            attachmentError = new Error("Tệp tạm thời không còn trong phiên này. Hãy chọn tệp lại.");
-            return;
-          }
-
           try {
-            updatePendingAttachment(message, currentAttachment.id, {
-              local_send_state: "uploading",
-              local_error: undefined,
-            });
-            let uploadError: unknown = null;
-            try {
-              const result = await client.storage
-                .from(CHAT_ATTACHMENT_BUCKET)
-                .upload(currentAttachment.storage_path, currentAttachment.local_file, {
-                  cacheControl: "3600",
-                  contentType: currentAttachment.mime_type,
-                  upsert: true,
-                });
-              uploadError = result.error;
-            } catch (error) {
-              uploadError = error;
-            }
-            if (uploadError) {
-              const errorMessage =
-                typeof uploadError === "object" && uploadError !== null && "message" in uploadError
-                  ? String((uploadError as { message?: unknown }).message).toLowerCase()
-                  : "";
-              const isDuplicate =
-                errorMessage.includes("already exists") || errorMessage.includes("duplicate");
-              if (!isDuplicate) {
-                try {
-                  const existingUpload = await client.storage
-                    .from(CHAT_ATTACHMENT_BUCKET)
-                    .info(currentAttachment.storage_path);
-                  if (!existingUpload.error && existingUpload.data) uploadError = null;
-                } catch {
-                  // A failed confirmation leaves the same path available for retry.
-                }
-              }
-            }
-            if (uploadError) throw uploadError;
+            await prepareAndUploadAttachment(
+              attachmentAfterStaging,
+              client,
+              (update) => updatePendingAttachment(message, attachmentAfterStaging.id, update),
+            );
 
-            updatePendingAttachment(message, currentAttachment.id, {
+            updatePendingAttachment(message, attachmentAfterStaging.id, {
               local_send_state: "uploaded",
+              local_upload_phase: undefined,
+              local_upload_progress: 100,
               local_error: undefined,
             });
           } catch (error) {
-            updatePendingAttachment(message, currentAttachment.id, {
+            updatePendingAttachment(message, attachmentAfterStaging.id, {
               local_send_state: "failed",
+              local_upload_phase: undefined,
               local_error: describeSupabaseError(error),
             });
             if (attachmentError === null) attachmentError = error;
@@ -2461,39 +2503,29 @@ export function useChatController() {
 
     updateAttachmentUploadState(conversationId, attachment, {
       local_send_state: "uploading",
+      local_upload_phase: "uploading",
+      local_upload_progress: 0,
       local_error: undefined,
     });
     const uploadTask = (async () => {
       try {
-        if (!attachment.local_file) {
-          throw new Error("Tệp tạm thời không còn trong phiên này. Hãy chọn tệp lại.");
-        }
-        const { error } = await client.storage
-          .from(CHAT_ATTACHMENT_BUCKET)
-          .upload(attachment.storage_path, attachment.local_file, {
-            cacheControl: "3600",
-            contentType: attachment.mime_type,
-            upsert: true,
-          });
-        if (error) {
-          const errorMessage = error.message.toLowerCase();
-          const isDuplicate =
-            errorMessage.includes("already exists") || errorMessage.includes("duplicate");
-          if (!isDuplicate) throw error;
-          const existingObject = await client.storage
-            .from(CHAT_ATTACHMENT_BUCKET)
-            .info(attachment.storage_path);
-          if (existingObject.error || !existingObject.data) throw error;
-        }
+        await prepareAndUploadAttachment(
+          attachment,
+          client,
+          (update) => updateAttachmentUploadState(conversationId, attachment, update),
+        );
 
         stagedUploadedPathsRef.current.add(attachment.storage_path);
         updateAttachmentUploadState(conversationId, attachment, {
           local_send_state: "uploaded",
+          local_upload_phase: undefined,
+          local_upload_progress: 100,
           local_error: undefined,
         });
       } catch (error) {
         updateAttachmentUploadState(conversationId, attachment, {
           local_send_state: "failed",
+          local_upload_phase: undefined,
           local_error: describeSupabaseError(error),
         });
         if (process.env.NODE_ENV === "development") {
@@ -2565,8 +2597,10 @@ export function useChatController() {
         errors.push(`${file.name}: đã bỏ qua (mục này chỉ nhận tệp tài liệu/dữ liệu, không nhận ảnh/video)`);
         continue;
       }
-      if (file.size < 1 || file.size > MAX_ATTACHMENT_FILE_SIZE) {
-        errors.push(`${file.name}: dung lượng tối đa là ${formatFileSize(MAX_ATTACHMENT_FILE_SIZE)}`);
+      const isVideoMime = mimeType.startsWith("video/");
+      const maxSingleSize = isVideoMime ? MAX_VIDEO_SOURCE_FILE_SIZE : MAX_ATTACHMENT_FILE_SIZE;
+      if (file.size < 1 || file.size > maxSingleSize) {
+        errors.push(`${file.name}: dung lượng tối đa là ${formatFileSize(maxSingleSize)}`);
         continue;
       }
       if (file.name.length > 255 || (folderName?.length ?? 0) > 255 || (relativePath?.length ?? 0) > 1024) {
@@ -2577,8 +2611,11 @@ export function useChatController() {
         errors.push(`Chỉ gửi tối đa ${MAX_ATTACHMENT_COUNT} tệp mỗi tin nhắn`);
         break;
       }
-      const totalSize = next.reduce((total, attachment) => total + attachment.file_size, 0);
-      if (totalSize + file.size > MAX_ATTACHMENT_TOTAL_SIZE) {
+      const totalSize = next.reduce((total, attachment) => (
+        total + Math.min(attachment.file_size, MAX_ATTACHMENT_FILE_SIZE)
+      ), 0);
+      const projectedSize = isVideoMime ? Math.min(file.size, MAX_ATTACHMENT_FILE_SIZE) : file.size;
+      if (totalSize + projectedSize > MAX_ATTACHMENT_TOTAL_SIZE) {
         errors.push(`Tổng dung lượng tệp trong một tin nhắn tối đa là ${formatFileSize(MAX_ATTACHMENT_TOTAL_SIZE)}`);
         continue;
       }
@@ -2683,15 +2720,17 @@ export function useChatController() {
         errors.push(`${file.name}: định dạng chưa được hỗ trợ`);
         continue;
       }
-      if (file.size < 1 || file.size > MAX_ATTACHMENT_FILE_SIZE) {
-        errors.push(`${file.name}: dung lượng tối đa là ${formatFileSize(MAX_ATTACHMENT_FILE_SIZE)}`);
+      const isVideoMime = mimeType.startsWith("video/");
+      const maxSingleSize = isVideoMime ? MAX_VIDEO_SOURCE_FILE_SIZE : MAX_ATTACHMENT_FILE_SIZE;
+      if (file.size < 1 || file.size > maxSingleSize) {
+        errors.push(`${file.name}: dung lượng tối đa là ${formatFileSize(maxSingleSize)}`);
         continue;
       }
       if (file.name.length > 255 || (folderName?.length ?? 0) > 255 || (relativePath?.length ?? 0) > 1024) {
         errors.push(`${file.name}: tên tệp quá dài`);
         continue;
       }
-      totalSize += file.size;
+      totalSize += isVideoMime ? Math.min(file.size, MAX_ATTACHMENT_FILE_SIZE) : file.size;
       if (totalSize > MAX_ATTACHMENT_TOTAL_SIZE) {
         errors.push(`Tổng dung lượng tệp vượt quá ${formatFileSize(MAX_ATTACHMENT_TOTAL_SIZE)}`);
         break;

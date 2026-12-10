@@ -8,13 +8,14 @@ import type {
 export const MESSAGE_PAGE_SIZE = 50;
 export const CHAT_ATTACHMENT_BUCKET = "haloo-chat-attachments";
 export const MAX_ATTACHMENT_FILE_SIZE = 50 * 1024 * 1024;
+export const MAX_VIDEO_SOURCE_FILE_SIZE = 200 * 1024 * 1024;
 export const MAX_ATTACHMENT_TOTAL_SIZE = 100 * 1024 * 1024;
 export const MAX_ATTACHMENT_COUNT = 50;
 export const ATTACHMENT_MIME_TYPES = new Set([
   "image/jpeg", "image/png", "image/gif", "image/webp", "image/avif", "image/heic",
   "video/mp4", "video/webm", "video/quicktime",
   "video/x-msvideo", "video/x-matroska", "video/x-ms-wmv", "video/3gpp",
-  "video/hevc", "video/h264", "video/x-m4v", "video/mpeg", "video/ogg",
+  "video/hevc", "video/h264", "video/x-m4v", "video/mpeg", "video/ogg", "video/mp2t",
   "audio/mpeg", "audio/mp4", "audio/wav", "audio/ogg", "audio/webm",
   "application/pdf", "application/msword",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -196,12 +197,14 @@ export function resolveAttachmentMimeType(file: File) {
     return "audio/webm";
   }
 
-  const suppliedType = file.type.trim().toLowerCase();
+  const suppliedType = file.type.split(";")[0].trim().toLowerCase();
   const normalizedSuppliedType =
     suppliedType === "image/jpg" ? "image/jpeg" :
     suppliedType === "audio/mp3" ? "audio/mpeg" :
     suppliedType === "audio/x-wav" ? "audio/wav" :
     suppliedType === "video/x-m4v" ? "video/mp4" :
+    suppliedType === "video/x-quicktime" ? "video/quicktime" :
+    suppliedType === "video/3gpp2" ? "video/3gpp" :
     suppliedType === "application/x-zip-compressed" ? "application/zip" :
     suppliedType;
 
@@ -215,14 +218,16 @@ export function resolveAttachmentMimeType(file: File) {
     doc: "application/msword",
     docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     gif: "image/gif", heic: "image/heic", m4a: "audio/mp4", mkv: "video/x-matroska",
-    mp3: "audio/mpeg", odp: "application/vnd.oasis.opendocument.presentation",
+    mp3: "audio/mpeg", mpeg: "video/mpeg", mpg: "video/mpeg", mts: "video/mp2t",
+    odp: "application/vnd.oasis.opendocument.presentation",
     ods: "application/vnd.oasis.opendocument.spreadsheet",
     odt: "application/vnd.oasis.opendocument.text", ogg: "audio/ogg",
     jpeg: "image/jpeg", jpg: "image/jpeg", pdf: "application/pdf", png: "image/png",
     ppt: "application/vnd.ms-powerpoint",
     pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-    rar: "application/vnd.rar", rtf: "application/rtf", txt: "text/plain",
+    rar: "application/vnd.rar", rtf: "application/rtf", ts: "video/mp2t", txt: "text/plain",
     webm: "video/webm", webp: "image/webp", mov: "video/quicktime", mp4: "video/mp4", m4v: "video/mp4", "3gp": "video/3gpp",
+    hevc: "video/hevc", h264: "video/h264",
     xls: "application/vnd.ms-excel",
     xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     wav: "audio/wav", wmv: "video/x-ms-wmv", "7z": "application/x-7z-compressed",

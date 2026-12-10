@@ -70,9 +70,19 @@ function getReplyPreviewText(message: ChatMessage): string {
 function getSelectedAttachmentStatus(attachment: {
   file_size: number;
   local_send_state?: string;
+  local_upload_phase?: "preparing" | "uploading";
+  local_upload_progress?: number;
   local_error?: string;
 }) {
-  if (attachment.local_send_state === "uploading") return "Đang tải lên…";
+  if (attachment.local_send_state === "uploading") {
+    const progressText =
+      typeof attachment.local_upload_progress === "number" && attachment.local_upload_progress > 0
+        ? ` ${attachment.local_upload_progress}%`
+        : "";
+    return attachment.local_upload_phase === "preparing"
+      ? `Đang tối ưu video${progressText}…`
+      : `Đang tải lên${progressText}…`;
+  }
   if (attachment.local_send_state === "failed") return "Lỗi tải lên · sẽ thử lại khi gửi";
   if (attachment.local_send_state === "uploaded") {
     return `Đã tải lên · ${formatFileSize(attachment.file_size)}`;
@@ -2012,7 +2022,9 @@ export function ChatHome() {
                                   <div
                                     className={`group/att relative flex ${isAudioAttachmentItem ? "w-full" : "w-fit"} min-w-0 max-w-full items-center ${
                                       isOwnMessage ? "justify-end" : "justify-start"
-                                    } ${isAttachmentMenuOpen ? "z-40" : ""}`}
+                                    } ${isPerItemActionable ? "hover:z-40 focus-within:z-40" : ""} ${
+                                      isAttachmentMenuOpen ? "z-40" : ""
+                                    }`}
                                     data-actions-open={isAttachmentMenuOpen ? "true" : "false"}
                                     data-attachment-item={isPerItemActionable ? "true" : undefined}
                                     key={attachment.id}
@@ -2205,19 +2217,26 @@ export function ChatHome() {
                           </span>
                         ) : null}
                         {message.local_send_state === "failed" ? (
-                          <div
-                            className="mr-1 mt-1 flex items-center gap-2 text-xs text-[var(--status-error)]"
-                            title={message.local_error ?? "Không gửi được tin nhắn."}
-                          >
-                            <span role="status">Chưa gửi được</span>
-                            <button
-                              aria-label="Gửi lại tin nhắn"
-                              className="min-h-8 rounded-md px-2 font-semibold underline underline-offset-2 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-                              onClick={() => enqueueMessage(message)}
-                              type="button"
+                          <div className="mr-1 mt-1 flex flex-col items-end gap-0.5 text-xs text-[var(--status-error)]">
+                            <div
+                              className="flex items-center gap-2"
+                              title={message.local_error ?? "Không gửi được tin nhắn."}
                             >
-                              Thử lại
-                            </button>
+                              <span role="status">Chưa gửi được</span>
+                              <button
+                                aria-label="Gửi lại tin nhắn"
+                                className="min-h-8 rounded-md px-2 font-semibold underline underline-offset-2 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                                onClick={() => enqueueMessage(message)}
+                                type="button"
+                              >
+                                Thử lại
+                              </button>
+                            </div>
+                            {message.local_error ? (
+                              <p className="max-w-full text-right text-[11px] opacity-85">
+                                {message.local_error}
+                              </p>
+                            ) : null}
                           </div>
                         ) : null}
                         {isPinned ? <span className="mr-1 mt-1 flex items-center gap-1 text-[10px] text-[var(--text-secondary)]" title="Tin nhắn đã ghim"><Icon className="size-3" name="pin" /> Đã ghim</span> : null}
@@ -2357,7 +2376,7 @@ export function ChatHome() {
               }}
             >
               <input
-                accept="image/*,video/*,.mp4,.mov,.m4v,.webm,.3gp,.mkv"
+                accept="image/*,video/*,.mp4,.mov,.m4v,.webm,.3gp,.mkv,.ts,.mts"
                 className="sr-only"
                 multiple
                 onChange={(event) => {

@@ -52,6 +52,8 @@ export type ChatAttachment = {
   recalled_at?: string | null;
   local_file?: File;
   local_send_state?: AttachmentSendState;
+  local_upload_phase?: "preparing" | "uploading";
+  local_upload_progress?: number;
   local_error?: string;
 };
 
