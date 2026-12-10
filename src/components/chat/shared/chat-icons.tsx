@@ -14,7 +14,6 @@ export type IconName =
   | "file"
   | "paperclip"
   | "paperclip-bold"
-  | "sticker"
   | "smile"
   | "play"
   | "pause"
@@ -38,7 +37,6 @@ export type IconName =
   | "more"
   | "pin"
   | "forward"
-  | "reply"
   | "check"
   | "back"
   | "close"
@@ -63,7 +61,6 @@ export type IconName =
   | "link"
   | "volume"
   | "volume-off"
-  | "sliders"
   | "shield"
   | "users"
   | "camera"
@@ -71,7 +68,6 @@ export type IconName =
   | "user-plus"
   | "video-off"
   | "mic-off"
-  | "phone-hangup"
   | "headphones"
   | "maximize"
   | "minimize"
@@ -104,7 +100,6 @@ const icons: Record<IconName, ReactNode> = {
   file: <><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><line x1="16" y1="13" x2="8" y2="13" /><line x1="16" y1="17" x2="8" y2="17" /></>,
   paperclip: <><path d="m8 12.5 7.1-7.1a3.1 3.1 0 0 1 4.4 4.4l-9.2 9.1a5 5 0 0 1-7.1-7.1l9.2-9.2" /></>,
   "paperclip-bold": <><path d="m8.6 12.7 7.2-7.2a3.2 3.2 0 0 1 4.5 4.5l-9.2 9.2a5.1 5.1 0 0 1-7.2-7.2l9.2-9.2" strokeWidth="2.8" /></>,
-  sticker: <><rect x="3" y="3" width="18" height="18" rx="5" /><path d="M14 21v-5a2 2 0 0 1 2-2h5M8 10h.01M12 10h.01" /></>,
   smile: <><circle cx="12" cy="12" r="9" /><path d="M8 14s1.3 2 4 2 4-2 4-2M9 9h.01M15 9h.01" /></>,
   play: <><path d="M7.5 6Q7.5 4.2 9.01 5.18L17.99 11.02Q19.5 12 17.99 12.98L9.01 18.82Q7.5 19.8 7.5 18Z" fill="currentColor" stroke="none" /></>,
   pause: <><rect x="6.5" y="4.5" width="4" height="15" rx="1.6" fill="currentColor" stroke="none" /><rect x="13.5" y="4.5" width="4" height="15" rx="1.6" fill="currentColor" stroke="none" /></>,
@@ -128,7 +123,6 @@ const icons: Record<IconName, ReactNode> = {
   more: <><circle cx="5" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /></>,
   pin: <><path d="m16 3 5 5-4 1-4 4-1 5-2-2-5 5-1-1 5-5-2-2 5-1 4-4 1-4Z" /></>,
   forward: <><path d="M14 5 21 12l-7 7v-4c-6 0-9 2-11 5 1-7 4-11 11-11V5Z" /></>,
-  reply: <><path d="m10 17-5-5 5-5" /><path d="M5 12h8a6 6 0 0 1 6 6v1" /></>,
   check: <><path d="m5 12 4 4L19 6" /></>,
   back: <><path d="m15 18-6-6 6-6" /><path d="M9 12h11" /></>,
   close: <><path d="M6 6l12 12M18 6 6 18" /></>,
@@ -163,7 +157,6 @@ const icons: Record<IconName, ReactNode> = {
   chevron: <><path d="m9 18 6-6-6-6" /></>,
   volume: <><path d="M4 10v4h4l5 4V6l-5 4H4Z" /><path d="M17 9a5 5 0 0 1 0 6m2-9a9 9 0 0 1 0 12" /></>,
   "volume-off": <><path d="M4 10v4h4l5 4V6l-5 4H4Z" /><path d="m17 9.5 4 5m0-5-4 5" /></>,
-  sliders: <><path d="M4 7h9m4 0h3M4 17h3m4 0h9" /><circle cx="15" cy="7" r="2" /><circle cx="9" cy="17" r="2" /></>,
   shield: <><path d="M12 3 20 6v5c0 5-3.4 8.5-8 10-4.6-1.5-8-5-8-10V6l8-3Z" /><path d="m9 12 2 2 4-4" /></>,
   users: <><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" /></>,
   camera: <><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" /><circle cx="12" cy="13" r="4" /></>,
@@ -171,7 +164,6 @@ const icons: Record<IconName, ReactNode> = {
   "user-plus": <><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><line x1="19" x2="19" y1="8" y2="14" /><line x1="22" x2="16" y1="11" y2="11" /></>,
   "video-off": <><line x1="2" x2="22" y1="2" y2="22" /><path d="M10.66 6H14a2 2 0 0 1 2 2v2.5l5.25-3.15A1 1 0 0 1 23 8.2v7.6a1 1 0 0 1-1.75.85L16 13.5V16a2 2 0 0 1-.58 1.41" /><path d="M16 16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h2" /></>,
   "mic-off": <><line x1="2" x2="22" y1="2" y2="22" /><path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2" /><path d="M5 10v2a7 7 0 0 0 12 5" /><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33" /><path d="M9 9v3a3 3 0 0 0 5.12 2.12" /><line x1="12" x2="12" y1="19" y2="22" /></>,
-  "phone-hangup": <><path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-6-6 19.8 19.8 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91" transform="rotate(135 12 12)" /></>,
   headphones: <><path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3" /></>,
   maximize: <><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" /></>,
   minimize: <><path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3" /></>,

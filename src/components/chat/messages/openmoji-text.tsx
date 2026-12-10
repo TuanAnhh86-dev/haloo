@@ -22,6 +22,8 @@ const catalogByEmoji = new Map(
 );
 const emojiSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const MAX_MESSAGE_LENGTH = 10000;
+const MAX_EMOJI_ONLY_CACHE_ENTRIES = 500;
+const emojiOnlyCache = new Map<string, boolean>();
 
 export function hasEmojiInText(text: string): boolean {
   for (const { segment } of emojiSegmenter.segment(text)) {
@@ -31,11 +33,27 @@ export function hasEmojiInText(text: string): boolean {
 }
 
 export function isEmojiOnlyText(text: string): boolean {
-  const segments = Array.from(emojiSegmenter.segment(text), ({ segment }) => segment);
-  const hasEmoji = segments.some((segment) => catalogByEmoji.has(normalizeEmoji(segment)));
-  return hasEmoji && segments.every(
-    (segment) => !segment.trim() || catalogByEmoji.has(normalizeEmoji(segment)),
-  );
+  if (!text) return false;
+  const cached = emojiOnlyCache.get(text);
+  if (cached !== undefined) return cached;
+
+  let hasEmoji = false;
+  let result = true;
+  for (const { segment } of emojiSegmenter.segment(text)) {
+    if (catalogByEmoji.has(normalizeEmoji(segment))) {
+      hasEmoji = true;
+    } else if (segment.trim()) {
+      result = false;
+      break;
+    }
+  }
+  const finalResult = hasEmoji && result;
+  if (emojiOnlyCache.size >= MAX_EMOJI_ONLY_CACHE_ENTRIES) {
+    const oldestKey = emojiOnlyCache.keys().next().value;
+    if (oldestKey !== undefined) emojiOnlyCache.delete(oldestKey);
+  }
+  emojiOnlyCache.set(text, finalResult);
+  return finalResult;
 }
 
 function getNodeText(node: Node): string {

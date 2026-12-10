@@ -25,19 +25,26 @@ function emit(messageId: string) {
 function setMessageReactions(messageId: string, conversationId: string, reactions: MessageReaction[]) {
   const current = reactionsByMessage.get(messageId) ?? EMPTY;
   if (sameReactionSet(current, reactions)) {
-    conversationByMessage.set(messageId, conversationId);
+    if (reactions.length) conversationByMessage.set(messageId, conversationId);
+    else conversationByMessage.delete(messageId);
     return;
   }
-  conversationByMessage.set(messageId, conversationId);
-  if (reactions.length) reactionsByMessage.set(messageId, reactions);
-  else reactionsByMessage.delete(messageId);
+  if (reactions.length) {
+    conversationByMessage.set(messageId, conversationId);
+    reactionsByMessage.set(messageId, reactions);
+  } else {
+    conversationByMessage.delete(messageId);
+    reactionsByMessage.delete(messageId);
+  }
   emit(messageId);
 }
 
 export function replaceConversationReactions(conversationId: string, reactions: MessageReaction[]) {
   const grouped = new Map<string, MessageReaction[]>();
   for (const reaction of reactions) {
-    grouped.set(reaction.message_id, [...(grouped.get(reaction.message_id) ?? []), reaction]);
+    const messageReactions = grouped.get(reaction.message_id) ?? [];
+    messageReactions.push(reaction);
+    grouped.set(reaction.message_id, messageReactions);
   }
   const affectedMessageIds = new Set([
     ...[...conversationByMessage.entries()]

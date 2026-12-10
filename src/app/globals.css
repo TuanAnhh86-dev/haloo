@@ -20,7 +20,6 @@
   --border-subtle: #353535;
   --accent: #5d9bff;
   --accent-strong: #316fb3;
-  --call-accent: #087cff;
   --call-phone: #793cff;
   --call-video: #793cff;
   --call-info: #793cff;
@@ -53,7 +52,6 @@
   --file-type-generic: #aeb8c4;
   --file-type-folder: #f2c14e;
   --motion-fast: 140ms;
-  --motion-short: 160ms;
   --motion-standard: 220ms;
   --motion-slow: 360ms;
   --motion-content: 360ms;
@@ -94,7 +92,6 @@
   --border-subtle: #d1d6dd;
   --accent: #3979c6;
   --accent-strong: #285f9e;
-  --call-accent: #0870e8;
   --call-phone: #6734d8;
   --call-video: #6734d8;
   --call-info: #6734d8;

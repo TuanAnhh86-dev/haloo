@@ -99,6 +99,14 @@ export function getMessagePreview(message: ChatMessage) {
   return message.body.trim() || "Tệp đính kèm";
 }
 
+export const GROUP_DISSOLVED_MESSAGE_BODY = "🚫 Nhóm đã bị giải tán";
+
+export function isGroupDissolvedMessage(
+  message: Pick<ChatMessage, "body" | "recalled_at">,
+) {
+  return !message.recalled_at && message.body === GROUP_DISSOLVED_MESSAGE_BODY;
+}
+
 export function formatMessageDate(value: string) {
   const date = new Date(value);
   const today = new Date();
@@ -246,6 +254,16 @@ export function formatFileSize(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function formatMediaDuration(seconds: number) {
+  const safeSeconds = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
+  const hours = Math.floor(safeSeconds / 3600);
+  const minutes = Math.floor((safeSeconds % 3600) / 60);
+  const remainder = String(safeSeconds % 60).padStart(2, "0");
+  return hours > 0
+    ? `${hours}:${String(minutes).padStart(2, "0")}:${remainder}`
+    : `${minutes}:${remainder}`;
 }
 
 export type AttachmentBadgeTone =

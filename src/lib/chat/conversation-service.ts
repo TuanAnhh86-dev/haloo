@@ -17,6 +17,9 @@ function formatGroupActionError(error: unknown, fallback: string) {
   if (normalized.includes("only group conversations")) {
     return "Thao tác này chỉ áp dụng cho cuộc trò chuyện nhóm.";
   }
+  if (normalized.includes("has been dissolved")) {
+    return "Nhóm này đã bị giải tán.";
+  }
   return detail || fallback;
 }
 
@@ -85,7 +88,7 @@ export async function loadDirectConversations(
 
   const conversationResult = await supabase
     .from("conversations")
-    .select("id, kind, created_by, title, avatar_url, avatar_path, last_message_at, messages(body, sender_id, created_at, recalled_at)")
+    .select("id, kind, created_by, title, avatar_url, avatar_path, created_at, last_message_at, dissolved_at, dissolved_by, messages(body, sender_id, created_at, recalled_at)")
     .in("id", conversationIds)
     .order("created_at", { ascending: false, referencedTable: "messages" })
     .limit(1, { referencedTable: "messages" });
@@ -97,7 +100,10 @@ export async function loadDirectConversations(
     title: string | null;
     avatar_url: string | null;
     avatar_path?: string | null;
+    created_at?: string | null;
     last_message_at: string | null;
+    dissolved_at?: string | null;
+    dissolved_by?: string | null;
     messages?: Array<{
       body: string;
       sender_id: string | null;
@@ -108,7 +114,7 @@ export async function loadDirectConversations(
   if (conversationResult.error) {
     const legacyConversationResult = await supabase
       .from("conversations")
-      .select("id, kind, created_by, title, avatar_url, last_message_at, messages(body, sender_id, created_at, recalled_at)")
+      .select("id, kind, created_by, title, avatar_url, created_at, last_message_at, messages(body, sender_id, created_at, recalled_at)")
       .in("id", conversationIds)
       .order("created_at", { ascending: false, referencedTable: "messages" })
       .limit(1, { referencedTable: "messages" });
@@ -121,6 +127,9 @@ export async function loadDirectConversations(
     ...row,
     created_by: row.created_by ?? null,
     avatar_path: row.avatar_path ?? null,
+    created_at: row.created_at ?? null,
+    dissolved_at: row.dissolved_at ?? null,
+    dissolved_by: row.dissolved_by ?? null,
   }));
   const unreadCountByConversation = new Map<string, number>();
   const conversationIdsNeedingCount = conversationRows
@@ -135,7 +144,9 @@ export async function loadDirectConversations(
     })
     .map((row) => row.id);
 
-  if (conversationIdsNeedingCount.length > 0) {
+  const loadUnreadCounts = async () => {
+    if (conversationIdsNeedingCount.length === 0) return;
+
     const { data: unreadRows, error: unreadError } = await supabase.rpc(
       "get_unread_message_counts",
       { p_conversation_ids: conversationIdsNeedingCount },
@@ -170,13 +181,23 @@ export async function loadDirectConversations(
         );
       }
     }
-  }
+  };
 
-  const preferencesResult = await supabase
+  const preferencesQuery = supabase
     .from("conversation_preferences")
     .select("conversation_id, theme, emoji, nickname, muted, avatar_path")
     .eq("user_id", currentUserId)
     .in("conversation_id", conversationIds);
+  const memberQuery = supabase
+    .from("conversation_members")
+    .select("conversation_id, user_id")
+    .in("conversation_id", conversationIds);
+  const [, preferencesResult, memberResult] = await Promise.all([
+    loadUnreadCounts(),
+    preferencesQuery,
+    memberQuery,
+  ]);
+
   const preferencesByConversation = new Map<string, ConversationPreferences>();
   if (!preferencesResult.error) {
     for (const preference of preferencesResult.data ?? []) {
@@ -194,37 +215,6 @@ export async function loadDirectConversations(
   ) {
     return { conversations: [], error: true };
   }
-  const preferenceAvatarPaths = [...new Set(
-    [...preferencesByConversation.values()].flatMap((preference) =>
-      preference.avatar_path ? [preference.avatar_path] : [],
-    ),
-  )];
-  if (preferenceAvatarPaths.length > 0) {
-    try {
-      const { data: signedList } = await supabase.storage
-        .from("haloo-chat-attachments")
-        .createSignedUrls(preferenceAvatarPaths, 60 * 60);
-      if (signedList) {
-        const urlMap = new Map(
-          signedList
-            .filter((item): item is typeof item & { path: string; signedUrl: string } => Boolean(item.path && item.signedUrl))
-            .map((item) => [item.path, item.signedUrl]),
-        );
-        for (const preference of preferencesByConversation.values()) {
-          if (preference.avatar_path && urlMap.has(preference.avatar_path)) {
-            preference.avatar_url = urlMap.get(preference.avatar_path) ?? null;
-          }
-        }
-      }
-    } catch {
-      // Keep conversations usable if signed avatar fetching fails
-    }
-  }
-
-  const memberResult = await supabase
-    .from("conversation_members")
-    .select("conversation_id, user_id")
-    .in("conversation_id", conversationIds);
 
   if (memberResult.error) {
     return { conversations: [], error: true };
@@ -242,35 +232,52 @@ export async function loadDirectConversations(
   }
 
   const counterpartIds = [...new Set((memberResult.data ?? []).map((member) => member.user_id))];
-  let profileById = new Map<string, UserProfile>();
+  const avatarPaths = [...new Set([
+    ...conversationRows.flatMap((row) => row.avatar_path ? [row.avatar_path] : []),
+    ...[...preferencesByConversation.values()].flatMap((preference) =>
+      preference.avatar_path ? [preference.avatar_path] : [],
+    ),
+  ])];
+  const loadProfiles = async () => {
+    if (counterpartIds.length === 0) return { profiles: [] as UserProfile[], error: null };
 
-  if (counterpartIds.length > 0) {
-    const { data: profiles, error: profileQueryError } = await supabase
+    const { data, error } = await supabase
       .from("profiles")
       .select("id, username, display_name, avatar_url")
       .in("id", counterpartIds);
 
-    if (profileQueryError) return { conversations: [], error: true };
-
-    profileById = new Map(
-      (profiles ?? []).map((profile) => [profile.id, profile as UserProfile]),
-    );
-  }
-
-  const signedAvatarByPath = new Map<string, string>();
-  const avatarPaths = [...new Set(conversationRows.flatMap((row) => row.avatar_path ? [row.avatar_path] : []))];
-  if (avatarPaths.length > 0) {
+    return { profiles: data ?? [], error };
+  };
+  const loadSignedAvatars = async () => {
+    if (avatarPaths.length === 0) return [];
     try {
-      const { data: signedList } = await supabase.storage
+      const { data } = await supabase.storage
         .from("haloo-chat-attachments")
         .createSignedUrls(avatarPaths, 60 * 60);
-      if (signedList) {
-        for (const item of signedList) {
-          if (item.path && item.signedUrl) signedAvatarByPath.set(item.path, item.signedUrl);
-        }
-      }
+      return data ?? [];
     } catch {
       // Keep conversations usable if signed avatar fetching fails
+      return [];
+    }
+  };
+  const [profileResult, signedAvatars] = await Promise.all([
+    loadProfiles(),
+    loadSignedAvatars(),
+  ]);
+  if (profileResult.error) return { conversations: [], error: true };
+
+  const profileById = new Map(
+    profileResult.profiles.map((profile) => [profile.id, profile as UserProfile]),
+  );
+  const signedAvatarByPath = new Map<string, string>();
+  for (const item of signedAvatars) {
+    if (item.path && item.signedUrl) {
+      signedAvatarByPath.set(item.path, item.signedUrl);
+    }
+  }
+  for (const preference of preferencesByConversation.values()) {
+    if (preference.avatar_path) {
+      preference.avatar_url = signedAvatarByPath.get(preference.avatar_path) ?? null;
     }
   }
 
@@ -281,7 +288,7 @@ export async function loadDirectConversations(
         ? "Tin nhắn đã thu hồi"
         : latestMessage.body.trim() || "Tệp đính kèm"
       : "Nhấn để chat";
-    const lastMessageAt = latestMessage?.created_at ?? row.last_message_at;
+    const lastMessageAt = latestMessage?.created_at ?? row.last_message_at ?? (row.kind === "group" ? row.created_at : null);
     const unreadMessageCount = unreadCountByConversation.get(row.id) ?? 0;
     const hasUnreadMessage = unreadMessageCount > 0;
     if (row.kind === "group") {
@@ -299,6 +306,8 @@ export async function loadDirectConversations(
         id: row.id,
         kind: "group",
         created_by: row.created_by ?? null,
+        dissolved_at: row.dissolved_at ?? null,
+        dissolved_by: row.dissolved_by ?? null,
         title: groupTitle,
         avatar_url: avatarUrl,
         avatar_path: row.avatar_path ?? null,

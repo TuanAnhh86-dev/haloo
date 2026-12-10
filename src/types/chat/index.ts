@@ -9,6 +9,8 @@ export type Conversation = {
   id: string;
   kind?: "direct" | "group";
   created_by?: string | null;
+  dissolved_at?: string | null;
+  dissolved_by?: string | null;
   title?: string | null;
   avatar_url?: string | null;
   avatar_path?: string | null;

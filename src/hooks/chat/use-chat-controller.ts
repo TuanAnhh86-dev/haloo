@@ -6,6 +6,7 @@ import { countUnreadMessages, deleteGroupConversation, leaveGroupConversation, l
 import {
   ATTACHMENT_MIME_TYPES,
   CHAT_ATTACHMENT_BUCKET,
+  GROUP_DISSOLVED_MESSAGE_BODY,
   MAX_ATTACHMENT_COUNT,
   MAX_ATTACHMENT_FILE_SIZE,
   MAX_ATTACHMENT_TOTAL_SIZE,
@@ -163,6 +164,7 @@ export function useChatController() {
   const conversationsRef = useRef(conversations);
   const removedConversationIdsRef = useRef(new Set<string>());
   const optimisticallyOpenedConversationIdsRef = useRef(new Set<string>());
+  const needsPostLoadSyncRef = useRef(false);
   const loadedMessagesRef = useRef<ChatMessage[] | null>(null);
   const pendingMessagesRef = useRef(new Map<string, ChatMessage[]>());
   const sendQueuesRef = useRef(new Map<string, Promise<void>>());
@@ -173,6 +175,8 @@ export function useChatController() {
   const stagedAttachmentCleanupPendingRef = useRef(new Set<string>());
   const forwardOperationsRef = useRef(new Map<string, { clientMessageId: string; attachmentIds: string[] }>());
   const queuedSendIdsRef = useRef(new Set<string>());
+  const localSentClientIdsRef = useRef(new Set<string>());
+  const draftsByConversationRef = useRef<Record<string, string>>({});
   const optimisticTimestampRef = useRef(0);
   const loadingOlderRef = useRef(false);
   const syncRecentMessagesRef = useRef<(() => Promise<void>) | null>(null);
@@ -232,7 +236,20 @@ export function useChatController() {
   function updateDraft(value: string) {
     setDraftState(value);
     if (activeId) {
-      setDraftsByConversation((current) => ({ ...current, [activeId]: value }));
+      const previousHasText = Boolean(draftsByConversationRef.current[activeId]?.trim());
+      const nextHasText = Boolean(value.trim());
+      draftsByConversationRef.current[activeId] = value;
+      if (previousHasText !== nextHasText) {
+        setDraftsByConversation((current) => {
+          if (!nextHasText) {
+            if (!(activeId in current)) return current;
+            const next = { ...current };
+            delete next[activeId];
+            return next;
+          }
+          return { ...current, [activeId]: "1" };
+        });
+      }
     }
   }
 
@@ -259,7 +276,9 @@ export function useChatController() {
     optimisticallyOpenedConversationIdsRef.current.delete(conversationId);
     pendingMessagesRef.current.delete(conversationId);
     sendQueuesRef.current.delete(conversationId);
+    sendQueuesRef.current.delete(`${conversationId}:attachments`);
     draftAttachmentMessageIdsRef.current.delete(conversationId);
+    delete draftsByConversationRef.current[conversationId];
     conversationsRef.current = conversationsRef.current.filter(
       (conversation) => conversation.id !== conversationId,
     );
@@ -599,7 +618,21 @@ export function useChatController() {
               (conversation) => conversation.id === incomingMessage.conversation_id,
             );
             if (!existing) return current;
-            if (shouldKeepConversationPreview(existing, incomingMessage)) return current;
+            const isDissolvedNotice =
+              !incomingMessage.recalled_at &&
+              incomingMessage.body === GROUP_DISSOLVED_MESSAGE_BODY;
+            if (shouldKeepConversationPreview(existing, incomingMessage)) {
+              if (!isDissolvedNotice || existing.dissolved_at) return current;
+              return current.map((conversation) =>
+                conversation.id === incomingMessage.conversation_id
+                  ? {
+                      ...conversation,
+                      dissolved_at: incomingMessage.created_at,
+                      dissolved_by: incomingMessage.sender_id,
+                    }
+                  : conversation,
+              );
+            }
 
             const isOpen = isThreadOpenRef.current && activeIdRef.current === incomingMessage.conversation_id;
             const isIncomingFromOtherUser =
@@ -612,6 +645,12 @@ export function useChatController() {
             return [
               {
                 ...existing,
+                ...(isDissolvedNotice
+                  ? {
+                      dissolved_at: existing.dissolved_at ?? incomingMessage.created_at,
+                      dissolved_by: existing.dissolved_by ?? incomingMessage.sender_id,
+                    }
+                  : {}),
                 lastMessage: getMessagePreview(incomingMessage),
                 lastMessageAt: incomingMessage.created_at,
                 lastMessageSenderId: incomingMessage.sender_id,
@@ -623,6 +662,45 @@ export function useChatController() {
               ),
             ];
           });
+        },
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "conversation_members",
+          filter: `user_id=eq.${userId}`,
+        },
+        () => {
+          if (!isActive) return;
+          setConversationReloadAttempt((attempt) => attempt + 1);
+        },
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "conversations",
+        },
+        (payload) => {
+          if (!isActive) return;
+          const row = payload.new as Record<string, unknown>;
+          if (typeof row.id !== "string" || typeof row.dissolved_at !== "string") return;
+          const dissolvedAt = row.dissolved_at;
+          const dissolvedBy = typeof row.dissolved_by === "string" ? row.dissolved_by : null;
+          setConversations((current) =>
+            current.map((conversation) =>
+              conversation.id === row.id
+                ? {
+                    ...conversation,
+                    dissolved_at: dissolvedAt,
+                    dissolved_by: dissolvedBy ?? conversation.dissolved_by ?? null,
+                  }
+                : conversation,
+            ),
+          );
         },
       )
       .on(
@@ -850,6 +928,22 @@ export function useChatController() {
       setMessageError(null);
       setIsMessageLoadError(false);
       setIsLoadingMessages(false);
+      const dissolvedNotice = recentMessages.find(
+        (msg) => !msg.recalled_at && msg.body === GROUP_DISSOLVED_MESSAGE_BODY,
+      );
+      if (dissolvedNotice) {
+        setConversations((current) =>
+          current.map((conversation) =>
+            conversation.id === conversationId && !conversation.dissolved_at
+              ? {
+                  ...conversation,
+                  dissolved_at: dissolvedNotice.created_at,
+                  dissolved_by: dissolvedNotice.sender_id,
+                }
+              : conversation,
+          ),
+        );
+      }
       void markMessagesDelivered(client, recentMessages, conversationId, userId);
       const latestMessage = recentMessages[recentMessages.length - 1];
       if (isThreadOpenRef.current && latestMessage) {
@@ -878,7 +972,10 @@ export function useChatController() {
       setRecipientLastReadAt(
         resolveLatestReadAt(readStatesResult.readAtByUserId, Boolean(isGroup), recipientId),
       );
-      void syncRecentMessagesRef.current?.();
+      if (needsPostLoadSyncRef.current) {
+        needsPostLoadSyncRef.current = false;
+        void syncRecentMessagesRef.current?.();
+      }
     }
 
     void loadMessages();
@@ -895,6 +992,7 @@ export function useChatController() {
     const isGroup = activeConversation?.kind === "group";
 
     let isActive = true;
+    needsPostLoadSyncRef.current = false;
     const maybeClient = createClient();
     if (!maybeClient) return;
     const client: SupabaseBrowserClient = maybeClient;
@@ -1009,6 +1107,10 @@ export function useChatController() {
             recalled_at: typeof row.recalled_at === "string" ? row.recalled_at : null,
           };
 
+          const isLocallySentInThisTab = Boolean(
+            incomingMessage.client_message_id &&
+              localSentClientIdsRef.current.has(incomingMessage.client_message_id),
+          );
           if (incomingMessage.client_message_id) {
             removePendingMessage(conversationId, incomingMessage.client_message_id);
           }
@@ -1020,19 +1122,21 @@ export function useChatController() {
           setMessages((current) =>
             mergeConversationMessages(current, [incomingMessage], conversationId),
           );
-          void attachMessageFiles(client, conversationId, [incomingMessage], userId).then(
-            ([messageWithAttachments]) => {
-              if (!isActive || !messageWithAttachments) return;
-              loadedMessagesRef.current = mergeConversationMessages(
-                loadedMessagesRef.current ?? [],
-                [messageWithAttachments],
-                conversationId,
-              );
-              setMessages((current) =>
-                mergeConversationMessages(current, [messageWithAttachments], conversationId),
-              );
-            },
-          );
+          if (!isLocallySentInThisTab) {
+            void attachMessageFiles(client, conversationId, [incomingMessage], userId).then(
+              ([messageWithAttachments]) => {
+                if (!isActive || !messageWithAttachments) return;
+                loadedMessagesRef.current = mergeConversationMessages(
+                  loadedMessagesRef.current ?? [],
+                  [messageWithAttachments],
+                  conversationId,
+                );
+                setMessages((current) =>
+                  mergeConversationMessages(current, [messageWithAttachments], conversationId),
+                );
+              },
+            );
+          }
           unreadCountRevisionRef.current.set(
             conversationId,
             (unreadCountRevisionRef.current.get(conversationId) ?? 0) + 1,
@@ -1040,11 +1144,31 @@ export function useChatController() {
           setConversations((current) => {
             const existing = current.find((conversation) => conversation.id === conversationId);
             if (!existing) return current;
-            if (shouldKeepConversationPreview(existing, incomingMessage)) return current;
+            const isDissolvedNotice =
+              !incomingMessage.recalled_at &&
+              incomingMessage.body === GROUP_DISSOLVED_MESSAGE_BODY;
+            if (shouldKeepConversationPreview(existing, incomingMessage)) {
+              if (!isDissolvedNotice || existing.dissolved_at) return current;
+              return current.map((conversation) =>
+                conversation.id === conversationId
+                  ? {
+                      ...conversation,
+                      dissolved_at: incomingMessage.created_at,
+                      dissolved_by: incomingMessage.sender_id,
+                    }
+                  : conversation,
+              );
+            }
 
             return [
               {
                 ...existing,
+                ...(isDissolvedNotice
+                  ? {
+                      dissolved_at: existing.dissolved_at ?? incomingMessage.created_at,
+                      dissolved_by: existing.dissolved_by ?? incomingMessage.sender_id,
+                    }
+                  : {}),
                 lastMessage: getMessagePreview(incomingMessage),
                 lastMessageAt: incomingMessage.created_at,
                 lastMessageSenderId: incomingMessage.sender_id,
@@ -1121,6 +1245,56 @@ export function useChatController() {
           if (row.conversation_id !== conversationId || typeof row.message_id !== "string") return;
           const message = (loadedMessagesRef.current ?? []).find((item) => item.id === row.message_id);
           if (!message) return;
+          if (typeof row.id === "string" && (message.attachments ?? []).some((att) => att.id === row.id)) {
+            return;
+          }
+          const isValidFileKind =
+            row.file_kind === "image" ||
+            row.file_kind === "video" ||
+            row.file_kind === "document" ||
+            row.file_kind === "file";
+          if (
+            typeof row.id === "string" &&
+            typeof row.file_name === "string" &&
+            typeof row.storage_path === "string" &&
+            typeof row.mime_type === "string" &&
+            isValidFileKind
+          ) {
+            const insertedAttachment: ChatAttachment = {
+              id: row.id,
+              conversation_id: conversationId,
+              message_id: row.message_id,
+              sender_id: typeof row.sender_id === "string" ? row.sender_id : null,
+              sort_order: typeof row.sort_order === "number" ? row.sort_order : 0,
+              file_name: row.file_name,
+              file_size: typeof row.file_size === "number" ? row.file_size : 0,
+              mime_type: row.mime_type,
+              storage_path: row.storage_path,
+              file_kind: row.file_kind as ChatAttachment["file_kind"],
+              duration_seconds: typeof row.duration_seconds === "number" ? row.duration_seconds : null,
+              folder_name: typeof row.folder_name === "string" ? row.folder_name : null,
+              relative_path: typeof row.relative_path === "string" ? row.relative_path : null,
+              created_at: typeof row.created_at === "string" ? row.created_at : undefined,
+              recalled_at: typeof row.recalled_at === "string" ? row.recalled_at : null,
+            };
+            const applyAttachmentInsert = (items: ChatMessage[]) =>
+              items.map((item) => {
+                if (item.id !== row.message_id) return item;
+                const currentAttachments = item.attachments ?? [];
+                if (currentAttachments.some((att) => att.id === insertedAttachment.id)) {
+                  return item;
+                }
+                return {
+                  ...item,
+                  attachments: [...currentAttachments, insertedAttachment].sort(
+                    (first, second) => first.sort_order - second.sort_order,
+                  ),
+                };
+              });
+            loadedMessagesRef.current = applyAttachmentInsert(loadedMessagesRef.current ?? []);
+            setMessages(applyAttachmentInsert);
+            return;
+          }
           void attachMessageFiles(client, conversationId, [message], userId).then(([messageWithAttachments]) => {
             if (!isActive || !messageWithAttachments) return;
             loadedMessagesRef.current = mergeConversationMessages(loadedMessagesRef.current ?? [], [messageWithAttachments], conversationId);
@@ -1251,6 +1425,33 @@ export function useChatController() {
       .on(
         "postgres_changes",
         {
+          event: "UPDATE",
+          schema: "public",
+          table: "conversations",
+          filter: `id=eq.${conversationId}`,
+        },
+        (payload) => {
+          if (!isActive) return;
+          const row = payload.new as Record<string, unknown>;
+          if (row.id !== conversationId || typeof row.dissolved_at !== "string") return;
+          const dissolvedAt = row.dissolved_at;
+          const dissolvedBy = typeof row.dissolved_by === "string" ? row.dissolved_by : null;
+          setConversations((current) =>
+            current.map((conversation) =>
+              conversation.id === conversationId
+                ? {
+                    ...conversation,
+                    dissolved_at: dissolvedAt,
+                    dissolved_by: dissolvedBy ?? conversation.dissolved_by ?? null,
+                  }
+                : conversation,
+            ),
+          );
+        },
+      )
+      .on(
+        "postgres_changes",
+        {
           event: "INSERT",
           schema: "public",
           table: "conversation_members",
@@ -1279,7 +1480,10 @@ export function useChatController() {
 
         if (status === "SUBSCRIBED") {
           if (loadedMessagesRef.current !== null) {
+            needsPostLoadSyncRef.current = false;
             void syncRecentMessages();
+          } else {
+            needsPostLoadSyncRef.current = true;
           }
           setRealtimeStatus("connected");
         } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
@@ -1293,6 +1497,7 @@ export function useChatController() {
 
     return () => {
       isActive = false;
+      needsPostLoadSyncRef.current = false;
       if (syncRecentMessagesRef.current === syncRecentMessages) {
         syncRecentMessagesRef.current = null;
       }
@@ -1317,31 +1522,14 @@ export function useChatController() {
       return;
     }
 
-    const viewport = scrollContainer?.getBoundingClientRect();
-    if (!scrollContainer || !viewport) return;
-    let lastVisibleMessageIndex = -1;
-    for (const messageElement of scrollContainer.querySelectorAll<HTMLElement>("[data-message-index]")) {
-      const bounds = messageElement.getBoundingClientRect();
-      if (bounds.bottom > viewport.top && bounds.top < viewport.bottom) {
-        lastVisibleMessageIndex = Number(messageElement.dataset.messageIndex);
-      }
-    }
-    const isNearBottom = scrollContainer.scrollHeight - scrollContainer.scrollTop - scrollContainer.clientHeight < 120;
-    const newerMessageCount = lastVisibleMessageIndex < 0
-      ? 0
-      : Math.max(0, messages.length - lastVisibleMessageIndex - 1);
+    if (!scrollContainer) return;
+    const distanceFromBottom =
+      scrollContainer.scrollHeight - scrollContainer.scrollTop - scrollContainer.clientHeight;
+    const isNearBottom = distanceFromBottom < 120;
     setShowJumpToLatest((visible) =>
-      isNearBottom ? false : visible || newerMessageCount > 10,
+      isNearBottom ? false : visible || distanceFromBottom > 600,
     );
   }, [messages, isLoadingMessages]);
-
-  useEffect(() => {
-    const input = messageInputRef.current;
-    if (!input) return;
-
-    input.style.height = "auto";
-    input.style.height = `${Math.min(input.scrollHeight, 128)}px`;
-  }, [draft]);
 
   useEffect(
     () => () => {
@@ -1381,6 +1569,7 @@ export function useChatController() {
     setShowJumpToLatest(false);
     setActiveId(id);
     loadedMessagesRef.current = null;
+    needsPostLoadSyncRef.current = false;
     setDeliveredMessageIds(new Set());
     setMemberReadAtByUserId({});
     setRecipientLastReadAt(null);
@@ -1396,7 +1585,7 @@ export function useChatController() {
     pendingPrependScrollRestoreRef.current = null;
     setMessages(pendingMessagesRef.current.get(id) ?? []);
     setIsLoadingMessages(true);
-    setDraftState(draftsByConversation[id] ?? "");
+    setDraftState(draftsByConversationRef.current[id] ?? "");
     setIsEmojiPickerOpen(false);
     setIsComposerMenuOpen(false);
     setIsThreadOpen(true);
@@ -1729,16 +1918,19 @@ export function useChatController() {
         if (replyError) throw replyError;
       }
 
-      const attachmentMap = await fetchMessageAttachments(
-        client,
-        message.conversation_id,
-        [result.message.id],
-      );
+      const confirmedAttachments = Array.isArray(result.attachments)
+        ? result.attachments
+        : (
+            await fetchMessageAttachments(
+              client,
+              message.conversation_id,
+              [result.message.id],
+            )
+          ).get(result.message.id) ?? [];
       const confirmedMessage: ChatMessage = {
         ...result.message,
         reply_to_message_id: message.reply_to_message_id ?? null,
-        attachments:
-          attachmentMap.get(result.message.id) ?? result.attachments ?? [],
+        attachments: confirmedAttachments,
       };
       for (const attachment of currentMessage.attachments ?? []) {
         stagedUploadedPathsRef.current.delete(attachment.storage_path);
@@ -1806,8 +1998,13 @@ export function useChatController() {
       return;
     }
 
-    const { data: authData, error: authError } = await client.auth.getUser();
-    if (authError || !authData.user || authData.user.id !== currentUserId) {
+    const { data: sessionData, error: sessionError } = await client.auth.getSession();
+    let verifiedUser = sessionData.session?.user ?? null;
+    if (!verifiedUser && !sessionError) {
+      const { data: authData } = await client.auth.getUser();
+      verifiedUser = authData.user ?? null;
+    }
+    if (!verifiedUser || verifiedUser.id !== currentUserId) {
       savePendingMessage({
         ...message,
         local_send_state: "failed",
@@ -1940,6 +2137,11 @@ export function useChatController() {
     if (!clientMessageId || queuedSendIdsRef.current.has(clientMessageId)) return;
 
     queuedSendIdsRef.current.add(clientMessageId);
+    if (localSentClientIdsRef.current.size >= 200) {
+      const oldestClientId = localSentClientIdsRef.current.keys().next().value;
+      if (oldestClientId !== undefined) localSentClientIdsRef.current.delete(oldestClientId);
+    }
+    localSentClientIdsRef.current.add(clientMessageId);
     savePendingMessage({
       ...message,
       local_send_state: "sending",
@@ -1947,7 +2149,10 @@ export function useChatController() {
     });
     setPendingSendCount((count) => count + 1);
 
-    const previousTask = sendQueuesRef.current.get(message.conversation_id) ?? Promise.resolve();
+    const queueKey = message.attachments?.length
+      ? `${message.conversation_id}:attachments`
+      : message.conversation_id;
+    const previousTask = sendQueuesRef.current.get(queueKey) ?? Promise.resolve();
     const nextTask = previousTask
       .catch(() => undefined)
       .then(() => persistPendingMessage(message))
@@ -1966,13 +2171,13 @@ export function useChatController() {
           console.error("[chat] message send queue failed", error);
         }
       });
-    sendQueuesRef.current.set(message.conversation_id, nextTask);
+    sendQueuesRef.current.set(queueKey, nextTask);
 
     void nextTask.then(() => {
       queuedSendIdsRef.current.delete(clientMessageId);
       setPendingSendCount((count) => Math.max(0, count - 1));
-      if (sendQueuesRef.current.get(message.conversation_id) === nextTask) {
-        sendQueuesRef.current.delete(message.conversation_id);
+      if (sendQueuesRef.current.get(queueKey) === nextTask) {
+        sendQueuesRef.current.delete(queueKey);
       }
     });
   }
@@ -2538,6 +2743,7 @@ export function useChatController() {
       setShowJumpToLatest(false);
       activeIdRef.current = data;
       loadedMessagesRef.current = null;
+      needsPostLoadSyncRef.current = false;
       setHasOlderMessages(false);
       setOlderMessagesError(null);
       setIsLoadingOlderMessages(false);
@@ -2550,7 +2756,7 @@ export function useChatController() {
       setMessageError(null);
       setIsMessageLoadError(false);
       setIsLoadingMessages(true);
-      setDraftState(draftsByConversation[data] ?? "");
+      setDraftState(draftsByConversationRef.current[data] ?? "");
       setRealtimeStatus("connecting");
       setActiveId(data);
     }
@@ -2660,7 +2866,7 @@ export function useChatController() {
     folderSelection = false,
     filterNonMedia = false,
   ) {
-    if (!activeId || !currentUserId || !fileList) return;
+    if (!activeId || !currentUserId || !fileList || activeConversation?.dissolved_at) return;
     const rawList = Array.from(fileList);
     if (rawList.length === 0) {
       if (folderSelection) setAttachmentNotice("Thư mục đã chọn không chứa tệp nào.");
@@ -2781,6 +2987,7 @@ export function useChatController() {
     inputItems: FileList | (File | DroppedAttachmentItem)[] | null,
   ): string | null {
     if (!activeId || !currentUserId || !inputItems) return "Không có cuộc trò chuyện để gửi tệp.";
+    if (activeConversation?.dissolved_at) return "Nhóm đã bị giải tán, không thể gửi tệp.";
     if (!createClient()) return SUPABASE_CONFIG_ERROR;
 
     const rawList = Array.from(inputItems);
@@ -2892,6 +3099,7 @@ export function useChatController() {
 
   function sendEditedImage(file: File): string | null {
     if (!activeId || !currentUserId) return "Không có cuộc trò chuyện để gửi ảnh.";
+    if (activeConversation?.dissolved_at) return "Nhóm đã bị giải tán, không thể gửi ảnh.";
     const mimeType = resolveAttachmentMimeType(file);
     if (!mimeType || !ATTACHMENT_MIME_TYPES.has(mimeType)) {
       return "Ảnh đã chỉnh sửa có định dạng chưa được hỗ trợ.";
@@ -2950,6 +3158,7 @@ export function useChatController() {
 
   function sendVoiceMessage(file: File, durationSeconds: number): string | null {
     if (!activeId || !currentUserId) return "Không có cuộc trò chuyện để gửi tin nhắn thoại.";
+    if (activeConversation?.dissolved_at) return "Nhóm đã bị giải tán, không thể gửi tin nhắn thoại.";
     const mimeType = resolveAttachmentMimeType(file);
     if (!mimeType || !ATTACHMENT_MIME_TYPES.has(mimeType)) {
       return "Bản ghi âm có định dạng chưa được hỗ trợ.";
@@ -3037,7 +3246,7 @@ export function useChatController() {
   function handleSend(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const body = draft.trim();
-    if (!activeId || !currentUserId || (!body && selectedAttachments.length === 0)) return;
+    if (!activeId || !currentUserId || activeConversation?.dissolved_at || (!body && selectedAttachments.length === 0)) return;
     if (!createClient()) {
       setMessageError(SUPABASE_CONFIG_ERROR);
       return;

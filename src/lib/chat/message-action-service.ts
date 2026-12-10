@@ -159,15 +159,3 @@ export async function hideAttachmentForUser(
   if (error && error.code !== "23505") throw error;
 }
 
-export async function loadHiddenMessageIds(
-  client: SupabaseBrowserClient,
-  conversationId: string,
-  userId: string,
-) {
-  const { data, error } = await client
-    .from("message_hidden_for_users")
-    .select("message_id")
-    .eq("conversation_id", conversationId)
-    .eq("user_id", userId);
-  return { ids: (data ?? []).map((row) => row.message_id as string), error };
-}

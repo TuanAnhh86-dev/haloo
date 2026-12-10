@@ -55,6 +55,7 @@ export function useOnlinePresence(userId: string | null, observedUserIds: readon
     const activeClient = client;
     const activeUserId = userId;
     const userIds = observedUserIdsKey.split(",").filter(Boolean);
+    const observedIdSet = new Set(userIds);
     const sessionId = crypto.randomUUID();
 
     let active = true;
@@ -104,12 +105,18 @@ export function useOnlinePresence(userId: string | null, observedUserIds: readon
         const presences = Object.values(presenceChannel.presenceState<TrackedPresence>()).flat();
         const entry = presences.find((presence) => presence.user_id === subjectUserId);
         if (entry) {
-          setOnlineUsers((current) => ({
-            ...current,
-            [subjectUserId]: entry.status === "away" ? "away" : "online",
-          }));
+          const resolvedStatus = entry.status === "away" ? "away" : "online";
+          setOnlineUsers((current) =>
+            current[subjectUserId] === resolvedStatus
+              ? current
+              : { ...current, [subjectUserId]: resolvedStatus },
+          );
           if (entry.online_at) {
-            setLastSeenMap((current) => ({ ...current, [subjectUserId]: current[subjectUserId] ?? entry.online_at }));
+            setLastSeenMap((current) =>
+              current[subjectUserId]
+                ? current
+                : { ...current, [subjectUserId]: entry.online_at },
+            );
           }
         } else {
           setOnlineUsers((current) => {
@@ -129,11 +136,19 @@ export function useOnlinePresence(userId: string | null, observedUserIds: readon
             (presence) => presence.user_id === subjectUserId,
           );
           if (entry) {
-            setOnlineUsers((current) => ({
-              ...current,
-              [subjectUserId]: entry.status === "away" ? "away" : "online",
-            }));
-            if (entry.online_at) setLastSeenMap((current) => ({ ...current, [subjectUserId]: current[subjectUserId] ?? entry.online_at }));
+            const resolvedStatus = entry.status === "away" ? "away" : "online";
+            setOnlineUsers((current) =>
+              current[subjectUserId] === resolvedStatus
+                ? current
+                : { ...current, [subjectUserId]: resolvedStatus },
+            );
+            if (entry.online_at) {
+              setLastSeenMap((current) =>
+                current[subjectUserId]
+                  ? current
+                  : { ...current, [subjectUserId]: entry.online_at },
+              );
+            }
           }
         })
         .on("presence", { event: "leave" }, () => {
@@ -171,23 +186,24 @@ export function useOnlinePresence(userId: string | null, observedUserIds: readon
 
     const parsePresenceState = () => {
       if (!active) return;
-      for (const [subjectUserId, presenceChannel] of presenceChannels) {
-        const presences = Object.values(presenceChannel.presenceState<TrackedPresence>()).flat();
-        const entry = presences.find((presence) => presence.user_id === subjectUserId);
-        if (entry) {
-          setOnlineUsers((current) => ({
-            ...current,
-            [subjectUserId]: entry.status === "away" ? "away" : "online",
-          }));
-        } else {
-          setOnlineUsers((current) => {
-            if (!current[subjectUserId]) return current;
-            const next = { ...current };
+      setOnlineUsers((current) => {
+        let next: Record<string, "online" | "away"> | null = null;
+        for (const [subjectUserId, presenceChannel] of presenceChannels) {
+          const presences = Object.values(presenceChannel.presenceState<TrackedPresence>()).flat();
+          const entry = presences.find((presence) => presence.user_id === subjectUserId);
+          if (entry) {
+            const resolvedStatus = entry.status === "away" ? "away" : "online";
+            if (current[subjectUserId] !== resolvedStatus) {
+              next ??= { ...current };
+              next[subjectUserId] = resolvedStatus;
+            }
+          } else if (current[subjectUserId]) {
+            next ??= { ...current };
             delete next[subjectUserId];
-            return next;
-          });
+          }
         }
-      }
+        return next ?? current;
+      });
       if (synchronizedChannelCount >= userIds.length) setPresenceSyncedKey(observedUserIdsKey);
     };
 
@@ -225,11 +241,14 @@ export function useOnlinePresence(userId: string | null, observedUserIds: readon
         (payload) => {
           if (!active || payload.eventType === "DELETE") return;
           const row = payload.new as Partial<LastSeenRow>;
-          if (row?.user_id && userIds.includes(row.user_id) && row.last_seen) {
-            setLastSeenMap((prev) => ({
-              ...prev,
-              [row.user_id!]: row.last_seen!,
-            }));
+          if (row?.user_id && observedIdSet.has(row.user_id) && row.last_seen) {
+            const updatedUserId = row.user_id;
+            const updatedLastSeen = row.last_seen;
+            setLastSeenMap((prev) =>
+              prev[updatedUserId] === updatedLastSeen
+                ? prev
+                : { ...prev, [updatedUserId]: updatedLastSeen },
+            );
           }
         },
       )

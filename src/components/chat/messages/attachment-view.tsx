@@ -7,6 +7,7 @@ import type { IconName } from "@/components/chat/shared/chat-icons";
 import {
   CHAT_ATTACHMENT_BUCKET,
   formatFileSize,
+  formatMediaDuration,
   getAttachmentBadgeAppearance,
 } from "@/lib/chat/chat-utils";
 import { downloadFolderArchive } from "@/lib/chat/folder-archive";
@@ -146,16 +147,6 @@ export async function downloadChatAttachment(attachment: ChatAttachment): Promis
   } catch {
     return false;
   }
-}
-
-function formatAudioTime(seconds: number) {
-  const safeSeconds = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
-  const hours = Math.floor(safeSeconds / 3600);
-  const minutes = Math.floor((safeSeconds % 3600) / 60);
-  const remainder = String(safeSeconds % 60).padStart(2, "0");
-  return hours > 0
-    ? `${hours}:${String(minutes).padStart(2, "0")}:${remainder}`
-    : `${minutes}:${remainder}`;
 }
 
 function buildVoiceWaveformBars(seedSource: string, barCount = 24): number[] {
@@ -800,7 +791,7 @@ export function VideoAttachmentPlayer({
           aria-valuemax={Math.round(resolvedDuration)}
           aria-valuemin={0}
           aria-valuenow={Math.round(displayTime)}
-          aria-valuetext={`${formatAudioTime(displayTime)} / ${formatAudioTime(resolvedDuration)}`}
+          aria-valuetext={`${formatMediaDuration(displayTime)} / ${formatMediaDuration(resolvedDuration)}`}
           className="group/track flex h-5 w-full cursor-pointer touch-none items-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
           onKeyDown={handleTrackKeyDown}
           onPointerCancel={handleTrackPointerEnd}
@@ -843,7 +834,7 @@ export function VideoAttachmentPlayer({
             <span className="shrink-0 tabular-nums text-[11px] font-medium text-white/95">
               {playbackError
                 ? "Lỗi phát video"
-                : `${formatAudioTime(displayTime)} / ${formatAudioTime(resolvedDuration)}`}
+                : `${formatMediaDuration(displayTime)} / ${formatMediaDuration(resolvedDuration)}`}
             </span>
           </div>
           <div className="flex shrink-0 items-center gap-1">
@@ -1352,7 +1343,7 @@ export function ChatAttachmentView({
               aria-valuenow={Math.round(audioCurrentTime)}
               aria-valuetext={
                 hasAudioMetadata
-                  ? `${formatAudioTime(audioCurrentTime)} / ${formatAudioTime(audioDuration)}`
+                  ? `${formatMediaDuration(audioCurrentTime)} / ${formatMediaDuration(audioDuration)}`
                   : "Đang tải thời lượng"
               }
               className={`group/wave touch-none flex h-7 ${fillWidth ? "min-w-0 flex-1" : "min-w-[112px] sm:min-w-[136px]"} cursor-pointer items-center justify-between gap-[2px] rounded-full px-1 py-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/85`}
@@ -1450,9 +1441,9 @@ export function ChatAttachmentView({
               {audioPlaybackError
                 ? "Lỗi phát"
                 : hasAudioMetadata
-                  ? formatAudioTime(audioCurrentTime > 0 || isAudioPlaying || isScrubbingAudio ? audioCurrentTime : audioDuration)
+                  ? formatMediaDuration(audioCurrentTime > 0 || isAudioPlaying || isScrubbingAudio ? audioCurrentTime : audioDuration)
                   : attachment.duration_seconds
-                    ? formatAudioTime(attachment.duration_seconds)
+                    ? formatMediaDuration(attachment.duration_seconds)
                     : "…"}
             </span>
             {deliveryStatus ? (

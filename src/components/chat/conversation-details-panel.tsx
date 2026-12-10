@@ -84,8 +84,10 @@ export function ConversationDetailsPanel({
     groupCreatorState.conversationId === conversation.id && groupCreatorState.loaded
       ? groupCreatorState.createdBy
       : (conversation.created_by ?? null);
+  const isGroupDissolved = conversation.kind === "group" && Boolean(conversation.dissolved_at);
   const isGroupCreator =
     conversation.kind === "group" &&
+    !isGroupDissolved &&
     (resolvedCreatedBy === currentUserId || (resolvedCreatedBy === null && isGroupAdmin));
   const [pendingGroupAction, setPendingGroupAction] = useState<"delete" | "leave" | null>(null);
   const [isSubmittingGroupAction, setIsSubmittingGroupAction] = useState(false);
@@ -454,7 +456,7 @@ export function ConversationDetailsPanel({
                 <input
                   aria-label={conversation.kind === "group" ? "Tên đoạn chat" : "Biệt danh trong đoạn chat"}
                   className="min-w-0 flex-1 rounded-lg bg-[var(--surface-input)] px-3 py-2 text-sm text-[var(--foreground)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-                  disabled={conversation.kind === "group" && !isGroupAdmin}
+                  disabled={isGroupDissolved || (conversation.kind === "group" && !isGroupAdmin)}
                   maxLength={conversation.kind === "group" ? 80 : 40}
                   onChange={(event) => setDraftName(event.target.value)}
                   value={draftName}
@@ -462,7 +464,7 @@ export function ConversationDetailsPanel({
                 <button
                   aria-label={conversation.kind === "group" ? "Lưu tên nhóm" : "Lưu biệt danh"}
                   className="rounded-lg px-2 py-2 text-sm font-medium text-[var(--accent)] hover:bg-[var(--surface-elevated)] disabled:opacity-50"
-                  disabled={isSavingName || (conversation.kind === "group" && !isGroupAdmin) || draftName.trim() === (conversation.kind === "group" ? conversation.title : preferences.nickname)}
+                  disabled={isGroupDissolved || isSavingName || (conversation.kind === "group" && !isGroupAdmin) || draftName.trim() === (conversation.kind === "group" ? conversation.title : preferences.nickname)}
                   onClick={() => void saveName()}
                   type="button"
                 >
@@ -471,14 +473,16 @@ export function ConversationDetailsPanel({
               </div>
               <button
                 className="flex min-h-11 w-full items-center gap-3 rounded-lg px-2 text-left text-sm font-medium text-[var(--foreground)] hover:bg-[var(--surface-elevated)] disabled:opacity-50"
-                disabled={isUploadingPhoto || (conversation.kind === "group" && !isGroupAdmin)}
+                disabled={isGroupDissolved || isUploadingPhoto || (conversation.kind === "group" && !isGroupAdmin)}
                 onClick={() => photoInputRef.current?.click()}
                 type="button"
               >
                 <Icon className="size-5 text-[var(--text-secondary)]" name="image" />
                 {isUploadingPhoto ? "Đang tải ảnh…" : "Thay đổi ảnh"}
               </button>
-              {conversation.kind === "group" && !isGroupAdmin ? (
+              {isGroupDissolved ? (
+                <p className="px-2 text-xs leading-5 text-[var(--text-secondary)]">Nhóm đã bị giải tán, không thể chỉnh sửa thông tin.</p>
+              ) : conversation.kind === "group" && !isGroupAdmin ? (
                 <p className="px-2 text-xs leading-5 text-[var(--text-secondary)]">Chỉ quản trị viên được sửa tên và ảnh nhóm.</p>
               ) : null}
               <input

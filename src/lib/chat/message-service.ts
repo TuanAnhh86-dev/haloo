@@ -60,8 +60,9 @@ export async function fetchMessageAttachments(
   const byMessage = new Map<string, ChatAttachment[]>();
   for (const attachment of attachments) {
     if (!attachment.message_id) continue;
-    const existing = byMessage.get(attachment.message_id) ?? [];
-    byMessage.set(attachment.message_id, [...existing, attachment]);
+    const existing = byMessage.get(attachment.message_id);
+    if (existing) existing.push(attachment);
+    else byMessage.set(attachment.message_id, [attachment]);
   }
   return byMessage;
 }
@@ -72,47 +73,46 @@ export async function attachMessageFiles(
   messages: ChatMessage[],
   userId?: string | null,
 ) {
-  let hiddenResult;
-  if (userId) {
-    hiddenResult = await supabase
-      .from("message_hidden_for_users")
-      .select("message_id")
-      .eq("conversation_id", conversationId)
-      .eq("user_id", userId);
-  } else {
-    hiddenResult = await supabase
-      .from("message_hidden_for_users")
-      .select("message_id")
-      .eq("conversation_id", conversationId);
-  }
+  if (messages.length === 0) return [];
+
+  let hiddenMessagesQuery = supabase
+    .from("message_hidden_for_users")
+    .select("message_id")
+    .eq("conversation_id", conversationId);
+  if (userId) hiddenMessagesQuery = hiddenMessagesQuery.eq("user_id", userId);
+
+  const loadHiddenAttachmentIds = async () => {
+    const hiddenAttachmentIds = new Set<string>();
+    try {
+      let hiddenAttachmentsQuery = supabase
+        .from("attachment_hidden_for_users")
+        .select("attachment_id")
+        .eq("conversation_id", conversationId);
+      if (userId) hiddenAttachmentsQuery = hiddenAttachmentsQuery.eq("user_id", userId);
+      const hiddenAttResult = await hiddenAttachmentsQuery;
+      if (!hiddenAttResult.error) {
+        for (const row of hiddenAttResult.data ?? []) {
+          if (typeof row.attachment_id === "string") hiddenAttachmentIds.add(row.attachment_id);
+        }
+      }
+    } catch {
+      // Gracefully skip before attachment_hidden_for_users migration is applied
+    }
+    return hiddenAttachmentIds;
+  };
+
+  const [hiddenResult, attachmentMap, hiddenAttachmentIds] = await Promise.all([
+    hiddenMessagesQuery,
+    fetchMessageAttachments(
+      supabase,
+      conversationId,
+      messages.map((message) => message.id),
+    ),
+    loadHiddenAttachmentIds(),
+  ]);
+
   const hiddenIds = new Set((hiddenResult.data ?? []).map((row) => row.message_id as string));
   const visibleMessages = messages.filter((message) => !hiddenIds.has(message.id));
-  const attachmentMap = await fetchMessageAttachments(
-    supabase,
-    conversationId,
-    visibleMessages.map((message) => message.id),
-  );
-  const hiddenAttachmentIds = new Set<string>();
-  try {
-    const hiddenAttachmentsQuery = userId
-      ? supabase
-          .from("attachment_hidden_for_users")
-          .select("attachment_id")
-          .eq("conversation_id", conversationId)
-          .eq("user_id", userId)
-      : supabase
-          .from("attachment_hidden_for_users")
-          .select("attachment_id")
-          .eq("conversation_id", conversationId);
-    const hiddenAttResult = await hiddenAttachmentsQuery;
-    if (!hiddenAttResult.error) {
-      for (const row of hiddenAttResult.data ?? []) {
-        if (typeof row.attachment_id === "string") hiddenAttachmentIds.add(row.attachment_id);
-      }
-    }
-  } catch {
-    // Gracefully skip before attachment_hidden_for_users migration is applied
-  }
 
   return visibleMessages.flatMap((message) => {
     const allAttachments = attachmentMap.get(message.id) ?? [];
@@ -315,44 +315,6 @@ export async function fetchConversationReadStates(
   return { readAtByUserId, error: null };
 }
 
-export async function fetchRecipientReadAt(
-  supabase: SupabaseBrowserClient,
-  conversationId: string,
-  recipientId: string | null,
-  isGroup = false,
-  currentUserId?: string | null,
-) {
-  if (isGroup && currentUserId) {
-    const { data, error } = await supabase
-      .from("conversation_members")
-      .select("last_read_at")
-      .eq("conversation_id", conversationId)
-      .neq("user_id", currentUserId)
-      .order("last_read_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-
-    return {
-      lastReadAt: error ? null : (data?.last_read_at as string | null | undefined) ?? null,
-      error,
-    };
-  }
-
-  if (!recipientId) return { lastReadAt: null, error: null };
-
-  const { data, error } = await supabase
-    .from("conversation_members")
-    .select("last_read_at")
-    .eq("conversation_id", conversationId)
-    .eq("user_id", recipientId)
-    .maybeSingle();
-
-  return {
-    lastReadAt: error ? null : (data?.last_read_at as string | null | undefined) ?? null,
-    error,
-  };
-}
-
 export async function markConversationRead(
   supabase: SupabaseBrowserClient,
   conversationId: string,
@@ -360,9 +322,14 @@ export async function markConversationRead(
   readAt: string,
 ) {
   try {
-    const { data: authData, error: authError } = await supabase.auth.getUser();
-    if (authError || !authData.user) return;
-    const authenticatedUserId = authData.user.id;
+    const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+    let user = sessionData.session?.user ?? null;
+    if (!user && !sessionError) {
+      const { data: authData } = await supabase.auth.getUser();
+      user = authData.user ?? null;
+    }
+    if (!user) return;
+    const authenticatedUserId = user.id;
     if (authenticatedUserId !== userId && process.env.NODE_ENV === "development") {
       console.warn("[chat] read marker used the current Supabase user instead of stale chat state");
     }
@@ -388,9 +355,14 @@ export async function markMessagesDelivered(
   conversationId: string,
   currentUserId: string,
 ) {
-  const { data: authData, error: authError } = await supabase.auth.getUser();
-  if (authError || !authData.user) return;
-  const authenticatedUserId = authData.user.id;
+  const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+  let user = sessionData.session?.user ?? null;
+  if (!user && !sessionError) {
+    const { data: authData } = await supabase.auth.getUser();
+    user = authData.user ?? null;
+  }
+  if (!user) return;
+  const authenticatedUserId = user.id;
   if (authenticatedUserId !== currentUserId && process.env.NODE_ENV === "development") {
     console.warn("[chat] delivery receipt used the current Supabase user instead of stale chat state");
   }

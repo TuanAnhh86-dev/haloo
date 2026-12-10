@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { AttachmentFileBadge } from "@/components/chat/messages/attachment-view";
 import { ConversationAvatar } from "@/components/chat/shared/conversation-avatar";
@@ -157,6 +157,23 @@ export function ConversationSearch({
     () => new Map(conversations.map((conversation) => [conversation.id, conversation])),
     [conversations],
   );
+  const knownProfilesByIdRef = useRef(new Map<string, UserProfile>());
+  useEffect(() => {
+    const nextProfiles = new Map<string, UserProfile>();
+    for (const contact of contacts) {
+      nextProfiles.set(contact.id, contact);
+    }
+    for (const conversation of conversations) {
+      if (conversation.kind === "group") {
+        for (const member of conversation.members ?? []) {
+          nextProfiles.set(member.id, member);
+        }
+      } else if (conversation.participant?.id) {
+        nextProfiles.set(conversation.participant.id, conversation.participant);
+      }
+    }
+    knownProfilesByIdRef.current = nextProfiles;
+  }, [contacts, conversations]);
 
   useEffect(() => {
     if (!hasEnoughCharacters || !currentUserId) return;
@@ -212,16 +229,25 @@ export function ConversationSearch({
           ...nextMessages.flatMap((message) => message.sender_id ? [message.sender_id] : []),
           ...nextFiles.map((file) => file.sender_id),
         ])].filter((id) => id !== currentUserId);
-        let nextSenderProfiles: Record<string, UserProfile> = {};
-        if (senderIds.length > 0) {
+        const nextSenderProfiles: Record<string, UserProfile> = {};
+        const missingSenderIds: string[] = [];
+        for (const senderId of senderIds) {
+          const cached = knownProfilesByIdRef.current.get(senderId);
+          if (cached) {
+            nextSenderProfiles[senderId] = cached;
+          } else {
+            missingSenderIds.push(senderId);
+          }
+        }
+        if (missingSenderIds.length > 0) {
           const { data: profiles } = await client
             .from("profiles")
             .select("id, username, display_name, avatar_url")
-            .in("id", senderIds);
+            .in("id", missingSenderIds);
           if (!active) return;
-          nextSenderProfiles = Object.fromEntries(
-            (profiles ?? []).map((profile) => [profile.id, profile as UserProfile]),
-          );
+          for (const profile of profiles ?? []) {
+            nextSenderProfiles[profile.id] = profile as UserProfile;
+          }
         }
         setContentResults({
           key: requestKey,

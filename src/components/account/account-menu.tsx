@@ -148,7 +148,7 @@ export function AccountMenu({
           <button aria-label="Đóng menu hồ sơ" className="fixed inset-0 z-40 cursor-default" onClick={() => { setIsOpen(false); setIsSwitchListOpen(false); }} tabIndex={-1} type="button" />
           <div
             aria-label="Menu hồ sơ Haloo"
-            className={`absolute bottom-[calc(100%+0.5rem)] z-50 w-[min(23rem,calc(100vw-1rem))] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-2 shadow-xl ${compact ? "left-0" : "left-0"}`}
+            className="absolute bottom-[calc(100%+0.5rem)] left-0 z-50 w-[min(23rem,calc(100vw-1rem))] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-2 shadow-xl"
             role="menu"
           >
             <button
