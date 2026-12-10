@@ -171,19 +171,36 @@ function EditorIconButton({
   );
 }
 
-function VideoAttachmentPlayer({ url, fileName }: { url: string; fileName: string }) {
+function VideoAttachmentPlayer({
+  url,
+  fileName,
+  onDownload,
+}: {
+  url: string;
+  fileName: string;
+  onDownload?: () => void;
+}) {
   const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
+  const volumeTrackRef = useRef<HTMLDivElement>(null);
   const scrubPointerIdRef = useRef<number | null>(null);
+  const volumeScrubPointerIdRef = useRef<number | null>(null);
+  const lastNonZeroVolumeRef = useRef(1);
   const [duration, setDuration] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [hasEnded, setHasEnded] = useState(false);
+  const [volume, setVolume] = useState(1);
   const [isMuted, setIsMuted] = useState(false);
   const [isScrubbing, setIsScrubbing] = useState(false);
+  const [isAdjustingVolume, setIsAdjustingVolume] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [hasLoadedData, setHasLoadedData] = useState(false);
+  const [usePlainSrc, setUsePlainSrc] = useState(false);
   const [playbackError, setPlaybackError] = useState(false);
+  const previewSrc = url.startsWith("blob:") || url.includes("#") ? url : `${url}#t=0.001`;
+  const mediaSrc = usePlainSrc ? url : previewSrc;
 
   useEffect(() => {
     function handleFullscreenChange() {
@@ -227,6 +244,8 @@ function VideoAttachmentPlayer({ url, fileName }: { url: string; fileName: strin
       ? Math.max(0, Math.min(1, displayTime / resolvedDuration))
       : 0;
   const progressPercent = Math.round(progress * 1000) / 10;
+  const effectiveVolume = isMuted ? 0 : volume;
+  const effectiveVolumePercent = Math.round(effectiveVolume * 100);
 
   const getSeekTimeFromClientX = (clientX: number): number | null => {
     const track = trackRef.current;
@@ -257,6 +276,32 @@ function VideoAttachmentPlayer({ url, fileName }: { url: string; fileName: strin
     }
   };
 
+  const getVolumeFromClientX = (clientX: number): number | null => {
+    const track = volumeTrackRef.current;
+    if (!track) return null;
+    const rect = track.getBoundingClientRect();
+    if (rect.width <= 0) return null;
+    return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+  };
+
+  const applyVideoVolume = (nextVolume: number) => {
+    const clamped = Math.max(0, Math.min(1, nextVolume));
+    if (clamped > 0.01) {
+      lastNonZeroVolumeRef.current = clamped;
+    }
+    setVolume(clamped);
+    setIsMuted(clamped === 0);
+    const video = videoRef.current;
+    if (!video) return;
+    try {
+      video.volume = clamped;
+      video.muted = clamped === 0;
+    } catch {
+      // iOS Safari treats video.volume as read-only; fallback cleanly to muted toggle
+      video.muted = clamped === 0;
+    }
+  };
+
   const togglePlay = () => {
     const video = videoRef.current;
     if (!video) return;
@@ -283,9 +328,13 @@ function VideoAttachmentPlayer({ url, fileName }: { url: string; fileName: strin
   const toggleMute = () => {
     const video = videoRef.current;
     if (!video) return;
-    const nextMuted = !video.muted;
-    video.muted = nextMuted;
-    setIsMuted(nextMuted);
+    if (isMuted || volume === 0) {
+      const restored = lastNonZeroVolumeRef.current > 0 ? lastNonZeroVolumeRef.current : 1;
+      applyVideoVolume(restored);
+    } else {
+      setIsMuted(true);
+      video.muted = true;
+    }
   };
 
   const toggleFullscreen = () => {
@@ -352,18 +401,67 @@ function VideoAttachmentPlayer({ url, fileName }: { url: string; fileName: strin
     }
   };
 
+  const handleVolumePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    event.stopPropagation();
+    const nextVolume = getVolumeFromClientX(event.clientX);
+    if (nextVolume === null) return;
+    volumeScrubPointerIdRef.current = event.pointerId;
+    setIsAdjustingVolume(true);
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Ignore pointer capture errors
+    }
+    applyVideoVolume(nextVolume);
+  };
+
+  const handleVolumePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (volumeScrubPointerIdRef.current !== event.pointerId) return;
+    event.stopPropagation();
+    const nextVolume = getVolumeFromClientX(event.clientX);
+    if (nextVolume !== null) applyVideoVolume(nextVolume);
+  };
+
+  const handleVolumePointerEnd = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (volumeScrubPointerIdRef.current !== event.pointerId) return;
+    event.stopPropagation();
+    const nextVolume = getVolumeFromClientX(event.clientX);
+    if (nextVolume !== null) applyVideoVolume(nextVolume);
+    volumeScrubPointerIdRef.current = null;
+    setIsAdjustingVolume(false);
+    try {
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      }
+    } catch {
+      // Ignore pointer capture errors
+    }
+  };
+
+  const handleVolumeKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "ArrowRight" || event.key === "ArrowUp") {
+      event.preventDefault();
+      applyVideoVolume(effectiveVolume + 0.1);
+    } else if (event.key === "ArrowLeft" || event.key === "ArrowDown") {
+      event.preventDefault();
+      applyVideoVolume(effectiveVolume - 0.1);
+    }
+  };
+
   return (
     <div
-      className={`group/video relative w-full overflow-hidden bg-black select-none ${
-        isFullscreen ? "flex h-full w-full items-center justify-center" : ""
+      className={`group/video relative flex w-full items-center justify-center overflow-hidden bg-black select-none ${
+        isFullscreen ? "h-full w-full" : "min-h-44"
       }`}
+      data-video-player="true"
       ref={containerRef}
     >
       <video
         aria-label={fileName}
-        className={`w-full max-w-full cursor-pointer bg-black object-contain ${
+        className={`block h-auto w-full max-w-full cursor-pointer bg-black object-contain ${
           isFullscreen ? "max-h-full" : "max-h-72"
         }`}
+        onCanPlay={() => setHasLoadedData(true)}
         onClick={togglePlay}
         onDurationChange={(event) => {
           const nextDuration = event.currentTarget.duration;
@@ -382,8 +480,16 @@ function VideoAttachmentPlayer({ url, fileName }: { url: string; fileName: strin
           setIsPlaying(false);
         }}
         onError={() => {
+          if (!usePlainSrc && mediaSrc !== url) {
+            setUsePlainSrc(true);
+            return;
+          }
           setPlaybackError(true);
           setIsPlaying(false);
+        }}
+        onLoadedData={() => {
+          setHasLoadedData(true);
+          setPlaybackError(false);
         }}
         onLoadedMetadata={(event) => {
           const nextDuration = event.currentTarget.duration;
@@ -397,6 +503,7 @@ function VideoAttachmentPlayer({ url, fileName }: { url: string; fileName: strin
           setHasEnded(false);
         }}
         onPlaying={() => {
+          setHasLoadedData(true);
           setHasEnded(false);
           setIsPlaying(true);
         }}
@@ -412,27 +519,73 @@ function VideoAttachmentPlayer({ url, fileName }: { url: string; fileName: strin
           }
           setCurrentTime(video.currentTime);
         }}
+        onVolumeChange={(event) => {
+          if (volumeScrubPointerIdRef.current !== null) return;
+          const video = event.currentTarget;
+          setIsMuted(video.muted || video.volume === 0);
+          if (video.volume > 0) {
+            setVolume(video.volume);
+            lastNonZeroVolumeRef.current = video.volume;
+          }
+        }}
         playsInline
-        preload="metadata"
+        preload="auto"
         ref={videoRef}
-        src={url}
+        src={mediaSrc}
       />
-      {!isPlaying && !isScrubbing ? (
+      {playbackError ? (
+        <div
+          className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/85 px-4 text-center"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <p className="text-xs font-medium text-white/85">
+            Không phát được video trực tiếp trên trình duyệt này
+          </p>
+          {onDownload ? (
+            <button
+              className="rounded-lg bg-white/15 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              onClick={onDownload}
+              type="button"
+            >
+              Tải video xuống
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      {!hasLoadedData && !playbackError ? (
+        <span className="pointer-events-none absolute left-3 top-2.5 rounded-md bg-black/60 px-2 py-0.5 text-[10px] text-white/80">
+          Đang tải khung hình…
+        </span>
+      ) : null}
+      {!isPlaying && !isScrubbing && !playbackError ? (
         <button
           aria-label={hasEnded ? `Phát lại ${fileName}` : `Phát ${fileName}`}
-          className="absolute left-1/2 top-1/2 grid size-12 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-black/70 text-white ring-1 ring-white/25 transition-transform hover:scale-105 hover:bg-black/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+          className="absolute left-1/2 top-1/2 grid size-12 -translate-x-1/2 -translate-y-1/2 place-items-center text-white transition-transform hover:scale-110 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
           onClick={(event) => {
             event.stopPropagation();
             togglePlay();
           }}
           type="button"
         >
-          <Icon className="size-6" name={hasEnded ? "replay" : "play"} />
+          {hasEnded ? (
+            <Icon className="size-8" name="replay" />
+          ) : (
+            <svg
+              aria-hidden="true"
+              className="size-9 fill-current"
+              stroke="rgba(0, 0, 0, 0.45)"
+              strokeLinejoin="round"
+              strokeWidth="0.9"
+              viewBox="0 0 24 24"
+            >
+              <path d="M7.5 6Q7.5 4.2 9.01 5.18L17.99 11.02Q19.5 12 17.99 12.98L9.01 18.82Q7.5 19.8 7.5 18Z" />
+            </svg>
+          )}
         </button>
       ) : null}
       <div
         className={`absolute inset-x-0 bottom-0 bg-black/65 px-3 py-2 transition-opacity duration-150 ${
-          !isPlaying || isScrubbing || playbackError
+          !isPlaying || isScrubbing || isAdjustingVolume || playbackError
             ? "opacity-100"
             : "opacity-90 sm:opacity-0 sm:group-hover/video:opacity-100 sm:group-focus-within/video:opacity-100"
         }`}
@@ -473,33 +626,64 @@ function VideoAttachmentPlayer({ url, fileName }: { url: string; fileName: strin
           </div>
         </div>
         <div className="mt-0.5 flex items-center justify-between gap-2 text-xs text-white">
-          <div className="flex items-center gap-2">
+          <div className="flex min-w-0 items-center gap-1.5">
             <button
               aria-label={isPlaying ? `Tạm dừng ${fileName}` : `Phát ${fileName}`}
-              className="grid size-7 place-items-center rounded-full hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              className="grid size-7 shrink-0 place-items-center rounded-full hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
               onClick={togglePlay}
               type="button"
             >
               <Icon className="size-4" name={isPlaying ? "pause" : "play"} />
             </button>
-            <span className="tabular-nums text-[11px] font-medium text-white/95">
+            <span className="shrink-0 tabular-nums text-[11px] font-medium text-white/95">
               {playbackError
                 ? "Lỗi phát video"
                 : `${formatAudioTime(displayTime)} / ${formatAudioTime(resolvedDuration)}`}
             </span>
           </div>
-          <div className="flex items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1">
             <button
-              aria-label={isMuted ? "Bật âm thanh" : "Tắt âm thanh"}
-              className="grid size-7 place-items-center rounded-full hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              aria-label={isMuted || volume === 0 ? "Bật âm thanh" : "Tắt âm thanh"}
+              className="grid size-7 shrink-0 place-items-center rounded-full hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
               onClick={toggleMute}
               type="button"
             >
-              <Icon className="size-4" name={isMuted ? "volume-off" : "volume"} />
+              <Icon className="size-4" name={isMuted || volume === 0 ? "volume-off" : "volume"} />
             </button>
+            <div
+              aria-label="Âm lượng video"
+              aria-valuemax={100}
+              aria-valuemin={0}
+              aria-valuenow={effectiveVolumePercent}
+              aria-valuetext={`${effectiveVolumePercent}%`}
+              className="group/vol flex h-6 w-14 sm:w-16 shrink-0 cursor-pointer touch-none items-center px-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              onKeyDown={handleVolumeKeyDown}
+              onPointerCancel={handleVolumePointerEnd}
+              onPointerDown={handleVolumePointerDown}
+              onPointerMove={handleVolumePointerMove}
+              onPointerUp={handleVolumePointerEnd}
+              ref={volumeTrackRef}
+              role="slider"
+              tabIndex={0}
+              title={`Âm lượng: ${effectiveVolumePercent}%`}
+            >
+              <div className="relative h-1 w-full rounded-full bg-white/30">
+                <div
+                  className="h-full rounded-full bg-white"
+                  style={{ width: `${effectiveVolumePercent}%` }}
+                />
+                <span
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow transition-transform ${
+                    isAdjustingVolume ? "scale-125" : "group-hover/vol:scale-110"
+                  }`}
+                  style={{ left: `${effectiveVolumePercent}%` }}
+                />
+              </div>
+            </div>
             <button
               aria-label={isFullscreen ? "Thu nhỏ video" : "Phóng to toàn màn hình"}
-              className="grid size-7 place-items-center rounded-full hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              className="grid size-7 shrink-0 place-items-center rounded-full hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
               onClick={toggleFullscreen}
               type="button"
             >
@@ -585,7 +769,11 @@ export function ChatAttachmentView({
     [attachment.file_name, attachment.id],
   );
   const isAudio = attachment.mime_type.startsWith("audio/");
-  const wantsPreview = isAudio || attachment.file_kind === "image" || attachment.file_kind === "video";
+  const isActuallyVideo =
+    (attachment.file_kind === "video" || attachment.mime_type.startsWith("video/")) &&
+    (attachment.mime_type.startsWith("video/") ||
+      /\.(mp4|m4v|webm|mov|mkv|avi|wmv|3gp)$/i.test(attachment.file_name));
+  const wantsPreview = isAudio || attachment.file_kind === "image" || isActuallyVideo;
   const { url, isLoading, loadError } = useAttachmentUrl(
     attachment,
     wantsPreview && (isPreviewVisible || Boolean(attachment.local_file)),
@@ -762,16 +950,16 @@ export function ChatAttachmentView({
     );
   }
 
-  const isActuallyVideo =
-    attachment.file_kind === "video" &&
-    (attachment.mime_type.startsWith("video/") ||
-      /\.(mp4|webm|mov|mkv|avi|wmv)$/i.test(attachment.file_name));
-
   if (isActuallyVideo) {
     return (
       <div className="w-[min(20rem,calc(100vw-4.5rem))] max-w-full overflow-hidden rounded-2xl bg-black/30 shadow-md" ref={previewRef}>
         {url ? (
-          <VideoAttachmentPlayer fileName={attachment.file_name} url={url} />
+          <VideoAttachmentPlayer
+            fileName={attachment.file_name}
+            key={url}
+            onDownload={() => void downloadAttachment()}
+            url={url}
+          />
         ) : (
           <div className="grid h-32 place-items-center text-xs text-[var(--text-secondary)]" role="status">
             {attachment.local_send_state === "failed"
@@ -837,7 +1025,7 @@ export function ChatAttachmentView({
     return (
       <div
         aria-label={`Tin nhắn thoại: ${attachment.file_name}`}
-        className={`group/voice relative flex ${fillWidth ? "w-full" : "w-fit"} max-w-full items-center gap-2.5 sm:gap-3 rounded-full bg-[var(--voice-message)] py-1.5 pl-1.5 pr-3.5 text-white shadow-sm ring-1 ring-black/10 select-none transition-colors`}
+        className={`group/voice relative flex ${fillWidth ? "w-full" : "w-fit"} max-w-full items-center gap-2 sm:gap-2.5 rounded-full bg-[var(--voice-message)] py-1.5 pl-2.5 pr-3.5 text-white shadow-sm ring-1 ring-black/10 select-none transition-colors`}
         ref={previewRef}
       >
         {url ? (
@@ -908,7 +1096,7 @@ export function ChatAttachmentView({
             />
             <button
               aria-label={isAudioPlaying ? "Tạm dừng tin nhắn thoại" : "Phát tin nhắn thoại"}
-              className="grid size-8 sm:size-9 shrink-0 place-items-center rounded-full bg-white text-[var(--voice-message)] shadow-sm transition-transform hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              className="grid size-8 shrink-0 place-items-center rounded-full bg-transparent text-white transition-transform hover:scale-110 hover:bg-white/10 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
               onClick={() => {
                 const audio = audioRef.current;
                 if (!audio) return;
@@ -931,16 +1119,7 @@ export function ChatAttachmentView({
               }}
               type="button"
             >
-              {isAudioPlaying ? (
-                <svg aria-hidden="true" className="size-3.5 fill-current" viewBox="0 0 24 24">
-                  <rect height="14" rx="1.5" width="4" x="6" y="5" />
-                  <rect height="14" rx="1.5" width="4" x="14" y="5" />
-                </svg>
-              ) : (
-                <svg aria-hidden="true" className="size-3.5 translate-x-0.5 fill-current" viewBox="0 0 24 24">
-                  <path d="M7.5 5.6a1.1 1.1 0 0 1 1.66-.95l10.2 6.4a1.1 1.1 0 0 1 0 1.9l-10.2 6.4A1.1 1.1 0 0 1 7.5 18.4V5.6Z" />
-                </svg>
-              )}
+              <Icon className="size-5" name={isAudioPlaying ? "pause" : "play"} />
             </button>
             <div
               ref={voiceTrackRef}

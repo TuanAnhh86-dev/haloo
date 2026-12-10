@@ -1796,7 +1796,7 @@ export function ChatHome() {
                       } ${isRecentPop ? (isOwnMessage ? "animate-message-pop-own" : "animate-message-pop-incoming") : ""}`}
                       onContextMenu={(event) => {
                         if (message.local_send_state || message.recalled_at) return;
-                        if ((event.target as HTMLElement).closest("button, a, input, video, [role='button'], [role='slider']")) return;
+                        if ((event.target as HTMLElement).closest("button, a, input, video, [role='button'], [role='slider'], [data-video-player='true']")) return;
                         if (selectedForwardMessages.length > 0 && isBulkSelectable) {
                           event.preventDefault();
                           return;
@@ -1811,7 +1811,7 @@ export function ChatHome() {
                           message.local_send_state ||
                           message.recalled_at ||
                           !(event.target as HTMLElement).closest("[data-message-bubble='true']") ||
-                          (event.target as HTMLElement).closest("button, a, input, video, [role='button'], [role='slider']")
+                          (event.target as HTMLElement).closest("button, a, input, video, [role='button'], [role='slider'], [data-video-player='true']")
                         ) return;
 
                         const previousGesture = touchMessageGestureRef.current;
@@ -1918,7 +1918,7 @@ export function ChatHome() {
                           }`}
                           onDoubleClick={(event) => {
                             if (message.local_send_state || message.recalled_at) return;
-                            if ((event.target as HTMLElement).closest("button, a, input, video, [role='button'], [role='slider']")) return;
+                            if ((event.target as HTMLElement).closest("button, a, input, video, [role='button'], [role='slider'], [data-video-player='true']")) return;
                             event.preventDefault();
                             setReplyTarget(message);
                             setActiveMessageActionsId(null);
