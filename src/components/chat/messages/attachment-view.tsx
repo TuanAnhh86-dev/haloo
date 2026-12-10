@@ -197,10 +197,35 @@ function VideoAttachmentPlayer({
   const [isAdjustingVolume, setIsAdjustingVolume] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [hasLoadedData, setHasLoadedData] = useState(false);
+  const [hasUndecodableVideo, setHasUndecodableVideo] = useState(false);
   const [usePlainSrc, setUsePlainSrc] = useState(false);
   const [playbackError, setPlaybackError] = useState(false);
   const previewSrc = url.startsWith("blob:") || url.includes("#") ? url : `${url}#t=0.001`;
   const mediaSrc = usePlainSrc ? url : previewSrc;
+
+  const inspectVideoFrameSupport = useCallback((video: HTMLVideoElement) => {
+    const quality =
+      typeof video.getVideoPlaybackQuality === "function"
+        ? video.getVideoPlaybackQuality()
+        : null;
+    if (quality && quality.totalVideoFrames > 0 && video.videoWidth > 0 && video.videoHeight > 0) {
+      setHasUndecodableVideo(false);
+      return;
+    }
+    if (video.readyState >= 2 && (video.videoWidth === 0 || video.videoHeight === 0)) {
+      setHasUndecodableVideo(true);
+      return;
+    }
+    if (
+      !video.paused &&
+      video.currentTime >= 0.35 &&
+      video.readyState >= 2 &&
+      quality !== null &&
+      quality.totalVideoFrames === 0
+    ) {
+      setHasUndecodableVideo(true);
+    }
+  }, []);
 
   useEffect(() => {
     function handleFullscreenChange() {
@@ -220,6 +245,7 @@ function VideoAttachmentPlayer({
         if (Number.isFinite(video.duration) && video.duration > 0) {
           setDuration(video.duration);
         }
+        inspectVideoFrameSupport(video);
         if (video.ended) {
           setHasEnded(true);
           setIsPlaying(false);
@@ -230,7 +256,7 @@ function VideoAttachmentPlayer({
     };
     frameId = window.requestAnimationFrame(syncFrame);
     return () => window.cancelAnimationFrame(frameId);
-  }, [isPlaying, isScrubbing]);
+  }, [inspectVideoFrameSupport, isPlaying, isScrubbing]);
 
   const resolvedDuration = Number.isFinite(duration) && duration > 0 ? duration : 0;
   const displayTime = hasEnded && resolvedDuration > 0
@@ -461,7 +487,10 @@ function VideoAttachmentPlayer({
         className={`block h-auto w-full max-w-full cursor-pointer bg-black object-contain ${
           isFullscreen ? "max-h-full" : "max-h-72"
         }`}
-        onCanPlay={() => setHasLoadedData(true)}
+        onCanPlay={(event) => {
+          setHasLoadedData(true);
+          inspectVideoFrameSupport(event.currentTarget);
+        }}
         onClick={togglePlay}
         onDurationChange={(event) => {
           const nextDuration = event.currentTarget.duration;
@@ -487,9 +516,10 @@ function VideoAttachmentPlayer({
           setPlaybackError(true);
           setIsPlaying(false);
         }}
-        onLoadedData={() => {
+        onLoadedData={(event) => {
           setHasLoadedData(true);
           setPlaybackError(false);
+          inspectVideoFrameSupport(event.currentTarget);
         }}
         onLoadedMetadata={(event) => {
           const nextDuration = event.currentTarget.duration;
@@ -513,6 +543,7 @@ function VideoAttachmentPlayer({
           if (Number.isFinite(video.duration) && video.duration > 0) {
             setDuration(video.duration);
           }
+          inspectVideoFrameSupport(video);
           if (video.ended) {
             setHasEnded(true);
             return;
@@ -552,15 +583,37 @@ function VideoAttachmentPlayer({
           ) : null}
         </div>
       ) : null}
-      {!hasLoadedData && !playbackError ? (
+      {!hasLoadedData && !playbackError && !hasUndecodableVideo ? (
         <span className="pointer-events-none absolute left-3 top-2.5 rounded-md bg-black/60 px-2 py-0.5 text-[10px] text-white/80">
           Đang tải khung hình…
         </span>
       ) : null}
-      {!isPlaying && !isScrubbing && !playbackError ? (
+      {hasUndecodableVideo && !playbackError ? (
+        <div
+          className="pointer-events-none absolute inset-x-3 top-3 bottom-16 flex flex-col items-center justify-center gap-2 rounded-xl bg-black/75 px-3 py-2 text-center"
+        >
+          <Icon className="size-6 text-white/75" name="video-off" />
+          <p className="text-xs leading-relaxed text-white/90">
+            Trình duyệt chưa hỗ trợ giải mã hình ảnh video này (thường gặp với chuẩn HEVC/H.265 từ điện thoại).
+          </p>
+          {onDownload ? (
+            <button
+              className="pointer-events-auto rounded-lg bg-white/15 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              onClick={(event) => {
+                event.stopPropagation();
+                onDownload();
+              }}
+              type="button"
+            >
+              Tải video xuống
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      {!isPlaying && !isScrubbing && !playbackError && !hasUndecodableVideo ? (
         <button
           aria-label={hasEnded ? `Phát lại ${fileName}` : `Phát ${fileName}`}
-          className="absolute left-1/2 top-1/2 grid size-12 -translate-x-1/2 -translate-y-1/2 place-items-center text-white transition-transform hover:scale-110 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+          className="absolute left-1/2 top-1/2 grid size-12 -translate-x-1/2 -translate-y-1/2 place-items-center text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
           onClick={(event) => {
             event.stopPropagation();
             togglePlay();
@@ -585,7 +638,7 @@ function VideoAttachmentPlayer({
       ) : null}
       <div
         className={`absolute inset-x-0 bottom-0 bg-black/65 px-3 py-2 transition-opacity duration-150 ${
-          !isPlaying || isScrubbing || isAdjustingVolume || playbackError
+          !isPlaying || isScrubbing || isAdjustingVolume || playbackError || hasUndecodableVideo
             ? "opacity-100"
             : "opacity-90 sm:opacity-0 sm:group-hover/video:opacity-100 sm:group-focus-within/video:opacity-100"
         }`}
@@ -1096,7 +1149,7 @@ export function ChatAttachmentView({
             />
             <button
               aria-label={isAudioPlaying ? "Tạm dừng tin nhắn thoại" : "Phát tin nhắn thoại"}
-              className="grid size-8 shrink-0 place-items-center rounded-full bg-transparent text-white transition-transform hover:scale-110 hover:bg-white/10 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              className="grid size-8 shrink-0 place-items-center rounded-full bg-transparent text-white transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
               onClick={() => {
                 const audio = audioRef.current;
                 if (!audio) return;
