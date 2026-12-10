@@ -121,7 +121,7 @@ const icons: Record<IconName, ReactNode> = {
   "rotate-left": <><path d="M3 10V4m0 0h6M3 4l4 4a9 9 0 1 1-2 8" /></>,
   "rotate-right": <><path d="M21 10V4m0 0h-6m6 0-4 4a9 9 0 1 0 2 8" /></>,
   "zoom-in": <><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 4.5 4.5M10.8 8v5.6m-2.8-2.8h5.6" /></>,
-  "zoom-out": <><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 4.5 4.5m-12.5-5h5.6" /></>,
+  "zoom-out": <><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 4.5 4.5M8 10.8h5.6" /></>,
   rect: <rect x="4" y="5" width="16" height="14" rx="2.5" />,
   text: <><path d="M5 7V5h14v2" /><path d="M12 5v14" /><path d="M9 19h6" /></>,
   "flip-h": <><path d="M12 3v18" /><path d="m8 7-5 5 5 5V7Z" /><path d="m16 7 5 5-5 5V7Z" /></>,

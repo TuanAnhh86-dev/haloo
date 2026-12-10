@@ -210,14 +210,30 @@ function EditorIconButton({
   );
 }
 
-function VideoAttachmentPlayer({
+export function isVideoAttachment(attachment: Pick<ChatAttachment, "file_kind" | "mime_type" | "file_name">): boolean {
+  return (
+    (attachment.file_kind === "video" || attachment.mime_type.startsWith("video/")) &&
+    (attachment.mime_type.startsWith("video/") ||
+      /\.(mp4|m4v|webm|mov|mkv|avi|wmv|3gp|ts|mts|mpeg|mpg)$/i.test(attachment.file_name))
+  );
+}
+
+export function VideoAttachmentPlayer({
   url,
   fileName,
+  poster,
+  isModal = false,
+  compact = false,
   onDownload,
+  onOpenModal,
 }: {
   url: string;
   fileName: string;
+  poster?: string;
+  isModal?: boolean;
+  compact?: boolean;
   onDownload?: () => void;
+  onOpenModal?: () => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -228,6 +244,7 @@ function VideoAttachmentPlayer({
   const lastNonZeroVolumeRef = useRef(1);
   const hasAutoSeekedPreviewRef = useRef(false);
   const undecodableTimerRef = useRef<number | null>(null);
+  const postPlayTimerRef = useRef<number | null>(null);
   const [duration, setDuration] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -241,10 +258,10 @@ function VideoAttachmentPlayer({
   const [hasUndecodableVideo, setHasUndecodableVideo] = useState(false);
   const [usePlainSrc, setUsePlainSrc] = useState(false);
   const [playbackError, setPlaybackError] = useState(false);
-  const previewSrc = url.startsWith("blob:") || url.includes("#") ? url : `${url}#t=0.1`;
+  const previewSrc = poster || url.startsWith("blob:") || url.includes("#") ? url : `${url}#t=0.001`;
   const mediaSrc = usePlainSrc ? url : previewSrc;
 
-  const inspectVideoFrameSupport = useCallback((video: HTMLVideoElement) => {
+  const inspectVideoFrameSupport = useCallback((video: HTMLVideoElement, forceCheckMetadata = false) => {
     const quality =
       typeof video.getVideoPlaybackQuality === "function"
         ? video.getVideoPlaybackQuality()
@@ -253,7 +270,10 @@ function VideoAttachmentPlayer({
       setHasUndecodableVideo(false);
       return;
     }
-    if (video.readyState >= 2 && (video.videoWidth === 0 || video.videoHeight === 0)) {
+    if (
+      (video.readyState >= 2 || forceCheckMetadata || !video.paused || video.currentTime > 0) &&
+      (video.videoWidth === 0 || video.videoHeight === 0)
+    ) {
       setHasUndecodableVideo(true);
       if (!video.paused) {
         video.pause();
@@ -264,7 +284,7 @@ function VideoAttachmentPlayer({
     if (
       !video.paused &&
       video.currentTime >= 0.35 &&
-      video.readyState >= 2 &&
+      video.readyState >= 1 &&
       quality !== null &&
       quality.totalVideoFrames === 0
     ) {
@@ -278,6 +298,9 @@ function VideoAttachmentPlayer({
     return () => {
       if (undecodableTimerRef.current !== null) {
         window.clearTimeout(undecodableTimerRef.current);
+      }
+      if (postPlayTimerRef.current !== null) {
+        window.clearTimeout(postPlayTimerRef.current);
       }
     };
   }, []);
@@ -532,7 +555,7 @@ function VideoAttachmentPlayer({
   return (
     <div
       className={`group/video relative flex w-full items-center justify-center overflow-hidden bg-black select-none ${
-        isFullscreen ? "h-full w-full" : "min-h-44"
+        isFullscreen ? "h-full w-full" : isModal ? "min-h-56" : compact ? "min-h-28" : "min-h-44"
       }`}
       data-video-player="true"
       ref={containerRef}
@@ -540,7 +563,7 @@ function VideoAttachmentPlayer({
       <video
         aria-label={fileName}
         className={`block h-auto w-full max-w-full cursor-pointer bg-black object-contain ${
-          isFullscreen ? "max-h-full" : "max-h-72"
+          isFullscreen ? "max-h-full" : isModal ? "max-h-[76dvh]" : compact ? "max-h-36" : "max-h-72"
         }`}
         onCanPlay={(event) => {
           setHasLoadedData(true);
@@ -582,6 +605,7 @@ function VideoAttachmentPlayer({
           if (Number.isFinite(nextDuration) && nextDuration > 0) {
             setDuration(nextDuration);
             if (
+              !poster &&
               url.startsWith("blob:") &&
               !hasAutoSeekedPreviewRef.current &&
               video.paused &&
@@ -602,28 +626,43 @@ function VideoAttachmentPlayer({
             }
             undecodableTimerRef.current = window.setTimeout(() => {
               const currentVideo = videoRef.current;
-              if (currentVideo && currentVideo.readyState >= 1 && (currentVideo.videoWidth === 0 || currentVideo.videoHeight === 0)) {
-                setHasUndecodableVideo(true);
-                if (!currentVideo.paused) {
-                  currentVideo.pause();
-                  setIsPlaying(false);
-                }
+              if (currentVideo && currentVideo.readyState >= 1) {
+                inspectVideoFrameSupport(currentVideo, true);
               }
               undecodableTimerRef.current = null;
-            }, 450);
+            }, 350);
           } else {
             inspectVideoFrameSupport(video);
           }
         }}
-        onPause={() => setIsPlaying(false)}
-        onPlay={() => {
+        onPause={() => {
+          setIsPlaying(false);
+          if (postPlayTimerRef.current !== null) {
+            window.clearTimeout(postPlayTimerRef.current);
+            postPlayTimerRef.current = null;
+          }
+        }}
+        onPlay={(event) => {
+          const video = event.currentTarget;
           setPlaybackError(false);
           setHasEnded(false);
+          inspectVideoFrameSupport(video, true);
+          if (postPlayTimerRef.current !== null) {
+            window.clearTimeout(postPlayTimerRef.current);
+          }
+          postPlayTimerRef.current = window.setTimeout(() => {
+            const currentVideo = videoRef.current;
+            if (currentVideo) {
+              inspectVideoFrameSupport(currentVideo, true);
+            }
+            postPlayTimerRef.current = null;
+          }, 400);
         }}
-        onPlaying={() => {
+        onPlaying={(event) => {
           setHasLoadedData(true);
           setHasEnded(false);
           setIsPlaying(true);
+          inspectVideoFrameSupport(event.currentTarget, true);
         }}
         onTimeUpdate={(event) => {
           if (scrubPointerIdRef.current !== null) return;
@@ -648,17 +687,38 @@ function VideoAttachmentPlayer({
           }
         }}
         playsInline
-        preload="auto"
+        poster={poster}
+        preload="metadata"
         ref={videoRef}
         src={mediaSrc}
       />
+      {onOpenModal && !isModal && !isFullscreen && !compact ? (
+        <button
+          aria-label={`Xem chi tiết video ${fileName}`}
+          className="absolute right-2.5 top-2.5 z-10 grid size-8 place-items-center rounded-full bg-black/60 text-white/90 opacity-100 transition-opacity hover:bg-black/80 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white sm:opacity-0 sm:group-hover/video:opacity-100 sm:group-focus-within/video:opacity-100"
+          data-static-button="true"
+          onClick={(event) => {
+            event.stopPropagation();
+            const currentVideo = videoRef.current;
+            if (currentVideo && !currentVideo.paused) {
+              currentVideo.pause();
+            }
+            onOpenModal();
+          }}
+          title="Mở trình xem video"
+          type="button"
+        >
+          <Icon className="size-4" name="maximize" />
+        </button>
+      ) : null}
       {playbackError ? (
         <div
           className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/85 px-4 text-center"
           onClick={(event) => event.stopPropagation()}
         >
-          <p className="text-xs font-medium text-white/85">
-            Không phát được video trực tiếp trên trình duyệt này
+          <Icon className="size-6 text-white/75" name="video-off" />
+          <p className="text-xs leading-relaxed font-medium text-white/90">
+            Trình duyệt không phát được định dạng video này (thường gặp với chuẩn HEVC/H.265 từ điện thoại).
           </p>
           {onDownload ? (
             <button
@@ -678,10 +738,10 @@ function VideoAttachmentPlayer({
       ) : null}
       {hasUndecodableVideo && !playbackError ? (
         <div
-          className="pointer-events-none absolute inset-x-3 top-3 bottom-16 flex flex-col items-center justify-center gap-2 rounded-xl bg-black/75 px-3 py-2 text-center"
+          className={`pointer-events-none absolute inset-x-3 top-3 ${compact ? "bottom-3" : "bottom-16"} flex flex-col items-center justify-center gap-1.5 rounded-xl bg-black/80 px-3 py-2 text-center`}
         >
-          <Icon className="size-6 text-white/75" name="video-off" />
-          <p className="text-xs leading-relaxed text-white/90">
+          <Icon className="size-5 text-white/75" name="video-off" />
+          <p className={`${compact ? "text-[11px] leading-snug" : "text-xs leading-relaxed"} text-white/90`}>
             Trình duyệt chưa hỗ trợ giải mã hình ảnh video này (thường gặp với chuẩn HEVC/H.265 từ điện thoại).
           </p>
           {onDownload ? (
@@ -919,10 +979,7 @@ export function ChatAttachmentView({
   );
   const isRecalled = Boolean(attachment.recalled_at);
   const isAudio = attachment.mime_type.startsWith("audio/");
-  const isActuallyVideo =
-    (attachment.file_kind === "video" || attachment.mime_type.startsWith("video/")) &&
-    (attachment.mime_type.startsWith("video/") ||
-      /\.(mp4|m4v|webm|mov|mkv|avi|wmv|3gp|ts|mts|mpeg|mpg)$/i.test(attachment.file_name));
+  const isActuallyVideo = isVideoAttachment(attachment);
   const wantsPreview = !isRecalled && (isAudio || attachment.file_kind === "image" || isActuallyVideo);
   const { url, isLoading, loadError } = useAttachmentUrl(
     attachment,
@@ -1025,8 +1082,13 @@ export function ChatAttachmentView({
     );
     return (
       <div className="flex min-w-0 items-center gap-2 rounded-lg px-1.5 py-1" ref={previewRef}>
-        {attachment.file_kind === "image" ? (
-          <button aria-label={`Mở ảnh ${attachment.file_name}`} className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-md bg-black/20" onClick={() => onOpenImage(attachment)} type="button">
+        {attachment.file_kind === "image" || isActuallyVideo ? (
+          <button
+            aria-label={isActuallyVideo ? `Mở video ${attachment.file_name}` : `Mở ảnh ${attachment.file_name}`}
+            className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-md bg-black/20 hover:ring-1 hover:ring-white/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            onClick={() => onOpenImage(attachment)}
+            type="button"
+          >
             {preview}
           </button>
         ) : (
@@ -1116,6 +1178,7 @@ export function ChatAttachmentView({
             fileName={attachment.file_name}
             key={url}
             onDownload={() => void downloadAttachment()}
+            onOpenModal={() => onOpenImage(attachment)}
             url={url}
           />
         ) : (
@@ -1657,6 +1720,81 @@ const LIGHTBOX_EDITOR_COLORS = [
 ];
 const MAX_EDITOR_HISTORY_STEPS = 25;
 
+export function SelectedVideoAttachment({
+  attachment,
+  statusLabel,
+  onOpenPreview,
+  onRemove,
+}: {
+  attachment: ChatAttachment;
+  statusLabel: string;
+  onOpenPreview?: (attachment: ChatAttachment) => void;
+  onRemove: () => void;
+}) {
+  const { url, isLoading, loadError } = useAttachmentUrl(
+    attachment,
+    Boolean(attachment.local_file) && !attachment.recalled_at,
+  );
+
+  return (
+    <div
+      className="group relative flex w-[min(16rem,72vw)] shrink-0 flex-col overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)]"
+      role="listitem"
+    >
+      <div className="relative overflow-hidden bg-black">
+        {url ? (
+          <VideoAttachmentPlayer
+            compact
+            fileName={attachment.file_name}
+            key={url}
+            onOpenModal={onOpenPreview ? () => onOpenPreview(attachment) : undefined}
+            url={url}
+          />
+        ) : (
+          <div className="grid h-28 place-items-center text-xs text-[var(--text-secondary)]" role="status">
+            {loadError ? "Không đọc được video" : isLoading ? "Đang tải video…" : "Video đã chọn"}
+          </div>
+        )}
+        <div className="absolute right-1.5 top-1.5 z-10 flex items-center gap-1">
+          {onOpenPreview && url ? (
+            <button
+              aria-label={`Mở rộng ${attachment.file_name}`}
+              className="grid size-7 place-items-center rounded-full bg-black/75 text-white transition-colors hover:bg-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              data-static-button="true"
+              onClick={() => onOpenPreview(attachment)}
+              title="Xem chi tiết video"
+              type="button"
+            >
+              <Icon className="size-3.5" name="maximize" />
+            </button>
+          ) : null}
+          <button
+            aria-label={`Bỏ ${attachment.file_name}`}
+            className="grid size-7 place-items-center rounded-full bg-black/75 text-sm text-white transition-colors hover:bg-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            data-static-button="true"
+            onClick={onRemove}
+            title="Bỏ video"
+            type="button"
+          >
+            ×
+          </button>
+        </div>
+      </div>
+      <div className="px-2.5 py-1.5">
+        <p className="truncate text-xs font-medium text-[var(--foreground)]" title={attachment.file_name}>
+          {attachment.file_name}
+        </p>
+        <p
+          className={`truncate text-[10px] ${attachment.local_send_state === "failed" ? "text-[var(--status-error)]" : "text-[var(--text-secondary)]"}`}
+          title={attachment.local_error}
+        >
+          {statusLabel}
+        </p>
+      </div>
+    </div>
+  );
+}
+
 export function AttachmentLightbox({
   attachment,
   attachments = [attachment],
@@ -1678,7 +1816,10 @@ export function AttachmentLightbox({
 }) {
   const { isClosing, closeWithAnimation } = useAnimatedClose(onClose);
   const gallery = useMemo(
-    () => attachments.filter((item) => item.file_kind === "image" && !item.recalled_at),
+    () =>
+      attachments.filter(
+        (item) => (item.file_kind === "image" || isVideoAttachment(item)) && !item.recalled_at,
+      ),
     [attachments],
   );
   const [index, setIndex] = useState(
@@ -1686,6 +1827,7 @@ export function AttachmentLightbox({
   );
   const resolvedIndex = gallery.length === 0 ? 0 : Math.min(index, gallery.length - 1);
   const current = gallery[resolvedIndex] ?? attachment;
+  const isCurrentVideo = isVideoAttachment(current);
   const { url, loadError, isLoading } = useAttachmentUrl(current, true);
   const imageRef = useRef<HTMLImageElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -1739,6 +1881,7 @@ export function AttachmentLightbox({
   const moveGallery = useCallback((delta: number) => {
     if (gallery.length < 2) return;
     setIndex((currentIndex) => (currentIndex + delta + gallery.length) % gallery.length);
+    setIsEditing(false);
     setPendingConfirmAction(null);
     setEditError(null);
     resetTransformsAndHistory();
@@ -2252,7 +2395,7 @@ export function AttachmentLightbox({
 
   return (
     <div
-      aria-label={`Trình xem ảnh: ${current.file_name}`}
+      aria-label={`Trình xem ${isCurrentVideo ? "video" : "ảnh"}: ${current.file_name}`}
       aria-modal="true"
       className="motion-overlay fixed inset-0 z-50 flex flex-col bg-black/95 p-3 sm:p-5"
       data-motion-closing={isClosing || undefined}
@@ -2312,23 +2455,25 @@ export function AttachmentLightbox({
           </div>
         ) : (
           <div className="flex shrink-0 items-center gap-1 rounded-full border border-white/15 bg-[#202020] p-1">
+            {!isCurrentVideo ? (
+              <button
+                aria-label="Chỉnh sửa ảnh"
+                className="grid size-9 place-items-center rounded-full text-white/80 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 disabled:cursor-not-allowed disabled:opacity-50"
+                data-tooltip="Chỉnh sửa"
+                disabled={!url}
+                onClick={() => {
+                  setIsEditing(true);
+                  setPendingConfirmAction(null);
+                  setEditError(null);
+                }}
+                title="Chỉnh sửa"
+                type="button"
+              >
+                <Icon className="size-4" name="compose" />
+              </button>
+            ) : null}
             <button
-              aria-label="Chỉnh sửa ảnh"
-              className="grid size-9 place-items-center rounded-full text-white/80 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 disabled:cursor-not-allowed disabled:opacity-50"
-              data-tooltip="Chỉnh sửa"
-              disabled={!url}
-              onClick={() => {
-                setIsEditing(true);
-                setPendingConfirmAction(null);
-                setEditError(null);
-              }}
-              title="Chỉnh sửa"
-              type="button"
-            >
-              <Icon className="size-4" name="compose" />
-            </button>
-            <button
-              aria-label="Tải xuống ảnh"
+              aria-label={isCurrentVideo ? "Tải xuống video" : "Tải xuống ảnh"}
               className="grid size-9 place-items-center rounded-full text-white/80 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 disabled:cursor-not-allowed disabled:opacity-50"
               data-tooltip="Tải xuống"
               disabled={!url}
@@ -2338,21 +2483,21 @@ export function AttachmentLightbox({
             >
               <Icon className="size-4" name="download" />
             </button>
-            <button
-              aria-label="Chuyển tiếp ảnh"
-              className="grid size-9 place-items-center rounded-full text-white/80 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 disabled:opacity-50"
-              data-tooltip="Chuyển tiếp"
-              disabled={!onForward}
-              onClick={() => {
-                if (!onForward) return;
-                onForward(current);
-                closeWithAnimation();
-              }}
-              title="Chuyển tiếp"
-              type="button"
-            >
-              <Icon className="size-4" name="forward" />
-            </button>
+            {onForward ? (
+              <button
+                aria-label={isCurrentVideo ? "Chuyển tiếp video" : "Chuyển tiếp ảnh"}
+                className="grid size-9 place-items-center rounded-full text-white/80 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 disabled:opacity-50"
+                data-tooltip="Chuyển tiếp"
+                onClick={() => {
+                  onForward(current);
+                  closeWithAnimation();
+                }}
+                title="Chuyển tiếp"
+                type="button"
+              >
+                <Icon className="size-4" name="forward" />
+              </button>
+            ) : null}
             {canRecallCurrent ? (
               <button
                 aria-label="Thu hồi ảnh"
@@ -2402,8 +2547,8 @@ export function AttachmentLightbox({
         >
           <span>
             {pendingConfirmAction === "recall"
-              ? "Thu hồi ảnh này với tất cả thành viên?"
-              : "Thu hồi ảnh này ở phía bạn?"}
+              ? `Thu hồi ${isCurrentVideo ? "video" : "ảnh"} này với tất cả thành viên?`
+              : `Thu hồi ${isCurrentVideo ? "video" : "ảnh"} này ở phía bạn?`}
           </span>
           <div className="flex items-center gap-2">
             <button
@@ -2458,49 +2603,71 @@ export function AttachmentLightbox({
         ) : null}
 
         {url ? (
-          <div
-            className="relative flex max-h-full max-w-full items-center justify-center"
-            style={{
-              transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom}) rotate(${rotation}deg) scaleX(${isFlippedH ? -1 : 1})`,
-            }}
-          >
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              alt={current.file_name}
-              className={`max-w-[92vw] select-none object-contain ${
-                isEditing ? "max-h-[min(64dvh,calc(100dvh-13rem))]" : "max-h-[76dvh]"
-              }`}
-              crossOrigin="anonymous"
-              draggable={false}
-              onLoad={(event) => {
-                const canvas = canvasRef.current;
-                if (!canvas) return;
-                if (
-                  canvas.width !== event.currentTarget.naturalWidth ||
-                  canvas.height !== event.currentTarget.naturalHeight
-                ) {
-                  canvas.width = event.currentTarget.naturalWidth;
-                  canvas.height = event.currentTarget.naturalHeight;
-                }
-              }}
-              ref={imageRef}
-              src={url}
-            />
-            {isEditing ? (
-              <canvas
-                aria-label="Chỉnh sửa trực tiếp lên ảnh"
-                className={`absolute inset-0 h-full w-full touch-none ${canvasCursorClass}`}
-                onPointerCancel={finishCanvasPointer}
-                onPointerDown={onCanvasPointerDown}
-                onPointerMove={onCanvasPointerMove}
-                onPointerUp={finishCanvasPointer}
-                ref={setCanvasElement}
+          isCurrentVideo ? (
+            <div className="w-[min(56rem,92vw)] overflow-hidden rounded-2xl border border-white/10 bg-black">
+              <VideoAttachmentPlayer
+                fileName={current.file_name}
+                isModal
+                key={url}
+                onDownload={handleDownloadCurrent}
+                url={url}
               />
-            ) : null}
-          </div>
+            </div>
+          ) : (
+            <div
+              className="relative flex max-h-full max-w-full items-center justify-center"
+              style={{
+                transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom}) rotate(${rotation}deg) scaleX(${isFlippedH ? -1 : 1})`,
+              }}
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                alt={current.file_name}
+                className={`max-w-[92vw] select-none object-contain ${
+                  isEditing ? "max-h-[min(64dvh,calc(100dvh-13rem))]" : "max-h-[76dvh]"
+                }`}
+                crossOrigin="anonymous"
+                draggable={false}
+                onLoad={(event) => {
+                  const canvas = canvasRef.current;
+                  if (!canvas) return;
+                  if (
+                    canvas.width !== event.currentTarget.naturalWidth ||
+                    canvas.height !== event.currentTarget.naturalHeight
+                  ) {
+                    canvas.width = event.currentTarget.naturalWidth;
+                    canvas.height = event.currentTarget.naturalHeight;
+                  }
+                }}
+                ref={imageRef}
+                src={url}
+              />
+              {isEditing ? (
+                <canvas
+                  aria-label="Chỉnh sửa trực tiếp lên ảnh"
+                  className={`absolute inset-0 h-full w-full touch-none ${canvasCursorClass}`}
+                  onPointerCancel={finishCanvasPointer}
+                  onPointerDown={onCanvasPointerDown}
+                  onPointerMove={onCanvasPointerMove}
+                  onPointerUp={finishCanvasPointer}
+                  ref={setCanvasElement}
+                />
+              ) : null}
+            </div>
+          )
         ) : (
           <p className="text-sm text-white" role={loadError ? "alert" : "status"}>
-            {loadError ? "Không tải được ảnh." : isLoading ? "Đang tải ảnh…" : "Ảnh chưa sẵn sàng."}
+            {loadError
+              ? isCurrentVideo
+                ? "Không tải được video."
+                : "Không tải được ảnh."
+              : isLoading
+                ? isCurrentVideo
+                  ? "Đang tải video…"
+                  : "Đang tải ảnh…"
+                : isCurrentVideo
+                  ? "Video chưa sẵn sàng."
+                  : "Ảnh chưa sẵn sàng."}
           </p>
         )}
 
@@ -2686,7 +2853,7 @@ export function AttachmentLightbox({
               />
               <button
                 aria-label="Đặt lại thu phóng 100%"
-                className="h-8 rounded-lg px-2 text-xs font-medium tabular-nums text-white/80 hover:bg-white/10 hover:text-white"
+                className="inline-flex h-8 items-center justify-center rounded-lg px-2 text-xs font-medium leading-none tabular-nums text-white/80 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                 onClick={() => {
                   setZoom(1);
                   setPan({ x: 0, y: 0 });

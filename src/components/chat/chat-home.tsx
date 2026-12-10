@@ -17,7 +17,7 @@ import { Icon } from "@/components/chat/shared/chat-icons";
 import { ProfileAvatar } from "@/components/chat/shared/user-avatar";
 import { ConversationAvatar } from "@/components/chat/shared/conversation-avatar";
 import { ConversationSearch } from "@/components/chat/conversation-search";
-import { AttachmentFileBadge, ChatAttachmentView, AttachmentLightbox, FolderAttachmentView, ImageGrid, downloadChatAttachment } from "@/components/chat/messages/attachment-view";
+import { AttachmentFileBadge, ChatAttachmentView, AttachmentLightbox, FolderAttachmentView, ImageGrid, SelectedVideoAttachment, downloadChatAttachment, isVideoAttachment } from "@/components/chat/messages/attachment-view";
 import { MessageDeliveryIcon } from "@/components/chat/messages/message-status";
 import { MessageActionMenu } from "@/components/chat/messages/message-action-menu";
 import { MessageReactionList } from "@/components/chat/messages/message-reaction-list";
@@ -515,12 +515,14 @@ export function ChatHome() {
     const matches = draft.match(/(https?:\/\/[^\s<>"{}|\\^`[\]]+|www\.[^\s<>"{}|\\^`[\]]+)/gi);
     return matches ? Array.from(new Set(matches)) : [];
   }, [draft]);
-  const imageGallery = useMemo(
+  const mediaGallery = useMemo(
     () => messages.flatMap((message) =>
       message.recalled_at
         ? []
         : (message.attachments ?? []).filter(
-            (attachment) => attachment.file_kind === "image" && !attachment.recalled_at,
+            (attachment) =>
+              (attachment.file_kind === "image" || isVideoAttachment(attachment)) &&
+              !attachment.recalled_at,
           ),
     ),
     [messages],
@@ -2800,7 +2802,7 @@ export function ChatHome() {
               )}
             </form>
             {selectedAttachments.length > 0 ? (
-              <div aria-label="Tệp chờ gửi" className="mt-2 max-h-32 shrink-0 space-y-2 overflow-y-auto" role="list">
+              <div aria-label="Tệp chờ gửi" className="mt-2 max-h-56 shrink-0 space-y-2 overflow-y-auto" role="list">
                 {selectedFolders.map(([folderName, folderFiles]) => (
                   <section
                     aria-label={`Thư mục ${folderName} đã chọn`}
@@ -2879,8 +2881,27 @@ export function ChatHome() {
                     </div>
                   </section>
                 ) : null}
+                {selectedStandaloneFiles.some((attachment) => (
+                  isVideoAttachment(attachment) && attachment.local_file !== activeVoicePreview?.file
+                )) ? (
+                  <div className="flex flex-wrap gap-2">
+                    {selectedStandaloneFiles
+                      .filter((attachment) => isVideoAttachment(attachment) && attachment.local_file !== activeVoicePreview?.file)
+                      .map((attachment) => (
+                        <SelectedVideoAttachment
+                          attachment={attachment}
+                          key={attachment.id}
+                          onOpenPreview={setLightboxAttachment}
+                          onRemove={() => removeSelectedFile(attachment.id)}
+                          statusLabel={getSelectedAttachmentStatus(attachment)}
+                        />
+                      ))}
+                  </div>
+                ) : null}
                 {selectedStandaloneFiles.filter((attachment) => (
-                  attachment.file_kind !== "image" && attachment.local_file !== activeVoicePreview?.file
+                  attachment.file_kind !== "image" &&
+                  !isVideoAttachment(attachment) &&
+                  attachment.local_file !== activeVoicePreview?.file
                 )).map((attachment) => (
                   <div
                     className="flex min-w-0 max-w-full items-center gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-3 py-2"
@@ -3064,35 +3085,54 @@ export function ChatHome() {
           ) : null}
         </section>
       </div>
-      {lightboxAttachment ? (
-        <AttachmentLightbox
-          attachment={lightboxAttachment}
-          attachments={imageGallery}
-          canRecall={(targetAttachment) => {
-            if (targetAttachment.recalled_at) return false;
-            if (targetAttachment.sender_id === currentUserId) return true;
-            const ownerMessage = findAttachmentMessage(targetAttachment);
-            return Boolean(ownerMessage && ownerMessage.sender_id === currentUserId);
-          }}
-          onClose={() => setLightboxAttachment(null)}
-          onForward={(forwardedAttachment) => {
-            setForwardError(null);
-            setForwardTarget([buildSingleAttachmentForwardTarget(forwardedAttachment)]);
-            setLightboxAttachment(null);
-          }}
-          onHideForMe={async (targetAttachment) => {
-            const ownerMessage = findAttachmentMessage(targetAttachment);
-            if (!ownerMessage) return;
-            await hideAttachmentForMe(ownerMessage, targetAttachment);
-          }}
-          onRecall={async (targetAttachment) => {
-            const ownerMessage = findAttachmentMessage(targetAttachment);
-            if (!ownerMessage) return;
-            await recallAttachment(ownerMessage, targetAttachment);
-          }}
-          onSendEditedImage={sendEditedImage}
-        />
-      ) : null}
+      {lightboxAttachment ? (() => {
+        const isStagedPreview = selectedAttachments.some((item) => item.id === lightboxAttachment.id);
+        return (
+          <AttachmentLightbox
+            attachment={lightboxAttachment}
+            attachments={isStagedPreview ? [lightboxAttachment] : mediaGallery}
+            canRecall={
+              isStagedPreview
+                ? undefined
+                : (targetAttachment) => {
+                    if (targetAttachment.recalled_at) return false;
+                    if (targetAttachment.sender_id === currentUserId) return true;
+                    const ownerMessage = findAttachmentMessage(targetAttachment);
+                    return Boolean(ownerMessage && ownerMessage.sender_id === currentUserId);
+                  }
+            }
+            onClose={() => setLightboxAttachment(null)}
+            onForward={
+              isStagedPreview
+                ? undefined
+                : (forwardedAttachment) => {
+                    setForwardError(null);
+                    setForwardTarget([buildSingleAttachmentForwardTarget(forwardedAttachment)]);
+                    setLightboxAttachment(null);
+                  }
+            }
+            onHideForMe={
+              isStagedPreview
+                ? undefined
+                : async (targetAttachment) => {
+                    const ownerMessage = findAttachmentMessage(targetAttachment);
+                    if (!ownerMessage) return;
+                    await hideAttachmentForMe(ownerMessage, targetAttachment);
+                  }
+            }
+            onRecall={
+              isStagedPreview
+                ? undefined
+                : async (targetAttachment) => {
+                    const ownerMessage = findAttachmentMessage(targetAttachment);
+                    if (!ownerMessage) return;
+                    await recallAttachment(ownerMessage, targetAttachment);
+                  }
+            }
+            onSendEditedImage={isStagedPreview ? undefined : sendEditedImage}
+          />
+        );
+      })() : null}
       {forwardTarget ? (
         <MessageForwardDialog
           busy={isForwardingMessage}
