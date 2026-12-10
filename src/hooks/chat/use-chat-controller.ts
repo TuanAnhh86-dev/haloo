@@ -37,8 +37,10 @@ import {
 import { createClient, type SupabaseBrowserClient } from "@/lib/supabase/client";
 import {
   addMessageReaction,
+  hideAttachmentForUser,
   hideMessageForUser,
   loadMessageInteractions,
+  recallAttachment as persistRecallAttachment,
   removeMessageReactions,
   recallMessage as persistRecallMessage,
   toggleConversationPin,
@@ -921,7 +923,7 @@ export function useChatController() {
           setMessages((current) =>
             mergeConversationMessages(current, [incomingMessage], conversationId),
           );
-          void attachMessageFiles(client, conversationId, [incomingMessage]).then(
+          void attachMessageFiles(client, conversationId, [incomingMessage], userId).then(
             ([messageWithAttachments]) => {
               if (!isActive || !messageWithAttachments) return;
               loadedMessagesRef.current = mergeConversationMessages(
@@ -1022,11 +1024,64 @@ export function useChatController() {
           if (row.conversation_id !== conversationId || typeof row.message_id !== "string") return;
           const message = (loadedMessagesRef.current ?? []).find((item) => item.id === row.message_id);
           if (!message) return;
-          void attachMessageFiles(client, conversationId, [message]).then(([messageWithAttachments]) => {
+          void attachMessageFiles(client, conversationId, [message], userId).then(([messageWithAttachments]) => {
             if (!isActive || !messageWithAttachments) return;
             loadedMessagesRef.current = mergeConversationMessages(loadedMessagesRef.current ?? [], [messageWithAttachments], conversationId);
             setMessages((current) => mergeConversationMessages(current, [messageWithAttachments], conversationId));
           });
+        },
+      )
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "message_attachments", filter: `conversation_id=eq.${conversationId}` },
+        (payload) => {
+          if (!isActive) return;
+          const row = payload.new as Record<string, unknown>;
+          if (
+            row.conversation_id !== conversationId ||
+            typeof row.id !== "string" ||
+            typeof row.message_id !== "string"
+          ) {
+            return;
+          }
+          const recalledAt = typeof row.recalled_at === "string" ? row.recalled_at : null;
+          const applyAttachmentUpdate = (items: ChatMessage[]) =>
+            items.map((item) =>
+              item.id === row.message_id
+                ? {
+                    ...item,
+                    attachments: (item.attachments ?? []).map((att) =>
+                      att.id === row.id ? { ...att, recalled_at: recalledAt } : att,
+                    ),
+                  }
+                : item,
+            );
+          loadedMessagesRef.current = applyAttachmentUpdate(loadedMessagesRef.current ?? []);
+          setMessages(applyAttachmentUpdate);
+        },
+      )
+      .on(
+        "postgres_changes",
+        { event: "INSERT", schema: "public", table: "attachment_hidden_for_users", filter: `conversation_id=eq.${conversationId}` },
+        (payload) => {
+          if (!isActive) return;
+          const row = payload.new as Record<string, unknown>;
+          if (row.user_id !== userId || typeof row.attachment_id !== "string") return;
+          const stripHiddenAttachment = (items: ChatMessage[]) =>
+            items.flatMap((item) => {
+              if (!(item.attachments ?? []).some((att) => att.id === row.attachment_id)) {
+                return [item];
+              }
+              const nextAttachments = (item.attachments ?? []).filter(
+                (att) => att.id !== row.attachment_id,
+              );
+              if (nextAttachments.length === 0 && !item.body.trim() && !item.recalled_at) {
+                return [];
+              }
+              return [{ ...item, attachments: nextAttachments }];
+            });
+          loadedMessagesRef.current = stripHiddenAttachment(loadedMessagesRef.current ?? []);
+          setMessages(stripHiddenAttachment);
         },
       )
       .on(
@@ -1946,6 +2001,72 @@ export function useChatController() {
     }
   }
 
+  async function recallAttachment(message: ChatMessage, attachment: ChatAttachment) {
+    if (message.sender_id !== currentUserId || message.local_send_state || attachment.recalled_at) return;
+    if ((message.attachments ?? []).length <= 1 && !message.body.trim()) {
+      await recallOwnMessage(message);
+      return;
+    }
+    const client = createClient();
+    if (!client) return;
+    const recalledAt = new Date().toISOString();
+    const updateAttachments = (items: ChatMessage[]) =>
+      items.map((item) =>
+        item.id === message.id
+          ? {
+              ...item,
+              attachments: (item.attachments ?? []).map((att) =>
+                att.id === attachment.id ? { ...att, recalled_at: recalledAt } : att,
+              ),
+            }
+          : item,
+      );
+    setMessages(updateAttachments);
+    loadedMessagesRef.current = updateAttachments(loadedMessagesRef.current ?? []);
+    try {
+      await persistRecallAttachment(client, message.conversation_id, attachment.id);
+    } catch (error) {
+      const revertAttachments = (items: ChatMessage[]) =>
+        items.map((item) =>
+          item.id === message.id
+            ? {
+                ...item,
+                attachments: (item.attachments ?? []).map((att) =>
+                  att.id === attachment.id ? { ...att, recalled_at: attachment.recalled_at ?? null } : att,
+                ),
+              }
+            : item,
+        );
+      setMessages(revertAttachments);
+      loadedMessagesRef.current = revertAttachments(loadedMessagesRef.current ?? []);
+      setActionError(describeSupabaseError(error));
+    }
+  }
+
+  async function hideAttachmentForMe(message: ChatMessage, attachment: ChatAttachment) {
+    if (!currentUserId || message.local_send_state) return;
+    if ((message.attachments ?? []).length <= 1 && !message.body.trim()) {
+      await deleteMessageForMe(message);
+      return;
+    }
+    const client = createClient();
+    if (!client) return;
+    try {
+      await hideAttachmentForUser(client, message.conversation_id, attachment.id, currentUserId);
+      const stripAttachment = (items: ChatMessage[]) =>
+        items.flatMap((item) => {
+          if (item.id !== message.id) return [item];
+          const nextAttachments = (item.attachments ?? []).filter((att) => att.id !== attachment.id);
+          if (nextAttachments.length === 0 && !item.body.trim() && !item.recalled_at) return [];
+          return [{ ...item, attachments: nextAttachments }];
+        });
+      setMessages(stripAttachment);
+      loadedMessagesRef.current = stripAttachment(loadedMessagesRef.current ?? []);
+    } catch (error) {
+      setActionError(describeSupabaseError(error));
+    }
+  }
+
   const navigateToMessage = useCallback(async (messageId: string) => {
     shouldScrollToLatestRef.current = false;
     const scrollTargetBehavior = (): ScrollBehavior =>
@@ -1966,7 +2087,7 @@ export function useChatController() {
           .select("id, conversation_id, sender_id, client_message_id, body, created_at, reply_to_message_id, forwarded_from_message_id, recalled_at")
           .eq("id", messageId).eq("conversation_id", conversationId).maybeSingle();
         if (!error && data && (activeIdRef.current ?? activeId) === conversationId) {
-          const [messageWithAttachments] = await attachMessageFiles(client, conversationId, [data as ChatMessage]);
+          const [messageWithAttachments] = await attachMessageFiles(client, conversationId, [data as ChatMessage], currentUserId);
           loadedMessagesRef.current = mergeConversationMessages(loadedMessagesRef.current ?? [], [messageWithAttachments], conversationId);
           setMessages((current) => mergeConversationMessages(current, [messageWithAttachments], conversationId));
           window.requestAnimationFrame(() => {
@@ -1986,7 +2107,7 @@ export function useChatController() {
       setHighlightedMessageId((current) => (current === messageId ? null : current));
       highlightTimeoutRef.current = null;
     }, 2200);
-  }, [activeId]);
+  }, [activeId, currentUserId]);
 
   async function forwardSingleMessage(message: ChatMessage, conversationIds: string[]) {
     if (!currentUserId || !message.id || message.local_send_state || message.recalled_at) {
@@ -2002,10 +2123,15 @@ export function useChatController() {
     if (sourceError) throw sourceError;
     if (!currentSource || currentSource.recalled_at) throw new Error("Tin nhắn đã bị thu hồi và không thể chuyển tiếp.");
 
+    const sourceAttachments = (message.attachments ?? []).filter((attachment) => !attachment.recalled_at);
+    if (!message.body.trim() && sourceAttachments.length === 0) {
+      throw new Error("Tệp đã bị thu hồi và không thể chuyển tiếp.");
+    }
+    const attachmentKey = sourceAttachments.map((attachment) => attachment.id).join(",");
     const operationKeys: string[] = [];
     for (const targetConversationId of conversationIds) {
       if (targetConversationId === message.conversation_id) continue;
-      const operationKey = `${message.id}:${targetConversationId}`;
+      const operationKey = `${message.id}:${attachmentKey}:${targetConversationId}`;
       operationKeys.push(operationKey);
       let operation = forwardOperationsRef.current.get(operationKey);
       if (!operation) {
@@ -2013,8 +2139,8 @@ export function useChatController() {
         forwardOperationsRef.current.set(operationKey, operation);
       }
       const copiedAttachments: ChatAttachment[] = [];
-      for (let index = 0; index < (message.attachments ?? []).length; index += 1) {
-        const sourceAttachment = message.attachments![index];
+      for (let index = 0; index < sourceAttachments.length; index += 1) {
+        const sourceAttachment = sourceAttachments[index];
         const id = operation.attachmentIds[index] ?? crypto.randomUUID();
         operation.attachmentIds[index] = id;
         const storagePath = `${targetConversationId}/${currentUserId}/${operation.clientMessageId}/${id}`;
@@ -2926,7 +3052,7 @@ export function useChatController() {
     retryMessageLoad, loadOlderMessages, copyMessage, enqueueMessage,
     openDirectConversation, queueSelectedFiles, sendFilesDirectly, sendEditedImage, sendVoiceMessage, removeSelectedFile, removeSelectedFolder, handleSend,
     reactToMessage, addReactionToMessage, updateQuickReactionEmojis, resetQuickReactionEmojis,
-    togglePin, recallOwnMessage, deleteMessageForMe,
+    togglePin, recallOwnMessage, deleteMessageForMe, recallAttachment, hideAttachmentForMe,
     forwardMessageToConversations, navigateToMessage,
     selectMessageForForward, startForwardSelectedMessages, clearSelectedMessages,
     copySelectedMessages, saveMessageAttachments, saveSelectedFolders,

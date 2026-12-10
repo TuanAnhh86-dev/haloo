@@ -12,7 +12,7 @@ function hasMissingInteractionColumns(error: { code?: string; message?: string }
 
 function hasMissingAudioDurationColumn(error: { code?: string; message?: string } | null) {
   return (error?.code === "42703" || error?.code === "PGRST204") &&
-    /duration_seconds/.test(error.message ?? "");
+    /duration_seconds|recalled_at/.test(error.message ?? "");
 }
 
 function normalizeMessageRows(rows: unknown[] | null) {
@@ -33,7 +33,7 @@ export async function fetchMessageAttachments(
 
   const result = await supabase
     .from("message_attachments")
-    .select("id, conversation_id, message_id, sender_id, sort_order, file_name, file_size, mime_type, storage_path, file_kind, duration_seconds, folder_name, relative_path, created_at")
+    .select("id, conversation_id, message_id, sender_id, sort_order, file_name, file_size, mime_type, storage_path, file_kind, duration_seconds, folder_name, relative_path, created_at, recalled_at")
     .eq("conversation_id", conversationId)
     .in("message_id", messageIds)
     .order("sort_order", { ascending: true });
@@ -92,10 +92,46 @@ export async function attachMessageFiles(
     conversationId,
     visibleMessages.map((message) => message.id),
   );
-  return visibleMessages.map((message) => ({
-    ...message,
-    attachments: attachmentMap.get(message.id) ?? [],
-  }));
+  const hiddenAttachmentIds = new Set<string>();
+  try {
+    const hiddenAttachmentsQuery = userId
+      ? supabase
+          .from("attachment_hidden_for_users")
+          .select("attachment_id")
+          .eq("conversation_id", conversationId)
+          .eq("user_id", userId)
+      : supabase
+          .from("attachment_hidden_for_users")
+          .select("attachment_id")
+          .eq("conversation_id", conversationId);
+    const hiddenAttResult = await hiddenAttachmentsQuery;
+    if (!hiddenAttResult.error) {
+      for (const row of hiddenAttResult.data ?? []) {
+        if (typeof row.attachment_id === "string") hiddenAttachmentIds.add(row.attachment_id);
+      }
+    }
+  } catch {
+    // Gracefully skip before attachment_hidden_for_users migration is applied
+  }
+
+  return visibleMessages.flatMap((message) => {
+    const allAttachments = attachmentMap.get(message.id) ?? [];
+    const remainingAttachments = allAttachments.filter(
+      (attachment) => !hiddenAttachmentIds.has(attachment.id),
+    );
+    if (
+      allAttachments.length > 0 &&
+      remainingAttachments.length === 0 &&
+      !message.body?.trim() &&
+      !message.recalled_at
+    ) {
+      return [];
+    }
+    return [{
+      ...message,
+      attachments: remainingAttachments,
+    }];
+  });
 }
 
 export async function fetchRecentMessages(

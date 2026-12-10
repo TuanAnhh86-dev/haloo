@@ -49,6 +49,7 @@ export type ChatAttachment = {
   folder_name?: string | null;
   relative_path?: string | null;
   created_at?: string;
+  recalled_at?: string | null;
   local_file?: File;
   local_send_state?: AttachmentSendState;
   local_error?: string;

@@ -14,6 +14,7 @@ export const ATTACHMENT_MIME_TYPES = new Set([
   "image/jpeg", "image/png", "image/gif", "image/webp", "image/avif", "image/heic",
   "video/mp4", "video/webm", "video/quicktime",
   "video/x-msvideo", "video/x-matroska", "video/x-ms-wmv", "video/3gpp",
+  "video/hevc", "video/h264", "video/x-m4v", "video/mpeg", "video/ogg",
   "audio/mpeg", "audio/mp4", "audio/wav", "audio/ogg", "audio/webm",
   "application/pdf", "application/msword",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -200,6 +201,7 @@ export function resolveAttachmentMimeType(file: File) {
     suppliedType === "image/jpg" ? "image/jpeg" :
     suppliedType === "audio/mp3" ? "audio/mpeg" :
     suppliedType === "audio/x-wav" ? "audio/wav" :
+    suppliedType === "video/x-m4v" ? "video/mp4" :
     suppliedType === "application/x-zip-compressed" ? "application/zip" :
     suppliedType;
 

@@ -227,11 +227,11 @@ button:not(:disabled) {
   transition-timing-function: var(--motion-ease-standard);
 }
 
-:where(button:not(:disabled):hover) {
+:where(button:not(:disabled):not([data-static-button="true"]):hover) {
   translate: 0 -1px;
 }
 
-:where(button:not(:disabled):active) {
+:where(button:not(:disabled):not([data-static-button="true"]):active) {
   translate: 0 0;
   scale: 0.98;
 }
@@ -804,6 +804,32 @@ button.motion-card {
     opacity: 1 !important;
     pointer-events: auto !important;
   }
+
+  [data-attachment-action-toolbar] {
+    top: auto !important;
+    right: auto !important;
+    bottom: calc(100% + 0.4rem) !important;
+    left: 0 !important;
+    transform: none !important;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  [data-message-interaction][data-message-side="own"] [data-attachment-action-toolbar] {
+    right: 0 !important;
+    left: auto !important;
+  }
+
+  [data-attachment-item][data-actions-open="true"] [data-attachment-action-toolbar] {
+    opacity: 1 !important;
+    pointer-events: auto !important;
+  }
+}
+
+[data-message-interaction]:has([data-attachment-item]:hover) [data-message-action-toolbar],
+[data-message-interaction]:has([data-attachment-item][data-actions-open="true"]) [data-message-action-toolbar] {
+  opacity: 0 !important;
+  pointer-events: none !important;
 }
 
 [data-message-interaction][data-menu-placement="above"] [data-message-action-menu] {

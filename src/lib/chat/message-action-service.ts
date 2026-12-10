@@ -1,4 +1,4 @@
-﻿import type { SupabaseBrowserClient } from "@/lib/supabase/client";
+import type { SupabaseBrowserClient } from "@/lib/supabase/client";
 import type { ChatMessage } from "@/types/chat";
 
 export type MessageReaction = {
@@ -118,6 +118,23 @@ export async function recallMessage(
   if (!data) throw new Error("Tin nhắn không còn khả dụng để thu hồi.");
 }
 
+export async function recallAttachment(
+  client: SupabaseBrowserClient,
+  conversationId: string,
+  attachmentId: string,
+) {
+  const { data, error } = await client
+    .from("message_attachments")
+    .update({ recalled_at: new Date().toISOString() })
+    .eq("id", attachmentId)
+    .eq("conversation_id", conversationId)
+    .is("recalled_at", null)
+    .select("id, recalled_at")
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) throw new Error("Tệp không còn khả dụng để thu hồi.");
+}
+
 export async function hideMessageForUser(
   client: SupabaseBrowserClient,
   conversationId: string,
@@ -127,6 +144,18 @@ export async function hideMessageForUser(
   const { error } = await client
     .from("message_hidden_for_users")
     .insert({ conversation_id: conversationId, message_id: messageId, user_id: userId });
+  if (error && error.code !== "23505") throw error;
+}
+
+export async function hideAttachmentForUser(
+  client: SupabaseBrowserClient,
+  conversationId: string,
+  attachmentId: string,
+  userId: string,
+) {
+  const { error } = await client
+    .from("attachment_hidden_for_users")
+    .insert({ conversation_id: conversationId, attachment_id: attachmentId, user_id: userId });
   if (error && error.code !== "23505") throw error;
 }
 

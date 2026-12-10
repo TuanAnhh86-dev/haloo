@@ -32,6 +32,11 @@ export function MessageActionMenu({
   onResetQuickReactions,
   onToggleMenu,
   onClose,
+  scope = "message",
+  supportsSaveOverride,
+  supportsCopyOverride,
+  saveLabelOverride,
+  deleteLabel,
 }: {
   message: ChatMessage;
   isOpen: boolean;
@@ -56,6 +61,11 @@ export function MessageActionMenu({
   onResetQuickReactions: () => void;
   onToggleMenu: () => void;
   onClose: () => void;
+  scope?: "message" | "attachment";
+  supportsSaveOverride?: boolean;
+  supportsCopyOverride?: boolean;
+  saveLabelOverride?: string;
+  deleteLabel?: string;
 }) {
   const reactions = useMessageReactions(message.id);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -77,21 +87,27 @@ export function MessageActionMenu({
   const [menuPlacement, setMenuPlacement] = useState<"below" | "above">("below");
   const isFolderMessage = Boolean(message.attachments?.some((attachment) => attachment.folder_name));
   const imageCount = message.attachments?.filter((attachment) => attachment.file_kind === "image").length ?? 0;
-  const supportsSave = isFolderMessage || imageCount > 0;
-  const supportsCopy = !supportsSave && Boolean(message.body);
-  const saveLabel = isFolderMessage && imageCount > 0
-    ? "Lưu tệp đính kèm"
-    : imageCount > 1
-      ? `Lưu ${imageCount} ảnh`
-      : imageCount === 1
-        ? "Lưu ảnh"
-        : "Lưu thư mục";
+  const isAttachmentScope = scope === "attachment";
+  const supportsSave = supportsSaveOverride ?? (isFolderMessage || imageCount > 0);
+  const supportsCopy = supportsCopyOverride ?? (!supportsSave && Boolean(message.body));
+  const saveLabel =
+    saveLabelOverride ??
+    (isFolderMessage && imageCount > 0
+      ? "Lưu tệp đính kèm"
+      : imageCount > 1
+        ? `Lưu ${imageCount} ảnh`
+        : imageCount === 1
+          ? "Lưu ảnh"
+          : "Lưu thư mục");
+  const resolvedDeleteLabel = deleteLabel ?? (isAttachmentScope ? "Thu hồi ở phía bạn" : "Xóa ở phía bạn");
 
   useEffect(() => {
     if (!isOpen && !pickerOpen && !isQuickReactionPickerOpen) return;
     function onPointerDown(event: PointerEvent) {
       const target = event.target;
-      const interactionRegion = rootRef.current?.closest<HTMLElement>("[data-message-interaction]");
+      const interactionRegion = rootRef.current?.closest<HTMLElement>(
+        isAttachmentScope ? "[data-attachment-item]" : "[data-message-interaction]",
+      );
       if (
         target instanceof Node &&
         (
@@ -122,7 +138,7 @@ export function MessageActionMenu({
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [isOpen, pickerOpen, isQuickReactionPickerOpen, onClose]);
+  }, [isAttachmentScope, isOpen, pickerOpen, isQuickReactionPickerOpen, onClose]);
 
   useEffect(() => () => {
     if (burstTimeoutRef.current !== null) window.clearTimeout(burstTimeoutRef.current);
@@ -132,7 +148,9 @@ export function MessageActionMenu({
   const toolbarPlacement = isOwn ? "right-full mr-1.5" : "left-full ml-1.5";
   const currentUserReaction = reactions.find((reaction) => reaction.user_id === currentUserId);
   const quickButtonEmoji = currentUserReaction?.reaction_emoji ?? "❤️";
-  const reveal = "pointer-events-none opacity-0 group-hover/message:pointer-events-auto group-hover/message:opacity-100 group-focus-within/message:pointer-events-auto group-focus-within/message:opacity-100";
+  const reveal = isAttachmentScope
+    ? "pointer-events-none opacity-0 group-hover/att:pointer-events-auto group-hover/att:opacity-100 group-focus-within/att:pointer-events-auto group-focus-within/att:opacity-100"
+    : "pointer-events-none opacity-0 group-hover/message:pointer-events-auto group-hover/message:opacity-100 group-focus-within/message:pointer-events-auto group-focus-within/message:opacity-100";
 
   useLayoutEffect(() => {
     if (!isQuickReactionPickerOpen) return;
@@ -170,7 +188,9 @@ export function MessageActionMenu({
   if (message.local_send_state || message.recalled_at) return null;
 
   function toggleActionsMenu() {
-    const region = rootRef.current?.closest<HTMLElement>("[data-message-interaction]");
+    const region = rootRef.current?.closest<HTMLElement>(
+      isAttachmentScope ? "[data-attachment-item]" : "[data-message-interaction]",
+    );
     const scroll = region?.closest<HTMLElement>("[data-message-scroll]");
     const anchor = menuAnchorRef.current?.querySelector("button");
     if (region && scroll && anchor) {
@@ -255,16 +275,28 @@ export function MessageActionMenu({
       ref={rootRef}
       onPointerDown={(event) => event.stopPropagation()}
     >
-      <div data-message-action-toolbar="true" data-message-hover-control="true" data-reaction-picker-open={isQuickReactionPickerOpen ? "true" : undefined} className={`absolute ${toolbarPlacement} top-1/2 z-[90] flex -translate-y-1/2 flex-row gap-1.5 transition-opacity duration-100 ${reveal} ${isOpen ? "pointer-events-auto opacity-100" : ""}`}>
+      <div
+        data-message-action-toolbar={isAttachmentScope ? undefined : "true"}
+        data-attachment-action-toolbar={isAttachmentScope ? "true" : undefined}
+        data-message-hover-control="true"
+        data-reaction-picker-open={isQuickReactionPickerOpen ? "true" : undefined}
+        className={`absolute ${toolbarPlacement} top-1/2 z-[90] flex -translate-y-1/2 flex-row gap-1.5 transition-opacity duration-100 ${reveal} ${
+          isOpen || isQuickReactionPickerOpen || pickerOpen ? "pointer-events-auto opacity-100" : ""
+        }`}
+      >
         <div className="relative" ref={menuAnchorRef}>
           <ActionButton ariaExpanded={isOpen} label="Thao tác khác" onClick={() => { if (isOpen) setPickerOpen(false); toggleActionsMenu(); }}>
             <Icon className="size-[18px]" name="more" />
           </ActionButton>
           {isOpen ? (
             <div
-              aria-label="Thao tác tin nhắn"
+              aria-label={isAttachmentScope ? "Thao tác tệp đính kèm" : "Thao tác tin nhắn"}
               data-message-action-menu="true"
-              className={`absolute ${isOwn ? "left-0" : "right-0"} ${
+              className={`absolute ${
+                isOwn
+                  ? "right-0 md:right-auto md:left-0"
+                  : "left-0 md:left-auto md:right-0"
+              } ${
                 menuPlacement === "above" ? "bottom-full mb-1.5" : "top-full mt-1.5"
               } z-50 w-[min(13rem,calc(100vw-2rem))] overflow-y-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-1 shadow-2xl`}
               role="menu"
@@ -276,7 +308,7 @@ export function MessageActionMenu({
               {canSelectForBulk ? <Action label="Chọn nhiều tin nhắn" onClick={() => { setPickerOpen(false); onSelectForForward(); }} /> : null}
               <Action disabled={isPinned && !canUnpin} label={isPinned ? canUnpin ? "Bỏ ghim" : "Đã ghim bởi thành viên khác" : "Ghim tin nhắn"} onClick={() => { setPickerOpen(false); onPin(); }} />
               {isOwn ? <Action label="Thu hồi" onClick={() => { setPickerOpen(false); onRecall(); }} /> : null}
-              <Action label="Xóa ở phía bạn" onClick={() => { setPickerOpen(false); onDelete(); }} />
+              <Action label={resolvedDeleteLabel} onClick={() => { setPickerOpen(false); onDelete(); }} />
             </div>
           ) : null}
         </div>

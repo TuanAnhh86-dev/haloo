@@ -34,15 +34,17 @@ function setCachedSignedUrl(path: string, url: string, expiresInSeconds = 3600) 
 }
 
 function useAttachmentUrl(attachment: ChatAttachment, enabled: boolean) {
+  const canLoad = enabled && !attachment.recalled_at;
   const sourceKey = [
     attachment.id,
     attachment.storage_path,
+    attachment.recalled_at ?? "",
     attachment.local_file
       ? `${attachment.local_file.name}:${attachment.local_file.size}:${attachment.local_file.lastModified}`
       : "",
-    enabled ? "enabled" : "disabled",
+    canLoad ? "enabled" : "disabled",
   ].join(":");
-  const cachedUrl = enabled && attachment.storage_path ? getCachedSignedUrl(attachment.storage_path) : null;
+  const cachedUrl = canLoad && attachment.storage_path ? getCachedSignedUrl(attachment.storage_path) : null;
   const [result, setResult] = useState<{
     sourceKey: string;
     url: string | null;
@@ -52,7 +54,7 @@ function useAttachmentUrl(attachment: ChatAttachment, enabled: boolean) {
   useEffect(() => {
     let isActive = true;
     let objectUrl: string | null = null;
-    if (!enabled) return;
+    if (!canLoad) return;
 
     if (attachment.local_file) {
       objectUrl = URL.createObjectURL(attachment.local_file);
@@ -101,12 +103,49 @@ function useAttachmentUrl(attachment: ChatAttachment, enabled: boolean) {
       isActive = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [attachment.id, attachment.local_file, attachment.storage_path, cachedUrl, enabled, sourceKey]);
+  }, [attachment.id, attachment.local_file, attachment.storage_path, cachedUrl, canLoad, sourceKey]);
 
   const isCurrent = result?.sourceKey === sourceKey;
-  const url = cachedUrl ?? (isCurrent ? result.url : null);
-  const loadError = !cachedUrl && isCurrent ? result.loadError : false;
-  return { url, isLoading: enabled && !url && !loadError, loadError };
+  const url = canLoad ? (cachedUrl ?? (isCurrent ? result.url : null)) : null;
+  const loadError = canLoad && !cachedUrl && isCurrent ? result.loadError : false;
+  return { url, isLoading: canLoad && !url && !loadError, loadError };
+}
+
+export async function downloadChatAttachment(attachment: ChatAttachment): Promise<boolean> {
+  if (attachment.recalled_at) return false;
+  if (attachment.local_file) {
+    const objectUrl = URL.createObjectURL(attachment.local_file);
+    const link = document.createElement("a");
+    link.href = objectUrl;
+    link.download = attachment.file_name;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    return true;
+  }
+  const client = createClient();
+  if (!client || !attachment.storage_path) return false;
+  try {
+    const { data, error } = await client.storage
+      .from(CHAT_ATTACHMENT_BUCKET)
+      .createSignedUrl(attachment.storage_path, 60 * 60, {
+        download: attachment.file_name,
+      });
+    if (error || !data?.signedUrl) {
+      return false;
+    }
+
+    const link = document.createElement("a");
+    link.href = data.signedUrl;
+    link.rel = "noopener";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function formatAudioTime(seconds: number) {
@@ -611,30 +650,33 @@ function VideoAttachmentPlayer({
         </div>
       ) : null}
       {!isPlaying && !isScrubbing && !playbackError && !hasUndecodableVideo ? (
-        <button
-          aria-label={hasEnded ? `Phát lại ${fileName}` : `Phát ${fileName}`}
-          className="absolute left-1/2 top-1/2 grid size-12 -translate-x-1/2 -translate-y-1/2 place-items-center text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-          onClick={(event) => {
-            event.stopPropagation();
-            togglePlay();
-          }}
-          type="button"
-        >
-          {hasEnded ? (
-            <Icon className="size-8" name="replay" />
-          ) : (
-            <svg
-              aria-hidden="true"
-              className="size-9 fill-current"
-              stroke="rgba(0, 0, 0, 0.45)"
-              strokeLinejoin="round"
-              strokeWidth="0.9"
-              viewBox="0 0 24 24"
-            >
-              <path d="M7.5 6Q7.5 4.2 9.01 5.18L17.99 11.02Q19.5 12 17.99 12.98L9.01 18.82Q7.5 19.8 7.5 18Z" />
-            </svg>
-          )}
-        </button>
+        <div className="pointer-events-none absolute inset-0 grid place-items-center">
+          <button
+            aria-label={hasEnded ? `Phát lại ${fileName}` : `Phát ${fileName}`}
+            className="pointer-events-auto grid size-12 place-items-center rounded-full text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            data-static-button="true"
+            onClick={(event) => {
+              event.stopPropagation();
+              togglePlay();
+            }}
+            type="button"
+          >
+            {hasEnded ? (
+              <Icon className="size-8" name="replay" />
+            ) : (
+              <svg
+                aria-hidden="true"
+                className="size-9 fill-current"
+                stroke="rgba(0, 0, 0, 0.45)"
+                strokeLinejoin="round"
+                strokeWidth="0.9"
+                viewBox="0 0 24 24"
+              >
+                <path d="M7.5 6Q7.5 4.2 9.01 5.18L17.99 11.02Q19.5 12 17.99 12.98L9.01 18.82Q7.5 19.8 7.5 18Z" />
+              </svg>
+            )}
+          </button>
+        </div>
       ) : null}
       <div
         className={`absolute inset-x-0 bottom-0 bg-black/65 px-3 py-2 transition-opacity duration-150 ${
@@ -683,6 +725,7 @@ function VideoAttachmentPlayer({
             <button
               aria-label={isPlaying ? `Tạm dừng ${fileName}` : `Phát ${fileName}`}
               className="grid size-7 shrink-0 place-items-center rounded-full hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              data-static-button="true"
               onClick={togglePlay}
               type="button"
             >
@@ -698,6 +741,7 @@ function VideoAttachmentPlayer({
             <button
               aria-label={isMuted || volume === 0 ? "Bật âm thanh" : "Tắt âm thanh"}
               className="grid size-7 shrink-0 place-items-center rounded-full hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              data-static-button="true"
               onClick={toggleMute}
               type="button"
             >
@@ -737,6 +781,7 @@ function VideoAttachmentPlayer({
             <button
               aria-label={isFullscreen ? "Thu nhỏ video" : "Phóng to toàn màn hình"}
               className="grid size-7 shrink-0 place-items-center rounded-full hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              data-static-button="true"
               onClick={toggleFullscreen}
               type="button"
             >
@@ -781,6 +826,7 @@ export function ChatAttachmentView({
   compact = false,
   fillWidth = false,
   deliveryStatus,
+  mobileActionTrigger,
 }: {
   attachment: ChatAttachment;
   isPending: boolean;
@@ -793,6 +839,7 @@ export function ChatAttachmentView({
   compact?: boolean;
   fillWidth?: boolean;
   deliveryStatus?: React.ReactNode;
+  mobileActionTrigger?: React.ReactNode;
 }) {
   const previewRef = useRef<HTMLDivElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -821,12 +868,13 @@ export function ChatAttachmentView({
     () => buildVoiceWaveformBars(`${attachment.id}:${attachment.file_name}`),
     [attachment.file_name, attachment.id],
   );
+  const isRecalled = Boolean(attachment.recalled_at);
   const isAudio = attachment.mime_type.startsWith("audio/");
   const isActuallyVideo =
     (attachment.file_kind === "video" || attachment.mime_type.startsWith("video/")) &&
     (attachment.mime_type.startsWith("video/") ||
       /\.(mp4|m4v|webm|mov|mkv|avi|wmv|3gp)$/i.test(attachment.file_name));
-  const wantsPreview = isAudio || attachment.file_kind === "image" || isActuallyVideo;
+  const wantsPreview = !isRecalled && (isAudio || attachment.file_kind === "image" || isActuallyVideo);
   const { url, isLoading, loadError } = useAttachmentUrl(
     attachment,
     wantsPreview && (isPreviewVisible || Boolean(attachment.local_file)),
@@ -869,42 +917,44 @@ export function ChatAttachmentView({
 
   async function downloadAttachment() {
     if (attachment.local_file) {
-      const objectUrl = URL.createObjectURL(attachment.local_file);
-      const link = document.createElement("a");
-      link.href = objectUrl;
-      link.download = attachment.file_name;
-      document.body.append(link);
-      link.click();
-      link.remove();
-      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+      await downloadChatAttachment(attachment);
       return;
     }
-    const client = createClient();
-    if (!client || !attachment.storage_path) return;
     setIsDownloading(true);
     setDownloadError(false);
     try {
-      const { data, error } = await client.storage
-        .from(CHAT_ATTACHMENT_BUCKET)
-        .createSignedUrl(attachment.storage_path, 60 * 60, {
-          download: attachment.file_name,
-        });
-      if (error || !data?.signedUrl) {
-        setDownloadError(true);
-        return;
-      }
-
-      const link = document.createElement("a");
-      link.href = data.signedUrl;
-      link.rel = "noopener";
-      document.body.append(link);
-      link.click();
-      link.remove();
-    } catch {
-      setDownloadError(true);
+      const ok = await downloadChatAttachment(attachment);
+      if (!ok) setDownloadError(true);
     } finally {
       setIsDownloading(false);
     }
+  }
+
+  if (isRecalled) {
+    const recalledLabel =
+      attachment.file_kind === "image"
+        ? "Ảnh đã được thu hồi"
+        : isActuallyVideo
+          ? "Video đã được thu hồi"
+          : isAudio
+            ? "Tin nhắn thoại đã được thu hồi"
+            : "Tệp đã được thu hồi";
+    if (compact) {
+      return (
+        <div className="flex min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-xs italic text-white/60">
+          <span className="truncate">{recalledLabel}</span>
+        </div>
+      );
+    }
+    return (
+      <div
+        className={`grid place-items-center rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3.5 py-2.5 text-xs italic text-[var(--text-secondary)] ${
+          imageFrame ? "h-full w-full" : "w-fit max-w-[min(18rem,68vw)]"
+        }`}
+      >
+        {recalledLabel}
+      </div>
+    );
   }
 
   if (compact) {
@@ -1024,10 +1074,10 @@ export function ChatAttachmentView({
                   : "Video sẽ tải khi hiển thị"}
           </div>
         )}
-        <div className="flex items-center justify-between gap-3 px-2.5 py-1.5 text-xs text-white/80">
+        <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs text-white/80">
           <span className="min-w-0 truncate">{attachment.file_name}</span>
-          <span className="flex shrink-0 items-center gap-2">
-            <span>{isPending ? uploadStatus : formatFileSize(attachment.file_size)}</span>
+          <span className="flex shrink-0 items-center gap-1">
+            <span className="mr-0.5">{isPending ? uploadStatus : formatFileSize(attachment.file_size)}</span>
             {downloadError ? <span className="text-[var(--status-error)]" role="alert">Lỗi tải</span> : null}
             <button
               aria-label={`Tải xuống ${attachment.file_name}`}
@@ -1038,6 +1088,7 @@ export function ChatAttachmentView({
             >
               {isDownloading ? "…" : <Icon className="size-4" name="download" />}
             </button>
+            {mobileActionTrigger}
           </span>
         </div>
       </div>
@@ -1150,6 +1201,7 @@ export function ChatAttachmentView({
             <button
               aria-label={isAudioPlaying ? "Tạm dừng tin nhắn thoại" : "Phát tin nhắn thoại"}
               className="grid size-8 shrink-0 place-items-center rounded-full bg-transparent text-white transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              data-static-button="true"
               onClick={() => {
                 const audio = audioRef.current;
                 if (!audio) return;
@@ -1334,15 +1386,18 @@ export function ChatAttachmentView({
           <span className="mt-0.5 block text-[10px] text-[var(--status-error)]" role="alert">Không tải được tệp.</span>
         ) : null}
       </span>
-      <button
-        aria-label={`Tải xuống ${attachment.file_name}`}
-        className="grid size-9 shrink-0 place-items-center rounded-full text-white/80 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:opacity-60"
-        disabled={isDownloading || isPending || !attachment.storage_path}
-        onClick={() => void downloadAttachment()}
-        type="button"
-      >
-        {isDownloading ? "…" : <Icon className="size-4" name="download" />}
-      </button>
+      <span className="flex shrink-0 items-center gap-0.5">
+        <button
+          aria-label={`Tải xuống ${attachment.file_name}`}
+          className="grid size-9 shrink-0 place-items-center rounded-full text-white/80 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:opacity-60"
+          disabled={isDownloading || isPending || !attachment.storage_path}
+          onClick={() => void downloadAttachment()}
+          type="button"
+        >
+          {isDownloading ? "…" : <Icon className="size-4" name="download" />}
+        </button>
+        {mobileActionTrigger}
+      </span>
     </div>
   );
 }
@@ -1365,13 +1420,15 @@ export function ImageGrid({
     : shown.length === 2
       ? "aspect-[2/1]"
       : "aspect-[4/3] grid-rows-2";
+  const overflowTarget = attachments.slice(3).find((item) => !item.recalled_at) ?? null;
+  const remainingActiveCount = attachments.slice(4).filter((item) => !item.recalled_at).length;
   return (
     <div aria-label={`${attachments.length} ảnh`} className={`grid ${columns} ${albumLayout} ${shown.length > 1 ? "w-full" : ""} max-w-[min(20rem,72vw)] gap-1.5 overflow-hidden rounded-xl`}>
       {shown.map((attachment, index) => (
         <div className={`relative min-h-0 min-w-0 overflow-hidden rounded-lg bg-black/20 ${shown.length === 3 && index === 0 ? "row-span-2" : ""}`} key={attachment.id}>
           <ChatAttachmentView attachment={attachment} hideImageFileName imageFit="contain" imageFrame={shown.length > 1} isPending={isPending} onOpenImage={onOpenImage} onDoubleClickImage={onDoubleClickImage} />
-          {index === 3 && attachments.length > 4 ? (
-            <button aria-label={`Mở ảnh, còn ${attachments.length - 4} ảnh khác`} className="absolute inset-0 grid place-items-center bg-black/60 text-xl font-semibold text-white" onClick={() => onOpenImage(attachment)} type="button">+{attachments.length - 4}</button>
+          {index === 3 && remainingActiveCount > 0 && overflowTarget ? (
+            <button aria-label={`Mở ảnh, còn ${remainingActiveCount} ảnh khác`} className="absolute inset-0 grid place-items-center bg-black/60 text-xl font-semibold text-white" onClick={() => onOpenImage(overflowTarget)} type="button">+{remainingActiveCount}</button>
           ) : null}
         </div>
       ))}
@@ -1533,93 +1590,324 @@ export function FolderAttachmentView({
   );
 }
 
+const LIGHTBOX_EDITOR_COLORS = [
+  "#ff3b30",
+  "#ff9f0a",
+  "#ffd60a",
+  "#30d158",
+  "#0a84ff",
+  "#bf5af2",
+  "#ffffff",
+  "#111111",
+];
+const MAX_EDITOR_HISTORY_STEPS = 25;
+
 export function AttachmentLightbox({
   attachment,
   attachments = [attachment],
   onClose,
   onForward,
   onSendEditedImage,
+  canRecall,
+  onRecall,
+  onHideForMe,
 }: {
   attachment: ChatAttachment;
   attachments?: ChatAttachment[];
   onClose: () => void;
   onForward?: (attachment: ChatAttachment) => void;
   onSendEditedImage?: (file: File) => string | null;
+  canRecall?: (attachment: ChatAttachment) => boolean;
+  onRecall?: (attachment: ChatAttachment) => Promise<void>;
+  onHideForMe?: (attachment: ChatAttachment) => Promise<void>;
 }) {
   const { isClosing, closeWithAnimation } = useAnimatedClose(onClose);
-  const gallery = attachments.filter((item) => item.file_kind === "image");
-  const [index, setIndex] = useState(Math.max(0, gallery.findIndex((item) => item.id === attachment.id)));
-  const current = gallery[index] ?? attachment;
+  const gallery = useMemo(
+    () => attachments.filter((item) => item.file_kind === "image" && !item.recalled_at),
+    [attachments],
+  );
+  const [index, setIndex] = useState(
+    Math.max(0, gallery.findIndex((item) => item.id === attachment.id)),
+  );
+  const resolvedIndex = gallery.length === 0 ? 0 : Math.min(index, gallery.length - 1);
+  const current = gallery[resolvedIndex] ?? attachment;
   const { url, loadError, isLoading } = useAttachmentUrl(current, true);
   const imageRef = useRef<HTMLImageElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const textInputRef = useRef<HTMLInputElement>(null);
   const setCanvasElement = useCallback((canvas: HTMLCanvasElement | null) => {
     canvasRef.current = canvas;
     const image = imageRef.current;
     if (!canvas || !image?.naturalWidth) return;
-    canvas.width = image.naturalWidth;
-    canvas.height = image.naturalHeight;
+    if (canvas.width !== image.naturalWidth || canvas.height !== image.naturalHeight) {
+      canvas.width = image.naturalWidth;
+      canvas.height = image.naturalHeight;
+    }
   }, []);
   const [zoom, setZoom] = useState(1);
   const [rotation, setRotation] = useState(0);
+  const [isFlippedH, setIsFlippedH] = useState(false);
   const [color, setColor] = useState("#ff3b30");
-  const [brushSize, setBrushSize] = useState(5);
-  const [tool, setTool] = useState<"draw" | "erase" | "pan">("draw");
+  const [brushSize, setBrushSize] = useState(6);
+  const [tool, setTool] = useState<"draw" | "rect" | "text" | "erase" | "pan">("draw");
   const [isEditing, setIsEditing] = useState(false);
   const [isDrawing, setIsDrawing] = useState(false);
   const [isSendingEditedImage, setIsSendingEditedImage] = useState(false);
+  const [isDownloadingEditedImage, setIsDownloadingEditedImage] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
   const [undoStack, setUndoStack] = useState<ImageData[]>([]);
   const [redoStack, setRedoStack] = useState<ImageData[]>([]);
   const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [textDraft, setTextDraft] = useState<{ x: number; y: number; value: string } | null>(null);
+  const [pendingConfirmAction, setPendingConfirmAction] = useState<"recall" | "hide" | null>(null);
+  const [isBusyAttachmentAction, setIsBusyAttachmentAction] = useState(false);
   const pointerRef = useRef<{ x: number; y: number } | null>(null);
+  const lastDrawPointRef = useRef<{ x: number; y: number } | null>(null);
+  const rectStartRef = useRef<{ x: number; y: number } | null>(null);
+  const rectSnapshotRef = useRef<ImageData | null>(null);
+  const textSnapshotRef = useRef<ImageData | null>(null);
+
+  const resetTransformsAndHistory = useCallback(() => {
+    setZoom(1);
+    setRotation(0);
+    setIsFlippedH(false);
+    setPan({ x: 0, y: 0 });
+    setUndoStack([]);
+    setRedoStack([]);
+    setTextDraft(null);
+    rectStartRef.current = null;
+    rectSnapshotRef.current = null;
+    textSnapshotRef.current = null;
+    lastDrawPointRef.current = null;
+  }, []);
 
   const moveGallery = useCallback((delta: number) => {
     if (gallery.length < 2) return;
     setIndex((currentIndex) => (currentIndex + delta + gallery.length) % gallery.length);
-    setZoom(1);
-    setRotation(0);
-    setPan({ x: 0, y: 0 });
-    setUndoStack([]);
+    setPendingConfirmAction(null);
+    setEditError(null);
+    resetTransformsAndHistory();
+  }, [gallery.length, resetTransformsAndHistory]);
+
+  const pushUndoSnapshot = useCallback((snapshot: ImageData) => {
+    setUndoStack((currentStack) => [
+      ...currentStack.slice(-(MAX_EDITOR_HISTORY_STEPS - 1)),
+      snapshot,
+    ]);
     setRedoStack([]);
-  }, [gallery.length]);
+  }, []);
 
-  useEffect(() => {
-    function closeOnEscape(event: KeyboardEvent) {
-      if (event.key === "Escape") closeWithAnimation();
-      if (event.key === "ArrowLeft" && gallery.length > 1) moveGallery(-1);
-      if (event.key === "ArrowRight" && gallery.length > 1) moveGallery(1);
-    }
-    window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [closeWithAnimation, gallery.length, moveGallery]);
-
-  function saveCanvasState() {
+  const saveCanvasState = useCallback(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
-    const context = canvas.getContext("2d");
-    if (!context) return;
-    setUndoStack((currentStack) => [...currentStack, context.getImageData(0, 0, canvas.width, canvas.height)]);
-    setRedoStack([]);
-  }
+    const context = canvas?.getContext("2d");
+    if (!canvas || !context) return;
+    pushUndoSnapshot(context.getImageData(0, 0, canvas.width, canvas.height));
+  }, [pushUndoSnapshot]);
 
-  function undo() {
+  const undo = useCallback(() => {
     const canvas = canvasRef.current;
     const context = canvas?.getContext("2d");
     if (!canvas || !context || undoStack.length === 0) return;
-    setRedoStack((stack) => [...stack, context.getImageData(0, 0, canvas.width, canvas.height)]);
+    setRedoStack((stack) => [
+      ...stack.slice(-(MAX_EDITOR_HISTORY_STEPS - 1)),
+      context.getImageData(0, 0, canvas.width, canvas.height),
+    ]);
     const previous = undoStack.at(-1)!;
     context.putImageData(previous, 0, 0);
     setUndoStack((stack) => stack.slice(0, -1));
-  }
+  }, [undoStack]);
 
-  function redo() {
+  const redo = useCallback(() => {
     const canvas = canvasRef.current;
     const context = canvas?.getContext("2d");
     if (!canvas || !context || redoStack.length === 0) return;
-    setUndoStack((stack) => [...stack, context.getImageData(0, 0, canvas.width, canvas.height)]);
+    setUndoStack((stack) => [
+      ...stack.slice(-(MAX_EDITOR_HISTORY_STEPS - 1)),
+      context.getImageData(0, 0, canvas.width, canvas.height),
+    ]);
     context.putImageData(redoStack.at(-1)!, 0, 0);
     setRedoStack((stack) => stack.slice(0, -1));
+  }, [redoStack]);
+
+  const drawTextOnContext = useCallback((
+    context: CanvasRenderingContext2D,
+    canvas: HTMLCanvasElement,
+    x: number,
+    y: number,
+    rawText: string,
+    strokeColor: string,
+    sizePx: number,
+  ) => {
+    const displayW = Math.max(1, canvas.offsetWidth);
+    const scale = canvas.width / displayW;
+    const fontSize = Math.max(20, Math.round((sizePx * 2.4 + 16) * scale));
+    const lineHeight = Math.round(fontSize * 1.24);
+    const lines = rawText.split("\n");
+    const totalHeight = lines.length * lineHeight;
+    const startY = y - totalHeight / 2 + lineHeight / 2;
+
+    context.save();
+    context.globalCompositeOperation = "source-over";
+    context.font = `700 ${fontSize}px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+    context.textAlign = "center";
+    context.textBaseline = "middle";
+    context.lineJoin = "round";
+    context.lineWidth = Math.max(3, Math.round(fontSize * 0.14));
+    const isVeryDark = strokeColor.toLowerCase() === "#111111" || strokeColor.toLowerCase() === "#000000";
+    context.strokeStyle = isVeryDark ? "rgba(255, 255, 255, 0.9)" : "rgba(0, 0, 0, 0.72)";
+    context.fillStyle = strokeColor;
+
+    lines.forEach((line, lineIndex) => {
+      const lineY = startY + lineIndex * lineHeight;
+      context.strokeText(line, x, lineY);
+      context.fillText(line, x, lineY);
+    });
+    context.restore();
+  }, []);
+
+  const previewLiveText = useCallback((
+    draft: { x: number; y: number; value: string } | null,
+    strokeColor: string,
+    sizePx: number,
+  ) => {
+    const canvas = canvasRef.current;
+    const context = canvas?.getContext("2d");
+    const snapshot = textSnapshotRef.current;
+    if (!canvas || !context || !snapshot || !draft) return;
+    context.putImageData(snapshot, 0, 0);
+    if (draft.value.trim()) {
+      drawTextOnContext(context, canvas, draft.x, draft.y, draft.value, strokeColor, sizePx);
+    } else {
+      const markerRadius = Math.max(8, Math.round((canvas.width / Math.max(1, canvas.offsetWidth)) * 8));
+      context.save();
+      context.strokeStyle = strokeColor;
+      context.lineWidth = Math.max(2, markerRadius * 0.3);
+      context.beginPath();
+      context.arc(draft.x, draft.y, markerRadius, 0, Math.PI * 2);
+      context.stroke();
+      context.restore();
+    }
+  }, [drawTextOnContext]);
+
+  const cancelTextDraft = useCallback(() => {
+    const canvas = canvasRef.current;
+    const context = canvas?.getContext("2d");
+    if (canvas && context && textSnapshotRef.current) {
+      context.putImageData(textSnapshotRef.current, 0, 0);
+    }
+    textSnapshotRef.current = null;
+    setTextDraft(null);
+  }, []);
+
+  const commitTextDraft = useCallback(() => {
+    if (!textDraft) return;
+    const canvas = canvasRef.current;
+    const context = canvas?.getContext("2d");
+    const snapshot = textSnapshotRef.current;
+    if (canvas && context && snapshot) {
+      context.putImageData(snapshot, 0, 0);
+      if (textDraft.value.trim()) {
+        drawTextOnContext(context, canvas, textDraft.x, textDraft.y, textDraft.value, color, brushSize);
+        pushUndoSnapshot(snapshot);
+      }
+    }
+    textSnapshotRef.current = null;
+    setTextDraft(null);
+  }, [brushSize, color, drawTextOnContext, pushUndoSnapshot, textDraft]);
+
+  const textDraftKey = textDraft ? `${textDraft.x}:${textDraft.y}` : null;
+  useEffect(() => {
+    if (textDraftKey) {
+      window.requestAnimationFrame(() => textInputRef.current?.focus());
+    }
+  }, [textDraftKey]);
+
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if (
+        event.target instanceof HTMLInputElement ||
+        event.target instanceof HTMLTextAreaElement
+      ) {
+        if (event.key === "Escape" && textDraft) {
+          event.preventDefault();
+          cancelTextDraft();
+        }
+        return;
+      }
+
+      if (event.key === "Escape") {
+        if (pendingConfirmAction) {
+          setPendingConfirmAction(null);
+          return;
+        }
+        if (textDraft) {
+          cancelTextDraft();
+          return;
+        }
+        if (isEditing) {
+          setIsEditing(false);
+          return;
+        }
+        closeWithAnimation();
+        return;
+      }
+
+      if (isEditing && (event.metaKey || event.ctrlKey)) {
+        const lowerKey = event.key.toLowerCase();
+        if (lowerKey === "z" && !event.shiftKey) {
+          event.preventDefault();
+          undo();
+          return;
+        }
+        if ((lowerKey === "z" && event.shiftKey) || lowerKey === "y") {
+          event.preventDefault();
+          redo();
+          return;
+        }
+      }
+
+      if (!isEditing) {
+        if (event.key === "ArrowLeft" && gallery.length > 1) moveGallery(-1);
+        if (event.key === "ArrowRight" && gallery.length > 1) moveGallery(1);
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [
+    cancelTextDraft,
+    closeWithAnimation,
+    gallery.length,
+    isEditing,
+    moveGallery,
+    pendingConfirmAction,
+    redo,
+    textDraft,
+    undo,
+  ]);
+
+  function getCanvasPoint(canvas: HTMLCanvasElement, clientX: number, clientY: number) {
+    const rect = canvas.getBoundingClientRect();
+    const displayWidth = canvas.offsetWidth;
+    const displayHeight = canvas.offsetHeight;
+    if (!rect.width || !rect.height || !displayWidth || !displayHeight) return null;
+
+    const centerX = rect.left + rect.width / 2;
+    const centerY = rect.top + rect.height / 2;
+    const dx = (clientX - centerX) / zoom;
+    const dy = (clientY - centerY) / zoom;
+
+    const radians = (-rotation * Math.PI) / 180;
+    const cos = Math.cos(radians);
+    const sin = Math.sin(radians);
+    const rotatedX = dx * cos - dy * sin;
+    const rotatedY = dx * sin + dy * cos;
+    const localX = isFlippedH ? -rotatedX : rotatedX;
+    const localY = rotatedY;
+
+    return {
+      x: (localX + displayWidth / 2) * (canvas.width / displayWidth),
+      y: (localY + displayHeight / 2) * (canvas.height / displayHeight),
+    };
   }
 
   function onCanvasPointerDown(event: ReactPointerEvent<HTMLCanvasElement>) {
@@ -1628,19 +1916,51 @@ export function AttachmentLightbox({
       event.currentTarget.setPointerCapture(event.pointerId);
       return;
     }
+
     const canvas = event.currentTarget;
     const context = canvas.getContext("2d");
     if (!context) return;
     const point = getCanvasPoint(canvas, event.clientX, event.clientY);
     if (!point) return;
+
+    if (tool === "text") {
+      if (textDraft) {
+        if (textDraft.value.trim()) {
+          commitTextDraft();
+        } else {
+          cancelTextDraft();
+        }
+      }
+      const snapshot = context.getImageData(0, 0, canvas.width, canvas.height);
+      textSnapshotRef.current = snapshot;
+      const nextDraft = { x: point.x, y: point.y, value: "" };
+      setTextDraft(nextDraft);
+      previewLiveText(nextDraft, color, brushSize);
+      return;
+    }
+
+    if (tool === "rect") {
+      rectSnapshotRef.current = context.getImageData(0, 0, canvas.width, canvas.height);
+      rectStartRef.current = point;
+      canvas.setPointerCapture(event.pointerId);
+      setIsDrawing(true);
+      return;
+    }
+
     saveCanvasState();
+    const scaledWidth = brushSize * (canvas.width / Math.max(1, canvas.offsetWidth));
     context.globalCompositeOperation = tool === "erase" ? "destination-out" : "source-over";
     context.strokeStyle = color;
-    context.lineWidth = brushSize * (canvas.width / canvas.clientWidth);
+    context.fillStyle = color;
+    context.lineWidth = scaledWidth;
     context.lineCap = "round";
     context.lineJoin = "round";
     context.beginPath();
+    context.arc(point.x, point.y, scaledWidth / 2, 0, Math.PI * 2);
+    context.fill();
+    context.beginPath();
     context.moveTo(point.x, point.y);
+    lastDrawPointRef.current = point;
     canvas.setPointerCapture(event.pointerId);
     setIsDrawing(true);
   }
@@ -1656,39 +1976,65 @@ export function AttachmentLightbox({
     if (!context) return;
     const point = getCanvasPoint(canvas, event.clientX, event.clientY);
     if (!point) return;
-    context.lineTo(point.x, point.y);
-    context.stroke();
+
+    if (tool === "rect" && rectStartRef.current && rectSnapshotRef.current) {
+      context.putImageData(rectSnapshotRef.current, 0, 0);
+      const start = rectStartRef.current;
+      context.save();
+      context.globalCompositeOperation = "source-over";
+      context.strokeStyle = color;
+      context.lineWidth = brushSize * (canvas.width / Math.max(1, canvas.offsetWidth));
+      context.lineJoin = "round";
+      context.strokeRect(start.x, start.y, point.x - start.x, point.y - start.y);
+      context.restore();
+      return;
+    }
+
+    const last = lastDrawPointRef.current;
+    if (last) {
+      const midX = (last.x + point.x) / 2;
+      const midY = (last.y + point.y) / 2;
+      context.quadraticCurveTo(last.x, last.y, midX, midY);
+      context.stroke();
+    } else {
+      context.lineTo(point.x, point.y);
+      context.stroke();
+    }
+    lastDrawPointRef.current = point;
   }
 
-  function finishCanvasPointer() {
+  function finishCanvasPointer(event: ReactPointerEvent<HTMLCanvasElement>) {
+    if (tool === "rect" && isDrawing && rectStartRef.current && rectSnapshotRef.current) {
+      const canvas = event.currentTarget;
+      const context = canvas.getContext("2d");
+      const point = getCanvasPoint(canvas, event.clientX, event.clientY);
+      const start = rectStartRef.current;
+      if (
+        context &&
+        point &&
+        Math.hypot(point.x - start.x, point.y - start.y) >= 4
+      ) {
+        pushUndoSnapshot(rectSnapshotRef.current);
+      } else if (context) {
+        context.putImageData(rectSnapshotRef.current, 0, 0);
+      }
+      rectStartRef.current = null;
+      rectSnapshotRef.current = null;
+    } else if (isDrawing && (tool === "draw" || tool === "erase")) {
+      const canvas = event.currentTarget;
+      const context = canvas.getContext("2d");
+      const last = lastDrawPointRef.current;
+      if (context && last) {
+        context.lineTo(last.x, last.y);
+        context.stroke();
+      }
+    }
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    lastDrawPointRef.current = null;
     setIsDrawing(false);
     pointerRef.current = null;
-  }
-
-  function getCanvasPoint(canvas: HTMLCanvasElement, clientX: number, clientY: number) {
-    const frame = canvas.parentElement;
-    if (!frame) return null;
-    const rect = canvas.getBoundingClientRect();
-    const width = canvas.clientWidth;
-    const height = canvas.clientHeight;
-    if (!width || !height) return null;
-    const transformValue = window.getComputedStyle(frame).transform;
-    const transform = transformValue === "none" ? new DOMMatrix() : new DOMMatrix(transformValue);
-    const corners = [
-      new DOMPoint(-width / 2, -height / 2),
-      new DOMPoint(width / 2, -height / 2),
-      new DOMPoint(width / 2, height / 2),
-      new DOMPoint(-width / 2, height / 2),
-    ].map((point) => transform.transformPoint(point));
-    const minX = Math.min(...corners.map((point) => point.x));
-    const minY = Math.min(...corners.map((point) => point.y));
-    const localPoint = transform.inverse().transformPoint(
-      new DOMPoint(clientX - rect.left + minX, clientY - rect.top + minY),
-    );
-    return {
-      x: (localPoint.x + width / 2) * (canvas.width / width),
-      y: (localPoint.y + height / 2) * (canvas.height / height),
-    };
   }
 
   function rotateBy(degrees: number) {
@@ -1699,23 +2045,29 @@ export function AttachmentLightbox({
   }
 
   async function createEditedImage() {
+    if (textDraft) {
+      commitTextDraft();
+    }
     const image = imageRef.current;
     if (!image?.naturalWidth) throw new Error("Ảnh chưa tải xong. Hãy thử lại.");
     const overlay = canvasRef.current;
-    const radians = rotation * Math.PI / 180;
+    const radians = (rotation * Math.PI) / 180;
     const outputWidth = Math.abs(image.naturalWidth * Math.cos(radians)) +
       Math.abs(image.naturalHeight * Math.sin(radians));
     const outputHeight = Math.abs(image.naturalWidth * Math.sin(radians)) +
       Math.abs(image.naturalHeight * Math.cos(radians));
     const output = document.createElement("canvas");
-    output.width = Math.ceil(outputWidth);
-    output.height = Math.ceil(outputHeight);
+    output.width = Math.max(1, Math.ceil(outputWidth));
+    output.height = Math.max(1, Math.ceil(outputHeight));
     const context = output.getContext("2d");
     if (!context) throw new Error("Trình duyệt không hỗ trợ chỉnh sửa ảnh.");
     context.translate(output.width / 2, output.height / 2);
     context.rotate(radians);
+    if (isFlippedH) context.scale(-1, 1);
     context.drawImage(image, -image.naturalWidth / 2, -image.naturalHeight / 2);
-    if (overlay) context.drawImage(overlay, -image.naturalWidth / 2, -image.naturalHeight / 2);
+    if (overlay && overlay.width > 0 && overlay.height > 0) {
+      context.drawImage(overlay, -image.naturalWidth / 2, -image.naturalHeight / 2);
+    }
     const outputMimeType = ["image/jpeg", "image/png", "image/webp"].includes(current.mime_type)
       ? current.mime_type
       : "image/png";
@@ -1729,6 +2081,27 @@ export function AttachmentLightbox({
       `${current.file_name.replace(/\.[^.]+$/, "")}-edited.${extension}`,
       { type: outputMimeType },
     );
+  }
+
+  async function handleDownloadEditedImage() {
+    if (isDownloadingEditedImage || !url) return;
+    setIsDownloadingEditedImage(true);
+    setEditError(null);
+    try {
+      const editedFile = await createEditedImage();
+      const objectUrl = URL.createObjectURL(editedFile);
+      const anchor = document.createElement("a");
+      anchor.href = objectUrl;
+      anchor.download = editedFile.name;
+      document.body.append(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    } catch (error) {
+      setEditError(error instanceof Error ? error.message : "Không thể tải bản ảnh đã sửa.");
+    } finally {
+      setIsDownloadingEditedImage(false);
+    }
   }
 
   async function resendEditedImage() {
@@ -1750,10 +2123,12 @@ export function AttachmentLightbox({
   }
 
   function restoreImage() {
+    cancelTextDraft();
     const canvas = canvasRef.current;
     const context = canvas?.getContext("2d");
     if (canvas && context) context.clearRect(0, 0, canvas.width, canvas.height);
     setRotation(0);
+    setIsFlippedH(false);
     setZoom(1);
     setPan({ x: 0, y: 0 });
     setUndoStack([]);
@@ -1789,69 +2164,227 @@ export function AttachmentLightbox({
     }
   }
 
+  async function executePendingAttachmentAction() {
+    if (!pendingConfirmAction || isBusyAttachmentAction) return;
+    setIsBusyAttachmentAction(true);
+    setEditError(null);
+    try {
+      if (pendingConfirmAction === "recall") {
+        await onRecall?.(current);
+      } else {
+        await onHideForMe?.(current);
+      }
+      setPendingConfirmAction(null);
+      resetTransformsAndHistory();
+      if (gallery.length <= 1) {
+        closeWithAnimation();
+      }
+    } catch (error) {
+      setEditError(error instanceof Error ? error.message : "Không thực hiện được thao tác với ảnh.");
+    } finally {
+      setIsBusyAttachmentAction(false);
+    }
+  }
+
+  const canRecallCurrent = Boolean(!isEditing && onRecall && canRecall?.(current));
+  const canHideCurrent = Boolean(!isEditing && onHideForMe);
+  const canvasCursorClass =
+    tool === "pan"
+      ? "cursor-grab active:cursor-grabbing"
+      : tool === "text"
+        ? "cursor-text"
+        : "cursor-crosshair";
+
   return (
     <div
       aria-label={`Trình xem ảnh: ${current.file_name}`}
       aria-modal="true"
       className="motion-overlay fixed inset-0 z-50 flex flex-col bg-black/95 p-3 sm:p-5"
       data-motion-closing={isClosing || undefined}
-      onClick={(event) => { if (event.target === event.currentTarget) closeWithAnimation(); }}
+      onClick={(event) => {
+        if (!isEditing && event.target === event.currentTarget) closeWithAnimation();
+      }}
       role="dialog"
     >
-      <header className="z-10 flex shrink-0 items-center justify-between gap-3 pb-3 text-sm text-white">
-        <div className="min-w-0 truncate text-sm">
-          <span className="font-medium">{current.file_name}</span>
-          {gallery.length > 1 ? <span className="ml-2 text-white/70">· {index + 1}/{gallery.length}</span> : null}
+      <header className="z-10 flex shrink-0 flex-wrap items-center justify-between gap-2.5 pb-3 text-sm text-white">
+        <div className="min-w-0 flex-1 truncate text-sm">
+          <span className="font-medium">
+            {isEditing ? `Chỉnh sửa · ${current.file_name}` : current.file_name}
+          </span>
+          {!isEditing && gallery.length > 1 ? (
+            <span className="ml-2 text-white/70">· {resolvedIndex + 1}/{gallery.length}</span>
+          ) : null}
         </div>
 
-        <div className="flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.03] p-1.5 backdrop-blur-sm">
-          <button
-            aria-label="Chỉnh sửa ảnh"
-            className="grid size-9 place-items-center rounded-full text-white/80 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 disabled:cursor-not-allowed disabled:opacity-50"
-            disabled={!url}
-            onClick={() => {
-              setIsEditing(true);
-              setEditError(null);
-            }}
-            title="Chỉnh sửa"
-            type="button"
-          >
-            <Icon className="size-4" name="compose" />
-          </button>
-          <button
-            aria-label="Tải xuống ảnh"
-            className="grid size-9 place-items-center rounded-full text-white/80 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 disabled:cursor-not-allowed disabled:opacity-50"
-            disabled={!url}
-            onClick={handleDownloadCurrent}
-            title="Tải xuống"
-            type="button"
-          >
-            <Icon className="size-4" name="download" />
-          </button>
-          <button
-            aria-label="Chuyển tiếp ảnh"
-            className="grid size-9 place-items-center rounded-full text-white/80 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
-            disabled={!onForward}
-            onClick={() => {
-              if (!onForward) return;
-              onForward(current);
-              closeWithAnimation();
-            }}
-            title="Chuyển tiếp"
-            type="button"
-          >
-            <Icon className="size-4" name="forward" />
-          </button>
-          <button aria-label="Đóng ảnh" className="grid size-9 place-items-center rounded-full text-white/80 transition-colors hover:bg-[#ff5a5a]/15 hover:text-[#ff8b8b] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80" onClick={closeWithAnimation} title="Đóng" type="button"><Icon className="size-4" name="close" /></button>
-        </div>
+        {isEditing ? (
+          <div className="flex shrink-0 items-center gap-1.5 rounded-full border border-white/15 bg-[#202020] p-1">
+            <EditorIconButton disabled={!undoStack.length} icon="undo" label="Hoàn tác (Ctrl+Z)" onClick={undo} />
+            <EditorIconButton disabled={!redoStack.length} icon="redo" label="Làm lại (Ctrl+Shift+Z)" onClick={redo} />
+            <EditorIconButton icon="replay" label="Khôi phục ảnh gốc" onClick={restoreImage} />
+            <button
+              aria-label="Tải bản ảnh đã sửa"
+              className="grid size-8 shrink-0 place-items-center rounded-lg text-white/80 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 disabled:opacity-40"
+              disabled={!url || isDownloadingEditedImage}
+              onClick={() => void handleDownloadEditedImage()}
+              title="Tải bản đã sửa"
+              type="button"
+            >
+              <Icon className="size-4" name="download" />
+            </button>
+            <button
+              aria-label="Hủy chỉnh sửa"
+              className="h-8 rounded-full px-3 text-xs font-medium text-white/85 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
+              onClick={() => {
+                cancelTextDraft();
+                setIsEditing(false);
+                setEditError(null);
+              }}
+              type="button"
+            >
+              Hủy
+            </button>
+            <button
+              aria-label={isSendingEditedImage ? "Đang gửi ảnh đã chỉnh sửa" : "Gửi ảnh đã chỉnh sửa"}
+              className="flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-[var(--accent)] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-wait disabled:opacity-50"
+              disabled={!onSendEditedImage || isSendingEditedImage || !url}
+              onClick={() => void resendEditedImage()}
+              title="Gửi ảnh đã chỉnh sửa"
+              type="button"
+            >
+              <Icon className="size-3.5" name="send" />
+              <span>{isSendingEditedImage ? "Đang gửi…" : "Gửi"}</span>
+            </button>
+          </div>
+        ) : (
+          <div className="flex shrink-0 items-center gap-1 rounded-full border border-white/15 bg-[#202020] p-1">
+            <button
+              aria-label="Chỉnh sửa ảnh"
+              className="grid size-9 place-items-center rounded-full text-white/80 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 disabled:cursor-not-allowed disabled:opacity-50"
+              data-tooltip="Chỉnh sửa"
+              disabled={!url}
+              onClick={() => {
+                setIsEditing(true);
+                setPendingConfirmAction(null);
+                setEditError(null);
+              }}
+              title="Chỉnh sửa"
+              type="button"
+            >
+              <Icon className="size-4" name="compose" />
+            </button>
+            <button
+              aria-label="Tải xuống ảnh"
+              className="grid size-9 place-items-center rounded-full text-white/80 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 disabled:cursor-not-allowed disabled:opacity-50"
+              data-tooltip="Tải xuống"
+              disabled={!url}
+              onClick={handleDownloadCurrent}
+              title="Tải xuống"
+              type="button"
+            >
+              <Icon className="size-4" name="download" />
+            </button>
+            <button
+              aria-label="Chuyển tiếp ảnh"
+              className="grid size-9 place-items-center rounded-full text-white/80 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 disabled:opacity-50"
+              data-tooltip="Chuyển tiếp"
+              disabled={!onForward}
+              onClick={() => {
+                if (!onForward) return;
+                onForward(current);
+                closeWithAnimation();
+              }}
+              title="Chuyển tiếp"
+              type="button"
+            >
+              <Icon className="size-4" name="forward" />
+            </button>
+            {canRecallCurrent ? (
+              <button
+                aria-label="Thu hồi ảnh"
+                className="flex h-9 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-white/85 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 disabled:opacity-50"
+                data-tooltip="Thu hồi"
+                disabled={isBusyAttachmentAction}
+                onClick={() => setPendingConfirmAction("recall")}
+                title="Thu hồi với mọi người"
+                type="button"
+              >
+                <Icon className="size-4" name="replay" />
+                <span className="hidden sm:inline">Thu hồi</span>
+              </button>
+            ) : null}
+            {canHideCurrent ? (
+              <button
+                aria-label="Thu hồi ở phía bạn"
+                className="flex h-9 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-white/85 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 disabled:opacity-50"
+                data-tooltip="Thu hồi ở phía bạn"
+                disabled={isBusyAttachmentAction}
+                onClick={() => setPendingConfirmAction("hide")}
+                title="Thu hồi ở phía bạn"
+                type="button"
+              >
+                <Icon className="size-4" name="trash" />
+                <span className="hidden md:inline">Thu hồi ở phía bạn</span>
+              </button>
+            ) : null}
+            <button
+              aria-label="Đóng ảnh"
+              className="grid size-9 place-items-center rounded-full text-white/80 transition-colors hover:bg-[#ff5a5a]/15 hover:text-[#ff8b8b] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
+              onClick={closeWithAnimation}
+              title="Đóng"
+              type="button"
+            >
+              <Icon className="size-4" name="close" />
+            </button>
+          </div>
+        )}
       </header>
 
-      <div className={`relative flex min-h-0 flex-1 items-center justify-center overflow-hidden ${isEditing ? "pt-16 sm:pt-20" : ""}`} onClick={(event) => event.stopPropagation()}>
-        {gallery.length > 1 ? (
+      {pendingConfirmAction && !isEditing ? (
+        <div
+          aria-live="polite"
+          className="z-20 mx-auto mb-3 flex flex-wrap items-center justify-center gap-3 rounded-2xl border border-white/15 bg-[#202020] px-4 py-2.5 text-xs text-white"
+          role="alertdialog"
+        >
+          <span>
+            {pendingConfirmAction === "recall"
+              ? "Thu hồi ảnh này với tất cả thành viên?"
+              : "Thu hồi ảnh này ở phía bạn?"}
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              className="rounded-lg border border-white/15 px-3 py-1.5 text-white/80 transition-colors hover:bg-white/10 hover:text-white"
+              disabled={isBusyAttachmentAction}
+              onClick={() => setPendingConfirmAction(null)}
+              type="button"
+            >
+              Hủy
+            </button>
+            <button
+              className="rounded-lg bg-[#e5484d] px-3 py-1.5 font-semibold text-white transition-colors hover:bg-[#cc3b40] disabled:opacity-60"
+              disabled={isBusyAttachmentAction}
+              onClick={() => void executePendingAttachmentAction()}
+              type="button"
+            >
+              {isBusyAttachmentAction
+                ? "Đang xử lý…"
+                : pendingConfirmAction === "recall"
+                  ? "Thu hồi"
+                  : "Thu hồi ở phía bạn"}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      <div
+        className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden"
+        onClick={(event) => event.stopPropagation()}
+      >
+        {!isEditing && gallery.length > 1 ? (
           <>
             <button
               aria-label="Ảnh trước"
-              className="absolute left-2 top-1/2 z-10 grid size-10 -translate-y-1/2 place-items-center rounded-full border border-white/10 bg-black/35 text-white/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
+              className="absolute left-2 top-1/2 z-10 grid size-10 -translate-y-1/2 place-items-center rounded-full border border-white/15 bg-[#202020] text-white/90 hover:bg-[#2a2a2a] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
+              data-static-button="true"
               onClick={() => moveGallery(-1)}
               type="button"
             >
@@ -1859,7 +2392,8 @@ export function AttachmentLightbox({
             </button>
             <button
               aria-label="Ảnh tiếp"
-              className="absolute right-2 top-1/2 z-10 grid size-10 -translate-y-1/2 place-items-center rounded-full border border-white/10 bg-black/35 text-white/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
+              className="absolute right-2 top-1/2 z-10 grid size-10 -translate-y-1/2 place-items-center rounded-full border border-white/15 bg-[#202020] text-white/90 hover:bg-[#2a2a2a] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
+              data-static-button="true"
               onClick={() => moveGallery(1)}
               type="button"
             >
@@ -1869,24 +2403,44 @@ export function AttachmentLightbox({
         ) : null}
 
         {url ? (
-          <div className="relative flex max-h-full max-w-full items-center justify-center" style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom}) rotate(${rotation}deg)` }}>
+          <div
+            className="relative flex max-h-full max-w-full items-center justify-center"
+            style={{
+              transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom}) rotate(${rotation}deg) scaleX(${isFlippedH ? -1 : 1})`,
+            }}
+          >
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               alt={current.file_name}
-              className={`max-w-[90vw] select-none object-contain ${isEditing ? "max-h-[min(72dvh,calc(100dvh-15rem))]" : "max-h-[72dvh]"}`}
+              className={`max-w-[92vw] select-none object-contain ${
+                isEditing ? "max-h-[min(64dvh,calc(100dvh-13rem))]" : "max-h-[76dvh]"
+              }`}
               crossOrigin="anonymous"
               draggable={false}
               onLoad={(event) => {
-              const canvas = canvasRef.current;
-              if (!canvas) return;
-              canvas.width = event.currentTarget.naturalWidth;
-              canvas.height = event.currentTarget.naturalHeight;
+                const canvas = canvasRef.current;
+                if (!canvas) return;
+                if (
+                  canvas.width !== event.currentTarget.naturalWidth ||
+                  canvas.height !== event.currentTarget.naturalHeight
+                ) {
+                  canvas.width = event.currentTarget.naturalWidth;
+                  canvas.height = event.currentTarget.naturalHeight;
+                }
               }}
               ref={imageRef}
               src={url}
             />
             {isEditing ? (
-              <canvas aria-label="Vẽ lên ảnh" className="absolute inset-0 h-full w-full touch-none" onPointerCancel={finishCanvasPointer} onPointerDown={onCanvasPointerDown} onPointerMove={onCanvasPointerMove} onPointerUp={finishCanvasPointer} ref={setCanvasElement} />
+              <canvas
+                aria-label="Chỉnh sửa trực tiếp lên ảnh"
+                className={`absolute inset-0 h-full w-full touch-none ${canvasCursorClass}`}
+                onPointerCancel={finishCanvasPointer}
+                onPointerDown={onCanvasPointerDown}
+                onPointerMove={onCanvasPointerMove}
+                onPointerUp={finishCanvasPointer}
+                ref={setCanvasElement}
+              />
             ) : null}
           </div>
         ) : (
@@ -1894,89 +2448,207 @@ export function AttachmentLightbox({
             {loadError ? "Không tải được ảnh." : isLoading ? "Đang tải ảnh…" : "Ảnh chưa sẵn sàng."}
           </p>
         )}
+
+        {isEditing && textDraft ? (
+          <div className="absolute inset-x-3 bottom-3 z-20 mx-auto flex max-w-md items-center gap-2 rounded-2xl border border-white/15 bg-[#202020] p-2">
+            <input
+              aria-label="Nội dung chữ chèn lên ảnh"
+              className="min-w-0 flex-1 rounded-xl border border-white/10 bg-[#323232] px-3 py-2 text-sm text-white placeholder:text-white/50 focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)]"
+              maxLength={120}
+              onChange={(event) => {
+                const nextDraft = { ...textDraft, value: event.target.value };
+                setTextDraft(nextDraft);
+                previewLiveText(nextDraft, color, brushSize);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  commitTextDraft();
+                } else if (event.key === "Escape") {
+                  event.preventDefault();
+                  cancelTextDraft();
+                }
+              }}
+              placeholder="Nhập chữ chèn lên ảnh…"
+              ref={textInputRef}
+              type="text"
+              value={textDraft.value}
+            />
+            <button
+              className="h-9 shrink-0 rounded-xl bg-[var(--accent)] px-3 text-xs font-semibold text-white hover:bg-[var(--accent-strong)]"
+              onClick={commitTextDraft}
+              type="button"
+            >
+              Chèn
+            </button>
+            <button
+              className="grid size-9 shrink-0 place-items-center rounded-xl text-white/75 hover:bg-white/10 hover:text-white"
+              aria-label="Hủy chèn chữ"
+              onClick={cancelTextDraft}
+              type="button"
+            >
+              <Icon className="size-4" name="close" />
+            </button>
+          </div>
+        ) : null}
       </div>
 
-      {editError && !isEditing ? (
-        <p className="absolute bottom-4 left-1/2 z-20 -translate-x-1/2 rounded-lg border border-red-300/20 bg-[#241b1b] px-3 py-2 text-center text-xs text-red-200" role="alert">
+      {editError ? (
+        <p className="mx-auto mt-2 max-w-md rounded-lg border border-red-300/20 bg-[#241b1b] px-3 py-1.5 text-center text-xs text-red-200" role="alert">
           {editError}
         </p>
       ) : null}
 
       {isEditing ? (
-        <footer className="absolute left-1/2 top-[3.75rem] z-20 flex w-full -translate-x-1/2 shrink-0 flex-col items-center justify-center px-2 sm:top-[4.25rem]">
+        <footer className="z-20 mt-3 flex shrink-0 flex-col items-center gap-2">
           <div
             aria-label="Công cụ chỉnh sửa ảnh"
-            className="chat-scrollbar flex max-w-full items-center gap-1.5 overflow-x-auto rounded-2xl border border-white/10 bg-[#202124] p-1.5 shadow-lg sm:gap-2 sm:px-3 sm:py-2"
+            className="flex max-w-full flex-wrap items-center justify-center gap-2 rounded-2xl border border-white/12 bg-[#202020] px-2.5 py-2"
             role="toolbar"
           >
-            {/* Phân nhóm: Công cụ vẽ */}
-            <div aria-label="Công cụ vẽ" className="flex items-center gap-0.5 rounded-xl bg-white/[0.04] p-1 border border-white/[0.06] shrink-0" role="group">
-              <EditorIconButton active={tool === "draw"} icon="draw" label="Vẽ bút" onClick={() => setTool("draw")} />
-              <EditorIconButton active={tool === "erase"} icon="eraser" label="Tẩy nét vẽ" onClick={() => setTool("erase")} />
-              <EditorIconButton active={tool === "pan"} icon="move" label="Di chuyển ảnh" onClick={() => setTool("pan")} />
+            <div aria-label="Công cụ vẽ và chú thích" className="flex items-center gap-1 rounded-xl border border-white/10 bg-[#292929] p-1" role="group">
+              <EditorIconButton
+                active={tool === "draw"}
+                icon="draw"
+                label="Vẽ tự do"
+                onClick={() => {
+                  if (textDraft) commitTextDraft();
+                  setTool("draw");
+                }}
+              />
+              <EditorIconButton
+                active={tool === "rect"}
+                icon="rect"
+                label="Khoanh vùng khung chữ nhật"
+                onClick={() => {
+                  if (textDraft) commitTextDraft();
+                  setTool("rect");
+                }}
+              />
+              <EditorIconButton
+                active={tool === "text"}
+                icon="text"
+                label="Chèn chữ (nhấp lên ảnh)"
+                onClick={() => setTool("text")}
+              />
+              <EditorIconButton
+                active={tool === "erase"}
+                icon="eraser"
+                label="Tẩy nét vẽ"
+                onClick={() => {
+                  if (textDraft) commitTextDraft();
+                  setTool("erase");
+                }}
+              />
+              <EditorIconButton
+                active={tool === "pan"}
+                icon="move"
+                label="Kéo di chuyển ảnh"
+                onClick={() => {
+                  if (textDraft) commitTextDraft();
+                  setTool("pan");
+                }}
+              />
             </div>
 
-            {/* Phân nhóm: Màu và kích thước nét vẽ */}
-            <div aria-label="Thuộc tính nét vẽ" className="flex items-center gap-2.5 rounded-xl bg-white/[0.04] px-2.5 py-1 border border-white/[0.06] shrink-0" role="group">
-              <label className="relative grid size-7 cursor-pointer place-items-center rounded-full ring-2 ring-white/30 transition-all hover:scale-105 hover:ring-white/70 overflow-hidden" title="Màu nét vẽ">
+            <div aria-label="Màu và kích thước" className="flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-[#292929] px-2.5 py-1.5" role="group">
+              <div className="flex items-center gap-1.5">
+                {LIGHTBOX_EDITOR_COLORS.map((swatch) => (
+                  <button
+                    aria-label={`Chọn màu ${swatch}`}
+                    aria-pressed={color.toLowerCase() === swatch}
+                    className={`size-5 shrink-0 rounded-full border transition-transform ${
+                      color.toLowerCase() === swatch
+                        ? "scale-110 border-white ring-2 ring-[var(--focus-ring)]"
+                        : "border-white/25 hover:scale-105"
+                    }`}
+                    key={swatch}
+                    onClick={() => {
+                      setColor(swatch);
+                      if (textDraft) previewLiveText(textDraft, swatch, brushSize);
+                    }}
+                    style={{ backgroundColor: swatch }}
+                    type="button"
+                  />
+                ))}
+                <label className="relative grid size-5 shrink-0 cursor-pointer place-items-center overflow-hidden rounded-full border border-white/35" title="Chọn màu khác">
+                  <input
+                    aria-label="Màu tùy chọn"
+                    className="absolute inset-0 size-full cursor-pointer opacity-0"
+                    onChange={(event) => {
+                      const nextColor = event.target.value;
+                      setColor(nextColor);
+                      if (textDraft) previewLiveText(textDraft, nextColor, brushSize);
+                    }}
+                    type="color"
+                    value={color}
+                  />
+                  <span className="size-full rounded-full" style={{ backgroundColor: color }} />
+                </label>
+              </div>
+              <label className="flex items-center gap-2 text-xs text-white/80" title="Kích thước nét vẽ hoặc chữ">
+                <span
+                  aria-hidden="true"
+                  className="grid size-5 place-items-center rounded-full bg-white/10"
+                >
+                  <span
+                    className="rounded-full"
+                    style={{
+                      backgroundColor: color,
+                      width: `${Math.max(4, Math.min(16, Math.round(brushSize / 2 + 2)))}px`,
+                      height: `${Math.max(4, Math.min(16, Math.round(brushSize / 2 + 2)))}px`,
+                    }}
+                  />
+                </span>
                 <input
-                  aria-label="Màu nét vẽ"
-                  className="absolute inset-0 size-full cursor-pointer opacity-0"
-                  onChange={(event) => setColor(event.target.value)}
-                  type="color"
-                  value={color}
-                />
-                <span className="size-full rounded-full shadow-inner" style={{ backgroundColor: color }} />
-              </label>
-              <label className="flex items-center gap-2 text-xs text-white/70" title="Độ dày nét vẽ">
-                <input
-                  aria-label="Độ dày nét vẽ"
-                  className="h-1.5 w-16 cursor-pointer rounded-full accent-[var(--accent)] sm:w-20"
-                  max="24"
-                  min="1"
-                  onChange={(event) => setBrushSize(Number(event.target.value))}
+                  aria-label="Kích thước nét"
+                  className="h-1.5 w-20 cursor-pointer rounded-full accent-[var(--accent)]"
+                  max="32"
+                  min="2"
+                  onChange={(event) => {
+                    const nextSize = Number(event.target.value);
+                    setBrushSize(nextSize);
+                    if (textDraft) previewLiveText(textDraft, color, nextSize);
+                  }}
                   type="range"
                   value={brushSize}
                 />
-                <span className="w-9 rounded-md bg-white/[0.08] py-0.5 text-center font-mono text-[11px] font-medium tabular-nums text-white/90">
+                <span className="w-9 rounded-md bg-white/10 py-0.5 text-center font-mono text-[11px] tabular-nums text-white">
                   {brushSize}px
                 </span>
               </label>
             </div>
 
-            {/* Phân nhóm: Lịch sử thao tác */}
-            <div aria-label="Lịch sử chỉnh sửa" className="flex items-center gap-0.5 rounded-xl bg-white/[0.04] p-1 border border-white/[0.06] shrink-0" role="group">
-              <EditorIconButton disabled={!undoStack.length} icon="undo" label="Hoàn tác" onClick={undo} />
-              <EditorIconButton disabled={!redoStack.length} icon="redo" label="Làm lại" onClick={redo} />
-            </div>
-
-            {/* Phân nhóm: Xoay và thu phóng */}
-            <div aria-label="Xoay và thu phóng" className="flex items-center gap-0.5 rounded-xl bg-white/[0.04] p-1 border border-white/[0.06] shrink-0" role="group">
-              <EditorIconButton icon="rotate-left" label="Xoay trái 90 độ" onClick={() => rotateBy(-90)} />
-              <EditorIconButton icon="rotate-right" label="Xoay phải 90 độ" onClick={() => rotateBy(90)} />
-              <EditorIconButton disabled={zoom <= 0.5} icon="zoom-out" label="Thu nhỏ" onClick={() => setZoom((value) => Math.max(0.5, Math.round((value - 0.25) * 100) / 100))} />
-              <EditorIconButton disabled={zoom >= 3} icon="zoom-in" label="Phóng to" onClick={() => setZoom((value) => Math.min(3, Math.round((value + 0.25) * 100) / 100))} />
-            </div>
-
-            {/* Phân nhóm: Khôi phục và gửi */}
-            <div aria-label="Thao tác ảnh" className="flex items-center gap-1.5 rounded-xl bg-white/[0.04] p-1 border border-white/[0.06] shrink-0" role="group">
-              <EditorIconButton icon="replay" label="Khôi phục ảnh gốc" onClick={restoreImage} />
-              <EditorIconButton icon="close" label="Thoát chỉnh sửa" onClick={() => setIsEditing(false)} />
+            <div aria-label="Xoay, lật và thu phóng" className="flex items-center gap-1 rounded-xl border border-white/10 bg-[#292929] p-1" role="group">
+              <EditorIconButton icon="rotate-left" label="Xoay trái 90°" onClick={() => rotateBy(-90)} />
+              <EditorIconButton icon="rotate-right" label="Xoay phải 90°" onClick={() => rotateBy(90)} />
+              <EditorIconButton active={isFlippedH} icon="flip-h" label="Lật ngang" onClick={() => setIsFlippedH((flipped) => !flipped)} />
+              <EditorIconButton
+                disabled={zoom <= 0.5}
+                icon="zoom-out"
+                label="Thu nhỏ"
+                onClick={() => setZoom((value) => Math.max(0.5, Math.round((value - 0.25) * 100) / 100))}
+              />
               <button
-                aria-label={isSendingEditedImage ? "Đang gửi ảnh đã chỉnh sửa" : "Gửi ảnh đã chỉnh sửa"}
-                className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 text-xs font-semibold text-white shadow-sm transition-all hover:bg-[var(--accent-strong)] hover:shadow-[0_0_12px_rgba(8,102,255,0.4)] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-wait disabled:opacity-50"
-                disabled={!onSendEditedImage || isSendingEditedImage || !url}
-                onClick={() => void resendEditedImage()}
-                title="Gửi ảnh đã chỉnh sửa"
+                aria-label="Đặt lại thu phóng 100%"
+                className="h-8 rounded-lg px-2 text-xs font-medium tabular-nums text-white/80 hover:bg-white/10 hover:text-white"
+                onClick={() => {
+                  setZoom(1);
+                  setPan({ x: 0, y: 0 });
+                }}
+                title="Đặt lại 100%"
                 type="button"
               >
-                <Icon className="size-3.5" name="send" />
-                <span>{isSendingEditedImage ? "Đang gửi…" : "Gửi"}</span>
+                {Math.round(zoom * 100)}%
               </button>
+              <EditorIconButton
+                disabled={zoom >= 3}
+                icon="zoom-in"
+                label="Phóng to"
+                onClick={() => setZoom((value) => Math.min(3, Math.round((value + 0.25) * 100) / 100))}
+              />
             </div>
           </div>
-
-          {editError ? <p className="mt-2 text-center text-xs text-red-300" role="alert">{editError}</p> : null}
         </footer>
       ) : null}
     </div>

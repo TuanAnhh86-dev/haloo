@@ -17,7 +17,7 @@ import { Icon } from "@/components/chat/shared/chat-icons";
 import { ProfileAvatar } from "@/components/chat/shared/user-avatar";
 import { ConversationAvatar } from "@/components/chat/shared/conversation-avatar";
 import { ConversationSearch } from "@/components/chat/conversation-search";
-import { AttachmentFileBadge, ChatAttachmentView, AttachmentLightbox, FolderAttachmentView, ImageGrid } from "@/components/chat/messages/attachment-view";
+import { AttachmentFileBadge, ChatAttachmentView, AttachmentLightbox, FolderAttachmentView, ImageGrid, downloadChatAttachment } from "@/components/chat/messages/attachment-view";
 import { MessageDeliveryIcon } from "@/components/chat/messages/message-status";
 import { MessageActionMenu } from "@/components/chat/messages/message-action-menu";
 import { MessageReactionList } from "@/components/chat/messages/message-reaction-list";
@@ -35,7 +35,7 @@ import { AccountMenu } from "@/components/account/account-menu";
 import { useOnlinePresence } from "@/hooks/chat/use-online-presence";
 import { PresenceLabel } from "@/components/chat/shared/presence-label";
 import { formatPresenceLabel, getPresenceForUser } from "@/lib/chat/presence";
-import type { ChatMessage, ConversationPreferences, UserProfile } from "@/types/chat";
+import type { ChatAttachment, ChatMessage, ConversationPreferences, UserProfile } from "@/types/chat";
 import {
   areMessagesInSameGroup,
   extractFilesFromDataTransfer,
@@ -322,7 +322,8 @@ export function ChatHome() {
     openDirectConversation, queueSelectedFiles, sendFilesDirectly, removeSelectedFile, removeSelectedFolder, handleSend,
     setReplyTarget, setForwardTarget, reactToMessage, addReactionToMessage, updateQuickReactionEmojis, resetQuickReactionEmojis,
     togglePin, recallOwnMessage,
-    deleteMessageForMe, forwardMessageToConversations, navigateToMessage, sendEditedImage, sendVoiceMessage,
+    deleteMessageForMe, recallAttachment, hideAttachmentForMe,
+    forwardMessageToConversations, navigateToMessage, sendEditedImage, sendVoiceMessage,
     clearSelectedMessages, copySelectedMessages, saveMessageAttachments,
     saveSelectedFolders, recallSelectedMessages, deleteSelectedMessages,
   } = useChatController();
@@ -506,9 +507,37 @@ export function ChatHome() {
   }, [draft]);
   const imageGallery = useMemo(
     () => messages.flatMap((message) =>
-      (message.attachments ?? []).filter((attachment) => attachment.file_kind === "image"),
+      message.recalled_at
+        ? []
+        : (message.attachments ?? []).filter(
+            (attachment) => attachment.file_kind === "image" && !attachment.recalled_at,
+          ),
     ),
     [messages],
+  );
+  const findAttachmentMessage = useCallback(
+    (targetAttachment: ChatAttachment) =>
+      messages.find((message) =>
+        (targetAttachment.message_id && message.id === targetAttachment.message_id) ||
+        (message.attachments ?? []).some((attachment) => attachment.id === targetAttachment.id),
+      ),
+    [messages],
+  );
+  const buildSingleAttachmentForwardTarget = useCallback(
+    (targetAttachment: ChatAttachment, parentMessage?: ChatMessage): ChatMessage => {
+      const currentMessage = parentMessage ?? findAttachmentMessage(targetAttachment);
+      const activeSiblingCount = (currentMessage?.attachments ?? []).filter((attachment) => !attachment.recalled_at).length;
+      return {
+        id: currentMessage?.id || targetAttachment.message_id || crypto.randomUUID(),
+        conversation_id: currentMessage?.conversation_id || targetAttachment.conversation_id || activeId || "",
+        sender_id: currentMessage?.sender_id || targetAttachment.sender_id || currentUserId || "",
+        client_message_id: currentMessage?.client_message_id || null,
+        body: currentMessage && activeSiblingCount <= 1 ? currentMessage.body : "",
+        created_at: currentMessage?.created_at || new Date().toISOString(),
+        attachments: [targetAttachment],
+      };
+    },
+    [activeId, currentUserId, findAttachmentMessage],
   );
   const messagesById = useMemo(
     () => new Map(messages.map((message) => [message.id, message])),
@@ -1768,10 +1797,24 @@ export function ChatHome() {
                 const messageKey = message.client_message_id ?? message.id;
                 const isRecentPop = animatedMessageIdsRef.current.has(messageKey) || Boolean(message.local_send_state);
 
+                const isRowActionsOpen =
+                  activeMessageActionsId === message.id ||
+                  (message.attachments ?? []).some(
+                    (attachment) => activeMessageActionsId === `att:${attachment.id}`,
+                  );
+                const hasStandaloneAttachmentActionsOnly =
+                  !message.body.trim() &&
+                  !message.reply_to_message_id &&
+                  !message.forwarded_from_message_id &&
+                  folders.length === 0 &&
+                  images.length === 0 &&
+                  !hasAudioAttachment &&
+                  otherFiles.some((attachment) => !attachment.recalled_at);
+
                 return (
                   <div
                     className={`flex w-full flex-col ${!endsGroup ? "gap-0.5" : "gap-1.5"} ${
-                      activeMessageActionsId === message.id ? "relative z-30" : ""
+                      isRowActionsOpen ? "relative z-30" : ""
                     }`}
                     key={message.client_message_id ?? message.id}
                   >
@@ -1792,7 +1835,7 @@ export function ChatHome() {
                       id={`message-${message.id}`}
                       data-message-index={index}
                       className={`touch-pan-y flex w-full items-end gap-2 ${isOwnMessage ? "justify-end" : "justify-start"} ${
-                        activeMessageActionsId === message.id ? "relative z-30" : ""
+                        isRowActionsOpen ? "relative z-30" : ""
                       } ${isRecentPop ? (isOwnMessage ? "animate-message-pop-own" : "animate-message-pop-incoming") : ""}`}
                       onContextMenu={(event) => {
                         if (message.local_send_state || message.recalled_at) return;
@@ -1877,7 +1920,7 @@ export function ChatHome() {
                       ) : null}
                       <div
                         className={`group/message relative flex min-w-0 w-fit flex-col ${isOwnMessage ? "items-end" : "items-start"} ${
-                          activeMessageActionsId === message.id ? "z-30" : ""
+                          isRowActionsOpen ? "z-30" : ""
                         }`}
                         data-message-interaction="true"
                         data-message-side={isOwnMessage ? "own" : "incoming"}
@@ -1953,26 +1996,134 @@ export function ChatHome() {
                             />
                           ))}
                           {images.length ? <ImageGrid attachments={images} isPending={Boolean(message.local_send_state)} onOpenImage={setLightboxAttachment} onDoubleClickImage={() => setReplyTarget(message)} /> : null}
-                          {otherFiles.map((attachment) => (
-                            <div
-                              className={`flex w-full min-w-0 max-w-full ${isOwnMessage ? "justify-end" : "justify-start"}`}
-                              key={attachment.id}
-                            >
-                              <ChatAttachmentView
-                                attachment={attachment}
-                                deliveryStatus={
-                                  attachment.mime_type.startsWith("audio/") && isOwnMessage && !message.local_send_state && !message.body ? (
-                                    <MessageDeliveryIcon delivered={wasDelivered} />
-                                  ) : undefined
-                                }
-                                fillWidth={Boolean(message.body) && attachment.mime_type.startsWith("audio/")}
-                                isPending={Boolean(message.local_send_state)}
-                                isOwnMessage={isOwnMessage}
-                                onOpenImage={setLightboxAttachment}
-                                onDoubleClickImage={() => setReplyTarget(message)}
-                              />
+                          {otherFiles.length ? (
+                            <div className={`flex w-full min-w-0 flex-col gap-1.5 ${isOwnMessage ? "items-end" : "items-start"}`}>
+                              {otherFiles.map((attachment) => {
+                                const isAudioAttachmentItem = attachment.mime_type.startsWith("audio/");
+                                const isPerItemActionable =
+                                  !isAudioAttachmentItem &&
+                                  !attachment.recalled_at &&
+                                  !message.local_send_state &&
+                                  !message.recalled_at &&
+                                  selectedForwardMessages.length === 0;
+                                const attachmentActionKey = `att:${attachment.id}`;
+                                const isAttachmentMenuOpen = activeMessageActionsId === attachmentActionKey;
+                                return (
+                                  <div
+                                    className={`group/att relative flex ${isAudioAttachmentItem ? "w-full" : "w-fit"} min-w-0 max-w-full items-center ${
+                                      isOwnMessage ? "justify-end" : "justify-start"
+                                    } ${isAttachmentMenuOpen ? "z-40" : ""}`}
+                                    data-actions-open={isAttachmentMenuOpen ? "true" : "false"}
+                                    data-attachment-item={isPerItemActionable ? "true" : undefined}
+                                    key={attachment.id}
+                                  >
+                                    <ChatAttachmentView
+                                      attachment={attachment}
+                                      deliveryStatus={
+                                        isAudioAttachmentItem && isOwnMessage && !message.local_send_state && !message.body ? (
+                                          <MessageDeliveryIcon delivered={wasDelivered} />
+                                        ) : undefined
+                                      }
+                                      fillWidth={Boolean(message.body) && isAudioAttachmentItem}
+                                      isPending={Boolean(message.local_send_state)}
+                                      isOwnMessage={isOwnMessage}
+                                      mobileActionTrigger={
+                                        isPerItemActionable ? (
+                                          <button
+                                            aria-expanded={isAttachmentMenuOpen}
+                                            aria-label={`Tùy chọn ${attachment.file_name}`}
+                                            className="grid size-8 shrink-0 place-items-center rounded-full text-white/75 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white md:hidden"
+                                            onClick={(event) => {
+                                              event.stopPropagation();
+                                              setActiveMessageActionsId((current) =>
+                                                current === attachmentActionKey ? null : attachmentActionKey,
+                                              );
+                                            }}
+                                            type="button"
+                                          >
+                                            <Icon className="size-4" name="more" />
+                                          </button>
+                                        ) : null
+                                      }
+                                      onOpenImage={setLightboxAttachment}
+                                      onDoubleClickImage={() => setReplyTarget(message)}
+                                    />
+                                    {isPerItemActionable ? (
+                                      <MessageActionMenu
+                                        canSelectForBulk={false}
+                                        canUnpin={pinEntry?.pinned_by === currentUserId}
+                                        currentUserId={currentUserId}
+                                        deleteLabel="Thu hồi ở phía bạn"
+                                        isOpen={isAttachmentMenuOpen}
+                                        isOwn={isOwnMessage}
+                                        isPinned={isPinned}
+                                        isSavingQuickReactions={isSavingQuickReactions}
+                                        message={message}
+                                        onAddReaction={(emoji) => {
+                                          void addReactionToMessage(message, emoji);
+                                        }}
+                                        onChangeQuickReactions={updateQuickReactionEmojis}
+                                        onClose={() =>
+                                          setActiveMessageActionsId((current) =>
+                                            current === attachmentActionKey ? null : current,
+                                          )
+                                        }
+                                        onCopy={() => {
+                                          void copyMessage(message);
+                                          setActiveMessageActionsId(null);
+                                        }}
+                                        onDelete={() => {
+                                          void hideAttachmentForMe(message, attachment);
+                                          setActiveMessageActionsId(null);
+                                        }}
+                                        onForward={() => {
+                                          setForwardError(null);
+                                          setForwardTarget([
+                                            buildSingleAttachmentForwardTarget(attachment, message),
+                                          ]);
+                                          setActiveMessageActionsId(null);
+                                        }}
+                                        onPin={() => {
+                                          void togglePin(message);
+                                          setActiveMessageActionsId(null);
+                                        }}
+                                        onRecall={() => {
+                                          if (window.confirm(`Thu hồi "${attachment.file_name}" với tất cả thành viên?`)) {
+                                            void recallAttachment(message, attachment);
+                                          }
+                                          setActiveMessageActionsId(null);
+                                        }}
+                                        onReply={() => {
+                                          setReplyTarget(message);
+                                          setActiveMessageActionsId(null);
+                                        }}
+                                        onResetQuickReactions={resetQuickReactionEmojis}
+                                        onSave={() => {
+                                          void downloadChatAttachment(attachment);
+                                          setActiveMessageActionsId(null);
+                                        }}
+                                        onSelectForForward={() => {}}
+                                        onToggleMenu={() =>
+                                          setActiveMessageActionsId((current) =>
+                                            current === attachmentActionKey ? null : attachmentActionKey,
+                                          )
+                                        }
+                                        quickReactionPreferencesError={quickReactionPreferencesError}
+                                        quickReactions={[
+                                          activePreferences.emoji,
+                                          ...quickReactionEmojis.filter((emoji) => emoji !== activePreferences.emoji),
+                                        ]}
+                                        saveLabelOverride="Tải xuống tệp này"
+                                        scope="attachment"
+                                        supportsCopyOverride={Boolean(message.body.trim())}
+                                        supportsSaveOverride={true}
+                                      />
+                                    ) : null}
+                                  </div>
+                                );
+                              })}
                             </div>
-                          ))}
+                          ) : null}
                           {hasAudioAttachment ? messageBody : null}
                           </>
                           )}
@@ -2003,7 +2154,7 @@ export function ChatHome() {
                             {formattedMessageTime}
                           </p>
                         ) : null}
-                        {!message.local_send_state && !message.recalled_at && selectedForwardMessages.length === 0 ? (
+                        {!message.local_send_state && !message.recalled_at && !hasStandaloneAttachmentActionsOnly && selectedForwardMessages.length === 0 ? (
                           <MessageActionMenu
                             isOpen={activeMessageActionsId === message.id}
                             isOwn={isOwnMessage}
@@ -2206,7 +2357,7 @@ export function ChatHome() {
               }}
             >
               <input
-                accept="image/*,video/*"
+                accept="image/*,video/*,.mp4,.mov,.m4v,.webm,.3gp,.mkv"
                 className="sr-only"
                 multiple
                 onChange={(event) => {
@@ -2898,24 +3049,27 @@ export function ChatHome() {
         <AttachmentLightbox
           attachment={lightboxAttachment}
           attachments={imageGallery}
+          canRecall={(targetAttachment) => {
+            if (targetAttachment.recalled_at) return false;
+            if (targetAttachment.sender_id === currentUserId) return true;
+            const ownerMessage = findAttachmentMessage(targetAttachment);
+            return Boolean(ownerMessage && ownerMessage.sender_id === currentUserId);
+          }}
           onClose={() => setLightboxAttachment(null)}
           onForward={(forwardedAttachment) => {
-            const currentMessage = messages.find((message) =>
-              (forwardedAttachment.message_id && message.id === forwardedAttachment.message_id) ||
-              (message.attachments ?? []).some((attachment) => attachment.id === forwardedAttachment.id),
-            );
-            const targetMessage: ChatMessage = {
-              id: currentMessage?.id || forwardedAttachment.message_id || crypto.randomUUID(),
-              conversation_id: currentMessage?.conversation_id || forwardedAttachment.conversation_id || activeId || "",
-              sender_id: currentMessage?.sender_id || forwardedAttachment.sender_id || currentUserId || "",
-              client_message_id: currentMessage?.client_message_id || null,
-              body: currentMessage ? (currentMessage.attachments?.length === 1 ? currentMessage.body : "") : "",
-              created_at: currentMessage?.created_at || new Date().toISOString(),
-              attachments: [forwardedAttachment],
-            };
             setForwardError(null);
-            setForwardTarget([targetMessage]);
+            setForwardTarget([buildSingleAttachmentForwardTarget(forwardedAttachment)]);
             setLightboxAttachment(null);
+          }}
+          onHideForMe={async (targetAttachment) => {
+            const ownerMessage = findAttachmentMessage(targetAttachment);
+            if (!ownerMessage) return;
+            await hideAttachmentForMe(ownerMessage, targetAttachment);
+          }}
+          onRecall={async (targetAttachment) => {
+            const ownerMessage = findAttachmentMessage(targetAttachment);
+            if (!ownerMessage) return;
+            await recallAttachment(ownerMessage, targetAttachment);
           }}
           onSendEditedImage={sendEditedImage}
         />

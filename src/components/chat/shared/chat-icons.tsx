@@ -32,6 +32,9 @@ export type IconName =
   | "rotate-right"
   | "zoom-in"
   | "zoom-out"
+  | "rect"
+  | "text"
+  | "flip-h"
   | "more"
   | "pin"
   | "forward"
@@ -119,6 +122,9 @@ const icons: Record<IconName, ReactNode> = {
   "rotate-right": <><path d="M21 10V4m0 0h-6m6 0-4 4a9 9 0 1 0 2 8" /></>,
   "zoom-in": <><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 4.5 4.5M10.8 8v5.6m-2.8-2.8h5.6" /></>,
   "zoom-out": <><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 4.5 4.5m-12.5-5h5.6" /></>,
+  rect: <rect x="4" y="5" width="16" height="14" rx="2.5" />,
+  text: <><path d="M5 7V5h14v2" /><path d="M12 5v14" /><path d="M9 19h6" /></>,
+  "flip-h": <><path d="M12 3v18" /><path d="m8 7-5 5 5 5V7Z" /><path d="m16 7 5 5-5 5V7Z" /></>,
   more: <><circle cx="5" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /></>,
   pin: <><path d="m16 3 5 5-4 1-4 4-1 5-2-2-5 5-1-1 5-5-2-2 5-1 4-4 1-4Z" /></>,
   forward: <><path d="M14 5 21 12l-7 7v-4c-6 0-9 2-11 5 1-7 4-11 11-11V5Z" /></>,
