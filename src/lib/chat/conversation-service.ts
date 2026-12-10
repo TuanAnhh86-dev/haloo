@@ -2,6 +2,50 @@ import type { SupabaseBrowserClient } from "@/lib/supabase/client";
 import { describeSupabaseError } from "@/lib/chat/chat-utils";
 import type { Conversation, ConversationPreferences, UserProfile } from "@/types/chat";
 
+function formatGroupActionError(error: unknown, fallback: string) {
+  const detail = describeSupabaseError(error);
+  const normalized = detail.toLowerCase();
+  if (normalized.includes("only the group creator")) {
+    return "Chỉ người lập nhóm mới có quyền giải tán nhóm.";
+  }
+  if (normalized.includes("group creator must dissolve")) {
+    return "Người lập nhóm cần giải tán nhóm thay vì rời nhóm.";
+  }
+  if (normalized.includes("not a member")) {
+    return "Bạn không còn là thành viên của nhóm này hoặc nhóm đã bị giải tán.";
+  }
+  if (normalized.includes("only group conversations")) {
+    return "Thao tác này chỉ áp dụng cho cuộc trò chuyện nhóm.";
+  }
+  return detail || fallback;
+}
+
+export async function deleteGroupConversation(
+  supabase: SupabaseBrowserClient,
+  conversationId: string,
+): Promise<{ error: string | null }> {
+  const { error } = await supabase.rpc("delete_group_conversation", {
+    p_conversation_id: conversationId,
+  });
+  if (error) {
+    return { error: formatGroupActionError(error, "Không thể giải tán nhóm.") };
+  }
+  return { error: null };
+}
+
+export async function leaveGroupConversation(
+  supabase: SupabaseBrowserClient,
+  conversationId: string,
+): Promise<{ error: string | null }> {
+  const { error } = await supabase.rpc("leave_group_conversation", {
+    p_conversation_id: conversationId,
+  });
+  if (error) {
+    return { error: formatGroupActionError(error, "Không thể rời khỏi nhóm.") };
+  }
+  return { error: null };
+}
+
 export async function countUnreadMessages(
   supabase: SupabaseBrowserClient,
   conversationId: string,
@@ -41,7 +85,7 @@ export async function loadDirectConversations(
 
   const conversationResult = await supabase
     .from("conversations")
-    .select("id, kind, title, avatar_url, avatar_path, last_message_at, messages(body, sender_id, created_at, recalled_at)")
+    .select("id, kind, created_by, title, avatar_url, avatar_path, last_message_at, messages(body, sender_id, created_at, recalled_at)")
     .in("id", conversationIds)
     .order("created_at", { ascending: false, referencedTable: "messages" })
     .limit(1, { referencedTable: "messages" });
@@ -49,6 +93,7 @@ export async function loadDirectConversations(
   let conversationData: Array<{
     id: string;
     kind: string | null;
+    created_by?: string | null;
     title: string | null;
     avatar_url: string | null;
     avatar_path?: string | null;
@@ -63,7 +108,7 @@ export async function loadDirectConversations(
   if (conversationResult.error) {
     const legacyConversationResult = await supabase
       .from("conversations")
-      .select("id, kind, title, avatar_url, last_message_at, messages(body, sender_id, created_at, recalled_at)")
+      .select("id, kind, created_by, title, avatar_url, last_message_at, messages(body, sender_id, created_at, recalled_at)")
       .in("id", conversationIds)
       .order("created_at", { ascending: false, referencedTable: "messages" })
       .limit(1, { referencedTable: "messages" });
@@ -74,6 +119,7 @@ export async function loadDirectConversations(
   }
   const conversationRows = conversationData.map((row) => ({
     ...row,
+    created_by: row.created_by ?? null,
     avatar_path: row.avatar_path ?? null,
   }));
   const unreadCountByConversation = new Map<string, number>();
@@ -252,6 +298,7 @@ export async function loadDirectConversations(
       return [{
         id: row.id,
         kind: "group",
+        created_by: row.created_by ?? null,
         title: groupTitle,
         avatar_url: avatarUrl,
         avatar_path: row.avatar_path ?? null,
@@ -279,6 +326,7 @@ export async function loadDirectConversations(
     return [{
       id: row.id,
       kind: "direct",
+      created_by: row.created_by ?? null,
       title: null,
       avatar_url: null,
       preferences: preferencesByConversation.get(row.id),

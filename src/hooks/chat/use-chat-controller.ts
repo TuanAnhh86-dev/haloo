@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { countUnreadMessages, loadDirectConversations } from "@/lib/chat/conversation-service";
+import { countUnreadMessages, deleteGroupConversation, leaveGroupConversation, loadDirectConversations } from "@/lib/chat/conversation-service";
 import {
   ATTACHMENT_MIME_TYPES,
   CHAT_ATTACHMENT_BUCKET,
@@ -161,6 +161,8 @@ export function useChatController() {
   const activeIdRef = useRef<string | null>(null);
   const isThreadOpenRef = useRef(isThreadOpen);
   const conversationsRef = useRef(conversations);
+  const removedConversationIdsRef = useRef(new Set<string>());
+  const optimisticallyOpenedConversationIdsRef = useRef(new Set<string>());
   const loadedMessagesRef = useRef<ChatMessage[] | null>(null);
   const pendingMessagesRef = useRef(new Map<string, ChatMessage[]>());
   const sendQueuesRef = useRef(new Map<string, Promise<void>>());
@@ -251,6 +253,65 @@ export function useChatController() {
     ? selectedAttachmentsByConversation[activeId] ?? []
     : [];
   const normalizedSearch = search.trim();
+
+  const clearRemovedConversationState = useCallback((conversationId: string) => {
+    removedConversationIdsRef.current.add(conversationId);
+    optimisticallyOpenedConversationIdsRef.current.delete(conversationId);
+    pendingMessagesRef.current.delete(conversationId);
+    sendQueuesRef.current.delete(conversationId);
+    draftAttachmentMessageIdsRef.current.delete(conversationId);
+    conversationsRef.current = conversationsRef.current.filter(
+      (conversation) => conversation.id !== conversationId,
+    );
+    setConversations((current) =>
+      current.filter((conversation) => conversation.id !== conversationId),
+    );
+    setDraftsByConversation((current) => {
+      if (!(conversationId in current)) return current;
+      const next = { ...current };
+      delete next[conversationId];
+      return next;
+    });
+    setReplyTargetsByConversation((current) => {
+      if (!(conversationId in current)) return current;
+      const next = { ...current };
+      delete next[conversationId];
+      return next;
+    });
+    setSelectedAttachmentsByConversation((current) => {
+      if (!(conversationId in current)) return current;
+      const next = { ...current };
+      delete next[conversationId];
+      return next;
+    });
+
+    if (activeIdRef.current === conversationId) {
+      activeIdRef.current = null;
+      loadedMessagesRef.current = null;
+      loadingOlderRef.current = false;
+      pendingPrependScrollRestoreRef.current = null;
+      setActiveId(null);
+      setIsThreadOpen(false);
+      setMessages([]);
+      setActiveMessageActionsId(null);
+      setReplyTargetState(null);
+      setSelectedForwardMessages([]);
+      setConversationPins([]);
+      setDeliveredMessageIds(new Set());
+      setMemberReadAtByUserId({});
+      setRecipientLastReadAt(null);
+      setMessageError(null);
+      setIsMessageLoadError(false);
+      setHasOlderMessages(false);
+      setIsLoadingOlderMessages(false);
+      setOlderMessagesError(null);
+      setShowJumpToLatest(false);
+      setDraftState("");
+      setIsEmojiPickerOpen(false);
+      setIsComposerMenuOpen(false);
+      setAttachmentNotice(null);
+    }
+  }, []);
 
   const savePendingMessage = useCallback((message: ChatMessage) => {
     const conversationMessages = pendingMessagesRef.current.get(message.conversation_id) ?? [];
@@ -622,10 +683,43 @@ export function useChatController() {
 
     void loadDirectConversations(client, currentUserId).then((result) => {
       if (!isActive) return;
+      if (!result.error) {
+        for (const loaded of result.conversations) {
+          optimisticallyOpenedConversationIdsRef.current.delete(loaded.id);
+        }
+        const loadedIds = new Set(result.conversations.map((conversation) => conversation.id));
+        const activeIdBeforeUpdate = activeIdRef.current;
+        const activeWasLoadedBefore =
+          Boolean(activeIdBeforeUpdate) &&
+          conversationsRef.current.some((conversation) => conversation.id === activeIdBeforeUpdate);
+        if (
+          activeIdBeforeUpdate &&
+          activeWasLoadedBefore &&
+          !loadedIds.has(activeIdBeforeUpdate) &&
+          !optimisticallyOpenedConversationIdsRef.current.has(activeIdBeforeUpdate)
+        ) {
+          clearRemovedConversationState(activeIdBeforeUpdate);
+        }
+      }
       setConversations((current) => {
-        const merged = new Map(result.conversations.map((conversation) => [conversation.id, conversation]));
+        if (result.error) {
+          return current.filter(
+            (conversation) => !removedConversationIdsRef.current.has(conversation.id),
+          );
+        }
+        const merged = new Map(
+          result.conversations
+            .filter((conversation) => !removedConversationIdsRef.current.has(conversation.id))
+            .map((conversation) => [conversation.id, conversation]),
+        );
         for (const conversation of current) {
-          if (!merged.has(conversation.id)) merged.set(conversation.id, conversation);
+          if (
+            !merged.has(conversation.id) &&
+            !removedConversationIdsRef.current.has(conversation.id) &&
+            optimisticallyOpenedConversationIdsRef.current.has(conversation.id)
+          ) {
+            merged.set(conversation.id, conversation);
+          }
         }
         return [...merged.values()];
       });
@@ -640,7 +734,7 @@ export function useChatController() {
     return () => {
       isActive = false;
     };
-  }, [currentUserId, conversationReloadAttempt]);
+  }, [clearRemovedConversationState, currentUserId, conversationReloadAttempt]);
 
   useEffect(() => {
     const searchTerm = search.trim().replace(/[%_\\]/g, "\\$&");
@@ -2429,6 +2523,9 @@ export function useChatController() {
       unreadMessageCount: 0,
     };
 
+    removedConversationIdsRef.current.delete(data);
+    optimisticallyOpenedConversationIdsRef.current.add(data);
+
     setConversations((current) => [
       conversation,
       ...current.filter((item) => item.id !== data),
@@ -3065,6 +3162,38 @@ export function useChatController() {
         )?.id ?? null;
 
 
+  const deleteGroup = useCallback(async (conversationId: string): Promise<{ error: string | null }> => {
+    const client = createClient();
+    if (!client) {
+      const errorMessage = SUPABASE_CONFIG_ERROR;
+      setConversationError(errorMessage);
+      return { error: errorMessage };
+    }
+    const result = await deleteGroupConversation(client, conversationId);
+    if (result.error) {
+      return result;
+    }
+    clearRemovedConversationState(conversationId);
+    setConversationError(null);
+    return { error: null };
+  }, [clearRemovedConversationState]);
+
+  const leaveGroup = useCallback(async (conversationId: string): Promise<{ error: string | null }> => {
+    const client = createClient();
+    if (!client) {
+      const errorMessage = SUPABASE_CONFIG_ERROR;
+      setConversationError(errorMessage);
+      return { error: errorMessage };
+    }
+    const result = await leaveGroupConversation(client, conversationId);
+    if (result.error) {
+      return result;
+    }
+    clearRemovedConversationState(conversationId);
+    setConversationError(null);
+    return { error: null };
+  }, [clearRemovedConversationState]);
+
   return {
     currentUserId, currentProfile, isLoadingProfile, profileError,
     conversations, isLoadingConversations, conversationListError,
@@ -3096,5 +3225,6 @@ export function useChatController() {
     selectMessageForForward, startForwardSelectedMessages, clearSelectedMessages,
     copySelectedMessages, saveMessageAttachments, saveSelectedFolders,
     recallSelectedMessages, deleteSelectedMessages,
+    deleteGroup, leaveGroup,
   };
 }

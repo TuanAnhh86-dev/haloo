@@ -39,6 +39,8 @@ export function ConversationDetailsPanel({
   onPreferencesChange,
   onConversationChange,
   onNavigateToMessage,
+  onDeleteGroup,
+  onLeaveGroup,
 }: {
   conversation: Conversation;
   currentUserId: string;
@@ -49,6 +51,8 @@ export function ConversationDetailsPanel({
   onPreferencesChange: (preferences: ConversationPreferences) => void;
   onConversationChange: (updates: { title?: string; avatar_url?: string | null; avatar_path?: string | null }) => void;
   onNavigateToMessage: (messageId: string) => void;
+  onDeleteGroup?: (conversationId: string) => Promise<{ error: string | null }>;
+  onLeaveGroup?: (conversationId: string) => Promise<{ error: string | null }>;
 }) {
   const client = useMemo(() => createClient(), []);
   const photoInputRef = useRef<HTMLInputElement>(null);
@@ -66,7 +70,26 @@ export function ConversationDetailsPanel({
     conversationId: "",
     isAdmin: false,
   });
+  const [groupCreatorState, setGroupCreatorState] = useState<{
+    conversationId: string;
+    createdBy: string | null;
+    loaded: boolean;
+  }>({
+    conversationId: conversation.id,
+    createdBy: conversation.created_by ?? null,
+    loaded: conversation.created_by !== undefined,
+  });
   const isGroupAdmin = groupAdminState.conversationId === conversation.id && groupAdminState.isAdmin;
+  const resolvedCreatedBy =
+    groupCreatorState.conversationId === conversation.id && groupCreatorState.loaded
+      ? groupCreatorState.createdBy
+      : (conversation.created_by ?? null);
+  const isGroupCreator =
+    conversation.kind === "group" &&
+    (resolvedCreatedBy === currentUserId || (resolvedCreatedBy === null && isGroupAdmin));
+  const [pendingGroupAction, setPendingGroupAction] = useState<"delete" | "leave" | null>(null);
+  const [isSubmittingGroupAction, setIsSubmittingGroupAction] = useState(false);
+  const [groupActionError, setGroupActionError] = useState<string | null>(null);
   const [draftName, setDraftName] = useState(
     conversation.kind === "group"
       ? conversation.title ?? ""
@@ -79,6 +102,40 @@ export function ConversationDetailsPanel({
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!pendingGroupAction) return;
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape" && !isSubmittingGroupAction) {
+        setPendingGroupAction(null);
+        setGroupActionError(null);
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isSubmittingGroupAction, pendingGroupAction]);
+
+  async function handleConfirmGroupAction() {
+    if (!pendingGroupAction || isSubmittingGroupAction) return;
+    const actionHandler = pendingGroupAction === "delete" ? onDeleteGroup : onLeaveGroup;
+    if (!actionHandler) {
+      setGroupActionError("Chức năng này chưa sẵn sàng. Vui lòng thử lại sau.");
+      return;
+    }
+
+    setIsSubmittingGroupAction(true);
+    setGroupActionError(null);
+    setError(null);
+    const result = await actionHandler(conversation.id);
+    if (result.error) {
+      setGroupActionError(result.error);
+      setIsSubmittingGroupAction(false);
+      return;
+    }
+    setIsSubmittingGroupAction(false);
+    setPendingGroupAction(null);
+    onClose();
+  }
   const conversationKindRef = useRef(conversation.kind);
   const conversationTitleRef = useRef(conversation.title);
   const onPreferencesChangeRef = useRef(onPreferencesChange);
@@ -129,16 +186,34 @@ export function ConversationDetailsPanel({
         }
       });
 
-    void client
-      .from("conversation_members")
-      .select("user_id, role")
-      .eq("conversation_id", conversation.id)
-      .then(async ({ data }) => {
-        if (!active) return;
-        setGroupAdminState({
+    const createdByPromise =
+      conversationKindRef.current === "group"
+        ? client
+            .from("conversations")
+            .select("created_by")
+            .eq("id", conversation.id)
+            .maybeSingle()
+        : Promise.resolve({ data: null, error: null });
+
+    void Promise.all([
+      client
+        .from("conversation_members")
+        .select("user_id, role")
+        .eq("conversation_id", conversation.id),
+      createdByPromise,
+    ]).then(async ([{ data }, createdByResult]) => {
+      if (!active) return;
+      if (conversationKindRef.current === "group") {
+        setGroupCreatorState({
           conversationId: conversation.id,
-          isAdmin: Boolean(data?.some((member) => member.user_id === currentUserId && member.role === "admin")),
+          createdBy: createdByResult.data?.created_by ?? null,
+          loaded: true,
         });
+      }
+      setGroupAdminState({
+        conversationId: conversation.id,
+        isAdmin: Boolean(data?.some((member) => member.user_id === currentUserId && member.role === "admin")),
+      });
         if (!data?.length) {
           setMemberProfiles({ conversationId: conversation.id, profiles: [] });
           return;
@@ -562,6 +637,24 @@ export function ConversationDetailsPanel({
               Cuộc gọi và nội dung chat chỉ dành cho thành viên của đoạn chat. Cài đặt tắt thông báo được lưu riêng cho tài khoản này.
             </p>
           </details>
+          {conversation.kind === "group" ? (
+            <div className="pt-2">
+              <button
+                className="flex min-h-12 w-full items-center gap-3 rounded-xl px-2 text-left text-sm font-semibold text-[var(--status-error)] transition-colors hover:bg-[var(--status-error)]/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-50"
+                disabled={isSubmittingGroupAction}
+                onClick={() => {
+                  setGroupActionError(null);
+                  setPendingGroupAction(isGroupCreator ? "delete" : "leave");
+                }}
+                type="button"
+              >
+                <span className="grid size-8 shrink-0 place-items-center rounded-full bg-[var(--status-error)]/12">
+                  <Icon className="size-4" name={isGroupCreator ? "trash" : "logout"} />
+                </span>
+                <span>{isGroupCreator ? "Giải tán nhóm" : "Rời nhóm"}</span>
+              </button>
+            </div>
+          ) : null}
         </div>
         {isSearchOpen ? (
           <div className="mt-4">
@@ -591,6 +684,74 @@ export function ConversationDetailsPanel({
         ) : null}
         {error ? <p className="mt-3 text-xs text-[var(--status-error)]" role="alert">{error}</p> : null}
         {notice ? <p className="mt-3 text-xs text-[var(--status-success)]" role="status">{notice}</p> : null}
+        {pendingGroupAction ? (
+          <div
+            className="fixed inset-0 z-[110] flex items-center justify-center bg-black/65 p-4"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget && !isSubmittingGroupAction) {
+                setPendingGroupAction(null);
+                setGroupActionError(null);
+              }
+            }}
+            role="presentation"
+          >
+            <section
+              aria-describedby="group-action-confirm-desc"
+              aria-labelledby="group-action-confirm-title"
+              aria-modal="true"
+              className="w-full max-w-[380px] rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-5 text-[var(--foreground)]"
+              role="alertdialog"
+            >
+              <div className="flex items-start gap-3">
+                <span className="grid size-10 shrink-0 place-items-center rounded-full bg-[var(--status-error)]/15 text-[var(--status-error)]">
+                  <Icon className="size-5" name={pendingGroupAction === "delete" ? "trash" : "logout"} />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <h3 className="text-base font-semibold leading-6 text-[var(--foreground)]" id="group-action-confirm-title">
+                    {pendingGroupAction === "delete"
+                      ? "Bạn có chắc chắn muốn giải tán nhóm?"
+                      : "Bạn có chắc chắn muốn rời nhóm?"}
+                  </h3>
+                  <p className="mt-1.5 text-sm leading-5 text-[var(--text-secondary)]" id="group-action-confirm-desc">
+                    {pendingGroupAction === "delete"
+                      ? `Nhóm "${displayName}" cùng toàn bộ tin nhắn và tệp đính kèm sẽ bị xóa vĩnh viễn cho tất cả thành viên.`
+                      : `Bạn sẽ rời khỏi nhóm "${displayName}" và không còn nhận tin nhắn mới trừ khi được thêm lại.`}
+                  </p>
+                </div>
+              </div>
+              {groupActionError ? (
+                <p className="mt-3 rounded-lg bg-[var(--status-error)]/12 px-3 py-2 text-xs text-[var(--status-error)]" role="alert">
+                  {groupActionError}
+                </p>
+              ) : null}
+              <div className="mt-5 flex items-center justify-end gap-2">
+                <button
+                  className="min-h-10 rounded-xl bg-[var(--surface-elevated)] px-4 text-sm font-semibold text-[var(--foreground)] transition-colors hover:bg-[var(--surface-input)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-50"
+                  disabled={isSubmittingGroupAction}
+                  onClick={() => {
+                    setPendingGroupAction(null);
+                    setGroupActionError(null);
+                  }}
+                  type="button"
+                >
+                  Hủy
+                </button>
+                <button
+                  className="min-h-10 rounded-xl bg-[var(--status-error)] px-4 text-sm font-semibold text-white transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-55"
+                  disabled={isSubmittingGroupAction}
+                  onClick={() => void handleConfirmGroupAction()}
+                  type="button"
+                >
+                  {isSubmittingGroupAction
+                    ? "Đang xử lý…"
+                    : pendingGroupAction === "delete"
+                      ? "Xác nhận giải tán"
+                      : "Xác nhận rời nhóm"}
+                </button>
+              </div>
+            </section>
+          </div>
+        ) : null}
       </div>
     </aside>
   );

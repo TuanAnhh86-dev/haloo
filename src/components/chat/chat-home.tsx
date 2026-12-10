@@ -336,6 +336,7 @@ export function ChatHome() {
     forwardMessageToConversations, navigateToMessage, sendEditedImage, sendVoiceMessage,
     clearSelectedMessages, copySelectedMessages, saveMessageAttachments,
     saveSelectedFolders, recallSelectedMessages, deleteSelectedMessages,
+    deleteGroup, leaveGroup,
   } = useChatController();
 
   useEffect(() => {
@@ -3076,6 +3077,16 @@ export function ChatHome() {
               messages={messages}
               onClose={() => setIsConversationDetailsOpen(false)}
               onConversationChange={handleConversationChange}
+              onDeleteGroup={async (conversationId) => {
+                const result = await deleteGroup(conversationId);
+                if (!result.error) setIsConversationDetailsOpen(false);
+                return result;
+              }}
+              onLeaveGroup={async (conversationId) => {
+                const result = await leaveGroup(conversationId);
+                if (!result.error) setIsConversationDetailsOpen(false);
+                return result;
+              }}
               onNavigateToMessage={(messageId) => {
                 setIsConversationDetailsOpen(false);
                 void navigateToMessage(messageId);
