@@ -7,6 +7,12 @@ import { ProfileAvatar } from "@/components/chat/shared/user-avatar";
 import { ConversationAvatar } from "@/components/chat/shared/conversation-avatar";
 import { Icon } from "@/components/chat/shared/chat-icons";
 import { CHAT_ATTACHMENT_BUCKET, formatMessageTime } from "@/lib/chat/chat-utils";
+import {
+  CONVERSATION_THEMES,
+  getConversationTheme,
+  normalizeConversationTheme,
+  type ConversationThemeId,
+} from "@/lib/chat/conversation-themes";
 import type { ConversationPin } from "@/lib/chat/message-action-service";
 import { PresenceLabel } from "@/components/chat/shared/presence-label";
 import { getPresenceForUser, type UserPresence } from "@/lib/chat/presence";
@@ -103,11 +109,13 @@ export function ConversationDetailsPanel({
       : conversation.preferences?.nickname ?? "",
   );
   const [isEditingName, setIsEditingName] = useState(false);
+  const [isThemePickerOpen, setIsThemePickerOpen] = useState(false);
   const [isPinsExpanded, setIsPinsExpanded] = useState(false);
   const [search, setSearch] = useState("");
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [activeSharedTab, setActiveSharedTab] = useState<SharedTab | null>(null);
   const [isSavingName, setIsSavingName] = useState(false);
+  const [isSavingTheme, setIsSavingTheme] = useState(false);
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -173,8 +181,8 @@ export function ConversationDetailsPanel({
         }
         if (data) {
           const next: ConversationPreferences = {
-            theme: data.theme as ConversationPreferences["theme"],
-            emoji: data.emoji as string,
+            theme: normalizeConversationTheme(data.theme),
+            emoji: typeof data.emoji === "string" && data.emoji.trim().length > 0 ? data.emoji : "👍",
             nickname: data.nickname as string | null,
             muted: data.muted as boolean,
             avatar_path: data.avatar_path as string | null,
@@ -256,7 +264,14 @@ export function ConversationDetailsPanel({
       setError("Dịch vụ chat chưa được cấu hình.");
       return false;
     }
-    const next = { ...preferences, ...patch };
+    const merged = { ...preferences, ...patch };
+    const next: ConversationPreferences = {
+      ...merged,
+      theme: normalizeConversationTheme(merged.theme),
+      emoji: typeof merged.emoji === "string" && merged.emoji.trim().length > 0
+        ? merged.emoji.trim().slice(0, 8)
+        : "👍",
+    };
     const { error: saveError } = await client.from("conversation_preferences").upsert({
       conversation_id: conversation.id,
       user_id: currentUserId,
@@ -274,6 +289,22 @@ export function ConversationDetailsPanel({
     onPreferencesChange(next);
     setError(null);
     return true;
+  }
+
+  async function selectTheme(themeId: ConversationThemeId) {
+    if (isSavingTheme) return;
+    setError(null);
+    setNotice(null);
+    if (normalizeConversationTheme(preferences.theme) === themeId) return;
+    setIsSavingTheme(true);
+    try {
+      if (await savePreferences({ theme: themeId })) {
+        const selected = getConversationTheme(themeId);
+        setNotice(`Đã đổi chủ đề sang ${selected.label}.`);
+      }
+    } finally {
+      setIsSavingTheme(false);
+    }
   }
 
   async function saveName() {
@@ -451,6 +482,107 @@ export function ConversationDetailsPanel({
     ? getPresenceForUser(presenceByUserId, presenceSynced, conversation.participant.id)
     : null;
   const resolvedMemberCount = conversation.memberCount ?? members.length;
+  const activeTheme = getConversationTheme(preferences.theme);
+
+  function renderThemePickerSection() {
+    return (
+      <>
+        <button
+          aria-expanded={isThemePickerOpen}
+          className="flex min-h-11 w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left text-sm font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+          onClick={() => {
+            setIsThemePickerOpen((open) => !open);
+            setError(null);
+          }}
+          type="button"
+        >
+          <span
+            aria-hidden="true"
+            className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)]"
+          >
+            <span
+              className="grid size-5 place-items-center rounded-full"
+              style={{ backgroundColor: activeTheme.bubbleColor }}
+            >
+              <span
+                className="size-2 rounded-full"
+                style={{ backgroundColor: activeTheme.accentColor }}
+              />
+            </span>
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block">Đổi chủ đề</span>
+            <span className="block truncate text-xs font-normal text-[var(--text-secondary)]">
+              {activeTheme.label}
+            </span>
+          </span>
+          <Icon
+            className={`size-4 shrink-0 text-[var(--text-secondary)] transition-transform ${isThemePickerOpen ? "rotate-90" : ""}`}
+            name="chevron"
+          />
+        </button>
+        {isThemePickerOpen ? (
+          <div className="space-y-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)]/55 p-3">
+            <div
+              aria-hidden="true"
+              className="space-y-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--chat-canvas)] p-2.5"
+              data-conversation-theme={activeTheme.id}
+            >
+              <div className="flex justify-start">
+                <span className="max-w-[78%] rounded-2xl rounded-bl-sm bg-[var(--message-incoming)] px-2.5 py-1.5 text-xs text-[var(--foreground)]">
+                  Xin chào!
+                </span>
+              </div>
+              <div className="flex justify-end">
+                <span className="max-w-[78%] rounded-2xl rounded-br-sm bg-[var(--message-outgoing)] px-2.5 py-1.5 text-xs font-medium text-white">
+                  Chủ đề {activeTheme.label}
+                </span>
+              </div>
+            </div>
+            <div aria-label="Chọn chủ đề đoạn chat" className="space-y-1" role="group">
+              {CONVERSATION_THEMES.map((theme) => {
+                const isSelected = activeTheme.id === theme.id;
+                return (
+                  <button
+                    aria-pressed={isSelected}
+                    className={`flex min-h-11 w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60 ${
+                      isSelected
+                        ? "bg-[var(--active-surface)] text-[var(--foreground)]"
+                        : "text-[var(--foreground)] hover:bg-[var(--surface-hover)]"
+                    }`}
+                    disabled={isSavingTheme}
+                    key={theme.id}
+                    onClick={() => void selectTheme(theme.id)}
+                    type="button"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="grid size-7 shrink-0 place-items-center rounded-full"
+                      style={{ backgroundColor: theme.bubbleColor }}
+                    >
+                      <span
+                        className="size-2.5 rounded-full"
+                        style={{ backgroundColor: theme.accentColor }}
+                      />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-medium">{theme.label}</span>
+                      <span className="block text-[11px] text-[var(--text-secondary)]">
+                        {theme.description}
+                      </span>
+                    </span>
+                    {isSelected ? (
+                      <Icon className="size-4 shrink-0 text-[var(--accent)]" name="check" />
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
+      </>
+    );
+  }
 
   return (
     <aside
@@ -681,7 +813,7 @@ export function ConversationDetailsPanel({
                           Hủy
                         </button>
                         <button
-                          className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50"
+                          className="rounded-lg bg-[var(--accent-strong)] px-3 py-1.5 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50"
                           disabled={isGroupDissolved || isSavingName || !isGroupAdmin || draftName.trim() === (conversation.title ?? "")}
                           onClick={() => void saveName()}
                           type="button"
@@ -718,16 +850,18 @@ export function ConversationDetailsPanel({
                   />
                   {isGroupDissolved ? (
                     <p className="px-2.5 py-1 text-xs leading-5 text-[var(--text-secondary)]">
-                      Nhóm đã bị giải tán, không thể chỉnh sửa thông tin.
+                      Nhóm đã bị giải tán, không thể chỉnh sửa tên và ảnh.
                     </p>
                   ) : !isGroupAdmin ? (
                     <p className="px-2.5 py-1 text-xs leading-5 text-[var(--text-secondary)]">
                       Chỉ quản trị viên mới có thể đổi tên và ảnh nhóm.
                     </p>
                   ) : null}
+                  {renderThemePickerSection()}
                 </>
               ) : (
                 <>
+                  {renderThemePickerSection()}
                   <button
                     aria-expanded={isEditingName}
                     className="flex min-h-11 w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left text-sm font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
@@ -791,7 +925,7 @@ export function ConversationDetailsPanel({
                           Hủy
                         </button>
                         <button
-                          className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50"
+                          className="rounded-lg bg-[var(--accent-strong)] px-3 py-1.5 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50"
                           disabled={isSavingName || draftName.trim() === (preferences.nickname ?? "")}
                           onClick={() => void saveName()}
                           type="button"

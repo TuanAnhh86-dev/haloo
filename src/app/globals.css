@@ -20,6 +20,8 @@
   --border-subtle: #353535;
   --accent: #5d9bff;
   --accent-strong: #316fb3;
+  --composer-accent: #168cff;
+  --composer-accent-hover: #64b5ff;
   --call-phone: #793cff;
   --call-video: #793cff;
   --call-info: #793cff;
@@ -92,6 +94,8 @@
   --border-subtle: #d1d6dd;
   --accent: #3979c6;
   --accent-strong: #285f9e;
+  --composer-accent: #1273de;
+  --composer-accent-hover: #0c59b2;
   --call-phone: #6734d8;
   --call-video: #6734d8;
   --call-info: #6734d8;
@@ -127,27 +131,115 @@
 }
 
 [data-conversation-theme="purple"] {
+  --chat-canvas: #1a1822;
   --message-outgoing: #6946c7;
-  --accent: #8d6be5;
+  --accent: #9b7bf0;
   --accent-strong: #7354ca;
+  --composer-accent: #9b7bf0;
+  --composer-accent-hover: #b8a0f8;
+  --call-phone: #9b7bf0;
+  --call-video: #9b7bf0;
+  --call-info: #9b7bf0;
+  --voice-message: #6946c7;
+  --focus-ring: #b39cf6;
 }
 
 [data-conversation-theme="green"] {
-  --message-outgoing: #23835a;
-  --accent: #49bd8b;
-  --accent-strong: #319a6e;
+  --chat-canvas: #171d1a;
+  --message-outgoing: #1d754f;
+  --accent: #3fc488;
+  --accent-strong: #23835a;
+  --composer-accent: #3fc488;
+  --composer-accent-hover: #6ad9a5;
+  --call-phone: #3fc488;
+  --call-video: #3fc488;
+  --call-info: #3fc488;
+  --voice-message: #1d754f;
+  --focus-ring: #6ad9a5;
 }
 
 [data-conversation-theme="orange"] {
-  --message-outgoing: #b86b29;
-  --accent: #e9954d;
-  --accent-strong: #cf7b35;
+  --chat-canvas: #1e1a17;
+  --message-outgoing: #b35d18;
+  --accent: #ef984e;
+  --accent-strong: #cf7429;
+  --composer-accent: #ef984e;
+  --composer-accent-hover: #f5b379;
+  --call-phone: #ef984e;
+  --call-video: #ef984e;
+  --call-info: #ef984e;
+  --voice-message: #b35d18;
+  --focus-ring: #f5b379;
 }
 
 [data-conversation-theme="pink"] {
-  --message-outgoing: #bd4f82;
-  --accent: #e47cac;
-  --accent-strong: #cb6393;
+  --chat-canvas: #1e181c;
+  --message-outgoing: #b84277;
+  --accent: #eb7cb0;
+  --accent-strong: #cb538b;
+  --composer-accent: #eb7cb0;
+  --composer-accent-hover: #f4a3c9;
+  --call-phone: #eb7cb0;
+  --call-video: #eb7cb0;
+  --call-info: #eb7cb0;
+  --voice-message: #b84277;
+  --focus-ring: #f4a3c9;
+}
+
+:root[data-theme="light"] [data-conversation-theme="purple"] {
+  --chat-canvas: #f5f4fb;
+  --message-outgoing: #6946c7;
+  --accent: #6946c7;
+  --accent-strong: #5635ad;
+  --composer-accent: #6946c7;
+  --composer-accent-hover: #5635ad;
+  --call-phone: #6946c7;
+  --call-video: #6946c7;
+  --call-info: #6946c7;
+  --voice-message: #6946c7;
+  --focus-ring: #6946c7;
+}
+
+:root[data-theme="light"] [data-conversation-theme="green"] {
+  --chat-canvas: #f2f8f5;
+  --message-outgoing: #1d754f;
+  --accent: #1d754f;
+  --accent-strong: #155c3d;
+  --composer-accent: #1d754f;
+  --composer-accent-hover: #155c3d;
+  --call-phone: #1d754f;
+  --call-video: #1d754f;
+  --call-info: #1d754f;
+  --voice-message: #1d754f;
+  --focus-ring: #1d754f;
+}
+
+:root[data-theme="light"] [data-conversation-theme="orange"] {
+  --chat-canvas: #fbf6f1;
+  --message-outgoing: #b35d18;
+  --accent: #b35d18;
+  --accent-strong: #8f470e;
+  --composer-accent: #b35d18;
+  --composer-accent-hover: #8f470e;
+  --call-phone: #b35d18;
+  --call-video: #b35d18;
+  --call-info: #b35d18;
+  --voice-message: #b35d18;
+  --focus-ring: #b35d18;
+}
+
+:root[data-theme="light"] [data-conversation-theme="pink"] {
+  --chat-canvas: #fcf3f7;
+  --message-outgoing: #b84277;
+  --accent: #b84277;
+  --accent-strong: #94305d;
+  --composer-accent: #b84277;
+  --composer-accent-hover: #94305d;
+  --call-phone: #b84277;
+  --call-video: #b84277;
+  --call-info: #b84277;
+  --voice-message: #b84277;
+  --focus-ring: #b84277;
 }
 
 .attachment-file-badge {

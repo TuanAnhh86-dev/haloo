@@ -1,5 +1,6 @@
 import type { SupabaseBrowserClient } from "@/lib/supabase/client";
 import { describeSupabaseError } from "@/lib/chat/chat-utils";
+import { normalizeConversationTheme } from "@/lib/chat/conversation-themes";
 import type { Conversation, ConversationPreferences, UserProfile } from "@/types/chat";
 
 function formatGroupActionError(error: unknown, fallback: string) {
@@ -202,7 +203,7 @@ export async function loadDirectConversations(
   if (!preferencesResult.error) {
     for (const preference of preferencesResult.data ?? []) {
       preferencesByConversation.set(preference.conversation_id as string, {
-        theme: preference.theme as ConversationPreferences["theme"],
+        theme: normalizeConversationTheme(preference.theme),
         emoji: preference.emoji as string,
         nickname: preference.nickname as string | null,
         muted: preference.muted as boolean,

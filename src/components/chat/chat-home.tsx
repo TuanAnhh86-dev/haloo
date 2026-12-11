@@ -3007,7 +3007,7 @@ export function ChatHome() {
                     aria-expanded={isComposerMenuOpen}
                     aria-haspopup="menu"
                     aria-label="Mở lệnh công việc"
-                    className="grid size-10 place-items-center rounded-[16px] border border-white/20 bg-transparent text-[#168cff] transition-colors hover:border-[#168cff]/60 hover:bg-transparent hover:text-[#64b5ff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-11"
+                    className="grid size-10 place-items-center rounded-[16px] border border-white/20 bg-transparent text-[var(--composer-accent)] transition-colors hover:border-[var(--composer-accent)]/60 hover:bg-transparent hover:text-[var(--composer-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-11"
                     disabled={!activeConversation}
                     onClick={() => {
                       setIsComposerMenuOpen((open) => !open);
@@ -3047,7 +3047,7 @@ export function ChatHome() {
                 </div>
                 <button
                   aria-label={isRecordingVoice ? "Dừng ghi âm" : isStartingVoiceRecording ? "Đang bật micrô" : "Ghi âm tin nhắn thoại"}
-                  className="relative grid size-9 place-items-center rounded-full text-[#168cff] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[#64b5ff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-10"
+                  className="relative grid size-9 place-items-center rounded-full text-[var(--composer-accent)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--composer-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-10"
                   data-tooltip={isRecordingVoice ? "Dừng ghi âm" : isStartingVoiceRecording ? "Đang bật micrô" : "Ghi âm tin nhắn thoại"}
                   disabled={isStartingVoiceRecording || Boolean(activeVoicePreview) || (!activeConversation && !isRecordingVoice)}
                   onClick={() => void toggleVoiceRecording()}
@@ -3057,7 +3057,7 @@ export function ChatHome() {
                 </button>
                 <button
                   aria-label="Chọn ảnh hoặc video"
-                  className="relative grid size-9 place-items-center rounded-full text-[#168cff] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[#64b5ff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-10"
+                  className="relative grid size-9 place-items-center rounded-full text-[var(--composer-accent)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--composer-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-10"
                   data-tooltip="Đính kèm ảnh hoặc video"
                   disabled={!activeConversation}
                   onClick={() => {
@@ -3073,7 +3073,7 @@ export function ChatHome() {
                     aria-expanded={isAttachmentMenuOpen}
                     aria-haspopup="menu"
                     aria-label="Đính kèm tệp hoặc thư mục"
-                    className="relative grid size-9 place-items-center rounded-full text-[#168cff] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[#64b5ff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-10"
+                    className="relative grid size-9 place-items-center rounded-full text-[var(--composer-accent)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--composer-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-10"
                     data-tooltip="Đính kèm tệp"
                     disabled={!activeConversation}
                     onClick={() => {
@@ -3143,7 +3143,7 @@ export function ChatHome() {
                   ref={emojiPickerButtonRef}
                   aria-expanded={isEmojiPickerOpen}
                   aria-label="Chọn biểu tượng cảm xúc"
-                  className="relative mb-0.5 order-2 grid size-9 shrink-0 place-items-center rounded-full text-[#168cff] transition-colors hover:bg-white/10 hover:text-[#64b5ff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                  className="relative mb-0.5 order-2 grid size-9 shrink-0 place-items-center rounded-full text-[var(--composer-accent)] transition-colors hover:bg-white/10 hover:text-[var(--composer-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                   data-tooltip="Chọn biểu tượng cảm xúc"
                   disabled={!activeConversation}
                   onClick={() => {
