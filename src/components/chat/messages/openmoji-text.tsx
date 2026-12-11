@@ -172,9 +172,11 @@ export const OpenMojiComposerInput = forwardRef<
     disabled: boolean;
     onDraftChange: (draft: string) => void;
     onEscape: () => void;
+    onPasteFiles?: (files: File[]) => void;
+    onDropFiles?: (files: File[]) => void;
   }
 >(function OpenMojiComposerInput(
-  { draft, disabled, onDraftChange, onEscape },
+  { draft, disabled, onDraftChange, onEscape, onPasteFiles, onDropFiles },
   forwardedRef,
 ) {
   const localRef = useRef<HTMLDivElement | null>(null);
@@ -240,6 +242,17 @@ export const OpenMojiComposerInput = forwardRef<
   }
 
   function handlePaste(event: ClipboardEvent<HTMLDivElement>) {
+    const pastedFiles = Array.from(event.clipboardData.files ?? []);
+    if (pastedFiles.length > 0 && onPasteFiles) {
+      event.preventDefault();
+      onPasteFiles(pastedFiles);
+      const pastedText = event.clipboardData.getData("text/plain");
+      if (pastedText) {
+        insertPlainText(event.currentTarget, pastedText);
+        commitInput(event);
+      }
+      return;
+    }
     event.preventDefault();
     const element = event.currentTarget;
     insertPlainText(element, event.clipboardData.getData("text/plain"));
@@ -247,6 +260,13 @@ export const OpenMojiComposerInput = forwardRef<
   }
 
   function handleDrop(event: DragEvent<HTMLDivElement>) {
+    const droppedFiles = Array.from(event.dataTransfer.files ?? []);
+    if (droppedFiles.length > 0 && onDropFiles) {
+      event.preventDefault();
+      event.stopPropagation();
+      onDropFiles(droppedFiles);
+      return;
+    }
     event.preventDefault();
     const element = event.currentTarget;
     insertPlainText(element, event.dataTransfer.getData("text/plain"));

@@ -409,14 +409,14 @@ button.motion-card {
   display: none;
 }
 
-@media (min-width: 1024px) {
+@media (min-width: 768px) {
   .chat-conversation-sidebar {
-    width: var(--chat-sidebar-width, min(30vw, 460px));
+    width: var(--chat-sidebar-width, clamp(220px, 30vw, 460px));
   }
 
   .chat-sidebar-resize-handle {
     position: absolute;
-    z-index: 20;
+    z-index: 30;
     top: 0;
     right: -6px;
     bottom: 0;

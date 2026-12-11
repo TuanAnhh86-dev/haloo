@@ -1,3 +1,4 @@
+import { getCloudinaryVideoUrls, isCloudinaryVideoUrl } from "@/lib/chat/cloudinary";
 import {
   CHAT_ATTACHMENT_BUCKET,
   MAX_ATTACHMENT_COUNT,
@@ -99,16 +100,24 @@ export async function downloadFolderArchive(
     if (!attachment.relative_path || !attachment.storage_path) {
       throw new Error("A folder file is missing its saved relative path.");
     }
-    const { data, error } = await supabase
-      .storage
-      .from(CHAT_ATTACHMENT_BUCKET)
-      .download(attachment.storage_path);
-    if (error || !data) throw error ?? new Error(`Could not download ${attachment.file_name}.`);
+    let fileBytes: Uint8Array;
+    if (isCloudinaryVideoUrl(attachment.storage_path)) {
+      const response = await fetch(getCloudinaryVideoUrls(attachment.storage_path).downloadUrl);
+      if (!response.ok) throw new Error(`Could not download ${attachment.file_name}.`);
+      fileBytes = new Uint8Array(await response.arrayBuffer());
+    } else {
+      const { data, error } = await supabase
+        .storage
+        .from(CHAT_ATTACHMENT_BUCKET)
+        .download(attachment.storage_path);
+      if (error || !data) throw error ?? new Error(`Could not download ${attachment.file_name}.`);
+      fileBytes = new Uint8Array(await data.arrayBuffer());
+    }
     const safePath = attachment.relative_path.replaceAll("\\", "/");
     if (safePath.startsWith("/") || safePath.split("/").some((part) => part === ".." || part === ".")) {
       throw new Error("The saved folder path is invalid.");
     }
-    files.push({ path: `${folderName}/${safePath}`, bytes: new Uint8Array(await data.arrayBuffer()) });
+    files.push({ path: `${folderName}/${safePath}`, bytes: fileBytes });
   }
 
   return makeZip(files);

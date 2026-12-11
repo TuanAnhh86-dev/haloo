@@ -10,6 +10,7 @@ import {
   formatMediaDuration,
   getAttachmentBadgeAppearance,
 } from "@/lib/chat/chat-utils";
+import { getCloudinaryVideoUrls, isCloudinaryVideoUrl } from "@/lib/chat/cloudinary";
 import { downloadFolderArchive } from "@/lib/chat/folder-archive";
 import { useAnimatedClose } from "@/hooks/use-animated-close";
 import { createClient } from "@/lib/supabase/client";
@@ -45,7 +46,11 @@ function useAttachmentUrl(attachment: ChatAttachment, enabled: boolean) {
       : "",
     canLoad ? "enabled" : "disabled",
   ].join(":");
-  const cachedUrl = canLoad && attachment.storage_path ? getCachedSignedUrl(attachment.storage_path) : null;
+  const isCloudinaryVideo = isCloudinaryVideoUrl(attachment.storage_path);
+  const directCloudinaryUrl = canLoad && isCloudinaryVideo ? attachment.storage_path : null;
+  const cachedUrl = canLoad && attachment.storage_path
+    ? (directCloudinaryUrl ?? getCachedSignedUrl(attachment.storage_path))
+    : null;
   const [result, setResult] = useState<{
     sourceKey: string;
     url: string | null;
@@ -55,7 +60,7 @@ function useAttachmentUrl(attachment: ChatAttachment, enabled: boolean) {
   useEffect(() => {
     let isActive = true;
     let objectUrl: string | null = null;
-    if (!canLoad) return;
+    if (!canLoad || directCloudinaryUrl) return;
 
     if (attachment.local_file) {
       objectUrl = URL.createObjectURL(attachment.local_file);
@@ -104,7 +109,7 @@ function useAttachmentUrl(attachment: ChatAttachment, enabled: boolean) {
       isActive = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [attachment.id, attachment.local_file, attachment.storage_path, cachedUrl, canLoad, sourceKey]);
+  }, [attachment.id, attachment.local_file, attachment.storage_path, cachedUrl, canLoad, directCloudinaryUrl, sourceKey]);
 
   const isCurrent = result?.sourceKey === sourceKey;
   const url = canLoad ? (cachedUrl ?? (isCurrent ? result.url : null)) : null;
@@ -114,6 +119,17 @@ function useAttachmentUrl(attachment: ChatAttachment, enabled: boolean) {
 
 export async function downloadChatAttachment(attachment: ChatAttachment): Promise<boolean> {
   if (attachment.recalled_at) return false;
+  if (isCloudinaryVideoUrl(attachment.storage_path)) {
+    const { downloadUrl } = getCloudinaryVideoUrls(attachment.storage_path);
+    const link = document.createElement("a");
+    link.href = downloadUrl;
+    link.download = attachment.file_name;
+    link.rel = "noopener";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    return true;
+  }
   if (attachment.local_file) {
     const objectUrl = URL.createObjectURL(attachment.local_file);
     const link = document.createElement("a");
@@ -249,8 +265,16 @@ export function VideoAttachmentPlayer({
   const [hasUndecodableVideo, setHasUndecodableVideo] = useState(false);
   const [usePlainSrc, setUsePlainSrc] = useState(false);
   const [playbackError, setPlaybackError] = useState(false);
-  const previewSrc = poster || url.startsWith("blob:") || url.includes("#") ? url : `${url}#t=0.001`;
-  const mediaSrc = usePlainSrc ? url : previewSrc;
+  const cloudinaryMedia = useMemo(() => getCloudinaryVideoUrls(url), [url]);
+  const effectivePlayUrl = cloudinaryMedia.playUrl;
+  const effectivePoster = poster ?? cloudinaryMedia.posterUrl;
+  const previewSrc =
+    cloudinaryMedia.isCloudinary ||
+    effectivePlayUrl.startsWith("blob:") ||
+    effectivePlayUrl.includes("#")
+      ? effectivePlayUrl
+      : `${effectivePlayUrl}#t=0.001`;
+  const mediaSrc = usePlainSrc ? effectivePlayUrl : previewSrc;
 
   const inspectVideoFrameSupport = useCallback((video: HTMLVideoElement, forceCheckMetadata = false) => {
     const quality =
@@ -578,7 +602,7 @@ export function VideoAttachmentPlayer({
           setIsPlaying(false);
         }}
         onError={() => {
-          if (!usePlainSrc && mediaSrc !== url) {
+          if (!usePlainSrc && mediaSrc !== effectivePlayUrl) {
             setUsePlainSrc(true);
             return;
           }
@@ -596,7 +620,7 @@ export function VideoAttachmentPlayer({
           if (Number.isFinite(nextDuration) && nextDuration > 0) {
             setDuration(nextDuration);
             if (
-              !poster &&
+              !effectivePoster &&
               url.startsWith("blob:") &&
               !hasAutoSeekedPreviewRef.current &&
               video.paused &&
@@ -678,7 +702,7 @@ export function VideoAttachmentPlayer({
           }
         }}
         playsInline
-        poster={poster}
+        poster={effectivePoster}
         preload="metadata"
         ref={videoRef}
         src={mediaSrc}
@@ -927,6 +951,7 @@ export function ChatAttachmentView({
   fillWidth = false,
   deliveryStatus,
   mobileActionTrigger,
+  onRetryAttachment,
 }: {
   attachment: ChatAttachment;
   isPending: boolean;
@@ -940,6 +965,7 @@ export function ChatAttachmentView({
   fillWidth?: boolean;
   deliveryStatus?: React.ReactNode;
   mobileActionTrigger?: React.ReactNode;
+  onRetryAttachment?: (attachment: ChatAttachment) => void;
 }) {
   const previewRef = useRef<HTMLDivElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -978,20 +1004,27 @@ export function ChatAttachmentView({
   );
   const [isDownloading, setIsDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState(false);
-  const uploadProgressSuffix =
-    typeof attachment.local_upload_progress === "number" && attachment.local_upload_progress > 0
-      ? ` ${attachment.local_upload_progress}%`
-      : "";
+  const uploadProgress =
+    typeof attachment.local_upload_progress === "number"
+      ? Math.max(0, Math.min(100, attachment.local_upload_progress))
+      : 0;
+  const uploadProgressSuffix = uploadProgress > 0 ? ` ${uploadProgress}%` : "";
   const uploadStatus =
     attachment.local_send_state === "uploading"
       ? attachment.local_upload_phase === "preparing"
-        ? `Đang tối ưu video${uploadProgressSuffix}…`
+        ? attachment.file_kind === "image"
+          ? `Đang nén ảnh${uploadProgressSuffix}…`
+          : `Đang tối ưu video${uploadProgressSuffix}…`
         : `Đang tải lên${uploadProgressSuffix}…`
       : attachment.local_send_state === "uploaded"
         ? "Đã tải lên"
         : attachment.local_send_state === "failed"
           ? "Tải lên thất bại"
           : "Đang chờ tải lên";
+  const canRetryFailedAttachment =
+    isPending && attachment.local_send_state === "failed" && Boolean(onRetryAttachment);
+  const showUploadProgressBar =
+    isPending && attachment.local_send_state === "uploading" && uploadProgress > 0;
 
   useEffect(() => {
     return () => {
@@ -1087,11 +1120,32 @@ export function ChatAttachmentView({
         )}
         <span className="min-w-0 flex-1">
           <span className="block truncate text-xs text-white/90" title={attachment.relative_path ?? attachment.file_name}>{attachment.relative_path ?? attachment.file_name}</span>
-          <span className="block truncate text-[10px] text-white/55">{isPending ? uploadStatus : formatFileSize(attachment.file_size)}</span>
+          <span
+            className={`block truncate text-[10px] ${attachment.local_send_state === "failed" ? "text-[var(--status-error)]" : "text-white/55"}`}
+            title={attachment.local_error}
+          >
+            {isPending ? uploadStatus : formatFileSize(attachment.file_size)}
+          </span>
+          {showUploadProgressBar ? (
+            <span aria-hidden="true" className="mt-1 block h-1 overflow-hidden rounded-full bg-black/35">
+              <span className="block h-full rounded-full bg-white/85 transition-[width]" style={{ width: `${uploadProgress}%` }} />
+            </span>
+          ) : null}
         </span>
-        <button aria-label={`Tải xuống ${attachment.file_name}`} className="grid size-8 shrink-0 place-items-center rounded-full text-white/65 hover:bg-white/10 hover:text-white disabled:opacity-40" disabled={isDownloading || isPending || !attachment.storage_path} onClick={() => void downloadAttachment()} type="button">
-          {isDownloading ? "…" : <Icon className="size-4" name="download" />}
-        </button>
+        {canRetryFailedAttachment ? (
+          <button
+            aria-label={`Thử lại tải ${attachment.file_name}`}
+            className="shrink-0 rounded-full bg-white/15 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            onClick={() => onRetryAttachment?.(attachment)}
+            type="button"
+          >
+            Thử lại
+          </button>
+        ) : (
+          <button aria-label={`Tải xuống ${attachment.file_name}`} className="grid size-8 shrink-0 place-items-center rounded-full text-white/65 hover:bg-white/10 hover:text-white disabled:opacity-40" disabled={isDownloading || isPending || !attachment.storage_path} onClick={() => void downloadAttachment()} type="button">
+            {isDownloading ? "…" : <Icon className="size-4" name="download" />}
+          </button>
+        )}
       </div>
     );
   }
@@ -1099,53 +1153,87 @@ export function ChatAttachmentView({
   if (attachment.file_kind === "image") {
     return (
       <div className={`${hideImageFileName ? imageFrame ? "relative h-full w-full" : "relative w-fit max-w-[min(20rem,72vw)]" : "max-w-[min(18rem,68vw)]"} overflow-hidden rounded-xl bg-black/15`} ref={previewRef}>
-        {url ? (
-          <button
-            aria-label={`Mở ảnh ${attachment.file_name}`}
-            data-message-image="true"
-            className={`block max-w-full cursor-zoom-in focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${hideImageFileName ? imageFrame ? "h-full w-full" : imageFit === "cover" ? "aspect-square w-full" : "max-h-[min(20rem,55vh)]" : "max-h-64 w-full"}`}
-            onClick={() => {
-              if (openImageTimerRef.current !== null) window.clearTimeout(openImageTimerRef.current);
-              openImageTimerRef.current = window.setTimeout(() => {
-                onOpenImage(attachment);
+        <div className="relative">
+          {url ? (
+            <button
+              aria-label={`Mở ảnh ${attachment.file_name}`}
+              data-message-image="true"
+              className={`block max-w-full cursor-zoom-in focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${hideImageFileName ? imageFrame ? "h-full w-full" : imageFit === "cover" ? "aspect-square w-full" : "max-h-[min(20rem,55vh)]" : "max-h-64 w-full"}`}
+              onClick={() => {
+                if (openImageTimerRef.current !== null) window.clearTimeout(openImageTimerRef.current);
+                openImageTimerRef.current = window.setTimeout(() => {
+                  onOpenImage(attachment);
+                  openImageTimerRef.current = null;
+                }, 220);
+              }}
+              onDoubleClick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                if (openImageTimerRef.current !== null) window.clearTimeout(openImageTimerRef.current);
                 openImageTimerRef.current = null;
-              }, 220);
-            }}
-            onDoubleClick={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-              if (openImageTimerRef.current !== null) window.clearTimeout(openImageTimerRef.current);
-              openImageTimerRef.current = null;
-              if (onDoubleClickImage) onDoubleClickImage();
-              else onOpenImage(attachment);
-            }}
-            type="button"
-          >
-            {/* Supabase Storage downloads use the signed-in session and Storage RLS. */}
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              alt={attachment.file_name}
-              className={hideImageFileName ? imageFrame ? "h-full w-full object-contain" : imageFit === "cover" ? "h-full w-full object-cover" : "block h-auto max-h-[min(20rem,55vh)] max-w-full object-contain" : "max-h-64 w-full object-contain"}
-              loading="lazy"
-              src={url}
-            />
-          </button>
-        ) : (
-          <div className={`grid place-items-center text-xs text-[var(--text-secondary)] ${imageFrame ? "h-full w-full" : "h-36 w-56"}`} role="status">
-            {attachment.local_send_state === "failed"
-              ? "Tải ảnh lên thất bại"
-              : loadError
-                ? "Không tải được ảnh"
-                : isLoading || isPreviewVisible
-                  ? isPending ? "Đang tải ảnh lên…" : "Đang tải ảnh…"
-                  : "Ảnh sẽ tải khi hiển thị"}
-          </div>
-        )}
+                if (onDoubleClickImage) onDoubleClickImage();
+                else onOpenImage(attachment);
+              }}
+              type="button"
+            >
+              {/* Supabase Storage downloads use the signed-in session and Storage RLS. */}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                alt={attachment.file_name}
+                className={hideImageFileName ? imageFrame ? "h-full w-full object-contain" : imageFit === "cover" ? "h-full w-full object-cover" : "block h-auto max-h-[min(20rem,55vh)] max-w-full object-contain" : "max-h-64 w-full object-contain"}
+                loading="lazy"
+                src={url}
+              />
+            </button>
+          ) : (
+            <div className={`grid place-items-center text-xs text-[var(--text-secondary)] ${imageFrame ? "h-full w-full" : "h-36 w-56"}`} role="status">
+              {attachment.local_send_state === "failed"
+                ? "Tải ảnh lên thất bại"
+                : loadError
+                  ? "Không tải được ảnh"
+                  : isLoading || isPreviewVisible
+                    ? isPending ? "Đang tải ảnh lên…" : "Đang tải ảnh…"
+                    : "Ảnh sẽ tải khi hiển thị"}
+            </div>
+          )}
+          {canRetryFailedAttachment ? (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-black/65 p-2 text-center">
+              <span className="text-xs font-medium text-white" title={attachment.local_error}>Tải lên thất bại</span>
+              <button
+                aria-label={`Thử lại tải ${attachment.file_name}`}
+                className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-neutral-900 shadow hover:bg-neutral-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                onClick={() => onRetryAttachment?.(attachment)}
+                type="button"
+              >
+                Thử lại
+              </button>
+            </div>
+          ) : null}
+          {showUploadProgressBar ? (
+            <div aria-hidden="true" className="absolute inset-x-0 bottom-0 h-1 bg-black/40">
+              <div className="h-full bg-white/90 transition-[width]" style={{ width: `${uploadProgress}%` }} />
+            </div>
+          ) : null}
+        </div>
         <div className={`flex items-center justify-between gap-3 text-xs text-white/80 ${hideImageFileName ? "absolute bottom-1 right-1 rounded-full bg-black/65 p-0.5" : "px-2.5 py-1.5"}`}>
           {!hideImageFileName ? <span className="min-w-0 truncate">{attachment.file_name}</span> : null}
           <span className="flex shrink-0 items-center gap-2">
             {downloadError ? <span className="text-[var(--status-error)]" role="alert">Lỗi tải</span> : null}
-            {isPending ? <span>{uploadStatus}</span> : null}
+            {isPending ? (
+              <span className={attachment.local_send_state === "failed" ? "text-[var(--status-error)]" : undefined} title={attachment.local_error}>
+                {uploadStatus}
+              </span>
+            ) : null}
+            {!hideImageFileName && canRetryFailedAttachment ? (
+              <button
+                aria-label={`Thử lại tải ${attachment.file_name}`}
+                className="rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-medium text-white hover:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                onClick={() => onRetryAttachment?.(attachment)}
+                type="button"
+              >
+                Thử lại
+              </button>
+            ) : null}
             <button
               aria-label={`Tải xuống ${attachment.file_name}`}
               className="grid size-8 place-items-center rounded-full text-white/80 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:opacity-50"
@@ -1183,10 +1271,30 @@ export function ChatAttachmentView({
                   : "Video sẽ tải khi hiển thị"}
           </div>
         )}
+        {showUploadProgressBar ? (
+          <div aria-hidden="true" className="h-1 bg-black/40">
+            <div className="h-full bg-white/90 transition-[width]" style={{ width: `${uploadProgress}%` }} />
+          </div>
+        ) : null}
         <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs text-white/80">
           <span className="min-w-0 truncate">{attachment.file_name}</span>
-          <span className="flex shrink-0 items-center gap-1">
-            <span className="mr-0.5">{isPending ? uploadStatus : formatFileSize(attachment.file_size)}</span>
+          <span className="flex shrink-0 items-center gap-1.5">
+            <span
+              className={`mr-0.5 ${attachment.local_send_state === "failed" ? "text-[var(--status-error)]" : ""}`}
+              title={attachment.local_error}
+            >
+              {isPending ? uploadStatus : formatFileSize(attachment.file_size)}
+            </span>
+            {canRetryFailedAttachment ? (
+              <button
+                aria-label={`Thử lại tải ${attachment.file_name}`}
+                className="rounded-md bg-white/15 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                onClick={() => onRetryAttachment?.(attachment)}
+                type="button"
+              >
+                Thử lại
+              </button>
+            ) : null}
             {downloadError ? <span className="text-[var(--status-error)]" role="alert">Lỗi tải</span> : null}
             <button
               aria-label={`Tải xuống ${attachment.file_name}`}
@@ -1488,23 +1596,42 @@ export function ChatAttachmentView({
       />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-sm font-medium text-white">{attachment.file_name}</span>
-        <span className="mt-0.5 block text-xs text-white/70">
+        <span
+          className={`mt-0.5 block text-xs ${attachment.local_send_state === "failed" ? "text-[var(--status-error)]" : "text-white/70"}`}
+          title={attachment.local_error}
+        >
           {isPending ? uploadStatus : formatFileSize(attachment.file_size)}
         </span>
+        {showUploadProgressBar ? (
+          <span aria-hidden="true" className="mt-1.5 block h-1 overflow-hidden rounded-full bg-black/35">
+            <span className="block h-full rounded-full bg-white/85 transition-[width]" style={{ width: `${uploadProgress}%` }} />
+          </span>
+        ) : null}
         {downloadError ? (
           <span className="mt-0.5 block text-[10px] text-[var(--status-error)]" role="alert">Không tải được tệp.</span>
         ) : null}
       </span>
-      <span className="flex shrink-0 items-center gap-0.5">
-        <button
-          aria-label={`Tải xuống ${attachment.file_name}`}
-          className="grid size-9 shrink-0 place-items-center rounded-full text-white/80 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:opacity-60"
-          disabled={isDownloading || isPending || !attachment.storage_path}
-          onClick={() => void downloadAttachment()}
-          type="button"
-        >
-          {isDownloading ? "…" : <Icon className="size-4" name="download" />}
-        </button>
+      <span className="flex shrink-0 items-center gap-1">
+        {canRetryFailedAttachment ? (
+          <button
+            aria-label={`Thử lại tải ${attachment.file_name}`}
+            className="rounded-lg bg-white/15 px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            onClick={() => onRetryAttachment?.(attachment)}
+            type="button"
+          >
+            Thử lại
+          </button>
+        ) : (
+          <button
+            aria-label={`Tải xuống ${attachment.file_name}`}
+            className="grid size-9 shrink-0 place-items-center rounded-full text-white/80 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:opacity-60"
+            disabled={isDownloading || isPending || !attachment.storage_path}
+            onClick={() => void downloadAttachment()}
+            type="button"
+          >
+            {isDownloading ? "…" : <Icon className="size-4" name="download" />}
+          </button>
+        )}
         {mobileActionTrigger}
       </span>
     </div>
@@ -1516,11 +1643,13 @@ export function ImageGrid({
   isPending,
   onOpenImage,
   onDoubleClickImage,
+  onRetryAttachment,
 }: {
   attachments: ChatAttachment[];
   isPending: boolean;
   onOpenImage: (attachment: ChatAttachment) => void;
   onDoubleClickImage?: () => void;
+  onRetryAttachment?: (attachment: ChatAttachment) => void;
 }) {
   const shown = attachments.slice(0, 4);
   const columns = shown.length === 1 ? "grid-cols-1" : "grid-cols-2";
@@ -1535,7 +1664,7 @@ export function ImageGrid({
     <div aria-label={`${attachments.length} ảnh`} className={`grid ${columns} ${albumLayout} ${shown.length > 1 ? "w-full" : ""} max-w-[min(20rem,72vw)] gap-1.5 overflow-hidden rounded-xl`}>
       {shown.map((attachment, index) => (
         <div className={`relative min-h-0 min-w-0 overflow-hidden rounded-lg bg-black/20 ${shown.length === 3 && index === 0 ? "row-span-2" : ""}`} key={attachment.id}>
-          <ChatAttachmentView attachment={attachment} hideImageFileName imageFit="contain" imageFrame={shown.length > 1} isPending={isPending} onOpenImage={onOpenImage} onDoubleClickImage={onDoubleClickImage} />
+          <ChatAttachmentView attachment={attachment} hideImageFileName imageFit="contain" imageFrame={shown.length > 1} isPending={isPending} onOpenImage={onOpenImage} onDoubleClickImage={onDoubleClickImage} onRetryAttachment={onRetryAttachment} />
           {index === 3 && remainingActiveCount > 0 && overflowTarget ? (
             <button aria-label={`Mở ảnh, còn ${remainingActiveCount} ảnh khác`} className="absolute inset-0 grid place-items-center bg-black/60 text-xl font-semibold text-white" onClick={() => onOpenImage(overflowTarget)} type="button">+{remainingActiveCount}</button>
           ) : null}
@@ -1551,12 +1680,14 @@ export function FolderAttachmentView({
   onOpenImage,
   onDoubleClickImage,
   onDoubleClickFolder,
+  onRetryAttachment,
 }: {
   attachments: ChatAttachment[];
   sendState?: "sending" | "failed";
   onOpenImage: (attachment: ChatAttachment) => void;
   onDoubleClickImage?: () => void;
   onDoubleClickFolder?: () => void;
+  onRetryAttachment?: (attachment: ChatAttachment) => void;
 }) {
   const [isExpanded, setIsExpanded] = useState(false);
   const [isDownloadingZip, setIsDownloadingZip] = useState(false);
@@ -1566,6 +1697,9 @@ export function FolderAttachmentView({
   const isPending = Boolean(sendState);
   const uploadedCount = attachments.filter(
     (attachment) => attachment.local_send_state === "uploaded",
+  ).length;
+  const failedCount = attachments.filter(
+    (attachment) => attachment.local_send_state === "failed",
   ).length;
   const totalSize = attachments.reduce((total, attachment) => total + attachment.file_size, 0);
 
@@ -1664,7 +1798,9 @@ export function FolderAttachmentView({
           {sendState === "sending"
             ? `Đang gửi ${uploadedCount}/${attachments.length} tệp`
             : sendState === "failed"
-              ? `Gửi thất bại · đã tải ${uploadedCount}/${attachments.length} tệp`
+              ? failedCount > 0
+                ? `Gửi thất bại · ${failedCount} tệp lỗi (nhấn Xem tệp để thử lại)`
+                : `Gửi thất bại · đã tải ${uploadedCount}/${attachments.length} tệp`
               : "Thư mục đã gửi"}
         </span>
         <button
@@ -1690,6 +1826,7 @@ export function FolderAttachmentView({
                 isPending={isPending}
                 onOpenImage={onOpenImage}
                 onDoubleClickImage={onDoubleClickImage}
+                onRetryAttachment={onRetryAttachment}
               />
             </div>
           ))}
@@ -1716,16 +1853,22 @@ export function SelectedVideoAttachment({
   statusLabel,
   onOpenPreview,
   onRemove,
+  onRetry,
 }: {
   attachment: ChatAttachment;
   statusLabel: string;
   onOpenPreview?: (attachment: ChatAttachment) => void;
   onRemove: () => void;
+  onRetry?: () => void;
 }) {
   const { url, isLoading, loadError } = useAttachmentUrl(
     attachment,
     Boolean(attachment.local_file) && !attachment.recalled_at,
   );
+  const progress =
+    typeof attachment.local_upload_progress === "number"
+      ? Math.max(0, Math.min(100, attachment.local_upload_progress))
+      : 0;
 
   return (
     <div
@@ -1770,17 +1913,34 @@ export function SelectedVideoAttachment({
             ×
           </button>
         </div>
+        {attachment.local_send_state === "uploading" && progress > 0 ? (
+          <div aria-hidden="true" className="h-1 bg-black/45">
+            <div className="h-full bg-white/90 transition-[width]" style={{ width: `${progress}%` }} />
+          </div>
+        ) : null}
       </div>
       <div className="px-2.5 py-1.5">
         <p className="truncate text-xs font-medium text-[var(--foreground)]" title={attachment.file_name}>
           {attachment.file_name}
         </p>
-        <p
-          className={`truncate text-[10px] ${attachment.local_send_state === "failed" ? "text-[var(--status-error)]" : "text-[var(--text-secondary)]"}`}
-          title={attachment.local_error}
-        >
-          {statusLabel}
-        </p>
+        <div className="mt-0.5 flex items-center justify-between gap-2">
+          <p
+            className={`min-w-0 truncate text-[10px] ${attachment.local_send_state === "failed" ? "text-[var(--status-error)]" : "text-[var(--text-secondary)]"}`}
+            title={attachment.local_error}
+          >
+            {statusLabel}
+          </p>
+          {attachment.local_send_state === "failed" && onRetry ? (
+            <button
+              aria-label={`Thử lại tải ${attachment.file_name}`}
+              className="shrink-0 rounded-md bg-white/10 px-2 py-0.5 text-[10px] font-medium text-[var(--foreground)] hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              onClick={onRetry}
+              type="button"
+            >
+              Thử lại
+            </button>
+          ) : null}
+        </div>
       </div>
     </div>
   );
@@ -2328,7 +2488,9 @@ export function AttachmentLightbox({
     if (!url) return;
     try {
       let downloadUrl = url;
-      if (!current.local_file) {
+      if (isCloudinaryVideoUrl(current.storage_path)) {
+        downloadUrl = getCloudinaryVideoUrls(current.storage_path).downloadUrl;
+      } else if (!current.local_file) {
         const client = createClient();
         if (!client || !current.storage_path) throw new Error("Ảnh chưa sẵn sàng để tải xuống.");
         const { data, error } = await client.storage
@@ -2339,12 +2501,14 @@ export function AttachmentLightbox({
       }
       const anchor = document.createElement("a");
       anchor.href = downloadUrl;
-      if (current.local_file) anchor.download = current.file_name;
+      if (current.local_file && !isCloudinaryVideoUrl(current.storage_path)) {
+        anchor.download = current.file_name;
+      }
       anchor.rel = "noopener";
       document.body.append(anchor);
       anchor.click();
       anchor.remove();
-      if (current.local_file) {
+      if (current.local_file && !isCloudinaryVideoUrl(current.storage_path)) {
         window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
       }
       setEditError(null);

@@ -71,6 +71,7 @@ function getReplyPreviewText(message: ChatMessage): string {
 }
 
 function getSelectedAttachmentStatus(attachment: {
+  file_kind?: string;
   file_size: number;
   local_send_state?: string;
   local_upload_phase?: "preparing" | "uploading";
@@ -83,12 +84,17 @@ function getSelectedAttachmentStatus(attachment: {
         ? ` ${attachment.local_upload_progress}%`
         : "";
     return attachment.local_upload_phase === "preparing"
-      ? `Đang tối ưu video${progressText}…`
+      ? attachment.file_kind === "image"
+        ? `Đang nén ảnh${progressText}…`
+        : `Đang tối ưu video${progressText}…`
       : `Đang tải lên${progressText}…`;
   }
-  if (attachment.local_send_state === "failed") return "Lỗi tải lên · sẽ thử lại khi gửi";
+  if (attachment.local_send_state === "failed") return "Lỗi tải lên";
   if (attachment.local_send_state === "uploaded") {
     return `Đã tải lên · ${formatFileSize(attachment.file_size)}`;
+  }
+  if (attachment.local_send_state === "selected") {
+    return `Đang chờ tải lên · ${formatFileSize(attachment.file_size)}`;
   }
   return formatFileSize(attachment.file_size);
 }
@@ -323,7 +329,7 @@ export function ChatHome() {
     setShowJumpToLatest, setLightboxAttachment, setIsComposerMenuOpen,
     setIsEmojiPickerOpen, setSearch, setConversationError, setSearchResults,
     setSearchError,     setIsSearching, setDraft, draftsByConversation, openConversation,
-    retryConversationLoad, retryMessageLoad, loadOlderMessages, copyMessage, enqueueMessage,
+    retryConversationLoad, retryMessageLoad, loadOlderMessages, copyMessage, enqueueMessage, retryAttachmentUpload, retryStagedAttachment,
     openDirectConversation, queueSelectedFiles, sendFilesDirectly, removeSelectedFile, removeSelectedFolder, handleSend,
     setReplyTarget, setForwardTarget, reactToMessage, addReactionToMessage, updateQuickReactionEmojis, resetQuickReactionEmojis,
     togglePin, recallOwnMessage,
@@ -613,6 +619,7 @@ export function ChatHome() {
     setDraft,
     openConversation,
     enqueueMessage,
+    retryAttachmentUpload,
     handleCallBack,
     navigateToMessage,
     setReplyTarget,
@@ -640,6 +647,7 @@ export function ChatHome() {
       setDraft,
       openConversation,
       enqueueMessage,
+      retryAttachmentUpload,
       handleCallBack,
       navigateToMessage,
       setReplyTarget,
@@ -666,6 +674,7 @@ export function ChatHome() {
     setDraft,
     openConversation,
     enqueueMessage,
+    retryAttachmentUpload,
     handleCallBack,
     navigateToMessage,
     setReplyTarget,
@@ -696,6 +705,8 @@ export function ChatHome() {
       },
       openConversation: (id: string) => latestUiActionsRef.current.openConversation(id),
       enqueueMessage: (message: ChatMessage) => latestUiActionsRef.current.enqueueMessage(message),
+      retryAttachmentUpload: (message: ChatMessage, attachmentId: string) =>
+        latestUiActionsRef.current.retryAttachmentUpload(message, attachmentId),
       handleCallBack: (media: CallMedia) => latestUiActionsRef.current.handleCallBack(media),
       navigateToMessage: (messageId: string) => latestUiActionsRef.current.navigateToMessage(messageId),
       setReplyTarget: (message: ChatMessage | null) => latestUiActionsRef.current.setReplyTarget(message),
@@ -1279,6 +1290,9 @@ export function ChatHome() {
                       onOpenImage={stableUiActions.setLightboxAttachment}
                       onDoubleClickFolder={() => stableUiActions.setReplyTarget(message)}
                       onDoubleClickImage={() => stableUiActions.setReplyTarget(message)}
+                      onRetryAttachment={(attachment) =>
+                        void stableUiActions.retryAttachmentUpload(message, attachment.id)
+                      }
                     />
                   ))}
                   {images.length ? (
@@ -1287,6 +1301,9 @@ export function ChatHome() {
                       isPending={Boolean(message.local_send_state)}
                       onOpenImage={stableUiActions.setLightboxAttachment}
                       onDoubleClickImage={() => stableUiActions.setReplyTarget(message)}
+                      onRetryAttachment={(attachment) =>
+                        void stableUiActions.retryAttachmentUpload(message, attachment.id)
+                      }
                     />
                   ) : null}
                   {otherFiles.length ? (
@@ -1342,6 +1359,9 @@ export function ChatHome() {
                               }
                               onOpenImage={stableUiActions.setLightboxAttachment}
                               onDoubleClickImage={() => stableUiActions.setReplyTarget(message)}
+                              onRetryAttachment={(item) =>
+                                void stableUiActions.retryAttachmentUpload(message, item.id)
+                              }
                             />
                             {isPerItemActionable ? (
                               <MessageActionMenu
@@ -1598,38 +1618,49 @@ export function ChatHome() {
     ],
   );
 
-  function getSidebarResizeBounds() {
+  const getSidebarResizeBounds = useCallback(() => {
     const sidebar = conversationSidebarRef.current;
     const stage = sidebar?.parentElement;
-    if (!sidebar || !stage) return null;
+    if (!sidebar || !stage || window.innerWidth < 768) return null;
 
     const sidebarBounds = sidebar.getBoundingClientRect();
-    const scale = sidebarBounds.width / sidebar.offsetWidth || 1;
-    const minimum = Math.min(window.innerWidth * 0.3, 460);
-    const maximum = Math.min(
-      window.innerWidth * 0.4 / scale,
-      stage.clientWidth - 56 - 360,
+    const scale = sidebar.offsetWidth > 0 ? sidebarBounds.width / sidebar.offsetWidth : 1;
+    const resolvedScale = scale > 0 && Number.isFinite(scale) ? scale : 1;
+    const viewportScaledMax = (window.innerWidth * 0.45) / resolvedScale;
+    const minChatCanvasWidth = Math.min(360, Math.round(stage.clientWidth * 0.45));
+    const stageRemainingMax = stage.clientWidth - minChatCanvasWidth;
+    const maxSidebarWidth = 520;
+    const maximum = Math.max(
+      180,
+      Math.round(Math.min(maxSidebarWidth, viewportScaledMax, stageRemainingMax)),
     );
+    const minimum = Math.min(220, maximum);
     return {
       minimum,
-      maximum: Math.max(minimum, maximum),
-      scale,
+      maximum,
+      scale: resolvedScale,
       left: sidebarBounds.left,
     };
-  }
+  }, []);
 
-  function updateSidebarWidth(clientX: number) {
+  const updateSidebarWidth = useCallback((clientX: number) => {
     const bounds = getSidebarResizeBounds();
     if (!bounds) return;
     const nextWidth = (clientX - bounds.left) / bounds.scale;
     setSidebarWidth(Math.round(Math.min(bounds.maximum, Math.max(bounds.minimum, nextWidth))));
-  }
+  }, [getSidebarResizeBounds]);
 
   function handleSidebarResizePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
     if (event.button !== 0) return;
     event.preventDefault();
     sidebarResizePointerRef.current = event.pointerId;
-    event.currentTarget.setPointerCapture(event.pointerId);
+    if (typeof event.currentTarget.setPointerCapture === "function") {
+      try {
+        event.currentTarget.setPointerCapture(event.pointerId);
+      } catch {
+        // Fallback window pointer listeners below handle capture failure.
+      }
+    }
     setIsResizingSidebar(true);
     updateSidebarWidth(event.clientX);
   }
@@ -1643,10 +1674,34 @@ export function ChatHome() {
     if (sidebarResizePointerRef.current !== event.pointerId) return;
     sidebarResizePointerRef.current = null;
     setIsResizingSidebar(false);
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+    if (
+      typeof event.currentTarget.hasPointerCapture === "function" &&
+      event.currentTarget.hasPointerCapture(event.pointerId)
+    ) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
   }
+
+  useEffect(() => {
+    if (!isResizingSidebar) return;
+    const onWindowPointerMove = (event: PointerEvent) => {
+      if (sidebarResizePointerRef.current !== event.pointerId) return;
+      updateSidebarWidth(event.clientX);
+    };
+    const onWindowPointerUp = (event: PointerEvent) => {
+      if (sidebarResizePointerRef.current !== event.pointerId) return;
+      sidebarResizePointerRef.current = null;
+      setIsResizingSidebar(false);
+    };
+    window.addEventListener("pointermove", onWindowPointerMove);
+    window.addEventListener("pointerup", onWindowPointerUp);
+    window.addEventListener("pointercancel", onWindowPointerUp);
+    return () => {
+      window.removeEventListener("pointermove", onWindowPointerMove);
+      window.removeEventListener("pointerup", onWindowPointerUp);
+      window.removeEventListener("pointercancel", onWindowPointerUp);
+    };
+  }, [isResizingSidebar, updateSidebarWidth]);
 
   function handleSidebarResizeKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
     const bounds = getSidebarResizeBounds();
@@ -1678,7 +1733,7 @@ export function ChatHome() {
       }
     });
     return () => window.cancelAnimationFrame(frameId);
-  }, []);
+  }, [getSidebarResizeBounds]);
 
   useEffect(() => {
     if (!hasRestoredSidebarWidth || sidebarWidth === null) return;
@@ -1698,9 +1753,14 @@ export function ChatHome() {
         ? null
         : Math.round(Math.min(bounds.maximum, Math.max(bounds.minimum, current))));
     }
+    const visualViewport = window.visualViewport;
     window.addEventListener("resize", clampSidebarWidthToViewport);
-    return () => window.removeEventListener("resize", clampSidebarWidthToViewport);
-  }, [sidebarWidth]);
+    visualViewport?.addEventListener("resize", clampSidebarWidthToViewport);
+    return () => {
+      window.removeEventListener("resize", clampSidebarWidthToViewport);
+      visualViewport?.removeEventListener("resize", clampSidebarWidthToViewport);
+    };
+  }, [getSidebarResizeBounds, sidebarWidth]);
 
   useEffect(() => {
     if (!isEmojiPickerOpen) return;
@@ -2097,7 +2157,7 @@ export function ChatHome() {
   return (
     <main ref={chatRootRef} className={`chat-ui-scale h-dvh overflow-hidden bg-[var(--background)] text-[var(--foreground)] ${isResizingSidebar ? "select-none" : ""}`}>
       <div className="chat-mobile-stage flex h-full w-full">
-        <aside className={`${isSidebarCollapsed ? "hidden lg:flex" : "hidden"} relative w-14 shrink-0 flex-col items-center justify-between border-r border-[var(--border-subtle)] bg-[var(--surface-panel)] py-4`}>
+        <aside className={`${isSidebarCollapsed ? "hidden md:flex" : "hidden"} relative w-14 shrink-0 flex-col items-center justify-between border-r border-[var(--border-subtle)] bg-[var(--surface-panel)] py-4`}>
           <nav aria-label="Điều hướng chính" className="flex flex-col items-center gap-3">
             <Link aria-label="Haloo trang chủ" className="mb-1 block rounded-lg p-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]" href="/">
               <BrandMark className="size-8 object-contain" />
@@ -2121,7 +2181,7 @@ export function ChatHome() {
 
         <section
           ref={conversationSidebarRef}
-          className={`chat-conversation-sidebar motion-mobile-panel ${isThreadOpen ? "motion-mobile-panel-hidden" : "motion-mobile-panel-visible"} ${isSidebarCollapsed ? "lg:hidden" : ""} relative flex w-full min-w-0 shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--surface-panel)] md:w-[260px]`}
+          className={`chat-conversation-sidebar motion-mobile-panel ${isThreadOpen ? "motion-mobile-panel-hidden" : "motion-mobile-panel-visible"} ${isSidebarCollapsed ? "md:hidden" : ""} relative flex w-full min-w-0 shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--surface-panel)] md:w-[260px]`}
           style={{ "--chat-sidebar-width": sidebarWidth ? `${sidebarWidth}px` : undefined } as CSSProperties}
         >
           <header className="flex h-[76px] shrink-0 items-center justify-between gap-3 px-4 sm:px-5">
@@ -2137,7 +2197,7 @@ export function ChatHome() {
             <div className="flex shrink-0 items-center gap-1">
               <button
                 aria-label="Thu gọn thanh bên"
-                className="relative hidden size-9 place-items-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] lg:grid"
+                className="relative hidden size-9 place-items-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] md:grid"
                 data-tooltip="Thu gọn thanh bên"
                 data-tooltip-pos="bottom"
                 onClick={() => setIsSidebarCollapsed(true)}
@@ -2721,12 +2781,12 @@ export function ChatHome() {
                 type="file"
               />
               <input
-                accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.rtf,.zip,.rar,.7z,.tar,.gz,.json,.xml,.html,.css,.js,.ts,.php,.py,.c,.cpp,.h,.java,.sh,.bat,.md,.sql,application/*,text/*"
+                accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.rtf,.zip,.rar,.7z,.tar,.gz,.json,.xml,.html,.css,.js,.ts,.php,.py,.c,.cpp,.h,.java,.sh,.bat,.md,.sql,.mp4,.mov,.webm,.mkv,.m4v,application/*,text/*,video/*"
                 aria-label="Đính kèm tệp tài liệu và dữ liệu"
                 className="sr-only"
                 multiple
                 onChange={(event) => {
-                  queueSelectedFiles(event.currentTarget.files, false, true);
+                  queueSelectedFiles(event.currentTarget.files);
                   event.currentTarget.value = "";
                 }}
                 ref={documentFileInputRef}
@@ -2738,7 +2798,7 @@ export function ChatHome() {
                 className="sr-only"
                 multiple
                 onChange={(event) => {
-                  queueSelectedFiles(event.currentTarget.files, true, true);
+                  queueSelectedFiles(event.currentTarget.files, true);
                   event.currentTarget.value = "";
                 }}
                 ref={(input) => {
@@ -3099,7 +3159,9 @@ export function ChatHome() {
                   disabled={!activeConversation}
                   draft={draft}
                   onDraftChange={setDraft}
+                  onDropFiles={(files) => queueSelectedFiles(files)}
                   onEscape={() => setIsComposerMenuOpen(false)}
+                  onPasteFiles={(files) => queueSelectedFiles(files)}
                 />
                 {draft.trim() || selectedAttachments.length > 0 ? (
                   <button
@@ -3163,6 +3225,16 @@ export function ChatHome() {
                           >
                             {getSelectedAttachmentStatus(attachment)}
                           </span>
+                          {attachment.local_send_state === "failed" ? (
+                            <button
+                              aria-label={`Thử lại tải ${attachment.relative_path ?? attachment.file_name}`}
+                              className="shrink-0 rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-medium text-white hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                              onClick={() => retryStagedAttachment(attachment.id)}
+                              type="button"
+                            >
+                              Thử lại
+                            </button>
+                          ) : null}
                           <button
                             aria-label={`Bỏ ${attachment.relative_path ?? attachment.file_name}`}
                             className="grid size-7 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
@@ -3194,6 +3266,7 @@ export function ChatHome() {
                           attachment={attachment}
                           key={attachment.id}
                           onRemove={() => removeSelectedFile(attachment.id)}
+                          onRetry={() => retryStagedAttachment(attachment.id)}
                         />
                       ))}
                     </div>
@@ -3211,6 +3284,7 @@ export function ChatHome() {
                           key={attachment.id}
                           onOpenPreview={setLightboxAttachment}
                           onRemove={() => removeSelectedFile(attachment.id)}
+                          onRetry={() => retryStagedAttachment(attachment.id)}
                           statusLabel={getSelectedAttachmentStatus(attachment)}
                         />
                       ))}
@@ -3231,7 +3305,7 @@ export function ChatHome() {
                       fileName={attachment.file_name}
                       mimeType={attachment.mime_type}
                     />
-                    <span className="min-w-0">
+                    <span className="min-w-0 flex-1">
                       <span className="block max-w-48 truncate text-xs text-[var(--foreground)]">
                         {attachment.file_name}
                       </span>
@@ -3241,7 +3315,27 @@ export function ChatHome() {
                       >
                         {getSelectedAttachmentStatus(attachment)}
                       </span>
+                      {attachment.local_send_state === "uploading" &&
+                      typeof attachment.local_upload_progress === "number" &&
+                      attachment.local_upload_progress > 0 ? (
+                        <span aria-hidden="true" className="mt-1 block h-1 w-32 overflow-hidden rounded-full bg-black/35">
+                          <span
+                            className="block h-full rounded-full bg-white/85 transition-[width]"
+                            style={{ width: `${attachment.local_upload_progress}%` }}
+                          />
+                        </span>
+                      ) : null}
                     </span>
+                    {attachment.local_send_state === "failed" ? (
+                      <button
+                        aria-label={`Thử lại tải ${attachment.file_name}`}
+                        className="shrink-0 rounded-md bg-white/10 px-2 py-1 text-[11px] font-medium text-[var(--foreground)] hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                        onClick={() => retryStagedAttachment(attachment.id)}
+                        type="button"
+                      >
+                        Thử lại
+                      </button>
+                    ) : null}
                     <button
                       aria-label={`Bỏ ${attachment.file_name}`}
                       className="grid size-8 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"

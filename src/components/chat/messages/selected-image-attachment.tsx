@@ -7,9 +7,11 @@ import { formatFileSize } from "@/lib/chat/chat-utils";
 export function SelectedImageAttachment({
   attachment,
   onRemove,
+  onRetry,
 }: {
   attachment: ChatAttachment;
   onRemove: () => void;
+  onRetry?: () => void;
 }) {
   const imageRef = useRef<HTMLImageElement>(null);
 
@@ -24,6 +26,23 @@ export function SelectedImageAttachment({
     };
   }, [attachment.local_file]);
 
+  const progress =
+    typeof attachment.local_upload_progress === "number"
+      ? Math.max(0, Math.min(100, attachment.local_upload_progress))
+      : 0;
+  const statusLabel =
+    attachment.local_send_state === "uploading"
+      ? attachment.local_upload_phase === "preparing"
+        ? "Đang nén ảnh…"
+        : progress > 0
+          ? `Đang tải lên ${progress}%…`
+          : "Đang tải lên…"
+      : attachment.local_send_state === "failed"
+        ? "Tải lên thất bại"
+        : attachment.local_send_state === "uploaded"
+          ? `Đã tải lên · ${formatFileSize(attachment.file_size)}`
+          : "Đang chờ tải lên";
+
   return (
     <div className="group relative min-w-0 overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)]" role="listitem">
       <div className="relative aspect-square overflow-hidden bg-black/20">
@@ -33,6 +52,23 @@ export function SelectedImageAttachment({
         ) : (
           <span aria-hidden="true" className="grid h-full place-items-center text-xs text-[var(--text-muted)]">Ảnh</span>
         )}
+        {attachment.local_send_state === "failed" && onRetry ? (
+          <div className="absolute inset-0 grid place-items-center bg-black/60 p-1.5">
+            <button
+              aria-label={`Thử lại tải ${attachment.file_name}`}
+              className="rounded-full bg-white px-2.5 py-1 text-[11px] font-semibold text-neutral-900 shadow hover:bg-neutral-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              onClick={onRetry}
+              type="button"
+            >
+              Thử lại
+            </button>
+          </div>
+        ) : null}
+        {attachment.local_send_state === "uploading" && progress > 0 ? (
+          <div aria-hidden="true" className="absolute inset-x-0 bottom-0 h-1 bg-black/45">
+            <div className="h-full bg-white/90 transition-[width]" style={{ width: `${progress}%` }} />
+          </div>
+        ) : null}
         <button
           aria-label={`Bỏ ${attachment.file_name}`}
           className="absolute right-1 top-1 grid size-7 place-items-center rounded-full bg-black/75 text-sm text-white opacity-100 transition-colors hover:bg-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
@@ -48,13 +84,7 @@ export function SelectedImageAttachment({
           className={`truncate text-[10px] leading-4 ${attachment.local_send_state === "failed" ? "text-[var(--status-error)]" : "text-[var(--text-secondary)]"}`}
           title={attachment.local_error}
         >
-          {attachment.local_send_state === "uploading"
-            ? "Đang tải lên…"
-            : attachment.local_send_state === "failed"
-              ? "Lỗi tải lên · sẽ thử lại khi gửi"
-              : attachment.local_send_state === "uploaded"
-                ? `Đã tải lên · ${formatFileSize(attachment.file_size)}`
-                : formatFileSize(attachment.file_size)}
+          {statusLabel}
         </p>
       </div>
     </div>

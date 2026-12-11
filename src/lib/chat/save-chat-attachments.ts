@@ -1,3 +1,4 @@
+import { getCloudinaryVideoUrls, isCloudinaryVideoUrl } from "@/lib/chat/cloudinary";
 import { CHAT_ATTACHMENT_BUCKET, groupFolderAttachments } from "@/lib/chat/chat-utils";
 import { downloadFolderArchive } from "@/lib/chat/folder-archive";
 import { createClient } from "@/lib/supabase/client";
@@ -40,13 +41,23 @@ export async function saveChatAttachments(attachments: ChatAttachment[]) {
     if (!attachment.storage_path) {
       throw new Error(`Tệp ${attachment.file_name} chưa được tải lên.`);
     }
-    const { data, error } = await client.storage
-      .from(CHAT_ATTACHMENT_BUCKET)
-      .download(attachment.storage_path);
-    if (error || !data) {
-      throw error ?? new Error(`Không tải được ${attachment.file_name}.`);
+    if (isCloudinaryVideoUrl(attachment.storage_path)) {
+      const { downloadUrl } = getCloudinaryVideoUrls(attachment.storage_path);
+      const response = await fetch(downloadUrl);
+      if (!response.ok) {
+        throw new Error(`Không tải được ${attachment.file_name}.`);
+      }
+      const blob = await response.blob();
+      triggerDownload(blob, safeFileName(attachment.file_name));
+    } else {
+      const { data, error } = await client.storage
+        .from(CHAT_ATTACHMENT_BUCKET)
+        .download(attachment.storage_path);
+      if (error || !data) {
+        throw error ?? new Error(`Không tải được ${attachment.file_name}.`);
+      }
+      triggerDownload(data, safeFileName(attachment.file_name));
     }
-    triggerDownload(data, safeFileName(attachment.file_name));
     if (index < files.length - 1) {
       await new Promise((resolve) => window.setTimeout(resolve, 250));
     }

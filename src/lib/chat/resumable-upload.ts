@@ -1,12 +1,14 @@
+import { isVideoUploadFile } from "@/lib/chat/cloudinary";
 import { getSupabaseConfig } from "@/lib/supabase/config";
 import type { SupabaseBrowserClient } from "@/lib/supabase/client";
 
-const RESUMABLE_THRESHOLD_BYTES = 6 * 1024 * 1024;
+const RESUMABLE_THRESHOLD_BYTES = 5 * 1024 * 1024;
 const TUS_CHUNK_SIZE_BYTES = 6 * 1024 * 1024;
-const INACTIVITY_TIMEOUT_MS = 35_000;
-const CONTROL_REQUEST_TIMEOUT_MS = 20_000;
-const MAX_SINGLE_REQUEST_TIMEOUT_MS = 600_000;
+const STALL_TIMEOUT_MS = 30_000;
+const CONTROL_REQUEST_TIMEOUT_MS = 30_000;
 const MAX_CHUNK_RETRIES = 3;
+const STALL_TIMEOUT_ERROR_MESSAGE =
+  "Quá thời gian tải tệp lên máy chủ. Hãy kiểm tra mạng rồi thử lại.";
 
 class StorageUploadError extends Error {
   status: number | null;
@@ -50,6 +52,23 @@ function createAbortError() {
   return typeof DOMException !== "undefined"
     ? new DOMException("Tải tệp đã bị hủy.", "AbortError")
     : new Error("Tải tệp đã bị hủy.");
+}
+
+function delayWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(createAbortError());
+  }
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      window.clearTimeout(timerId);
+      reject(createAbortError());
+    };
+    const timerId = window.setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 function formatHttpUploadError(status: number, bodyText?: string | null): string {
@@ -164,12 +183,10 @@ function sendXhrUpload({
     const xhr = new XMLHttpRequest();
     let settled = false;
     let lastLoaded = -1;
-    let inactivityTimerId: number | null = null;
-    let maxTimerId: number | null = null;
+    let stallTimerId: number | null = null;
 
     const cleanup = () => {
-      if (inactivityTimerId !== null) window.clearTimeout(inactivityTimerId);
-      if (maxTimerId !== null) window.clearTimeout(maxTimerId);
+      if (stallTimerId !== null) window.clearTimeout(stallTimerId);
       signal?.removeEventListener("abort", handleParentAbort);
     };
 
@@ -185,11 +202,11 @@ function sendXhrUpload({
       reject(error);
     };
 
-    const resetInactivityTimer = () => {
-      if (inactivityTimerId !== null) window.clearTimeout(inactivityTimerId);
-      inactivityTimerId = window.setTimeout(() => {
-        fail(new Error("Kết nối tải tệp bị gián đoạn quá lâu. Hãy kiểm tra mạng rồi thử lại."));
-      }, INACTIVITY_TIMEOUT_MS);
+    const resetStallTimer = () => {
+      if (stallTimerId !== null) window.clearTimeout(stallTimerId);
+      stallTimerId = window.setTimeout(() => {
+        fail(new Error(STALL_TIMEOUT_ERROR_MESSAGE));
+      }, STALL_TIMEOUT_MS);
     };
 
     const handleParentAbort = () => {
@@ -197,19 +214,20 @@ function sendXhrUpload({
     };
 
     signal?.addEventListener("abort", handleParentAbort, { once: true });
-    maxTimerId = window.setTimeout(() => {
-      fail(new Error("Quá thời gian tải tệp lên máy chủ. Hãy kiểm tra mạng rồi thử lại."));
-    }, MAX_SINGLE_REQUEST_TIMEOUT_MS);
 
     xhr.open(method, url, true);
     for (const [key, value] of Object.entries(headers)) {
       xhr.setRequestHeader(key, value);
     }
 
+    xhr.upload.onloadstart = () => {
+      resetStallTimer();
+    };
+
     xhr.upload.onprogress = (event) => {
       if (event.loaded > lastLoaded) {
         lastLoaded = event.loaded;
-        resetInactivityTimer();
+        resetStallTimer();
       }
       if (event.lengthComputable && event.total > 0) {
         onBytesProgress?.(event.loaded, event.total);
@@ -244,7 +262,7 @@ function sendXhrUpload({
       fail(signal?.aborted ? createAbortError() : new Error("Yêu cầu tải tệp đã bị hủy."));
     };
 
-    resetInactivityTimer();
+    resetStallTimer();
     xhr.send(body);
   });
 }
@@ -399,7 +417,10 @@ async function uploadViaTus({
         if (patchResult.status < 200 || patchResult.status >= 300) {
           throw new StorageUploadError(
             formatHttpUploadError(patchResult.status, patchResult.responseText),
-            { status: patchResult.status, fallbackToStandard: false },
+            {
+              status: patchResult.status,
+              fallbackToStandard: offset === 0 && !isFatalStorageStatus(patchResult.status),
+            },
           );
         }
 
@@ -414,7 +435,7 @@ async function uploadViaTus({
           throw error;
         }
         if (attempt < MAX_CHUNK_RETRIES - 1) {
-          await new Promise((resolve) => window.setTimeout(resolve, 600 * (attempt + 1)));
+          await delayWithSignal(800 * (2 ** attempt), signal);
         }
       }
     }
@@ -520,8 +541,8 @@ async function uploadViaStandardStorage({
     const guardPromise = new Promise<never>((_, reject) => {
       abortReject = reject;
       timerId = window.setTimeout(() => {
-        reject(new Error("Quá thời gian tải tệp lên máy chủ. Hãy kiểm tra mạng rồi thử lại."));
-      }, MAX_SINGLE_REQUEST_TIMEOUT_MS);
+        reject(new Error(STALL_TIMEOUT_ERROR_MESSAGE));
+      }, STALL_TIMEOUT_MS);
     });
     const result = await Promise.race([uploadPromise, guardPromise]);
     uploadError = result.error;
@@ -566,6 +587,14 @@ export async function uploadChatAttachmentWithProgress({
   onProgress?: (percent: number) => void;
   signal?: AbortSignal;
 }) {
+  const isVideoBlob =
+    contentType.trim().toLowerCase().startsWith("video/") ||
+    ("name" in file &&
+      typeof file.name === "string" &&
+      isVideoUploadFile({ name: file.name, type: contentType }));
+  if (isVideoBlob) {
+    throw new Error("Video bắt buộc phải tải lên Cloudinary thay vì Supabase Storage.");
+  }
   if (signal?.aborted) {
     throw createAbortError();
   }
@@ -575,7 +604,7 @@ export async function uploadChatAttachmentWithProgress({
   const config = getSupabaseConfig();
   let accessToken = config ? await resolveFreshAccessToken(client) : null;
 
-  if (file.size >= RESUMABLE_THRESHOLD_BYTES && config && accessToken) {
+  if (file.size > RESUMABLE_THRESHOLD_BYTES && config && accessToken) {
     try {
       await uploadViaTus({
         accessToken,

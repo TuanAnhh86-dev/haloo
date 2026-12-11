@@ -25,8 +25,10 @@ import {
   scrollElementToLatest,
   type DroppedAttachmentItem,
 } from "@/lib/chat/chat-utils";
+import { isCloudinaryVideoUrl, isVideoUploadFile, uploadVideoToCloudinaryWithProgress } from "@/lib/chat/cloudinary";
+import { compressImageAttachmentFile } from "@/lib/chat/image-compression";
 import { uploadChatAttachmentWithProgress } from "@/lib/chat/resumable-upload";
-import { prepareVideoAttachmentFile } from "@/lib/chat/video-preparation";
+import { DEFAULT_UPLOAD_CONCURRENCY, UploadQueueManager } from "@/lib/chat/upload-queue";
 import {
   attachMessageFiles,
   fetchConversationReadStates,
@@ -59,7 +61,6 @@ import type { ChatAttachment, ChatMessage, Conversation, RealtimeStatus, UserPro
 
 const STAGED_ATTACHMENT_CLEANUP_NOTICE =
   "Không thể dọn tệp đã bỏ do lỗi kết nối. Ứng dụng sẽ thử lại khi mạng ổn định.";
-const MAX_CONCURRENT_ATTACHMENT_UPLOADS = 4;
 
 function resolveLatestReadAt(
   readAtByUserId: Record<string, string | null>,
@@ -174,16 +175,9 @@ export function useChatController() {
   const stagedUploadControllersRef = useRef(new Map<string, AbortController>());
   const stagedUploadedPathsRef = useRef(new Set<string>());
   const pendingUploadControllersRef = useRef(new Map<string, AbortController>());
-  const activeUploadCountRef = useRef(0);
-  const uploadSlotQueueRef = useRef<
-    Array<{
-      priority: number;
-      order: number;
-      grant: () => void;
-      cancel: (error: unknown) => void;
-    }>
-  >([]);
-  const uploadSlotSeqRef = useRef(0);
+  const inFlightAttachmentUploadsRef = useRef(new Map<string, Promise<boolean>>());
+  const finalizingMessageIdsRef = useRef(new Set<string>());
+  const uploadQueueRef = useRef<UploadQueueManager | null>(null);
   const stagedAttachmentCleanupRef = useRef(new Map<string, Promise<void>>());
   const stagedAttachmentCleanupPendingRef = useRef(new Set<string>());
   const forwardOperationsRef = useRef(new Map<string, { clientMessageId: string; attachmentIds: string[] }>());
@@ -195,6 +189,10 @@ export function useChatController() {
   const syncRecentMessagesRef = useRef<(() => Promise<void>) | null>(null);
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   const cleanupStagedAttachment = useCallback(async (path: string) => {
+    if (!path || isCloudinaryVideoUrl(path) || /^https?:\/\//i.test(path)) {
+      stagedUploadedPathsRef.current.delete(path);
+      return;
+    }
     const activeCleanup = stagedAttachmentCleanupRef.current.get(path);
     if (activeCleanup) return activeCleanup;
 
@@ -246,84 +244,12 @@ export function useChatController() {
     return cleanupTask;
   }, []);
 
-  const releaseUploadSlot = useCallback(() => {
-    activeUploadCountRef.current = Math.max(0, activeUploadCountRef.current - 1);
-    const queue = uploadSlotQueueRef.current;
-    if (queue.length === 0 || activeUploadCountRef.current >= MAX_CONCURRENT_ATTACHMENT_UPLOADS) {
-      return;
+  const getUploadQueue = useCallback(() => {
+    if (!uploadQueueRef.current) {
+      uploadQueueRef.current = new UploadQueueManager(DEFAULT_UPLOAD_CONCURRENCY);
     }
-
-    let bestIndex = 0;
-    for (let index = 1; index < queue.length; index += 1) {
-      const candidate = queue[index];
-      const best = queue[bestIndex];
-      if (
-        candidate.priority < best.priority ||
-        (candidate.priority === best.priority && candidate.order < best.order)
-      ) {
-        bestIndex = index;
-      }
-    }
-    const [nextWaiter] = queue.splice(bestIndex, 1);
-    if (!nextWaiter) return;
-    activeUploadCountRef.current += 1;
-    nextWaiter.grant();
+    return uploadQueueRef.current;
   }, []);
-
-  const acquireUploadSlot = useCallback(
-    (fileSize: number, signal?: AbortSignal): Promise<() => void> => {
-      if (signal?.aborted) {
-        return Promise.reject(
-          typeof DOMException !== "undefined"
-            ? new DOMException("Tải tệp đã bị hủy.", "AbortError")
-            : new Error("Tải tệp đã bị hủy."),
-        );
-      }
-
-      const createRelease = () => {
-        let released = false;
-        return () => {
-          if (released) return;
-          released = true;
-          releaseUploadSlot();
-        };
-      };
-
-      if (activeUploadCountRef.current < MAX_CONCURRENT_ATTACHMENT_UPLOADS) {
-        activeUploadCountRef.current += 1;
-        return Promise.resolve(createRelease());
-      }
-
-      return new Promise<() => void>((resolve, reject) => {
-        const waiter = {
-          priority: fileSize,
-          order: ++uploadSlotSeqRef.current,
-          grant: () => {
-            signal?.removeEventListener("abort", onAbort);
-            resolve(createRelease());
-          },
-          cancel: (error: unknown) => {
-            signal?.removeEventListener("abort", onAbort);
-            reject(error);
-          },
-        };
-        const onAbort = () => {
-          const index = uploadSlotQueueRef.current.indexOf(waiter);
-          if (index >= 0) {
-            uploadSlotQueueRef.current.splice(index, 1);
-          }
-          waiter.cancel(
-            typeof DOMException !== "undefined"
-              ? new DOMException("Tải tệp đã bị hủy.", "AbortError")
-              : new Error("Tải tệp đã bị hủy."),
-          );
-        };
-        signal?.addEventListener("abort", onAbort, { once: true });
-        uploadSlotQueueRef.current.push(waiter);
-      });
-    },
-    [releaseUploadSlot],
-  );
 
   function updateDraft(value: string) {
     setDraftState(value);
@@ -370,12 +296,17 @@ export function useChatController() {
       if (pending.client_message_id) {
         pendingUploadControllersRef.current.get(pending.client_message_id)?.abort();
         pendingUploadControllersRef.current.delete(pending.client_message_id);
+        finalizingMessageIdsRef.current.delete(pending.client_message_id);
+      }
+      for (const att of pending.attachments ?? []) {
+        uploadQueueRef.current?.cancel(att.storage_path);
       }
     }
     const pathPrefix = `${conversationId}/`;
     for (const [path, controller] of stagedUploadControllersRef.current) {
       if (path.startsWith(pathPrefix)) {
         controller.abort();
+        uploadQueueRef.current?.cancel(path);
       }
     }
     pendingMessagesRef.current.delete(conversationId);
@@ -1650,6 +1581,7 @@ export function useChatController() {
         controller.abort();
       }
       pendingUploadControllersRef.current.clear();
+      uploadQueueRef.current?.cancelAll();
     },
     [],
   );
@@ -1825,16 +1757,36 @@ export function useChatController() {
     return nextMessage;
   }
 
+  async function verifyChatClientSession(client: SupabaseBrowserClient): Promise<boolean> {
+    if (!currentUserId) return false;
+    const { data: sessionData, error: sessionError } = await client.auth.getSession();
+    let verifiedUser = sessionData.session?.user ?? null;
+    if (!verifiedUser && !sessionError) {
+      const { data: authData } = await client.auth.getUser();
+      verifiedUser = authData.user ?? null;
+    }
+    if (!verifiedUser || verifiedUser.id !== currentUserId) {
+      if (process.env.NODE_ENV === "development") {
+        console.warn("[chat] message send skipped because auth state and chat user do not match");
+      }
+      return false;
+    }
+    return true;
+  }
+
   async function prepareAndUploadAttachment(
     attachment: ChatAttachment,
     client: SupabaseBrowserClient,
     onStateUpdate: (update: Partial<ChatAttachment>) => void,
     signal?: AbortSignal,
-  ) {
+  ): Promise<string> {
     if (signal?.aborted) {
       throw typeof DOMException !== "undefined"
         ? new DOMException("Tải tệp đã bị hủy.", "AbortError")
         : new Error("Tải tệp đã bị hủy.");
+    }
+    if (isCloudinaryVideoUrl(attachment.storage_path)) {
+      return attachment.storage_path;
     }
     if (!attachment.local_file) {
       throw new Error("Tệp tạm thời không còn trong phiên này. Hãy chọn tệp lại.");
@@ -1867,20 +1819,58 @@ export function useChatController() {
       }
     };
 
-    reportProgress("uploading", 0);
+    const isVideoFile = uploadMimeType.startsWith("video/") || isVideoUploadFile(uploadFile);
+    if (isVideoFile) {
+      if (uploadFile.size < 1 || uploadFile.size > MAX_VIDEO_SOURCE_FILE_SIZE) {
+        throw new Error(
+          `${uploadFile.name}: dung lượng video vượt quá ${formatFileSize(MAX_VIDEO_SOURCE_FILE_SIZE)}.`,
+        );
+      }
 
-    if (uploadMimeType.startsWith("video/")) {
-      const prepared = await prepareVideoAttachmentFile(
-        uploadFile,
-        uploadMimeType,
-        (percent) => {
-          reportProgress("preparing", percent);
-        },
-        signal,
-      );
-      if (prepared.prepared) {
-        uploadFile = prepared.file;
-        uploadMimeType = prepared.mimeType;
+      reportProgress("uploading", 0);
+      try {
+        const secureUrl = await uploadVideoToCloudinaryWithProgress({
+          file: uploadFile,
+          conversationId: attachment.conversation_id,
+          onProgress: (percent) => {
+            reportProgress("uploading", percent);
+          },
+          signal,
+        });
+
+        onStateUpdate({
+          storage_path: secureUrl,
+          file_kind: "video",
+          local_send_state: "uploading",
+          local_upload_phase: "uploading",
+          local_upload_progress: 100,
+          local_error: undefined,
+        });
+        return secureUrl;
+      } catch (error) {
+        if (!signal?.aborted) {
+          const reason = error instanceof Error ? error.message : describeSupabaseError(error);
+          console.error(`[Haloo][Cloudinary] Upload video "${uploadFile.name}" thất bại:`, error);
+          setAttachmentNotice(`Không tải được video "${uploadFile.name}" lên Cloudinary: ${reason}`);
+        }
+        throw error;
+      }
+    }
+
+    if (uploadMimeType.startsWith("image/")) {
+      const mayCompress =
+        uploadFile.size >= 200 * 1024 &&
+        uploadMimeType !== "image/gif" &&
+        uploadMimeType !== "image/svg+xml" &&
+        uploadMimeType !== "image/heic" &&
+        uploadMimeType !== "image/heif";
+      if (mayCompress) {
+        reportProgress("preparing", 0);
+      }
+      const compressed = await compressImageAttachmentFile(uploadFile, uploadMimeType, signal);
+      if (compressed.compressed) {
+        uploadFile = compressed.file;
+        uploadMimeType = compressed.mimeType;
         lastPhase = "uploading";
         lastPercent = 0;
         lastReportedAt = Date.now();
@@ -1917,129 +1907,59 @@ export function useChatController() {
       },
       signal,
     });
+    return attachment.storage_path;
   }
 
-  async function persistPendingAttachmentMessage(
+  function getLatestPendingMessage(conversationId: string, clientMessageId?: string | null) {
+    if (!clientMessageId) return null;
+    return (
+      (pendingMessagesRef.current.get(conversationId) ?? []).find(
+        (candidate) => candidate.client_message_id === clientMessageId,
+      ) ?? null
+    );
+  }
+
+  function evaluatePendingMessageOutcome(conversationId: string, clientMessageId?: string | null) {
+    const latestPending = getLatestPendingMessage(conversationId, clientMessageId);
+    if (!latestPending) return "gone" as const;
+    const attachments = latestPending.attachments ?? [];
+    if (attachments.some((att) => att.local_send_state === "selected" || att.local_send_state === "uploading")) {
+      return "in_progress" as const;
+    }
+    const failedAttachments = attachments.filter((att) => att.local_send_state === "failed");
+    if (failedAttachments.length > 0) {
+      const errorSummary =
+        failedAttachments.length === 1
+          ? failedAttachments[0].local_error || `${failedAttachments[0].file_name}: tải lên thất bại.`
+          : `${failedAttachments.length} tệp tải lên thất bại. Hãy bấm Thử lại ở từng tệp.`;
+      savePendingMessage({
+        ...latestPending,
+        local_send_state: "failed",
+        local_error: errorSummary,
+      });
+      return "failed" as const;
+    }
+    return "ready_to_finalize" as const;
+  }
+
+  async function finalizePendingAttachmentMessage(
     message: ChatMessage,
     client: SupabaseBrowserClient,
     requestStartedAt: number,
   ) {
-    let currentMessage = message;
-    const messageAbortController = new AbortController();
-    if (message.client_message_id) {
-      pendingUploadControllersRef.current.set(message.client_message_id, messageAbortController);
-    }
+    const clientMessageId = message.client_message_id;
+    if (!clientMessageId || finalizingMessageIdsRef.current.has(clientMessageId)) return;
+    finalizingMessageIdsRef.current.add(clientMessageId);
+
     try {
-      const attachments = message.attachments ?? [];
-      let nextAttachmentIndex = 0;
-      let attachmentError: unknown = null;
+      const currentMessage =
+        getLatestPendingMessage(message.conversation_id, clientMessageId) ?? message;
+      const attachments = currentMessage.attachments ?? [];
+      if (attachments.some((attachment) => attachment.local_send_state !== "uploaded")) {
+        return;
+      }
 
-      const uploadNextAttachment = async () => {
-        while (!attachmentError && !messageAbortController.signal.aborted) {
-          const index = nextAttachmentIndex++;
-          const originalAttachment = attachments[index];
-          if (!originalAttachment) return;
-
-          const latest = (pendingMessagesRef.current.get(message.conversation_id) ?? [])
-            .find((candidate) => candidate.client_message_id === message.client_message_id);
-          const currentAttachment =
-            latest?.attachments?.find((attachment) => attachment.id === originalAttachment.id) ??
-            originalAttachment;
-          if (
-            stagedUploadedPathsRef.current.has(currentAttachment.storage_path) ||
-            currentAttachment.local_send_state === "uploaded"
-          ) {
-            updatePendingAttachment(message, currentAttachment.id, {
-              local_send_state: "uploaded",
-              local_upload_phase: undefined,
-              local_upload_progress: 100,
-              local_error: undefined,
-            });
-            continue;
-          }
-
-          const stagedUpload = stagedAttachmentUploadsRef.current.get(currentAttachment.storage_path);
-          if (stagedUpload) {
-            const onAbortStaged = () => {
-              stagedUploadControllersRef.current.get(currentAttachment.storage_path)?.abort();
-            };
-            messageAbortController.signal.addEventListener("abort", onAbortStaged, { once: true });
-            try {
-              await stagedUpload;
-            } finally {
-              messageAbortController.signal.removeEventListener("abort", onAbortStaged);
-            }
-          }
-          if (attachmentError || messageAbortController.signal.aborted) return;
-
-          const latestAfterStaging = (pendingMessagesRef.current.get(message.conversation_id) ?? [])
-            .find((candidate) => candidate.client_message_id === message.client_message_id);
-          const attachmentAfterStaging =
-            latestAfterStaging?.attachments?.find((attachment) => attachment.id === currentAttachment.id) ??
-            currentAttachment;
-          if (
-            stagedUploadedPathsRef.current.has(attachmentAfterStaging.storage_path) ||
-            attachmentAfterStaging.local_send_state === "uploaded"
-          ) {
-            updatePendingAttachment(message, attachmentAfterStaging.id, {
-              local_send_state: "uploaded",
-              local_upload_phase: undefined,
-              local_upload_progress: 100,
-              local_error: undefined,
-            });
-            continue;
-          }
-          try {
-            const releaseSlot = await acquireUploadSlot(
-              attachmentAfterStaging.file_size,
-              messageAbortController.signal,
-            );
-            try {
-              await prepareAndUploadAttachment(
-                attachmentAfterStaging,
-                client,
-                (update) => updatePendingAttachment(message, attachmentAfterStaging.id, update),
-                messageAbortController.signal,
-              );
-            } finally {
-              releaseSlot();
-            }
-
-            updatePendingAttachment(message, attachmentAfterStaging.id, {
-              local_send_state: "uploaded",
-              local_upload_phase: undefined,
-              local_upload_progress: 100,
-              local_error: undefined,
-            });
-          } catch (error) {
-            updatePendingAttachment(message, attachmentAfterStaging.id, {
-              local_send_state: "failed",
-              local_upload_phase: undefined,
-              local_error: describeSupabaseError(error),
-            });
-            if (attachmentError === null) {
-              attachmentError = error;
-              messageAbortController.abort();
-            }
-            return;
-          }
-        }
-      };
-
-      await Promise.all(
-        Array.from(
-          { length: Math.min(MAX_CONCURRENT_ATTACHMENT_UPLOADS, attachments.length) },
-          () => uploadNextAttachment(),
-        ),
-      );
-      if (attachmentError) throw attachmentError;
-
-      currentMessage =
-        (pendingMessagesRef.current.get(message.conversation_id) ?? [])
-          .find((candidate) => candidate.client_message_id === message.client_message_id) ??
-        currentMessage;
-
-      const attachmentPayload = (currentMessage.attachments ?? []).map((attachment) => ({
+      const attachmentPayload = attachments.map((attachment) => ({
         id: attachment.id,
         sort_order: attachment.sort_order,
         file_name: attachment.file_name,
@@ -2050,7 +1970,7 @@ export function useChatController() {
         folder_name: attachment.folder_name ?? null,
         relative_path: attachment.relative_path ?? null,
       }));
-      const voiceAttachment = currentMessage.attachments?.find(
+      const voiceAttachment = attachments.find(
         (attachment) =>
           attachment.mime_type.startsWith("audio/") &&
           attachment.duration_seconds !== null &&
@@ -2059,21 +1979,21 @@ export function useChatController() {
       const voiceDurationSeconds = voiceAttachment?.duration_seconds;
       const rpcResponse =
         voiceAttachment && typeof voiceDurationSeconds === "number"
-        ? await client.rpc("create_voice_message_with_duration", {
-          p_conversation_id: message.conversation_id,
-          p_client_message_id: message.client_message_id,
-          p_body: message.body,
-          p_attachments: attachmentPayload,
-          p_reply_to_message_id: message.reply_to_message_id ?? null,
-          p_audio_duration_seconds: voiceDurationSeconds,
-        })
-        : await client.rpc("create_message_with_attachments", {
-            p_conversation_id: message.conversation_id,
-            p_client_message_id: message.client_message_id,
-            p_body: message.body,
-            p_attachments: attachmentPayload,
-            p_reply_to_message_id: message.reply_to_message_id ?? null,
-        });
+          ? await client.rpc("create_voice_message_with_duration", {
+              p_conversation_id: message.conversation_id,
+              p_client_message_id: clientMessageId,
+              p_body: currentMessage.body,
+              p_attachments: attachmentPayload,
+              p_reply_to_message_id: currentMessage.reply_to_message_id ?? null,
+              p_audio_duration_seconds: voiceDurationSeconds,
+            })
+          : await client.rpc("create_message_with_attachments", {
+              p_conversation_id: message.conversation_id,
+              p_client_message_id: clientMessageId,
+              p_body: currentMessage.body,
+              p_attachments: attachmentPayload,
+              p_reply_to_message_id: currentMessage.reply_to_message_id ?? null,
+            });
       if (rpcResponse.error) throw rpcResponse.error;
 
       const result = rpcResponse.data as {
@@ -2084,10 +2004,10 @@ export function useChatController() {
         throw new Error("Supabase không trả về tin nhắn đã lưu.");
       }
 
-      if (message.reply_to_message_id && !result.message.reply_to_message_id) {
+      if (currentMessage.reply_to_message_id && !result.message.reply_to_message_id) {
         const { error: replyError } = await client
           .from("messages")
-          .update({ reply_to_message_id: message.reply_to_message_id })
+          .update({ reply_to_message_id: currentMessage.reply_to_message_id })
           .eq("id", result.message.id);
         if (replyError) throw replyError;
       }
@@ -2103,10 +2023,10 @@ export function useChatController() {
           ).get(result.message.id) ?? [];
       const confirmedMessage: ChatMessage = {
         ...result.message,
-        reply_to_message_id: message.reply_to_message_id ?? null,
+        reply_to_message_id: currentMessage.reply_to_message_id ?? null,
         attachments: confirmedAttachments,
       };
-      for (const attachment of currentMessage.attachments ?? []) {
+      for (const attachment of attachments) {
         stagedUploadedPathsRef.current.delete(attachment.storage_path);
       }
       draftAttachmentMessageIdsRef.current.delete(message.conversation_id);
@@ -2138,15 +2058,13 @@ export function useChatController() {
 
       if (process.env.NODE_ENV === "development") {
         console.info("[chat] attachment message confirmed", {
-          clientMessageId: message.client_message_id,
+          clientMessageId,
           attachmentCount: attachmentPayload.length,
           databaseResponseMs: Math.round(readMonotonicTime() - requestStartedAt),
         });
       }
     } catch (error) {
-      const latestPending = (pendingMessagesRef.current.get(message.conversation_id) ?? []).find(
-        (candidate) => candidate.client_message_id === message.client_message_id,
-      );
+      const latestPending = getLatestPendingMessage(message.conversation_id, clientMessageId);
       if (!latestPending) return;
       savePendingMessage({
         ...latestPending,
@@ -2159,6 +2077,159 @@ export function useChatController() {
         );
       }
     } finally {
+      finalizingMessageIdsRef.current.delete(clientMessageId);
+    }
+  }
+
+  async function uploadPendingMessageAttachment(
+    message: ChatMessage,
+    originalAttachment: ChatAttachment,
+    client: SupabaseBrowserClient,
+    signal: AbortSignal,
+  ): Promise<boolean> {
+    if (signal.aborted) return false;
+
+    const existingInFlight = inFlightAttachmentUploadsRef.current.get(originalAttachment.storage_path);
+    if (existingInFlight) {
+      return existingInFlight;
+    }
+
+    const runUpload = (async (): Promise<boolean> => {
+      const latestBefore = getLatestPendingMessage(message.conversation_id, message.client_message_id);
+      const currentAttachment =
+        latestBefore?.attachments?.find((attachment) => attachment.id === originalAttachment.id) ??
+        originalAttachment;
+      if (
+        stagedUploadedPathsRef.current.has(currentAttachment.storage_path) ||
+        currentAttachment.local_send_state === "uploaded"
+      ) {
+        updatePendingAttachment(message, currentAttachment.id, {
+          local_send_state: "uploaded",
+          local_upload_phase: undefined,
+          local_upload_progress: 100,
+          local_error: undefined,
+        });
+        return true;
+      }
+
+      const stagedUpload = stagedAttachmentUploadsRef.current.get(currentAttachment.storage_path);
+      if (stagedUpload) {
+        const onAbortStaged = () => {
+          stagedUploadControllersRef.current.get(currentAttachment.storage_path)?.abort();
+        };
+        signal.addEventListener("abort", onAbortStaged, { once: true });
+        try {
+          await stagedUpload;
+        } finally {
+          signal.removeEventListener("abort", onAbortStaged);
+        }
+      }
+      if (signal.aborted) return false;
+
+      const latestAfterStaging = getLatestPendingMessage(
+        message.conversation_id,
+        message.client_message_id,
+      );
+      const attachmentAfterStaging =
+        latestAfterStaging?.attachments?.find((attachment) => attachment.id === currentAttachment.id) ??
+        currentAttachment;
+      if (
+        stagedUploadedPathsRef.current.has(attachmentAfterStaging.storage_path) ||
+        attachmentAfterStaging.local_send_state === "uploaded"
+      ) {
+        updatePendingAttachment(message, attachmentAfterStaging.id, {
+          local_send_state: "uploaded",
+          local_upload_phase: undefined,
+          local_upload_progress: 100,
+          local_error: undefined,
+        });
+        return true;
+      }
+
+      try {
+        let uploadedStoragePath = attachmentAfterStaging.storage_path;
+        await getUploadQueue().enqueue(
+          attachmentAfterStaging.storage_path,
+          attachmentAfterStaging.file_size,
+          async (taskSignal) => {
+            uploadedStoragePath = await prepareAndUploadAttachment(
+              attachmentAfterStaging,
+              client,
+              (update) => updatePendingAttachment(message, attachmentAfterStaging.id, update),
+              taskSignal,
+            );
+          },
+          signal,
+        );
+
+        stagedUploadedPathsRef.current.add(attachmentAfterStaging.storage_path);
+        stagedUploadedPathsRef.current.add(uploadedStoragePath);
+        updatePendingAttachment(message, attachmentAfterStaging.id, {
+          storage_path: uploadedStoragePath,
+          local_send_state: "uploaded",
+          local_upload_phase: undefined,
+          local_upload_progress: 100,
+          local_error: undefined,
+        });
+        return true;
+      } catch (error) {
+        if (signal.aborted) return false;
+        const messageErrorText = describeSupabaseError(error);
+        updatePendingAttachment(message, attachmentAfterStaging.id, {
+          local_send_state: "failed",
+          local_upload_phase: undefined,
+          local_error: messageErrorText,
+        });
+        if (process.env.NODE_ENV === "development") {
+          console.error(
+            `[chat] attachment upload failed (${attachmentAfterStaging.file_name}): ${messageErrorText}`,
+          );
+        }
+        return false;
+      }
+    })();
+
+    inFlightAttachmentUploadsRef.current.set(originalAttachment.storage_path, runUpload);
+    try {
+      return await runUpload;
+    } finally {
+      if (inFlightAttachmentUploadsRef.current.get(originalAttachment.storage_path) === runUpload) {
+        inFlightAttachmentUploadsRef.current.delete(originalAttachment.storage_path);
+      }
+    }
+  }
+
+  async function persistPendingAttachmentMessage(
+    message: ChatMessage,
+    client: SupabaseBrowserClient,
+    requestStartedAt: number,
+  ) {
+    const messageAbortController = new AbortController();
+    if (message.client_message_id) {
+      pendingUploadControllersRef.current.set(message.client_message_id, messageAbortController);
+    }
+    try {
+      const attachments = message.attachments ?? [];
+      await Promise.all(
+        attachments.map((attachment) =>
+          uploadPendingMessageAttachment(
+            message,
+            attachment,
+            client,
+            messageAbortController.signal,
+          ),
+        ),
+      );
+      if (messageAbortController.signal.aborted) return;
+
+      const outcome = evaluatePendingMessageOutcome(
+        message.conversation_id,
+        message.client_message_id,
+      );
+      if (outcome === "ready_to_finalize") {
+        await finalizePendingAttachmentMessage(message, client, requestStartedAt);
+      }
+    } finally {
       if (
         message.client_message_id &&
         pendingUploadControllersRef.current.get(message.client_message_id) === messageAbortController
@@ -2167,6 +2238,11 @@ export function useChatController() {
       }
     }
   }
+
+
+
+
+
 
   async function persistPendingMessage(message: ChatMessage) {
     const client = createClient();
@@ -2179,21 +2255,13 @@ export function useChatController() {
       return;
     }
 
-    const { data: sessionData, error: sessionError } = await client.auth.getSession();
-    let verifiedUser = sessionData.session?.user ?? null;
-    if (!verifiedUser && !sessionError) {
-      const { data: authData } = await client.auth.getUser();
-      verifiedUser = authData.user ?? null;
-    }
-    if (!verifiedUser || verifiedUser.id !== currentUserId) {
+    const isSessionValid = await verifyChatClientSession(client);
+    if (!isSessionValid) {
       savePendingMessage({
         ...message,
         local_send_state: "failed",
         local_error: "Phiên đăng nhập vừa thay đổi. Hãy tải lại cuộc trò chuyện rồi gửi lại tin nhắn.",
       });
-      if (process.env.NODE_ENV === "development") {
-        console.warn("[chat] message send skipped because auth state and chat user do not match");
-      }
       return;
     }
 
@@ -2342,8 +2410,8 @@ export function useChatController() {
       }
       return {
         ...attachment,
-        local_send_state: "uploading" as const,
-        local_upload_phase: "uploading" as const,
+        local_send_state: "selected" as const,
+        local_upload_phase: undefined,
         local_upload_progress: 0,
         local_error: undefined,
       };
@@ -2376,8 +2444,7 @@ export function useChatController() {
 
     let nextTask: Promise<void>;
     if (normalizedMessage.attachments?.length) {
-      // Attachment messages manage per-file concurrency via acquireUploadSlot and confirm
-      // as soon as their own files finish, avoiding head-of-line blocking behind other uploads.
+      // Attachment messages share the parallel upload queue and isolate per-file failures.
       nextTask = persistPendingMessage(normalizedMessage).catch(handleQueueFailure);
     } else {
       const queueKey = message.conversation_id;
@@ -2399,6 +2466,90 @@ export function useChatController() {
         sendQueuesRef.current.delete(message.conversation_id);
       }
     });
+  }
+
+  async function retryAttachmentUpload(message: ChatMessage, attachmentId: string) {
+    const clientMessageId = message.client_message_id;
+    if (!clientMessageId || !currentUserId) return;
+    const latestPending = getLatestPendingMessage(message.conversation_id, clientMessageId);
+    if (!latestPending) return;
+    const targetAttachment = latestPending.attachments?.find(
+      (candidate) => candidate.id === attachmentId,
+    );
+    if (!targetAttachment) return;
+    if (inFlightAttachmentUploadsRef.current.has(targetAttachment.storage_path)) return;
+
+    const client = createClient();
+    if (!client) {
+      updatePendingAttachment(latestPending, attachmentId, {
+        local_send_state: "failed",
+        local_error: SUPABASE_CONFIG_ERROR,
+      });
+      return;
+    }
+
+    const isSessionValid = await verifyChatClientSession(client);
+    if (!isSessionValid) {
+      savePendingMessage({
+        ...latestPending,
+        local_send_state: "failed",
+        local_error: "Phiên đăng nhập vừa thay đổi. Hãy tải lại cuộc trò chuyện rồi gửi lại tin nhắn.",
+      });
+      return;
+    }
+
+    setPendingSendCount((count) => count + 1);
+    const retryController =
+      pendingUploadControllersRef.current.get(clientMessageId) ?? new AbortController();
+    pendingUploadControllersRef.current.set(clientMessageId, retryController);
+
+    try {
+      const startedAt = readMonotonicTime();
+      const refreshedPending: ChatMessage = {
+        ...latestPending,
+        attachments: (latestPending.attachments ?? []).map((attachment) =>
+          attachment.id === attachmentId && attachment.local_send_state !== "uploaded"
+            ? {
+                ...attachment,
+                local_send_state: "selected",
+                local_upload_phase: undefined,
+                local_upload_progress: 0,
+                local_error: undefined,
+              }
+            : attachment,
+        ),
+        local_send_state: "sending",
+        local_error: undefined,
+      };
+      savePendingMessage(refreshedPending);
+
+      const attachmentToUpload =
+        refreshedPending.attachments?.find((attachment) => attachment.id === attachmentId) ??
+        targetAttachment;
+      await uploadPendingMessageAttachment(
+        refreshedPending,
+        attachmentToUpload,
+        client,
+        retryController.signal,
+      );
+      if (retryController.signal.aborted) return;
+
+      const outcome = evaluatePendingMessageOutcome(message.conversation_id, clientMessageId);
+      if (outcome === "ready_to_finalize") {
+        await finalizePendingAttachmentMessage(refreshedPending, client, startedAt);
+      }
+    } finally {
+      setPendingSendCount((count) => Math.max(0, count - 1));
+      if (pendingUploadControllersRef.current.get(clientMessageId) === retryController) {
+        const remaining = getLatestPendingMessage(message.conversation_id, clientMessageId);
+        const stillWorking = (remaining?.attachments ?? []).some((att) =>
+          inFlightAttachmentUploadsRef.current.has(att.storage_path),
+        );
+        if (!stillWorking) {
+          pendingUploadControllersRef.current.delete(clientMessageId);
+        }
+      }
+    }
   }
 
 
@@ -2703,6 +2854,21 @@ export function useChatController() {
         const sourceAttachment = sourceAttachments[index];
         const id = operation.attachmentIds[index] ?? crypto.randomUUID();
         operation.attachmentIds[index] = id;
+        if (isCloudinaryVideoUrl(sourceAttachment.storage_path)) {
+          const baseCloudinaryUrl = sourceAttachment.storage_path.split("#")[0];
+          copiedAttachments.push({
+            ...sourceAttachment,
+            id,
+            conversation_id: targetConversationId,
+            message_id: null,
+            sender_id: currentUserId,
+            sort_order: index,
+            storage_path: `${baseCloudinaryUrl}#att=${id}`,
+            local_file: undefined,
+            local_send_state: undefined,
+          });
+          continue;
+        }
         const storagePath = `${targetConversationId}/${currentUserId}/${operation.clientMessageId}/${id}`;
         const destination = client.storage.from(CHAT_ATTACHMENT_BUCKET);
         const alreadyUploaded = await destination.info(storagePath);
@@ -3035,27 +3201,32 @@ export function useChatController() {
     const controller = new AbortController();
     stagedUploadControllersRef.current.set(attachment.storage_path, controller);
     updateAttachmentUploadState(conversationId, attachment, {
-      local_send_state: "uploading",
-      local_upload_phase: "uploading",
+      local_send_state: "selected",
+      local_upload_phase: undefined,
       local_upload_progress: 0,
       local_error: undefined,
     });
     const uploadTask = (async () => {
       try {
-        const releaseSlot = await acquireUploadSlot(attachment.file_size, controller.signal);
-        try {
-          await prepareAndUploadAttachment(
-            attachment,
-            client,
-            (update) => updateAttachmentUploadState(conversationId, attachment, update),
-            controller.signal,
-          );
-        } finally {
-          releaseSlot();
-        }
+        let uploadedStoragePath = attachment.storage_path;
+        await getUploadQueue().enqueue(
+          attachment.storage_path,
+          attachment.file_size,
+          async (taskSignal) => {
+            uploadedStoragePath = await prepareAndUploadAttachment(
+              attachment,
+              client,
+              (update) => updateAttachmentUploadState(conversationId, attachment, update),
+              taskSignal,
+            );
+          },
+          controller.signal,
+        );
 
         stagedUploadedPathsRef.current.add(attachment.storage_path);
+        stagedUploadedPathsRef.current.add(uploadedStoragePath);
         updateAttachmentUploadState(conversationId, attachment, {
+          storage_path: uploadedStoragePath,
           local_send_state: "uploaded",
           local_upload_phase: undefined,
           local_upload_progress: 100,
@@ -3086,13 +3257,38 @@ export function useChatController() {
     return uploadTask;
   }
 
+  function retryStagedAttachment(attachmentId: string) {
+    if (!activeId) return;
+    const attachment = selectedAttachments.find((candidate) => candidate.id === attachmentId);
+    if (!attachment) return;
+    if (
+      stagedUploadedPathsRef.current.has(attachment.storage_path) ||
+      attachment.local_send_state === "uploaded"
+    ) {
+      updateAttachmentUploadState(activeId, attachment, {
+        local_send_state: "uploaded",
+        local_upload_phase: undefined,
+        local_upload_progress: 100,
+        local_error: undefined,
+      });
+      return;
+    }
+    if (stagedAttachmentUploadsRef.current.has(attachment.storage_path)) return;
+    void startStagedAttachmentUpload(activeId, attachment);
+  }
+
   function removeStagedAttachment(attachment: ChatAttachment) {
     const path = attachment.storage_path;
     if (!path) return;
+    uploadQueueRef.current?.cancel(path);
     stagedUploadControllersRef.current.get(path)?.abort();
     const upload = stagedAttachmentUploadsRef.current.get(path);
     void (async () => {
       await upload;
+      if (isCloudinaryVideoUrl(path) || /^https?:\/\//i.test(path)) {
+        stagedUploadedPathsRef.current.delete(path);
+        return;
+      }
       if (!stagedUploadedPathsRef.current.has(path)) return;
       await cleanupStagedAttachment(path);
     })().catch((error: unknown) => {
@@ -3137,11 +3333,12 @@ export function useChatController() {
         errors.push(`${file.name}: định dạng chưa được hỗ trợ`);
         continue;
       }
-      if (filterNonMedia && (mimeType.startsWith("image/") || mimeType.startsWith("video/"))) {
+      const isVideoMime = mimeType.startsWith("video/") || isVideoUploadFile(file);
+      const effectiveMimeType = isVideoMime && !mimeType.startsWith("video/") ? "video/mp4" : mimeType;
+      if (filterNonMedia && (effectiveMimeType.startsWith("image/") || isVideoMime)) {
         errors.push(`${file.name}: đã bỏ qua (mục này chỉ nhận tệp tài liệu/dữ liệu, không nhận ảnh/video)`);
         continue;
       }
-      const isVideoMime = mimeType.startsWith("video/");
       const maxSingleSize = isVideoMime ? MAX_VIDEO_SOURCE_FILE_SIZE : MAX_ATTACHMENT_FILE_SIZE;
       if (file.size < 1) {
         errors.push(`${file.name}: tệp rỗng (0 B) không thể gửi`);
@@ -3192,9 +3389,9 @@ export function useChatController() {
         sort_order: next.length,
         file_name: file.name,
         file_size: file.size,
-        mime_type: mimeType,
+        mime_type: effectiveMimeType,
         storage_path: `${activeId}/${currentUserId}/${stagedMessageId}/${attachmentId}`,
-        file_kind: getAttachmentKind(mimeType),
+        file_kind: isVideoMime ? "video" : getAttachmentKind(effectiveMimeType),
         folder_name: folderName,
         relative_path: relativePath,
         local_file: file,
@@ -3212,22 +3409,12 @@ export function useChatController() {
       [activeId]: next,
     }));
     const stagedConversationId = activeId;
-    let nextUploadIndex = 0;
-    const uploadSelectedBatch = async () => {
-      while (nextUploadIndex < newAttachments.length) {
-        if (draftAttachmentMessageIdsRef.current.get(stagedConversationId) !== stagedMessageId) {
-          return;
-        }
-        const attachment = newAttachments[nextUploadIndex++];
-        await startStagedAttachmentUpload(stagedConversationId, attachment);
+    for (const attachment of newAttachments) {
+      if (draftAttachmentMessageIdsRef.current.get(stagedConversationId) !== stagedMessageId) {
+        break;
       }
-    };
-    void Promise.all(
-      Array.from(
-        { length: Math.min(MAX_CONCURRENT_ATTACHMENT_UPLOADS, newAttachments.length) },
-        () => uploadSelectedBatch(),
-      ),
-    );
+      void startStagedAttachmentUpload(stagedConversationId, attachment);
+    }
     setAttachmentNotice(errors.length > 0 ? errors.join(" · ") : null);
     setIsComposerMenuOpen(false);
   }
@@ -3273,7 +3460,8 @@ export function useChatController() {
         errors.push(`${file.name}: định dạng chưa được hỗ trợ`);
         continue;
       }
-      const isVideoMime = mimeType.startsWith("video/");
+      const isVideoMime = mimeType.startsWith("video/") || isVideoUploadFile(file);
+      const effectiveMimeType = isVideoMime && !mimeType.startsWith("video/") ? "video/mp4" : mimeType;
       const maxSingleSize = isVideoMime ? MAX_VIDEO_SOURCE_FILE_SIZE : MAX_ATTACHMENT_FILE_SIZE;
       if (file.size < 1) {
         errors.push(`${file.name}: tệp rỗng (0 B) không thể gửi`);
@@ -3302,9 +3490,9 @@ export function useChatController() {
         sort_order: attachments.length,
         file_name: file.name,
         file_size: file.size,
-        mime_type: mimeType,
+        mime_type: effectiveMimeType,
         storage_path: `${activeId}/${currentUserId}/${clientMessageId}/${attachmentId}`,
-        file_kind: getAttachmentKind(mimeType),
+        file_kind: isVideoMime ? "video" : getAttachmentKind(effectiveMimeType),
         folder_name: folderName,
         relative_path: relativePath,
         local_file: file,
@@ -3679,7 +3867,7 @@ export function useChatController() {
     setSearch, setConversationError, setSearchResults, setSearchError,
     setIsSearching, setDraft: updateDraft, draftsByConversation,
     startNewConversation, openConversation, retryConversationLoad,
-    retryMessageLoad, loadOlderMessages, copyMessage, enqueueMessage,
+    retryMessageLoad, loadOlderMessages, copyMessage, enqueueMessage, retryAttachmentUpload, retryStagedAttachment,
     openDirectConversation, queueSelectedFiles, sendFilesDirectly, sendEditedImage, sendVoiceMessage, removeSelectedFile, removeSelectedFolder, handleSend,
     reactToMessage, addReactionToMessage, updateQuickReactionEmojis, resetQuickReactionEmojis,
     togglePin, recallOwnMessage, deleteMessageForMe, recallAttachment, hideAttachmentForMe,
