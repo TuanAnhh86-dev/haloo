@@ -218,10 +218,15 @@ function EditorIconButton({
 }
 
 export function isVideoAttachment(attachment: Pick<ChatAttachment, "file_kind" | "mime_type" | "file_name">): boolean {
+  const normalizedMime = (attachment.mime_type || "").split(";")[0].trim().toLowerCase();
+  const normalizedName = (attachment.file_name || "").trim().toLowerCase();
+  if (normalizedMime.startsWith("audio/") || normalizedName.startsWith("tin-nhan-thoai-")) {
+    return false;
+  }
   return (
-    (attachment.file_kind === "video" || attachment.mime_type.startsWith("video/")) &&
-    (attachment.mime_type.startsWith("video/") ||
-      /\.(mp4|m4v|webm|mov|mkv|avi|wmv|3gp|ts|mts|mpeg|mpg)$/i.test(attachment.file_name))
+    (attachment.file_kind === "video" || normalizedMime.startsWith("video/")) &&
+    (normalizedMime.startsWith("video/") ||
+      /\.(mp4|m4v|webm|mov|mkv|avi|wmv|3gp|ts|mts|mpeg|mpg)$/i.test(normalizedName))
   );
 }
 
@@ -252,6 +257,7 @@ export function VideoAttachmentPlayer({
   const hasAutoSeekedPreviewRef = useRef(false);
   const undecodableTimerRef = useRef<number | null>(null);
   const postPlayTimerRef = useRef<number | null>(null);
+  const cloudinaryRetryTimerRef = useRef<number | null>(null);
   const [duration, setDuration] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -264,17 +270,23 @@ export function VideoAttachmentPlayer({
   const [hasLoadedData, setHasLoadedData] = useState(false);
   const [hasUndecodableVideo, setHasUndecodableVideo] = useState(false);
   const [usePlainSrc, setUsePlainSrc] = useState(false);
+  const [cloudinaryRetryCount, setCloudinaryRetryCount] = useState(0);
+  const [isCloudinaryProcessing, setIsCloudinaryProcessing] = useState(false);
   const [playbackError, setPlaybackError] = useState(false);
   const cloudinaryMedia = useMemo(() => getCloudinaryVideoUrls(url), [url]);
   const effectivePlayUrl = cloudinaryMedia.playUrl;
   const effectivePoster = poster ?? cloudinaryMedia.posterUrl;
+  const retryableCloudinaryUrl =
+    cloudinaryMedia.isCloudinary && cloudinaryRetryCount > 0
+      ? `${effectivePlayUrl}${effectivePlayUrl.includes("?") ? "&" : "?"}retry=${cloudinaryRetryCount}`
+      : effectivePlayUrl;
   const previewSrc =
     cloudinaryMedia.isCloudinary ||
-    effectivePlayUrl.startsWith("blob:") ||
-    effectivePlayUrl.includes("#")
-      ? effectivePlayUrl
-      : `${effectivePlayUrl}#t=0.001`;
-  const mediaSrc = usePlainSrc ? effectivePlayUrl : previewSrc;
+    retryableCloudinaryUrl.startsWith("blob:") ||
+    retryableCloudinaryUrl.includes("#")
+      ? retryableCloudinaryUrl
+      : `${retryableCloudinaryUrl}#t=0.001`;
+  const mediaSrc = usePlainSrc ? retryableCloudinaryUrl : previewSrc;
 
   const inspectVideoFrameSupport = useCallback((video: HTMLVideoElement, forceCheckMetadata = false) => {
     const quality =
@@ -316,6 +328,9 @@ export function VideoAttachmentPlayer({
       }
       if (postPlayTimerRef.current !== null) {
         window.clearTimeout(postPlayTimerRef.current);
+      }
+      if (cloudinaryRetryTimerRef.current !== null) {
+        window.clearTimeout(cloudinaryRetryTimerRef.current);
       }
     };
   }, []);
@@ -582,6 +597,11 @@ export function VideoAttachmentPlayer({
         }`}
         onCanPlay={(event) => {
           setHasLoadedData(true);
+          setIsCloudinaryProcessing(false);
+          if (cloudinaryRetryTimerRef.current !== null) {
+            window.clearTimeout(cloudinaryRetryTimerRef.current);
+            cloudinaryRetryTimerRef.current = null;
+          }
           inspectVideoFrameSupport(event.currentTarget);
         }}
         onClick={togglePlay}
@@ -601,17 +621,46 @@ export function VideoAttachmentPlayer({
           setHasEnded(true);
           setIsPlaying(false);
         }}
-        onError={() => {
-          if (!usePlainSrc && mediaSrc !== effectivePlayUrl) {
+        onError={(event) => {
+          const mediaError = event.currentTarget.error;
+          console.error("[Haloo][VideoPlayer] Lỗi phát video:", {
+            playUrl: mediaSrc,
+            errorCode: mediaError?.code ?? null,
+            errorMessage: mediaError?.message ?? null,
+            retryAttempt: cloudinaryRetryCount,
+          });
+          if (!usePlainSrc && mediaSrc !== effectivePlayUrl && !cloudinaryMedia.isCloudinary) {
             setUsePlainSrc(true);
             return;
           }
+          if (cloudinaryMedia.isCloudinary && cloudinaryRetryCount < 2) {
+            setIsCloudinaryProcessing(true);
+            setPlaybackError(false);
+            setIsPlaying(false);
+            if (cloudinaryRetryTimerRef.current !== null) {
+              window.clearTimeout(cloudinaryRetryTimerRef.current);
+            }
+            cloudinaryRetryTimerRef.current = window.setTimeout(() => {
+              cloudinaryRetryTimerRef.current = null;
+              setCloudinaryRetryCount((count) => count + 1);
+              window.requestAnimationFrame(() => {
+                videoRef.current?.load();
+              });
+            }, 3000);
+            return;
+          }
+          setIsCloudinaryProcessing(false);
           setPlaybackError(true);
           setIsPlaying(false);
         }}
         onLoadedData={(event) => {
           setHasLoadedData(true);
+          setIsCloudinaryProcessing(false);
           setPlaybackError(false);
+          if (cloudinaryRetryTimerRef.current !== null) {
+            window.clearTimeout(cloudinaryRetryTimerRef.current);
+            cloudinaryRetryTimerRef.current = null;
+          }
           inspectVideoFrameSupport(event.currentTarget);
         }}
         onLoadedMetadata={(event) => {
@@ -675,6 +724,7 @@ export function VideoAttachmentPlayer({
         }}
         onPlaying={(event) => {
           setHasLoadedData(true);
+          setIsCloudinaryProcessing(false);
           setHasEnded(false);
           setIsPlaying(true);
           inspectVideoFrameSupport(event.currentTarget, true);
@@ -746,7 +796,11 @@ export function VideoAttachmentPlayer({
           ) : null}
         </div>
       ) : null}
-      {!hasLoadedData && !playbackError && !hasUndecodableVideo ? (
+      {isCloudinaryProcessing && !playbackError && !hasUndecodableVideo ? (
+        <span className="pointer-events-none absolute left-3 top-2.5 rounded-md bg-black/75 px-2.5 py-1 text-[11px] font-medium text-white/90" role="status">
+          Đang xử lý video…
+        </span>
+      ) : !hasLoadedData && !playbackError && !hasUndecodableVideo ? (
         <span className="pointer-events-none absolute left-3 top-2.5 rounded-md bg-black/60 px-2 py-0.5 text-[10px] text-white/80">
           Đang tải khung hình…
         </span>

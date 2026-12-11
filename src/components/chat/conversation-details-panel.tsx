@@ -1,10 +1,13 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { AttachmentFileBadge } from "@/components/chat/messages/attachment-view";
+import { OpenMojiText } from "@/components/chat/messages/openmoji-text";
 import { ProfileAvatar } from "@/components/chat/shared/user-avatar";
 import { ConversationAvatar } from "@/components/chat/shared/conversation-avatar";
 import { Icon } from "@/components/chat/shared/chat-icons";
-import { CHAT_ATTACHMENT_BUCKET } from "@/lib/chat/chat-utils";
+import { CHAT_ATTACHMENT_BUCKET, formatMessageTime } from "@/lib/chat/chat-utils";
+import type { ConversationPin } from "@/lib/chat/message-action-service";
 import { PresenceLabel } from "@/components/chat/shared/presence-label";
 import { getPresenceForUser, type UserPresence } from "@/lib/chat/presence";
 import { createClient } from "@/lib/supabase/client";
@@ -18,15 +21,6 @@ const DEFAULT_PREFERENCES: ConversationPreferences = {
   avatar_path: null,
 };
 
-const THEMES: Array<{ id: ConversationPreferences["theme"]; label: string; color: string }> = [
-  { id: "blue", label: "Xanh dương", color: "#285b90" },
-  { id: "purple", label: "Tím", color: "#6946c7" },
-  { id: "green", label: "Xanh lá", color: "#23835a" },
-  { id: "orange", label: "Cam", color: "#b86b29" },
-  { id: "pink", label: "Hồng", color: "#bd4f82" },
-];
-
-const CHAT_EMOJIS = ["👍", "❤️", "😂", "😮", "😢", "😡", "✨", "🔥"];
 type SharedTab = "media" | "files" | "links";
 
 export function ConversationDetailsPanel({
@@ -35,6 +29,7 @@ export function ConversationDetailsPanel({
   presenceByUserId,
   presenceSynced,
   messages,
+  pinnedMessages = [],
   onClose,
   onPreferencesChange,
   onConversationChange,
@@ -47,6 +42,7 @@ export function ConversationDetailsPanel({
   presenceByUserId: Record<string, UserPresence>;
   presenceSynced: boolean;
   messages: ChatMessage[];
+  pinnedMessages?: ConversationPin[];
   onClose: () => void;
   onPreferencesChange: (preferences: ConversationPreferences) => void;
   onConversationChange: (updates: { title?: string; avatar_url?: string | null; avatar_path?: string | null }) => void;
@@ -59,13 +55,21 @@ export function ConversationDetailsPanel({
   const [preferences, setPreferences] = useState<ConversationPreferences>(
     conversation.preferences ?? DEFAULT_PREFERENCES,
   );
-  const [memberProfiles, setMemberProfiles] = useState<{ conversationId: string; profiles: UserProfile[] }>({
+  const [memberState, setMemberState] = useState<{
+    conversationId: string;
+    profiles: UserProfile[];
+    rolesById: Record<string, string>;
+  }>({
     conversationId: "",
     profiles: [],
+    rolesById: {},
   });
-  const members = memberProfiles.conversationId === conversation.id
-    ? memberProfiles.profiles
+  const members = memberState.conversationId === conversation.id
+    ? memberState.profiles
     : conversation.members ?? [];
+  const memberRolesById = memberState.conversationId === conversation.id
+    ? memberState.rolesById
+    : {};
   const [groupAdminState, setGroupAdminState] = useState<{ conversationId: string; isAdmin: boolean }>({
     conversationId: "",
     isAdmin: false,
@@ -79,27 +83,30 @@ export function ConversationDetailsPanel({
     createdBy: conversation.created_by ?? null,
     loaded: conversation.created_by !== undefined,
   });
+  const isGroup = conversation.kind === "group";
   const isGroupAdmin = groupAdminState.conversationId === conversation.id && groupAdminState.isAdmin;
   const resolvedCreatedBy =
     groupCreatorState.conversationId === conversation.id && groupCreatorState.loaded
       ? groupCreatorState.createdBy
       : (conversation.created_by ?? null);
-  const isGroupDissolved = conversation.kind === "group" && Boolean(conversation.dissolved_at);
+  const isGroupDissolved = isGroup && Boolean(conversation.dissolved_at);
   const isGroupCreator =
-    conversation.kind === "group" &&
+    isGroup &&
     !isGroupDissolved &&
     (resolvedCreatedBy === currentUserId || (resolvedCreatedBy === null && isGroupAdmin));
   const [pendingGroupAction, setPendingGroupAction] = useState<"delete" | "leave" | null>(null);
   const [isSubmittingGroupAction, setIsSubmittingGroupAction] = useState(false);
   const [groupActionError, setGroupActionError] = useState<string | null>(null);
   const [draftName, setDraftName] = useState(
-    conversation.kind === "group"
+    isGroup
       ? conversation.title ?? ""
       : conversation.preferences?.nickname ?? "",
   );
+  const [isEditingName, setIsEditingName] = useState(false);
+  const [isPinsExpanded, setIsPinsExpanded] = useState(false);
   const [search, setSearch] = useState("");
   const [isSearchOpen, setIsSearchOpen] = useState(false);
-  const [sharedTab, setSharedTab] = useState<SharedTab>("media");
+  const [activeSharedTab, setActiveSharedTab] = useState<SharedTab | null>(null);
   const [isSavingName, setIsSavingName] = useState(false);
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -138,6 +145,7 @@ export function ConversationDetailsPanel({
     setPendingGroupAction(null);
     onClose();
   }
+
   const conversationKindRef = useRef(conversation.kind);
   const conversationTitleRef = useRef(conversation.title);
   const onPreferencesChangeRef = useRef(onPreferencesChange);
@@ -212,25 +220,31 @@ export function ConversationDetailsPanel({
           loaded: true,
         });
       }
+      const rolesById: Record<string, string> = {};
+      for (const member of data ?? []) {
+        if (member.user_id && member.role) {
+          rolesById[member.user_id as string] = member.role as string;
+        }
+      }
       setGroupAdminState({
         conversationId: conversation.id,
-        isAdmin: Boolean(data?.some((member) => member.user_id === currentUserId && member.role === "admin")),
+        isAdmin: rolesById[currentUserId] === "admin",
       });
-        if (!data?.length) {
-          setMemberProfiles({ conversationId: conversation.id, profiles: [] });
-          return;
-        }
-        const { data: profiles } = await client
-          .from("profiles")
-          .select("id, username, display_name, avatar_url")
-          .in("id", data.map((member) => member.user_id));
-        if (active && profiles) {
-          const sortedProfiles = [...(profiles as UserProfile[])].sort((a, b) =>
-            a.display_name.localeCompare(b.display_name, "vi"),
-          );
-          setMemberProfiles({ conversationId: conversation.id, profiles: sortedProfiles });
-        }
-      });
+      if (!data?.length) {
+        setMemberState({ conversationId: conversation.id, profiles: [], rolesById });
+        return;
+      }
+      const { data: profiles } = await client
+        .from("profiles")
+        .select("id, username, display_name, avatar_url")
+        .in("id", data.map((member) => member.user_id));
+      if (active && profiles) {
+        const sortedProfiles = [...(profiles as UserProfile[])].sort((a, b) =>
+          a.display_name.localeCompare(b.display_name, "vi"),
+        );
+        setMemberState({ conversationId: conversation.id, profiles: sortedProfiles, rolesById });
+      }
+    });
 
     return () => {
       active = false;
@@ -263,22 +277,27 @@ export function ConversationDetailsPanel({
   }
 
   async function saveName() {
-    if (conversation.kind === "group" && !isGroupAdmin) {
-      setError("Chỉ quản trị viên mới có thể đổi tên hoặc ảnh nhóm.");
+    if (isGroup && !isGroupAdmin) {
+      setError("Chỉ quản trị viên mới có thể đổi tên nhóm.");
       return;
     }
     const cleanName = draftName.trim();
-    const maxLength = conversation.kind === "group" ? 80 : 40;
+    const maxLength = isGroup ? 80 : 40;
+    if (!isGroup && cleanName.length === 0) {
+      await clearDirectNickname();
+      return;
+    }
     if (cleanName.length < 2 || cleanName.length > maxLength) {
-      setError(conversation.kind === "group"
+      setError(isGroup
         ? "Tên nhóm cần dài từ 2 đến 80 ký tự."
         : "Biệt danh cần dài từ 2 đến 40 ký tự.");
       return;
     }
     setIsSavingName(true);
     setError(null);
+    setNotice(null);
     try {
-      if (conversation.kind === "group") {
+      if (isGroup) {
         if (!client) throw new Error("Dịch vụ chat chưa được cấu hình.");
         const { error: saveError } = await client.rpc("update_conversation_profile", {
           p_conversation_id: conversation.id,
@@ -288,10 +307,12 @@ export function ConversationDetailsPanel({
         });
         if (saveError) throw saveError;
         onConversationChange({ title: cleanName });
+        setNotice("Đã đổi tên đoạn chat.");
       } else {
         if (!(await savePreferences({ nickname: cleanName }))) return;
+        setNotice("Đã cập nhật biệt danh.");
       }
-      setNotice("Đã lưu tên đoạn chat.");
+      setIsEditingName(false);
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "Không lưu được tên đoạn chat.");
     } finally {
@@ -299,9 +320,26 @@ export function ConversationDetailsPanel({
     }
   }
 
-  async function changePhoto(file: File) {
-    if (conversation.kind === "group" && !isGroupAdmin) {
-      setError("Chỉ quản trị viên mới có thể đổi tên hoặc ảnh nhóm.");
+  async function clearDirectNickname() {
+    if (isGroup) return;
+    setIsSavingName(true);
+    setError(null);
+    setNotice(null);
+    try {
+      if (await savePreferences({ nickname: null })) {
+        setDraftName("");
+        setIsEditingName(false);
+        setNotice("Đã gỡ biệt danh.");
+      }
+    } finally {
+      setIsSavingName(false);
+    }
+  }
+
+  async function changeGroupPhoto(file: File) {
+    if (!isGroup) return;
+    if (!isGroupAdmin) {
+      setError("Chỉ quản trị viên mới có thể thay đổi ảnh nhóm.");
       return;
     }
     if (!client) {
@@ -315,6 +353,7 @@ export function ConversationDetailsPanel({
     const path = `${conversation.id}/${currentUserId}/${crypto.randomUUID()}/${crypto.randomUUID()}`;
     setIsUploadingPhoto(true);
     setError(null);
+    setNotice(null);
     try {
       const { error: uploadError } = await client.storage
         .from(CHAT_ATTACHMENT_BUCKET)
@@ -326,20 +365,14 @@ export function ConversationDetailsPanel({
         .createSignedUrl(path, 60 * 60);
       if (signedError || !signed?.signedUrl) throw signedError ?? new Error("Không tạo được liên kết ảnh.");
 
-      if (conversation.kind === "group") {
-        const { error: updateError } = await client.rpc("update_conversation_profile", {
-          p_conversation_id: conversation.id,
-          p_title: null,
-          p_avatar_path: path,
-          p_clear_avatar: false,
-        });
-        if (updateError) throw updateError;
-        onConversationChange({ avatar_path: path, avatar_url: signed.signedUrl });
-      } else {
-        const saved = await savePreferences({ avatar_path: path, avatar_url: signed.signedUrl });
-        if (!saved) throw new Error("Không lưu được ảnh đại diện riêng.");
-        onConversationChange({ avatar_path: path, avatar_url: signed.signedUrl });
-      }
+      const { error: updateError } = await client.rpc("update_conversation_profile", {
+        p_conversation_id: conversation.id,
+        p_title: null,
+        p_avatar_path: path,
+        p_clear_avatar: false,
+      });
+      if (updateError) throw updateError;
+      onConversationChange({ avatar_path: path, avatar_url: signed.signedUrl });
       setNotice("Đã cập nhật ảnh đoạn chat.");
     } catch (uploadError) {
       await client.storage.from(CHAT_ATTACHMENT_BUCKET).remove([path]);
@@ -356,43 +389,68 @@ export function ConversationDetailsPanel({
       : [],
     [messages, normalizedSearch],
   );
+  const messagesById = useMemo(
+    () => new Map(messages.map((message) => [message.id, message])),
+    [messages],
+  );
   const sharedAttachments = useMemo(
     () => messages.flatMap((message) =>
-      (message.attachments ?? []).map((attachment) => ({ attachment, messageId: message.id })),
+      message.recalled_at
+        ? []
+        : (message.attachments ?? [])
+            .filter((attachment) => !attachment.recalled_at)
+            .map((attachment) => ({ attachment, messageId: message.id })),
     ),
     [messages],
   );
-  const mediaItems = sharedAttachments.filter(({ attachment }) =>
-    attachment.file_kind === "image" || attachment.file_kind === "video",
+  const mediaItems = useMemo(
+    () => sharedAttachments.filter(({ attachment }) =>
+      attachment.file_kind === "image" || attachment.file_kind === "video",
+    ),
+    [sharedAttachments],
   );
-  const fileItems = sharedAttachments.filter(({ attachment }) =>
-    attachment.file_kind !== "image" && attachment.file_kind !== "video",
+  const fileItems = useMemo(
+    () => sharedAttachments.filter(({ attachment }) =>
+      attachment.file_kind !== "image" &&
+      attachment.file_kind !== "video" &&
+      !attachment.mime_type.startsWith("audio/"),
+    ),
+    [sharedAttachments],
   );
   const sharedLinks = useMemo(() => {
     const linkPattern = /(https?:\/\/[^\s<>"{}|\\^`[\]]+|www\.[^\s<>"{}|\\^`[\]]+)/gi;
     return messages.flatMap((message) => {
+      if (message.recalled_at) return [];
       const links = message.body.match(linkPattern) ?? [];
       return links.map((url) => ({ url, messageId: message.id }));
     });
   }, [messages]);
   const activeItems: Array<{ messageId: string; label: string; attachment?: ChatAttachment; url?: string }> =
-    sharedTab === "media"
+    activeSharedTab === "media"
       ? mediaItems.map(({ attachment, messageId }) => ({
           attachment,
           messageId,
           label: attachment.file_name,
         }))
-      : sharedTab === "files"
+      : activeSharedTab === "files"
         ? fileItems.map(({ attachment, messageId }) => ({
             attachment,
             messageId,
             label: attachment.file_name,
           }))
-        : sharedLinks.map(({ url, messageId }) => ({ url, messageId, label: url }));
-  const displayName = conversation.kind === "group"
+        : activeSharedTab === "links"
+          ? sharedLinks.map(({ url, messageId }) => ({ url, messageId, label: url }))
+          : [];
+  const displayName = isGroup
     ? conversation.title ?? "Nhóm trò chuyện"
     : preferences.nickname || conversation.participant.display_name;
-  const displayAvatar = preferences.avatar_url || conversation.avatar_url || conversation.participant.avatar_url;
+  const displayAvatar = isGroup
+    ? conversation.avatar_url ?? conversation.participant.avatar_url
+    : preferences.avatar_url || conversation.avatar_url || conversation.participant.avatar_url;
+  const directPeerPresence = !isGroup && conversation.participant?.id
+    ? getPresenceForUser(presenceByUserId, presenceSynced, conversation.participant.id)
+    : null;
+  const resolvedMemberCount = conversation.memberCount ?? members.length;
 
   return (
     <aside
@@ -403,248 +461,538 @@ export function ConversationDetailsPanel({
         <h2 className="text-base font-semibold text-[var(--foreground)]">Thông tin đoạn chat</h2>
         <button
           aria-label="Đóng thông tin đoạn chat"
-          className="grid size-10 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)]"
+          className="grid size-10 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
           onClick={onClose}
           type="button"
         >
           <Icon className="size-5" name="close" />
         </button>
       </header>
+
       <div className="chat-scrollbar min-h-0 flex-1 overflow-y-auto px-4 pb-6">
         <div className="flex flex-col items-center py-6 text-center">
           <ConversationAvatar
             className="size-24 text-3xl"
-            isGroup={conversation.kind === "group"}
-            memberCount={conversation.memberCount ?? members.length}
+            isGroup={isGroup}
+            memberCount={resolvedMemberCount}
             members={members}
             profile={{ ...conversation.participant, display_name: displayName, avatar_url: displayAvatar }}
           />
           <h3 className="mt-3 max-w-full truncate text-lg font-bold text-[var(--foreground)]">{displayName}</h3>
+          {isGroup ? (
+            <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+              {isGroupDissolved ? `Nhóm đã giải tán · ${resolvedMemberCount} thành viên` : `${resolvedMemberCount} thành viên`}
+            </p>
+          ) : directPeerPresence && directPeerPresence.status !== "unknown" ? (
+            <PresenceLabel
+              className="mt-0.5 text-xs text-[var(--text-secondary)]"
+              presence={directPeerPresence}
+            />
+          ) : conversation.participant.username ? (
+            <p className="mt-0.5 text-xs text-[var(--text-secondary)]">@{conversation.participant.username}</p>
+          ) : null}
+
           <div className="mt-5 flex gap-5">
             <button
-              className="flex w-20 flex-col items-center gap-2 text-xs text-[var(--text-secondary)] hover:text-[var(--foreground)]"
+              className="flex w-20 flex-col items-center gap-2 text-xs text-[var(--text-secondary)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
               onClick={() => void savePreferences({ muted: !preferences.muted })}
               type="button"
             >
               <span className="grid size-12 place-items-center rounded-full bg-[var(--surface-elevated)]">
-                <Icon className="size-5" name={preferences.muted ? "bell" : "volume"} />
+                <Icon className="size-5" name={preferences.muted ? "volume-off" : "bell"} />
               </span>
               <span>{preferences.muted ? "Bật thông báo" : "Tắt thông báo"}</span>
             </button>
             <button
-              className="flex w-20 flex-col items-center gap-2 text-xs text-[var(--text-secondary)] hover:text-[var(--foreground)]"
-              onClick={() => setIsSearchOpen(true)}
+              aria-pressed={isSearchOpen}
+              className="flex w-20 flex-col items-center gap-2 text-xs text-[var(--text-secondary)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+              onClick={() => setIsSearchOpen((open) => !open)}
               type="button"
             >
               <span className="grid size-12 place-items-center rounded-full bg-[var(--surface-elevated)]">
                 <Icon className="size-5" name="search" />
               </span>
-              <span>Tìm tin nhắn</span>
+              <span>Tìm kiếm</span>
             </button>
           </div>
         </div>
 
-        <div className="space-y-1">
-          <details className="group/details border-b border-[var(--border-subtle)] py-2" open>
-            <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between font-semibold text-[var(--foreground)]">
-              <span>Tùy chỉnh đoạn chat</span>
-              <Icon className="size-4 rotate-90 transition-transform group-open/details:rotate-[270deg]" name="chevron" />
-            </summary>
-            <div className="space-y-2 pb-3">
-              <div className="flex items-center gap-2">
-                <Icon className="size-5 shrink-0 text-[var(--text-secondary)]" name="edit" />
-                <input
-                  aria-label={conversation.kind === "group" ? "Tên đoạn chat" : "Biệt danh trong đoạn chat"}
-                  className="min-w-0 flex-1 rounded-lg bg-[var(--surface-input)] px-3 py-2 text-sm text-[var(--foreground)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-                  disabled={isGroupDissolved || (conversation.kind === "group" && !isGroupAdmin)}
-                  maxLength={conversation.kind === "group" ? 80 : 40}
-                  onChange={(event) => setDraftName(event.target.value)}
-                  value={draftName}
-                />
-                <button
-                  aria-label={conversation.kind === "group" ? "Lưu tên nhóm" : "Lưu biệt danh"}
-                  className="rounded-lg px-2 py-2 text-sm font-medium text-[var(--accent)] hover:bg-[var(--surface-elevated)] disabled:opacity-50"
-                  disabled={isGroupDissolved || isSavingName || (conversation.kind === "group" && !isGroupAdmin) || draftName.trim() === (conversation.kind === "group" ? conversation.title : preferences.nickname)}
-                  onClick={() => void saveName()}
-                  type="button"
-                >
-                  {isSavingName ? "…" : "Lưu"}
-                </button>
-              </div>
+        {isSearchOpen ? (
+          <section aria-label="Tìm trong tin nhắn" className="mb-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)]/60 p-3">
+            <div className="flex items-center gap-2">
+              <label className="sr-only" htmlFor="conversation-search">Tìm trong tin nhắn</label>
+              <input
+                autoFocus
+                className="min-w-0 flex-1 rounded-lg bg-[var(--surface-input)] px-3 py-2 text-sm text-[var(--foreground)] placeholder:text-[var(--text-muted)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                id="conversation-search"
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Tìm trong cuộc trò chuyện…"
+                value={search}
+              />
               <button
-                className="flex min-h-11 w-full items-center gap-3 rounded-lg px-2 text-left text-sm font-medium text-[var(--foreground)] hover:bg-[var(--surface-elevated)] disabled:opacity-50"
-                disabled={isGroupDissolved || isUploadingPhoto || (conversation.kind === "group" && !isGroupAdmin)}
-                onClick={() => photoInputRef.current?.click()}
+                aria-label="Đóng tìm kiếm tin nhắn"
+                className="grid size-8 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-white/10 hover:text-[var(--foreground)]"
+                onClick={() => {
+                  setIsSearchOpen(false);
+                  setSearch("");
+                }}
                 type="button"
               >
-                <Icon className="size-5 text-[var(--text-secondary)]" name="image" />
-                {isUploadingPhoto ? "Đang tải ảnh…" : "Thay đổi ảnh"}
+                <Icon className="size-4" name="close" />
               </button>
-              {isGroupDissolved ? (
-                <p className="px-2 text-xs leading-5 text-[var(--text-secondary)]">Nhóm đã bị giải tán, không thể chỉnh sửa thông tin.</p>
-              ) : conversation.kind === "group" && !isGroupAdmin ? (
-                <p className="px-2 text-xs leading-5 text-[var(--text-secondary)]">Chỉ quản trị viên được sửa tên và ảnh nhóm.</p>
+            </div>
+            {normalizedSearch ? (
+              <div className="mt-2 max-h-44 space-y-1 overflow-y-auto">
+                {matchingMessages.map((message) => (
+                  <button
+                    className="block w-full truncate rounded-lg px-2.5 py-2 text-left text-xs text-[var(--foreground)] hover:bg-white/[0.06]"
+                    key={message.id}
+                    onClick={() => onNavigateToMessage(message.id)}
+                    type="button"
+                  >
+                    <OpenMojiText text={message.body} />
+                  </button>
+                ))}
+                {matchingMessages.length === 0 ? (
+                  <p className="px-2 py-2 text-xs text-[var(--text-secondary)]">Không tìm thấy tin nhắn phù hợp.</p>
+                ) : null}
+              </div>
+            ) : null}
+          </section>
+        ) : null}
+
+        <div className="space-y-1">
+          <details className="group/details py-1" open>
+            <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between rounded-xl px-2 text-sm font-semibold text-[var(--foreground)] hover:bg-[var(--surface-elevated)]/60">
+              <span>Thông tin về đoạn chat</span>
+              <Icon className="size-4 rotate-90 text-[var(--text-secondary)] transition-transform group-open/details:rotate-[270deg]" name="chevron" />
+            </summary>
+            <div className="mt-1 space-y-1 pb-2">
+              <button
+                aria-expanded={isPinsExpanded}
+                className="flex min-h-11 w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left text-sm font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                onClick={() => setIsPinsExpanded((expanded) => !expanded)}
+                type="button"
+              >
+                <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)] text-[var(--foreground)]">
+                  <Icon className="size-4" name="pin" />
+                </span>
+                <span className="min-w-0 flex-1">Xem tin nhắn đã ghim</span>
+                {pinnedMessages.length > 0 ? (
+                  <span className="rounded-full bg-[var(--surface-input)] px-2 py-0.5 text-xs tabular-nums text-[var(--text-secondary)]">
+                    {pinnedMessages.length}
+                  </span>
+                ) : null}
+              </button>
+              {isPinsExpanded ? (
+                <div className="max-h-52 space-y-1 overflow-y-auto rounded-xl bg-[var(--surface-elevated)]/45 p-2">
+                  {pinnedMessages.length > 0 ? (
+                    pinnedMessages.map((pin) => {
+                      const message = messagesById.get(pin.message_id) ?? pin.message;
+                      const folderName = message?.attachments?.find((att) => att.folder_name)?.folder_name;
+                      const preview = folderName
+                        ? `Thư mục: ${folderName}`
+                        : message?.body?.trim() || message?.attachments?.[0]?.file_name || "Tệp đính kèm";
+                      return (
+                        <button
+                          className="block w-full rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                          key={pin.message_id}
+                          onClick={() => onNavigateToMessage(pin.message_id)}
+                          type="button"
+                        >
+                          <span className="block truncate text-xs font-medium text-[var(--foreground)]">
+                            <OpenMojiText text={preview} />
+                          </span>
+                          <span className="mt-0.5 block text-[11px] text-[var(--text-secondary)]">
+                            {formatMessageTime(pin.created_at)}
+                          </span>
+                        </button>
+                      );
+                    })
+                  ) : (
+                    <p className="px-2 py-2 text-xs text-[var(--text-secondary)]">
+                      Chưa có tin nhắn nào được ghim.
+                    </p>
+                  )}
+                </div>
               ) : null}
-              <input
-                accept="image/*"
-                className="hidden"
-                onChange={(event) => {
-                  const file = event.currentTarget.files?.[0];
-                  if (file) void changePhoto(file);
-                  event.currentTarget.value = "";
-                }}
-                ref={photoInputRef}
-                type="file"
-              />
-              <div className="flex items-center gap-3 px-2 py-2">
-                <Icon className="size-5 shrink-0 text-[var(--accent)]" name="appearance" />
-                <span className="text-sm font-medium text-[var(--foreground)]">Đổi chủ đề</span>
-              </div>
-              <div aria-label="Màu chủ đề" className="flex flex-wrap gap-3 px-2">
-                {THEMES.map((theme) => (
-                  <button
-                    aria-label={theme.label}
-                    aria-pressed={preferences.theme === theme.id}
-                    className={`grid size-9 place-items-center rounded-full ring-offset-2 ring-offset-[var(--surface-panel)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${preferences.theme === theme.id ? "ring-2 ring-[var(--foreground)]" : ""}`}
-                    key={theme.id}
-                    onClick={() => void savePreferences({ theme: theme.id })}
-                    style={{ backgroundColor: theme.color }}
-                    title={theme.label}
-                    type="button"
-                  >
-                    {preferences.theme === theme.id ? <Icon className="size-4 text-white" name="check" /> : null}
-                  </button>
-                ))}
-              </div>
-              <div className="flex items-center gap-3 px-2 py-2">
-                <span aria-hidden="true" className="text-lg">{preferences.emoji}</span>
-                <span className="text-sm font-medium text-[var(--foreground)]">Biểu tượng cảm xúc</span>
-              </div>
-              <div className="flex flex-wrap gap-2 px-2">
-                {CHAT_EMOJIS.map((emoji) => (
-                  <button
-                    aria-label={`Chọn ${emoji} làm biểu tượng`}
-                    aria-pressed={preferences.emoji === emoji}
-                    className={`grid size-9 place-items-center rounded-lg text-lg hover:bg-[var(--surface-elevated)] ${preferences.emoji === emoji ? "bg-[var(--active-surface)] ring-1 ring-[var(--accent)]" : ""}`}
-                    key={emoji}
-                    onClick={() => void savePreferences({ emoji })}
-                    type="button"
-                  >
-                    {emoji}
-                  </button>
-                ))}
-              </div>
             </div>
           </details>
 
-          <details className="group/details border-b border-[var(--border-subtle)] py-2">
-            <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between font-semibold text-[var(--foreground)]">
-              <span>Thành viên trong đoạn chat</span>
-              <Icon className="size-4 rotate-90 transition-transform group-open/details:rotate-[270deg]" name="chevron" />
+          <details className="group/details py-1" open>
+            <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between rounded-xl px-2 text-sm font-semibold text-[var(--foreground)] hover:bg-[var(--surface-elevated)]/60">
+              <span>Tùy chỉnh đoạn chat</span>
+              <Icon className="size-4 rotate-90 text-[var(--text-secondary)] transition-transform group-open/details:rotate-[270deg]" name="chevron" />
             </summary>
-            <div className="space-y-2 pb-3">
-              {members.map((member) => {
-                const presence = getPresenceForUser(presenceByUserId, presenceSynced, member.id);
-                return (
-                  <div className="flex min-w-0 items-center gap-3 px-2 py-1" key={member.id}>
-                    <ProfileAvatar className="size-9 text-xs" profile={member} />
+            <div className="mt-1 space-y-1 pb-2">
+              {isGroup ? (
+                <>
+                  <button
+                    aria-expanded={isEditingName}
+                    className="flex min-h-11 w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left text-sm font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-50"
+                    disabled={isGroupDissolved || !isGroupAdmin}
+                    onClick={() => {
+                      setDraftName(conversation.title ?? "");
+                      setIsEditingName((open) => !open);
+                      setError(null);
+                    }}
+                    type="button"
+                  >
+                    <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)] text-[var(--foreground)]">
+                      <Icon className="size-4" name="edit" />
+                    </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm text-[var(--foreground)]">{member.display_name}</span>
-                      {presence.status !== "unknown" ? (
-                        <PresenceLabel
-                          className="mt-0.5 block truncate text-xs text-[var(--text-secondary)]"
-                          presence={presence}
-                          showTitle
-                        />
+                      <span className="block">Đổi tên đoạn chat</span>
+                      {conversation.title ? (
+                        <span className="block truncate text-xs font-normal text-[var(--text-secondary)]">
+                          {conversation.title}
+                        </span>
                       ) : null}
                     </span>
-                    {member.id === currentUserId ? <span className="text-xs text-[var(--text-secondary)]">Bạn</span> : null}
-                  </div>
-                );
-              })}
+                  </button>
+                  {isEditingName ? (
+                    <div className="rounded-xl bg-[var(--surface-elevated)]/55 p-2.5">
+                      <label className="sr-only" htmlFor="conversation-name-input">Tên đoạn chat</label>
+                      <input
+                        autoFocus
+                        className="w-full rounded-lg bg-[var(--surface-input)] px-3 py-2 text-sm text-[var(--foreground)] placeholder:text-[var(--text-muted)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                        disabled={isGroupDissolved || isSavingName || !isGroupAdmin}
+                        id="conversation-name-input"
+                        maxLength={80}
+                        onChange={(event) => setDraftName(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") {
+                            event.preventDefault();
+                            void saveName();
+                          } else if (event.key === "Escape") {
+                            setIsEditingName(false);
+                          }
+                        }}
+                        placeholder="Nhập tên nhóm…"
+                        value={draftName}
+                      />
+                      <div className="mt-2 flex items-center justify-end gap-2">
+                        <button
+                          className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-white/10 hover:text-[var(--foreground)]"
+                          disabled={isSavingName}
+                          onClick={() => setIsEditingName(false)}
+                          type="button"
+                        >
+                          Hủy
+                        </button>
+                        <button
+                          className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50"
+                          disabled={isGroupDissolved || isSavingName || !isGroupAdmin || draftName.trim() === (conversation.title ?? "")}
+                          onClick={() => void saveName()}
+                          type="button"
+                        >
+                          {isSavingName ? "Đang lưu…" : "Lưu"}
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  <button
+                    className="flex min-h-11 w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left text-sm font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-50"
+                    disabled={isGroupDissolved || isUploadingPhoto || !isGroupAdmin}
+                    onClick={() => photoInputRef.current?.click()}
+                    type="button"
+                  >
+                    <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)] text-[var(--foreground)]">
+                      <Icon className="size-4" name="image" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      {isUploadingPhoto ? "Đang tải ảnh…" : "Thay đổi ảnh"}
+                    </span>
+                  </button>
+                  <input
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(event) => {
+                      const file = event.currentTarget.files?.[0];
+                      if (file) void changeGroupPhoto(file);
+                      event.currentTarget.value = "";
+                    }}
+                    ref={photoInputRef}
+                    type="file"
+                  />
+                  {isGroupDissolved ? (
+                    <p className="px-2.5 py-1 text-xs leading-5 text-[var(--text-secondary)]">
+                      Nhóm đã bị giải tán, không thể chỉnh sửa thông tin.
+                    </p>
+                  ) : !isGroupAdmin ? (
+                    <p className="px-2.5 py-1 text-xs leading-5 text-[var(--text-secondary)]">
+                      Chỉ quản trị viên mới có thể đổi tên và ảnh nhóm.
+                    </p>
+                  ) : null}
+                </>
+              ) : (
+                <>
+                  <button
+                    aria-expanded={isEditingName}
+                    className="flex min-h-11 w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left text-sm font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                    onClick={() => {
+                      setDraftName(preferences.nickname ?? "");
+                      setIsEditingName((open) => !open);
+                      setError(null);
+                    }}
+                    type="button"
+                  >
+                    <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)] text-xs font-bold text-[var(--foreground)]">
+                      Aa
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block">Chỉnh sửa biệt danh</span>
+                      {preferences.nickname ? (
+                        <span className="block truncate text-xs font-normal text-[var(--text-secondary)]">
+                          {preferences.nickname}
+                        </span>
+                      ) : null}
+                    </span>
+                  </button>
+                  {isEditingName ? (
+                    <div className="rounded-xl bg-[var(--surface-elevated)]/55 p-2.5">
+                      <label className="sr-only" htmlFor="direct-nickname-input">Biệt danh trong đoạn chat</label>
+                      <input
+                        autoFocus
+                        className="w-full rounded-lg bg-[var(--surface-input)] px-3 py-2 text-sm text-[var(--foreground)] placeholder:text-[var(--text-muted)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                        disabled={isSavingName}
+                        id="direct-nickname-input"
+                        maxLength={40}
+                        onChange={(event) => setDraftName(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") {
+                            event.preventDefault();
+                            void saveName();
+                          } else if (event.key === "Escape") {
+                            setIsEditingName(false);
+                          }
+                        }}
+                        placeholder={conversation.participant.display_name}
+                        value={draftName}
+                      />
+                      <div className="mt-2 flex items-center justify-end gap-2">
+                        {preferences.nickname ? (
+                          <button
+                            className="mr-auto rounded-lg px-2 py-1.5 text-xs font-medium text-[var(--status-error)] hover:bg-[var(--status-error)]/10"
+                            disabled={isSavingName}
+                            onClick={() => void clearDirectNickname()}
+                            type="button"
+                          >
+                            Gỡ biệt danh
+                          </button>
+                        ) : null}
+                        <button
+                          className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-white/10 hover:text-[var(--foreground)]"
+                          disabled={isSavingName}
+                          onClick={() => setIsEditingName(false)}
+                          type="button"
+                        >
+                          Hủy
+                        </button>
+                        <button
+                          className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50"
+                          disabled={isSavingName || draftName.trim() === (preferences.nickname ?? "")}
+                          onClick={() => void saveName()}
+                          type="button"
+                        >
+                          {isSavingName ? "Đang lưu…" : "Lưu"}
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+                </>
+              )}
             </div>
           </details>
 
-          <details className="group/details border-b border-[var(--border-subtle)] py-2" open>
-            <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between font-semibold text-[var(--foreground)]">
-              <span>File phương tiện, file và liên kết</span>
-              <Icon className="size-4 rotate-90 transition-transform group-open/details:rotate-[270deg]" name="chevron" />
-            </summary>
-            <div className="flex gap-1 border-b border-[var(--border-subtle)] pb-2">
-              {([
-                ["media", "Ảnh"],
-                ["files", "File"],
-                ["links", "Liên kết"],
-              ] as const).map(([tab, label]) => (
-                <button
-                  aria-pressed={sharedTab === tab}
-                  className={`flex-1 rounded-lg px-2 py-2 text-xs font-medium ${sharedTab === tab ? "bg-[var(--active-surface)] text-[var(--foreground)]" : "text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)]"}`}
-                  key={tab}
-                  onClick={() => setSharedTab(tab)}
-                  type="button"
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            {activeItems.length ? (
-              <div className="max-h-60 space-y-1 overflow-y-auto pt-2">
-                {activeItems.map((item, index) => {
-                  const content = (
-                    <>
-                      <Icon
-                        className="size-4 shrink-0 text-[var(--text-secondary)]"
-                        name={item.attachment
-                          ? item.attachment.file_kind === "image" || item.attachment.file_kind === "video"
-                            ? "image"
-                            : "file"
-                          : "link"}
-                      />
-                      <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                    </>
-                  );
-                  return item.url ? (
-                    <a
-                      className="flex min-h-10 min-w-0 items-center gap-2 rounded-lg px-2 text-xs text-[var(--foreground)] hover:bg-[var(--surface-elevated)]"
-                      href={item.url.startsWith("www.") ? `https://${item.url}` : item.url}
-                      key={`${item.messageId}:${index}`}
-                      rel="noreferrer"
-                      target="_blank"
-                      title={item.label}
-                    >
-                      {content}
-                    </a>
-                  ) : (
-                    <button
-                      className="flex min-h-10 w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left text-xs text-[var(--foreground)] hover:bg-[var(--surface-elevated)]"
-                      key={`${item.messageId}:${index}`}
-                      onClick={() => onNavigateToMessage(item.messageId)}
-                      title={item.label}
-                      type="button"
-                    >
-                      {content}
-                    </button>
+          {isGroup ? (
+            <details className="group/details py-1">
+              <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between rounded-xl px-2 text-sm font-semibold text-[var(--foreground)] hover:bg-[var(--surface-elevated)]/60">
+                <span>Thành viên trong đoạn chat ({members.length})</span>
+                <Icon className="size-4 rotate-90 text-[var(--text-secondary)] transition-transform group-open/details:rotate-[270deg]" name="chevron" />
+              </summary>
+              <div className="mt-1 space-y-1 pb-2">
+                {members.map((member) => {
+                  const presence = getPresenceForUser(presenceByUserId, presenceSynced, member.id);
+                  const isCreatorMember = resolvedCreatedBy === member.id;
+                  const isAdminMember = memberRolesById[member.id] === "admin";
+                  return (
+                    <div className="flex min-w-0 items-center gap-3 rounded-xl px-2.5 py-1.5" key={member.id}>
+                      <ProfileAvatar className="size-9 text-xs" profile={member} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-medium text-[var(--foreground)]">{member.display_name}</span>
+                        <span className="mt-0.5 block truncate text-xs text-[var(--text-secondary)]">
+                          {isCreatorMember
+                            ? "Trưởng nhóm"
+                            : isAdminMember
+                              ? "Quản trị viên"
+                              : presence.status !== "unknown"
+                                ? <PresenceLabel presence={presence} showTitle />
+                                : "Thành viên"}
+                        </span>
+                      </span>
+                      {member.id === currentUserId ? (
+                        <span className="shrink-0 text-xs text-[var(--text-secondary)]">Bạn</span>
+                      ) : null}
+                    </div>
                   );
                 })}
               </div>
+            </details>
+          ) : null}
+
+          <details className="group/details py-1" open>
+            <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between rounded-xl px-2 text-sm font-semibold text-[var(--foreground)] hover:bg-[var(--surface-elevated)]/60">
+              <span>{isGroup ? "File phương tiện, file và liên kết" : "File phương tiện và file"}</span>
+              <Icon className="size-4 rotate-90 text-[var(--text-secondary)] transition-transform group-open/details:rotate-[270deg]" name="chevron" />
+            </summary>
+            {activeSharedTab === null ? (
+              <div className="mt-1 space-y-1 pb-2">
+                <button
+                  className="flex min-h-11 w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left text-sm font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                  onClick={() => setActiveSharedTab("media")}
+                  type="button"
+                >
+                  <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)] text-[var(--foreground)]">
+                    <Icon className="size-4" name="image" />
+                  </span>
+                  <span className="min-w-0 flex-1">File phương tiện</span>
+                  {mediaItems.length > 0 ? (
+                    <span className="text-xs tabular-nums text-[var(--text-secondary)]">{mediaItems.length}</span>
+                  ) : null}
+                </button>
+                <button
+                  className="flex min-h-11 w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left text-sm font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                  onClick={() => setActiveSharedTab("files")}
+                  type="button"
+                >
+                  <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)] text-[var(--foreground)]">
+                    <Icon className="size-4" name="file" />
+                  </span>
+                  <span className="min-w-0 flex-1">File</span>
+                  {fileItems.length > 0 ? (
+                    <span className="text-xs tabular-nums text-[var(--text-secondary)]">{fileItems.length}</span>
+                  ) : null}
+                </button>
+                <button
+                  className="flex min-h-11 w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left text-sm font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                  onClick={() => setActiveSharedTab("links")}
+                  type="button"
+                >
+                  <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)] text-[var(--foreground)]">
+                    <Icon className="size-4" name="link" />
+                  </span>
+                  <span className="min-w-0 flex-1">Liên kết</span>
+                  {sharedLinks.length > 0 ? (
+                    <span className="text-xs tabular-nums text-[var(--text-secondary)]">{sharedLinks.length}</span>
+                  ) : null}
+                </button>
+              </div>
             ) : (
-              <p className="px-2 py-4 text-xs text-[var(--text-secondary)]">Chưa có nội dung được chia sẻ.</p>
+              <div className="mt-1 pb-2">
+                <div className="mb-2 flex items-center gap-1 border-b border-[var(--border-subtle)] pb-2">
+                  <button
+                    aria-label="Quay lại danh mục file"
+                    className="grid size-8 shrink-0 place-items-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)]"
+                    onClick={() => setActiveSharedTab(null)}
+                    type="button"
+                  >
+                    <Icon className="size-4" name="back" />
+                  </button>
+                  {([
+                    ["media", "Phương tiện"],
+                    ["files", "File"],
+                    ["links", "Liên kết"],
+                  ] as const).map(([tab, label]) => (
+                    <button
+                      aria-pressed={activeSharedTab === tab}
+                      className={`flex-1 rounded-lg px-2 py-1.5 text-xs font-medium ${activeSharedTab === tab ? "bg-[var(--active-surface)] text-[var(--foreground)]" : "text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)]"}`}
+                      key={tab}
+                      onClick={() => setActiveSharedTab(tab)}
+                      type="button"
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {activeItems.length ? (
+                  <div className="max-h-60 space-y-1 overflow-y-auto">
+                    {activeItems.map((item, index) => (
+                      item.url ? (
+                        <a
+                          className="flex min-h-10 min-w-0 items-center gap-2.5 rounded-lg px-2 py-1 text-xs text-[var(--foreground)] hover:bg-[var(--surface-elevated)]"
+                          href={item.url.startsWith("www.") ? `https://${item.url}` : item.url}
+                          key={`${item.messageId}:${index}`}
+                          rel="noreferrer"
+                          target="_blank"
+                          title={item.label}
+                        >
+                          <Icon className="size-4 shrink-0 text-[var(--text-secondary)]" name="link" />
+                          <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                        </a>
+                      ) : (
+                        <button
+                          className="flex min-h-10 w-full min-w-0 items-center gap-2.5 rounded-lg px-2 py-1 text-left text-xs text-[var(--foreground)] hover:bg-[var(--surface-elevated)]"
+                          key={`${item.messageId}:${index}`}
+                          onClick={() => onNavigateToMessage(item.messageId)}
+                          title={item.label}
+                          type="button"
+                        >
+                          {item.attachment ? (
+                            <AttachmentFileBadge
+                              className="size-7 rounded-md text-[8px]"
+                              fileName={item.attachment.file_name}
+                              mimeType={item.attachment.mime_type}
+                            />
+                          ) : (
+                            <Icon className="size-4 shrink-0 text-[var(--text-secondary)]" name="image" />
+                          )}
+                          <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                        </button>
+                      )
+                    ))}
+                  </div>
+                ) : (
+                  <p className="px-2 py-4 text-xs text-[var(--text-secondary)]">Chưa có nội dung được chia sẻ.</p>
+                )}
+              </div>
             )}
           </details>
 
-          <details className="group/details border-b border-[var(--border-subtle)] py-2">
-            <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between font-semibold text-[var(--foreground)]">
+          <details className="group/details py-1" open>
+            <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between rounded-xl px-2 text-sm font-semibold text-[var(--foreground)] hover:bg-[var(--surface-elevated)]/60">
               <span>Quyền riêng tư và hỗ trợ</span>
-              <Icon className="size-4 rotate-90 transition-transform group-open/details:rotate-[270deg]" name="chevron" />
+              <Icon className="size-4 rotate-90 text-[var(--text-secondary)] transition-transform group-open/details:rotate-[270deg]" name="chevron" />
             </summary>
-            <p className="px-2 pb-3 text-xs leading-5 text-[var(--text-secondary)]">
-              Cuộc gọi và nội dung chat chỉ dành cho thành viên của đoạn chat. Cài đặt tắt thông báo được lưu riêng cho tài khoản này.
-            </p>
+            <div className="mt-1 space-y-1 pb-2">
+              <button
+                className="flex min-h-11 w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                onClick={() => void savePreferences({ muted: !preferences.muted })}
+                type="button"
+              >
+                <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)] text-[var(--foreground)]">
+                  <Icon className="size-4" name={preferences.muted ? "volume-off" : "bell"} />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-medium text-[var(--foreground)]">
+                    {isGroup ? "Thông báo về đoạn chat" : "Tắt thông báo"}
+                  </span>
+                  <span className="block text-xs text-[var(--text-secondary)]">
+                    {preferences.muted ? "Đã tắt cho tài khoản này" : "Đang bật"}
+                  </span>
+                </span>
+              </button>
+              <p className="px-2.5 pt-1 text-xs leading-5 text-[var(--text-secondary)]">
+                Cuộc gọi và tin nhắn chỉ hiển thị với thành viên trong đoạn chat.
+              </p>
+            </div>
           </details>
-          {conversation.kind === "group" ? (
+
+          {isGroup ? (
             <div className="pt-2">
               <button
-                className="flex min-h-12 w-full items-center gap-3 rounded-xl px-2 text-left text-sm font-semibold text-[var(--status-error)] transition-colors hover:bg-[var(--status-error)]/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-50"
+                className="flex min-h-12 w-full items-center gap-3 rounded-xl px-2.5 text-left text-sm font-semibold text-[var(--status-error)] transition-colors hover:bg-[var(--status-error)]/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-50"
                 disabled={isSubmittingGroupAction}
                 onClick={() => {
                   setGroupActionError(null);
@@ -652,7 +1000,7 @@ export function ConversationDetailsPanel({
                 }}
                 type="button"
               >
-                <span className="grid size-8 shrink-0 place-items-center rounded-full bg-[var(--status-error)]/12">
+                <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--status-error)]/12">
                   <Icon className="size-4" name={isGroupCreator ? "trash" : "logout"} />
                 </span>
                 <span>{isGroupCreator ? "Giải tán nhóm" : "Rời nhóm"}</span>
@@ -660,34 +1008,10 @@ export function ConversationDetailsPanel({
             </div>
           ) : null}
         </div>
-        {isSearchOpen ? (
-          <div className="mt-4">
-            <label className="sr-only" htmlFor="conversation-search">Tìm trong tin nhắn</label>
-            <input
-              autoFocus
-              className="w-full rounded-lg bg-[var(--surface-input)] px-3 py-2 text-sm text-[var(--foreground)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-              id="conversation-search"
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Tìm trong tin nhắn…"
-              value={search}
-            />
-            <div className="mt-2 max-h-40 space-y-1 overflow-y-auto">
-              {matchingMessages.map((message) => (
-                <button
-                  className="block w-full truncate rounded-lg px-2 py-2 text-left text-xs text-[var(--foreground)] hover:bg-[var(--surface-elevated)]"
-                  key={message.id}
-                  onClick={() => onNavigateToMessage(message.id)}
-                  type="button"
-                >
-                  {message.body}
-                </button>
-              ))}
-              {matchingMessages.length === 0 ? <p className="px-2 py-2 text-xs text-[var(--text-secondary)]">Không tìm thấy tin nhắn.</p> : null}
-            </div>
-          </div>
-        ) : null}
-        {error ? <p className="mt-3 text-xs text-[var(--status-error)]" role="alert">{error}</p> : null}
-        {notice ? <p className="mt-3 text-xs text-[var(--status-success)]" role="status">{notice}</p> : null}
+
+        {error ? <p className="mt-3 px-2 text-xs text-[var(--status-error)]" role="alert">{error}</p> : null}
+        {notice ? <p className="mt-3 px-2 text-xs text-[var(--status-success)]" role="status">{notice}</p> : null}
+
         {pendingGroupAction ? (
           <div
             className="fixed inset-0 z-[110] flex items-center justify-center bg-black/65 p-4"

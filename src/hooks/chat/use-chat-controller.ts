@@ -1819,7 +1819,11 @@ export function useChatController() {
       }
     };
 
-    const isVideoFile = uploadMimeType.startsWith("video/") || isVideoUploadFile(uploadFile);
+    const isVoiceOrAudio =
+      uploadMimeType.startsWith("audio/") ||
+      uploadFile.name.toLowerCase().startsWith("tin-nhan-thoai-");
+    const isVideoFile =
+      !isVoiceOrAudio && (uploadMimeType.startsWith("video/") || isVideoUploadFile(uploadFile));
     if (isVideoFile) {
       if (uploadFile.size < 1 || uploadFile.size > MAX_VIDEO_SOURCE_FILE_SIZE) {
         throw new Error(
@@ -3333,7 +3337,11 @@ export function useChatController() {
         errors.push(`${file.name}: định dạng chưa được hỗ trợ`);
         continue;
       }
-      const isVideoMime = mimeType.startsWith("video/") || isVideoUploadFile(file);
+      const isVoiceOrAudio =
+        mimeType.startsWith("audio/") ||
+        file.name.toLowerCase().startsWith("tin-nhan-thoai-");
+      const isVideoMime =
+        !isVoiceOrAudio && (mimeType.startsWith("video/") || isVideoUploadFile(file));
       const effectiveMimeType = isVideoMime && !mimeType.startsWith("video/") ? "video/mp4" : mimeType;
       if (filterNonMedia && (effectiveMimeType.startsWith("image/") || isVideoMime)) {
         errors.push(`${file.name}: đã bỏ qua (mục này chỉ nhận tệp tài liệu/dữ liệu, không nhận ảnh/video)`);
@@ -3460,7 +3468,11 @@ export function useChatController() {
         errors.push(`${file.name}: định dạng chưa được hỗ trợ`);
         continue;
       }
-      const isVideoMime = mimeType.startsWith("video/") || isVideoUploadFile(file);
+      const isVoiceOrAudio =
+        mimeType.startsWith("audio/") ||
+        file.name.toLowerCase().startsWith("tin-nhan-thoai-");
+      const isVideoMime =
+        !isVoiceOrAudio && (mimeType.startsWith("video/") || isVideoUploadFile(file));
       const effectiveMimeType = isVideoMime && !mimeType.startsWith("video/") ? "video/mp4" : mimeType;
       const maxSingleSize = isVideoMime ? MAX_VIDEO_SOURCE_FILE_SIZE : MAX_ATTACHMENT_FILE_SIZE;
       if (file.size < 1) {

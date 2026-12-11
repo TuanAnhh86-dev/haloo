@@ -3488,6 +3488,7 @@ export function ChatHome() {
               presenceByUserId={presenceByUserId}
               presenceSynced={presenceSynced}
               messages={messages}
+              pinnedMessages={visiblePins}
               onClose={() => setIsConversationDetailsOpen(false)}
               onConversationChange={handleConversationChange}
               onDeleteGroup={async (conversationId) => {

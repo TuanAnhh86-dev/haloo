@@ -57,9 +57,16 @@ function delayWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 export function isVideoUploadFile(file: Pick<File, "name" | "type">): boolean {
+  const normalizedName = file.name.trim().toLowerCase();
   const mime = (file.type || "").split(";")[0].trim().toLowerCase();
+  if (mime.startsWith("audio/") || normalizedName.startsWith("tin-nhan-thoai-")) {
+    return false;
+  }
   if (mime.startsWith("video/")) return true;
-  return VIDEO_FILE_EXTENSION_PATTERN.test(file.name);
+  return (
+    (!mime || mime === "application/octet-stream") &&
+    VIDEO_FILE_EXTENSION_PATTERN.test(normalizedName)
+  );
 }
 
 export function isCloudinaryVideoUrl(rawUrl: string | null | undefined): boolean {
@@ -116,7 +123,7 @@ export function getCloudinaryVideoUrls(rawUrl: string): CloudinaryVideoUrls {
     isCloudinary: true,
     playUrl: insertCloudinaryTransformation(
       cleanUrl,
-      "f_mp4,vc_h264:main:3.1,ac_aac,q_auto",
+      "f_mp4,vc_h264,ac_aac,c_limit,w_1280,q_auto",
       "mp4",
     ),
     posterUrl: insertCloudinaryTransformation(cleanUrl, "so_0,f_jpg,q_auto", "jpg"),
