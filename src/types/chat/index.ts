@@ -17,6 +17,8 @@ export type Conversation = {
   members?: UserProfile[];
   memberCount?: number;
   preferences?: ConversationPreferences;
+  mutedUntil?: string | null;
+  clearedAt?: string | null;
   participant: UserProfile;
   lastMessage: string;
   lastMessageAt: string | null;
@@ -77,3 +79,4 @@ export type ChatMessage = {
 
 export type MessageCursor = Pick<ChatMessage, "created_at" | "id">;
 export type RealtimeStatus = "idle" | "connecting" | "connected" | "error";
+export type BlockStatus = "none" | "blocked_by_me" | "blocked_by_other";

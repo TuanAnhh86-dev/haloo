@@ -32,6 +32,7 @@ export function MessageActionMenu({
   onResetQuickReactions,
   onToggleMenu,
   onClose,
+  canReact = true,
   scope = "message",
   supportsSaveOverride,
   supportsCopyOverride,
@@ -61,6 +62,7 @@ export function MessageActionMenu({
   onResetQuickReactions: () => void;
   onToggleMenu: () => void;
   onClose: () => void;
+  canReact?: boolean;
   scope?: "message" | "attachment";
   supportsSaveOverride?: boolean;
   supportsCopyOverride?: boolean;
@@ -315,41 +317,43 @@ export function MessageActionMenu({
         <ActionButton label="Chuyển tiếp" onClick={onForward}>
           <Icon className="size-[18px]" name="forward" />
         </ActionButton>
-        <button
-          data-message-quick-reaction="true"
-          data-message-hover-control="true"
-          aria-label={currentUserReaction ? `Cảm xúc của bạn: ${quickButtonEmoji}; nhấn giữ để đổi` : "Thả cảm xúc; nhấn giữ để chọn"}
-          aria-pressed={Boolean(currentUserReaction)}
-          aria-expanded={isQuickReactionPickerOpen}
-          aria-controls={`message-reactions-${message.id}`}
-          data-tooltip="Bày tỏ cảm xúc"
-          className={`relative grid size-10 shrink-0 place-items-center rounded-full border border-[var(--border-subtle)] bg-[#303030] text-[var(--text-secondary)] shadow-md transition duration-150 hover:scale-105 hover:border-white/20 hover:bg-[var(--surface-hover)] hover:text-white aria-pressed:text-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${reveal} ${isOpen ? "pointer-events-auto opacity-100" : ""}`}
-          ref={quickReactionButtonRef}
-          onPointerDown={(event) => {
-            if (event.button !== 0) return;
-            startQuickReactionLongPress();
-          }}
-          onPointerUp={cancelQuickReactionLongPress}
-          onPointerCancel={cancelQuickReactionLongPress}
-          onPointerLeave={cancelQuickReactionLongPress}
-          onClick={(event) => {
-            if (didLongPressRef.current) {
-              didLongPressRef.current = false;
-              return;
-            }
-            if (event.detail === 0) {
-              setReactionBarPosition(null);
-              setIsQuickReactionPickerOpen(true);
-              return;
-            }
-            triggerQuickReaction();
-          }}
-          type="button"
-        >
-          {currentUserReaction
-            ? <ReactionEmoji emoji={quickButtonEmoji} size={22} />
-            : <Icon className="size-[18px] text-[var(--text-secondary)]" name="smile" />}
-        </button>
+        {canReact ? (
+          <button
+            data-message-quick-reaction="true"
+            data-message-hover-control="true"
+            aria-label={currentUserReaction ? `Cảm xúc của bạn: ${quickButtonEmoji}; nhấn giữ để đổi` : "Thả cảm xúc; nhấn giữ để chọn"}
+            aria-pressed={Boolean(currentUserReaction)}
+            aria-expanded={isQuickReactionPickerOpen}
+            aria-controls={`message-reactions-${message.id}`}
+            data-tooltip="Bày tỏ cảm xúc"
+            className={`relative grid size-10 shrink-0 place-items-center rounded-full border border-[var(--border-subtle)] bg-[#303030] text-[var(--text-secondary)] shadow-md transition duration-150 hover:scale-105 hover:border-white/20 hover:bg-[var(--surface-hover)] hover:text-white aria-pressed:text-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${reveal} ${isOpen ? "pointer-events-auto opacity-100" : ""}`}
+            ref={quickReactionButtonRef}
+            onPointerDown={(event) => {
+              if (event.button !== 0) return;
+              startQuickReactionLongPress();
+            }}
+            onPointerUp={cancelQuickReactionLongPress}
+            onPointerCancel={cancelQuickReactionLongPress}
+            onPointerLeave={cancelQuickReactionLongPress}
+            onClick={(event) => {
+              if (didLongPressRef.current) {
+                didLongPressRef.current = false;
+                return;
+              }
+              if (event.detail === 0) {
+                setReactionBarPosition(null);
+                setIsQuickReactionPickerOpen(true);
+                return;
+              }
+              triggerQuickReaction();
+            }}
+            type="button"
+          >
+            {currentUserReaction
+              ? <ReactionEmoji emoji={quickButtonEmoji} size={22} />
+              : <Icon className="size-[18px] text-[var(--text-secondary)]" name="smile" />}
+          </button>
+        ) : null}
       </div>
       {isQuickReactionPickerOpen && typeof document !== "undefined"
         ? createPortal(

@@ -50,6 +50,8 @@ export type IconName =
   | "database"
   | "appearance"
   | "bell"
+  | "bell-off"
+  | "ban"
   | "phone"
   | "phone-missed"
   | "video"
@@ -136,6 +138,8 @@ const icons: Record<IconName, ReactNode> = {
   database: <><ellipse cx="12" cy="5" rx="8" ry="3" /><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3" /></>,
   appearance: <><path d="M12 3a9 9 0 1 0 0 18h1.2a2 2 0 0 0 1.4-3.4 1.8 1.8 0 0 1 1.3-3.1H18a3 3 0 0 0 3-3c0-4.7-4-8.5-9-8.5Z" /><path d="M7.5 10h.01M11 7h.01M15.5 8.5h.01" /></>,
   bell: <><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9ZM10 21h4" /></>,
+  "bell-off": <><path d="M10.3 4.2A6 6 0 0 1 18 9c0 2.6.6 4.4 1.3 5.7M6 9c0 4.5-1.5 6.4-2.5 8H17M10 21h4M3 3l18 18" /></>,
+  ban: <><circle cx="12" cy="12" r="9" /><path d="m5.6 5.6 12.8 12.8" /></>,
   phone: <><path d="M7 3H4a1 1 0 0 0-1 1c0 9.4 7.6 17 17 17a1 1 0 0 0 1-1v-3l-5-2-2 3a14 14 0 0 1-7-7l3-2-2-5Z" /></>,
   "phone-missed": <>
     <path d="M7 3H4a1 1 0 0 0-1 1c0 9.4 7.6 17 17 17a1 1 0 0 0 1-1v-3l-5-2-2 3a14 14 0 0 1-7-7l3-2-2-5Z" fill="currentColor" stroke="none" />

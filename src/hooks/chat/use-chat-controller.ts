@@ -2,7 +2,22 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { countUnreadMessages, deleteGroupConversation, leaveGroupConversation, loadDirectConversations } from "@/lib/chat/conversation-service";
+import {
+  clearConversationForMe,
+  countUnreadMessages,
+  deleteGroupConversation,
+  leaveGroupConversation,
+  loadDirectConversations,
+  updateConversationMute,
+} from "@/lib/chat/conversation-service";
+import {
+  blockUserAccount,
+  getDirectBlockStatus,
+  loadBlockedUsers,
+  unblockUserAccount,
+  type BlockRecord,
+} from "@/lib/chat/block-service";
+import { isConversationMuted } from "@/lib/chat/mute-and-notification";
 import {
   ATTACHMENT_MIME_TYPES,
   CHAT_ATTACHMENT_BUCKET,
@@ -57,7 +72,17 @@ import { QUICK_REACTION_DEFAULTS } from "@/lib/chat/reaction-emoji-catalog";
 import { loadQuickReactions, saveQuickReactions as persistQuickReactions } from "@/lib/chat/chat-preferences-service";
 import { saveChatAttachments } from "@/lib/chat/save-chat-attachments";
 import { getMessageReactions, replaceConversationReactions, updateMessageReactions } from "@/lib/chat/message-reaction-store";
-import type { ChatAttachment, ChatMessage, Conversation, RealtimeStatus, UserProfile } from "@/types/chat";
+import type { BlockStatus, ChatAttachment, ChatMessage, Conversation, RealtimeStatus, UserProfile } from "@/types/chat";
+
+export type IncomingMessageNotification = {
+  conversationId: string;
+  messageId: string;
+  senderId: string | null;
+  senderName: string;
+  senderAvatar: string | null;
+  preview: string;
+  isDifferentConversation: boolean;
+};
 
 const STAGED_ATTACHMENT_CLEANUP_NOTICE =
   "Không thể dọn tệp đã bỏ do lỗi kết nối. Ứng dụng sẽ thử lại khi mạng ổn định.";
@@ -83,10 +108,17 @@ function resolveLatestReadAt(
   return latest;
 }
 
-export function useChatController() {
+export function useChatController(options?: {
+  onIncomingMessageNotification?: (notification: IncomingMessageNotification) => void;
+}) {
+  const onIncomingMessageNotificationRef = useRef(options?.onIncomingMessageNotification);
+  useEffect(() => {
+    onIncomingMessageNotificationRef.current = options?.onIncomingMessageNotification;
+  }, [options?.onIncomingMessageNotification]);
   const supabaseConfigured = Boolean(getSupabaseConfig());
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [currentProfile, setCurrentProfile] = useState<UserProfile | null>(null);
+  const [blockedUsers, setBlockedUsers] = useState<BlockRecord[]>([]);
   const [isLoadingProfile, setIsLoadingProfile] = useState(supabaseConfigured);
   const [profileError, setProfileError] = useState<string | null>(
     supabaseConfigured ? null : SUPABASE_CONFIG_ERROR,
@@ -550,6 +582,62 @@ export function useChatController() {
     const client = createClient();
     if (!client) return;
     let isActive = true;
+
+    void loadBlockedUsers(client, currentUserId).then(({ records }) => {
+      if (isActive) setBlockedUsers(records);
+    });
+
+    const blockChannel = client
+      .channel(`blocked-users:${currentUserId}`)
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "blocked_users" },
+        (payload) => {
+          if (!isActive) return;
+          if (payload.eventType === "DELETE") {
+            const deletedId = (payload.old as Record<string, unknown>)?.id;
+            if (typeof deletedId === "string") {
+              setBlockedUsers((current) => current.filter((item) => item.id !== deletedId));
+            }
+            return;
+          }
+          const row = payload.new as Partial<BlockRecord> | null;
+          if (
+            !row ||
+            typeof row.id !== "string" ||
+            typeof row.blocker_id !== "string" ||
+            typeof row.blocked_id !== "string"
+          ) {
+            return;
+          }
+          if (row.blocker_id !== currentUserId && row.blocked_id !== currentUserId) {
+            return;
+          }
+          const nextRecord: BlockRecord = {
+            id: row.id,
+            blocker_id: row.blocker_id,
+            blocked_id: row.blocked_id,
+            created_at: typeof row.created_at === "string" ? row.created_at : new Date().toISOString(),
+          };
+          setBlockedUsers((current) => {
+            if (current.some((item) => item.id === nextRecord.id)) return current;
+            return [...current, nextRecord];
+          });
+        },
+      )
+      .subscribe();
+
+    return () => {
+      isActive = false;
+      void client.removeChannel(blockChannel);
+    };
+  }, [currentUserId]);
+
+  useEffect(() => {
+    if (!currentUserId) return;
+    const client = createClient();
+    if (!client) return;
+    let isActive = true;
     const versionAtLoad = quickReactionSaveVersionRef.current;
 
     const channel = client
@@ -641,11 +729,47 @@ export function useChatController() {
             incomingMessage.conversation_id,
             userId,
           );
-          const hasConversation = conversationsRef.current.some(
+          const existingConversation = conversationsRef.current.find(
             (conversation) => conversation.id === incomingMessage.conversation_id,
           );
-          if (!hasConversation) {
+          if (!existingConversation) {
             setConversationReloadAttempt((attempt) => attempt + 1);
+          }
+
+          const isTabFocused =
+            typeof document !== "undefined" &&
+            document.visibilityState === "visible" &&
+            document.hasFocus();
+          const isViewingThisConversation =
+            isThreadOpenRef.current &&
+            activeIdRef.current === incomingMessage.conversation_id &&
+            isTabFocused;
+          const isMuted = isConversationMuted(
+            existingConversation?.mutedUntil,
+            existingConversation?.preferences?.muted,
+          );
+          const isIncomingFromOtherUser =
+            incomingMessage.sender_id !== null && incomingMessage.sender_id !== userId;
+
+          if (isIncomingFromOtherUser && !isMuted && !isViewingThisConversation) {
+            const matchedSender =
+              existingConversation?.kind === "group"
+                ? existingConversation.members?.find((member) => member.id === incomingMessage.sender_id)
+                : existingConversation?.participant;
+            const senderName =
+              existingConversation?.kind === "group"
+                ? `${matchedSender?.display_name ?? "Thành viên"} (${existingConversation.title ?? "Nhóm"})`
+                : matchedSender?.display_name ?? "Tin nhắn mới";
+            onIncomingMessageNotificationRef.current?.({
+              conversationId: incomingMessage.conversation_id,
+              messageId: incomingMessage.id,
+              senderId: incomingMessage.sender_id,
+              senderName,
+              senderAvatar: matchedSender?.avatar_url ?? existingConversation?.avatar_url ?? null,
+              preview: getMessagePreview(incomingMessage),
+              isDifferentConversation:
+                activeIdRef.current !== incomingMessage.conversation_id || !isThreadOpenRef.current,
+            });
           }
           setConversations((current) => {
             const existing = current.find(
@@ -750,6 +874,21 @@ export function useChatController() {
           const row = payload.new as Record<string, unknown>;
           if (typeof row.conversation_id !== "string") return;
           const conversationId = row.conversation_id;
+          if ("muted_until" in row || "cleared_at" in row) {
+            const nextMutedUntil = typeof row.muted_until === "string" ? row.muted_until : row.muted_until === null ? null : undefined;
+            const nextClearedAt = typeof row.cleared_at === "string" ? row.cleared_at : row.cleared_at === null ? null : undefined;
+            setConversations((current) =>
+              current.map((conversation) =>
+                conversation.id === conversationId
+                  ? {
+                      ...conversation,
+                      ...(nextMutedUntil !== undefined ? { mutedUntil: nextMutedUntil } : {}),
+                      ...(nextClearedAt !== undefined ? { clearedAt: nextClearedAt } : {}),
+                    }
+                  : conversation,
+              ),
+            );
+          }
           const revision = (unreadCountRevisionRef.current.get(conversationId) ?? 0) + 1;
           unreadCountRevisionRef.current.set(conversationId, revision);
           void countUnreadMessages(
@@ -930,6 +1069,7 @@ export function useChatController() {
         client,
         conversationId,
         userId,
+        activeConversation?.clearedAt ?? null,
       );
 
       if (!isActive) return;
@@ -1016,7 +1156,7 @@ export function useChatController() {
     return () => {
       isActive = false;
     };
-  }, [activeId, currentUserId, activeRecipientId, activeConversation?.kind, messageReloadAttempt, reconcilePendingMessages]);
+  }, [activeId, currentUserId, activeRecipientId, activeConversation?.kind, activeConversation?.clearedAt, messageReloadAttempt, reconcilePendingMessages]);
 
   useEffect(() => {
     if (!activeId || !currentUserId) return;
@@ -1691,6 +1831,7 @@ export function useChatController() {
         conversationId,
         oldestMessage,
         currentUserId,
+        activeConversation?.clearedAt ?? null,
       );
       if (activeIdRef.current !== conversationId) return;
       if (error) {
@@ -2559,6 +2700,10 @@ export function useChatController() {
 
   async function saveReactionToMessage(message: ChatMessage, emoji: string, toggleExisting: boolean) {
     if (!currentUserId || message.local_send_state || message.recalled_at) return;
+    if (message.conversation_id === activeId && activeBlockStatus !== "none") {
+      setActionError("Không thể thả cảm xúc khi cuộc trò chuyện đang bị chặn.");
+      return;
+    }
     const client = createClient();
     if (!client) return;
     const previousOwnReactions = getMessageReactions(message.id).filter((reaction) =>
@@ -3612,6 +3757,7 @@ export function useChatController() {
   function sendVoiceMessage(file: File, durationSeconds: number): string | null {
     if (!activeId || !currentUserId) return "Không có cuộc trò chuyện để gửi tin nhắn thoại.";
     if (activeConversation?.dissolved_at) return "Nhóm đã bị giải tán, không thể gửi tin nhắn thoại.";
+    if (activeBlockStatus !== "none") return "Cuộc trò chuyện đang bị chặn, không thể gửi tin nhắn thoại.";
     const mimeType = resolveAttachmentMimeType(file);
     if (!mimeType || !ATTACHMENT_MIME_TYPES.has(mimeType)) {
       return "Bản ghi âm có định dạng chưa được hỗ trợ.";
@@ -3636,7 +3782,7 @@ export function useChatController() {
       mime_type: mimeType,
       storage_path: `${activeId}/${currentUserId}/${clientMessageId}/${attachmentId}`,
       file_kind: getAttachmentKind(mimeType),
-      duration_seconds: Math.max(0, Math.floor(durationSeconds)),
+      duration_seconds: durationSeconds > 0 ? Math.max(1, Math.round(durationSeconds)) : 0,
       local_file: file,
       local_send_state: "selected",
     };
@@ -3699,7 +3845,7 @@ export function useChatController() {
   function handleSend(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const body = draft.trim();
-    if (!activeId || !currentUserId || activeConversation?.dissolved_at || (!body && selectedAttachments.length === 0)) return;
+    if (!activeId || !currentUserId || activeConversation?.dissolved_at || activeBlockStatus !== "none" || (!body && selectedAttachments.length === 0)) return;
     if (!createClient()) {
       setMessageError(SUPABASE_CONFIG_ERROR);
       return;
@@ -3824,6 +3970,90 @@ export function useChatController() {
         )?.id ?? null;
 
 
+  const activeBlockStatus: BlockStatus =
+    !activeConversation || activeConversation.kind === "group" || !currentUserId
+      ? "none"
+      : getDirectBlockStatus(blockedUsers, currentUserId, activeConversation.participant.id);
+
+  const setConversationMute = useCallback(async (
+    conversationId: string,
+    mutedUntil: string | null,
+  ): Promise<{ error: string | null }> => {
+    if (!currentUserId) return { error: "Chưa đăng nhập." };
+    const client = createClient();
+    if (!client) return { error: SUPABASE_CONFIG_ERROR };
+
+    const result = await updateConversationMute(client, conversationId, currentUserId, mutedUntil);
+    if (result.error) return result;
+
+    const isMutedNow = isConversationMuted(mutedUntil);
+    setConversations((current) =>
+      current.map((conversation) =>
+        conversation.id === conversationId
+          ? {
+              ...conversation,
+              mutedUntil,
+              preferences: conversation.preferences
+                ? { ...conversation.preferences, muted: isMutedNow }
+                : undefined,
+            }
+          : conversation,
+      ),
+    );
+    return { error: null };
+  }, [currentUserId]);
+
+  const clearConversation = useCallback(async (
+    conversationId: string,
+  ): Promise<{ error: string | null }> => {
+    if (!currentUserId) return { error: "Chưa đăng nhập." };
+    const client = createClient();
+    if (!client) return { error: SUPABASE_CONFIG_ERROR };
+
+    const result = await clearConversationForMe(client, conversationId, currentUserId);
+    if (result.error) return { error: result.error };
+
+    clearRemovedConversationState(conversationId);
+    removedConversationIdsRef.current.delete(conversationId);
+    setConversationError(null);
+    return { error: null };
+  }, [clearRemovedConversationState, currentUserId]);
+
+  const blockUser = useCallback(async (
+    targetUserId: string,
+  ): Promise<{ error: string | null }> => {
+    if (!currentUserId) return { error: "Chưa đăng nhập." };
+    const client = createClient();
+    if (!client) return { error: SUPABASE_CONFIG_ERROR };
+
+    const result = await blockUserAccount(client, currentUserId, targetUserId);
+    if (result.error) return { error: result.error };
+    if (result.record) {
+      setBlockedUsers((current) => {
+        if (current.some((item) => item.id === result.record!.id)) return current;
+        return [...current, result.record!];
+      });
+    }
+    return { error: null };
+  }, [currentUserId]);
+
+  const unblockUser = useCallback(async (
+    targetUserId: string,
+  ): Promise<{ error: string | null }> => {
+    if (!currentUserId) return { error: "Chưa đăng nhập." };
+    const client = createClient();
+    if (!client) return { error: SUPABASE_CONFIG_ERROR };
+
+    const result = await unblockUserAccount(client, currentUserId, targetUserId);
+    if (result.error) return result;
+    setBlockedUsers((current) =>
+      current.filter(
+        (item) => !(item.blocker_id === currentUserId && item.blocked_id === targetUserId),
+      ),
+    );
+    return { error: null };
+  }, [currentUserId]);
+
   const deleteGroup = useCallback(async (conversationId: string): Promise<{ error: string | null }> => {
     const client = createClient();
     if (!client) {
@@ -3888,5 +4118,7 @@ export function useChatController() {
     copySelectedMessages, saveMessageAttachments, saveSelectedFolders,
     recallSelectedMessages, deleteSelectedMessages,
     deleteGroup, leaveGroup,
+    blockedUsers, activeBlockStatus,
+    setConversationMute, clearConversation, blockUser, unblockUser,
   };
 }

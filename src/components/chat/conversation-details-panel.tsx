@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AttachmentFileBadge } from "@/components/chat/messages/attachment-view";
+import { AttachmentFileBadge, isVideoAttachment } from "@/components/chat/messages/attachment-view";
 import { OpenMojiText } from "@/components/chat/messages/openmoji-text";
+import { SharedMediaGallery } from "@/components/chat/shared-media-gallery";
 import { ProfileAvatar } from "@/components/chat/shared/user-avatar";
 import { ConversationAvatar } from "@/components/chat/shared/conversation-avatar";
 import { Icon } from "@/components/chat/shared/chat-icons";
@@ -13,11 +14,18 @@ import {
   normalizeConversationTheme,
   type ConversationThemeId,
 } from "@/lib/chat/conversation-themes";
+import {
+  MUTE_DURATION_OPTIONS,
+  computeMutedUntilIso,
+  formatMutedUntilLabel,
+  isConversationMuted,
+  type MuteDurationOptionId,
+} from "@/lib/chat/mute-and-notification";
 import type { ConversationPin } from "@/lib/chat/message-action-service";
 import { PresenceLabel } from "@/components/chat/shared/presence-label";
 import { getPresenceForUser, type UserPresence } from "@/lib/chat/presence";
 import { createClient } from "@/lib/supabase/client";
-import type { ChatAttachment, ChatMessage, Conversation, ConversationPreferences, UserProfile } from "@/types/chat";
+import type { BlockStatus, ChatAttachment, ChatMessage, Conversation, ConversationPreferences, UserProfile } from "@/types/chat";
 
 const DEFAULT_PREFERENCES: ConversationPreferences = {
   theme: "blue",
@@ -36,10 +44,16 @@ export function ConversationDetailsPanel({
   presenceSynced,
   messages,
   pinnedMessages = [],
+  blockStatus = "none",
   onClose,
   onPreferencesChange,
   onConversationChange,
   onNavigateToMessage,
+  onOpenAttachment,
+  onSetMute,
+  onClearConversation,
+  onBlockUser,
+  onUnblockUser,
   onDeleteGroup,
   onLeaveGroup,
 }: {
@@ -49,10 +63,16 @@ export function ConversationDetailsPanel({
   presenceSynced: boolean;
   messages: ChatMessage[];
   pinnedMessages?: ConversationPin[];
+  blockStatus?: BlockStatus;
   onClose: () => void;
   onPreferencesChange: (preferences: ConversationPreferences) => void;
   onConversationChange: (updates: { title?: string; avatar_url?: string | null; avatar_path?: string | null }) => void;
   onNavigateToMessage: (messageId: string) => void;
+  onOpenAttachment?: (attachment: ChatAttachment) => void;
+  onSetMute?: (conversationId: string, mutedUntil: string | null) => Promise<{ error: string | null }>;
+  onClearConversation?: (conversationId: string) => Promise<{ error: string | null }>;
+  onBlockUser?: (targetUserId: string) => Promise<{ error: string | null }>;
+  onUnblockUser?: (targetUserId: string) => Promise<{ error: string | null }>;
   onDeleteGroup?: (conversationId: string) => Promise<{ error: string | null }>;
   onLeaveGroup?: (conversationId: string) => Promise<{ error: string | null }>;
 }) {
@@ -100,9 +120,15 @@ export function ConversationDetailsPanel({
     isGroup &&
     !isGroupDissolved &&
     (resolvedCreatedBy === currentUserId || (resolvedCreatedBy === null && isGroupAdmin));
-  const [pendingGroupAction, setPendingGroupAction] = useState<"delete" | "leave" | null>(null);
-  const [isSubmittingGroupAction, setIsSubmittingGroupAction] = useState(false);
-  const [groupActionError, setGroupActionError] = useState<string | null>(null);
+  const [pendingConfirmAction, setPendingConfirmAction] = useState<
+    "delete-group" | "leave-group" | "clear-chat" | "block-user" | null
+  >(null);
+  const [isSubmittingConfirmAction, setIsSubmittingConfirmAction] = useState(false);
+  const [confirmActionError, setConfirmActionError] = useState<string | null>(null);
+  const [isMuteModalOpen, setIsMuteModalOpen] = useState(false);
+  const [selectedMuteOption, setSelectedMuteOption] = useState<MuteDurationOptionId>("1h");
+  const [isSavingMute, setIsSavingMute] = useState(false);
+  const [isUpdatingBlock, setIsUpdatingBlock] = useState(false);
   const [draftName, setDraftName] = useState(
     isGroup
       ? conversation.title ?? ""
@@ -121,37 +147,119 @@ export function ConversationDetailsPanel({
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!pendingGroupAction) return;
+    if (!pendingConfirmAction && !isMuteModalOpen) return;
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape" && !isSubmittingGroupAction) {
-        setPendingGroupAction(null);
-        setGroupActionError(null);
+      if (event.key !== "Escape") return;
+      if (pendingConfirmAction && !isSubmittingConfirmAction) {
+        setPendingConfirmAction(null);
+        setConfirmActionError(null);
+      } else if (isMuteModalOpen && !isSavingMute) {
+        setIsMuteModalOpen(false);
       }
     }
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isSubmittingGroupAction, pendingGroupAction]);
+  }, [isMuteModalOpen, isSavingMute, isSubmittingConfirmAction, pendingConfirmAction]);
 
-  async function handleConfirmGroupAction() {
-    if (!pendingGroupAction || isSubmittingGroupAction) return;
-    const actionHandler = pendingGroupAction === "delete" ? onDeleteGroup : onLeaveGroup;
-    if (!actionHandler) {
-      setGroupActionError("Chức năng này chưa sẵn sàng. Vui lòng thử lại sau.");
-      return;
-    }
+  async function handleConfirmAction() {
+    if (!pendingConfirmAction || isSubmittingConfirmAction) return;
 
-    setIsSubmittingGroupAction(true);
-    setGroupActionError(null);
+    setIsSubmittingConfirmAction(true);
+    setConfirmActionError(null);
     setError(null);
-    const result = await actionHandler(conversation.id);
+
+    let result: { error: string | null } = {
+      error: "Chức năng này chưa sẵn sàng. Vui lòng thử lại sau.",
+    };
+    if (pendingConfirmAction === "delete-group" && onDeleteGroup) {
+      result = await onDeleteGroup(conversation.id);
+    } else if (pendingConfirmAction === "leave-group" && onLeaveGroup) {
+      result = await onLeaveGroup(conversation.id);
+    } else if (pendingConfirmAction === "clear-chat" && onClearConversation) {
+      result = await onClearConversation(conversation.id);
+    } else if (pendingConfirmAction === "block-user" && onBlockUser && !isGroup) {
+      result = await onBlockUser(conversation.participant.id);
+    }
+
     if (result.error) {
-      setGroupActionError(result.error);
-      setIsSubmittingGroupAction(false);
+      setConfirmActionError(result.error);
+      setIsSubmittingConfirmAction(false);
       return;
     }
-    setIsSubmittingGroupAction(false);
-    setPendingGroupAction(null);
+
+    const finishedAction = pendingConfirmAction;
+    setIsSubmittingConfirmAction(false);
+    setPendingConfirmAction(null);
+    if (finishedAction === "block-user") {
+      setNotice(`Đã chặn ${conversation.participant.display_name}.`);
+      return;
+    }
     onClose();
+  }
+
+  const isMuted = isConversationMuted(conversation.mutedUntil, preferences.muted);
+  const mutedSubtitle = formatMutedUntilLabel(conversation.mutedUntil, preferences.muted);
+
+  async function handleMuteButtonClick() {
+    if (isSavingMute) return;
+    setError(null);
+    setNotice(null);
+    if (isMuted) {
+      setIsSavingMute(true);
+      try {
+        if (onSetMute) {
+          const result = await onSetMute(conversation.id, null);
+          if (result.error) {
+            setError(result.error);
+            return;
+          }
+        }
+        await savePreferences({ muted: false });
+      } finally {
+        setIsSavingMute(false);
+      }
+      return;
+    }
+    setSelectedMuteOption("1h");
+    setIsMuteModalOpen(true);
+  }
+
+  async function handleConfirmMute() {
+    if (isSavingMute) return;
+    setIsSavingMute(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const mutedUntil = computeMutedUntilIso(selectedMuteOption);
+      if (onSetMute) {
+        const result = await onSetMute(conversation.id, mutedUntil);
+        if (result.error) {
+          setError(result.error);
+          return;
+        }
+      }
+      await savePreferences({ muted: true });
+      setIsMuteModalOpen(false);
+    } finally {
+      setIsSavingMute(false);
+    }
+  }
+
+  async function handleUnblockFromPanel() {
+    if (isGroup || isUpdatingBlock || !onUnblockUser) return;
+    setIsUpdatingBlock(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await onUnblockUser(conversation.participant.id);
+      if (result.error) {
+        setError(result.error);
+        return;
+      }
+      setNotice(`Đã bỏ chặn ${conversation.participant.display_name}.`);
+    } finally {
+      setIsUpdatingBlock(false);
+    }
   }
 
   const conversationKindRef = useRef(conversation.kind);
@@ -338,7 +446,6 @@ export function ConversationDetailsPanel({
         });
         if (saveError) throw saveError;
         onConversationChange({ title: cleanName });
-        setNotice("Đã đổi tên đoạn chat.");
       } else {
         if (!(await savePreferences({ nickname: cleanName }))) return;
         setNotice("Đã cập nhật biệt danh.");
@@ -430,20 +537,20 @@ export function ConversationDetailsPanel({
         ? []
         : (message.attachments ?? [])
             .filter((attachment) => !attachment.recalled_at)
-            .map((attachment) => ({ attachment, messageId: message.id })),
+            .map((attachment) => ({ attachment, messageId: message.id, createdAt: message.created_at })),
     ),
     [messages],
   );
   const mediaItems = useMemo(
     () => sharedAttachments.filter(({ attachment }) =>
-      attachment.file_kind === "image" || attachment.file_kind === "video",
+      attachment.file_kind === "image" || isVideoAttachment(attachment),
     ),
     [sharedAttachments],
   );
   const fileItems = useMemo(
     () => sharedAttachments.filter(({ attachment }) =>
       attachment.file_kind !== "image" &&
-      attachment.file_kind !== "video" &&
+      !isVideoAttachment(attachment) &&
       !attachment.mime_type.startsWith("audio/"),
     ),
     [sharedAttachments],
@@ -626,14 +733,15 @@ export function ConversationDetailsPanel({
 
           <div className="mt-5 flex gap-5">
             <button
-              className="flex w-20 flex-col items-center gap-2 text-xs text-[var(--text-secondary)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-              onClick={() => void savePreferences({ muted: !preferences.muted })}
+              className="flex w-20 flex-col items-center gap-2 text-xs text-[var(--text-secondary)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
+              disabled={isSavingMute}
+              onClick={() => void handleMuteButtonClick()}
               type="button"
             >
               <span className="grid size-12 place-items-center rounded-full bg-[var(--surface-elevated)]">
-                <Icon className="size-5" name={preferences.muted ? "volume-off" : "bell"} />
+                <Icon className="size-5" name={isMuted ? "bell-off" : "bell"} />
               </span>
-              <span>{preferences.muted ? "Bật thông báo" : "Tắt thông báo"}</span>
+              <span>{isMuted ? "Bật thông báo" : "Tắt thông báo"}</span>
             </button>
             <button
               aria-pressed={isSearchOpen}
@@ -1050,7 +1158,13 @@ export function ConversationDetailsPanel({
                     </button>
                   ))}
                 </div>
-                {activeItems.length ? (
+                {activeSharedTab === "media" ? (
+                  <SharedMediaGallery
+                    items={mediaItems}
+                    onNavigateToMessage={onNavigateToMessage}
+                    onOpenAttachment={onOpenAttachment}
+                  />
+                ) : activeItems.length ? (
                   <div className="max-h-60 space-y-1 overflow-y-auto">
                     {activeItems.map((item, index) => (
                       item.url ? (
@@ -1101,21 +1215,65 @@ export function ConversationDetailsPanel({
             </summary>
             <div className="mt-1 space-y-1 pb-2">
               <button
-                className="flex min-h-11 w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-                onClick={() => void savePreferences({ muted: !preferences.muted })}
+                className="flex min-h-11 w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
+                disabled={isSavingMute}
+                onClick={() => void handleMuteButtonClick()}
                 type="button"
               >
                 <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)] text-[var(--foreground)]">
-                  <Icon className="size-4" name={preferences.muted ? "volume-off" : "bell"} />
+                  <Icon className="size-4" name={isMuted ? "bell-off" : "bell"} />
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block text-sm font-medium text-[var(--foreground)]">
-                    {isGroup ? "Thông báo về đoạn chat" : "Tắt thông báo"}
+                    {isMuted ? "Bật thông báo" : "Tắt thông báo"}
                   </span>
                   <span className="block text-xs text-[var(--text-secondary)]">
-                    {preferences.muted ? "Đã tắt cho tài khoản này" : "Đang bật"}
+                    {mutedSubtitle ?? "Đang bật"}
                   </span>
                 </span>
+              </button>
+              {!isGroup ? (
+                <button
+                  className="flex min-h-11 w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left text-sm font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-50"
+                  disabled={isUpdatingBlock}
+                  onClick={() => {
+                    if (blockStatus === "blocked_by_me") {
+                      void handleUnblockFromPanel();
+                      return;
+                    }
+                    setConfirmActionError(null);
+                    setPendingConfirmAction("block-user");
+                  }}
+                  type="button"
+                >
+                  <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)] text-[var(--status-error)]">
+                    <Icon className="size-4" name="ban" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[var(--status-error)]">
+                      {blockStatus === "blocked_by_me" ? "Bỏ chặn tài khoản" : "Chặn tài khoản"}
+                    </span>
+                    {blockStatus === "blocked_by_other" ? (
+                      <span className="block text-xs font-normal text-[var(--text-secondary)]">
+                        Bạn đang bị người này chặn
+                      </span>
+                    ) : null}
+                  </span>
+                </button>
+              ) : null}
+              <button
+                className="flex min-h-11 w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left text-sm font-medium text-[var(--status-error)] transition-colors hover:bg-[var(--status-error)]/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-50"
+                disabled={isSubmittingConfirmAction}
+                onClick={() => {
+                  setConfirmActionError(null);
+                  setPendingConfirmAction("clear-chat");
+                }}
+                type="button"
+              >
+                <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--status-error)]/12">
+                  <Icon className="size-4" name="trash" />
+                </span>
+                <span>Xóa đoạn chat</span>
               </button>
               <p className="px-2.5 pt-1 text-xs leading-5 text-[var(--text-secondary)]">
                 Cuộc gọi và tin nhắn chỉ hiển thị với thành viên trong đoạn chat.
@@ -1127,10 +1285,10 @@ export function ConversationDetailsPanel({
             <div className="pt-2">
               <button
                 className="flex min-h-12 w-full items-center gap-3 rounded-xl px-2.5 text-left text-sm font-semibold text-[var(--status-error)] transition-colors hover:bg-[var(--status-error)]/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-50"
-                disabled={isSubmittingGroupAction}
+                disabled={isSubmittingConfirmAction}
                 onClick={() => {
-                  setGroupActionError(null);
-                  setPendingGroupAction(isGroupCreator ? "delete" : "leave");
+                  setConfirmActionError(null);
+                  setPendingConfirmAction(isGroupCreator ? "delete-group" : "leave-group");
                 }}
                 type="button"
               >
@@ -1146,13 +1304,82 @@ export function ConversationDetailsPanel({
         {error ? <p className="mt-3 px-2 text-xs text-[var(--status-error)]" role="alert">{error}</p> : null}
         {notice ? <p className="mt-3 px-2 text-xs text-[var(--status-success)]" role="status">{notice}</p> : null}
 
-        {pendingGroupAction ? (
+        {isMuteModalOpen ? (
           <div
             className="fixed inset-0 z-[110] flex items-center justify-center bg-black/65 p-4"
             onMouseDown={(event) => {
-              if (event.target === event.currentTarget && !isSubmittingGroupAction) {
-                setPendingGroupAction(null);
-                setGroupActionError(null);
+              if (event.target === event.currentTarget && !isSavingMute) {
+                setIsMuteModalOpen(false);
+              }
+            }}
+            role="presentation"
+          >
+            <section
+              aria-labelledby="mute-dialog-title"
+              aria-modal="true"
+              className="w-full max-w-[360px] rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-5 text-[var(--foreground)]"
+              role="dialog"
+            >
+              <h3 className="text-base font-semibold leading-6 text-[var(--foreground)]" id="mute-dialog-title">
+                Tắt thông báo đoạn chat
+              </h3>
+              <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                Chọn khoảng thời gian bạn muốn tạm dừng thông báo cho cuộc trò chuyện này.
+              </p>
+              <div className="mt-4 space-y-1.5" role="radiogroup" aria-label="Thời gian tắt thông báo">
+                {MUTE_DURATION_OPTIONS.map((option) => {
+                  const selected = selectedMuteOption === option.id;
+                  return (
+                    <label
+                      className={`flex min-h-10 cursor-pointer items-center gap-3 rounded-xl px-3 py-2 text-sm transition-colors ${
+                        selected
+                          ? "bg-[var(--active-surface)] font-medium text-[var(--foreground)]"
+                          : "text-[var(--foreground)] hover:bg-[var(--surface-hover)]"
+                      }`}
+                      key={option.id}
+                    >
+                      <input
+                        checked={selected}
+                        className="accent-[var(--accent)]"
+                        name="mute-duration"
+                        onChange={() => setSelectedMuteOption(option.id)}
+                        type="radio"
+                        value={option.id}
+                      />
+                      <span>{option.label}</span>
+                    </label>
+                  );
+                })}
+              </div>
+              <div className="mt-5 flex items-center justify-end gap-2">
+                <button
+                  className="min-h-10 rounded-xl bg-[var(--surface-elevated)] px-4 text-sm font-semibold text-[var(--foreground)] transition-colors hover:bg-[var(--surface-input)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-50"
+                  disabled={isSavingMute}
+                  onClick={() => setIsMuteModalOpen(false)}
+                  type="button"
+                >
+                  Hủy
+                </button>
+                <button
+                  className="min-h-10 rounded-xl bg-[var(--accent-strong)] px-4 text-sm font-semibold text-white transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-55"
+                  disabled={isSavingMute}
+                  onClick={() => void handleConfirmMute()}
+                  type="button"
+                >
+                  {isSavingMute ? "Đang lưu…" : "Xác nhận"}
+                </button>
+              </div>
+            </section>
+          </div>
+        ) : null}
+
+        {pendingConfirmAction ? (
+          <div
+            className="fixed inset-0 z-[110] flex items-center justify-center bg-black/65 p-4"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget && !isSubmittingConfirmAction) {
+                setPendingConfirmAction(null);
+                setConfirmActionError(null);
               }
             }}
             role="presentation"
@@ -1166,33 +1393,50 @@ export function ConversationDetailsPanel({
             >
               <div className="flex items-start gap-3">
                 <span className="grid size-10 shrink-0 place-items-center rounded-full bg-[var(--status-error)]/15 text-[var(--status-error)]">
-                  <Icon className="size-5" name={pendingGroupAction === "delete" ? "trash" : "logout"} />
+                  <Icon
+                    className="size-5"
+                    name={
+                      pendingConfirmAction === "leave-group"
+                        ? "logout"
+                        : pendingConfirmAction === "block-user"
+                          ? "ban"
+                          : "trash"
+                    }
+                  />
                 </span>
                 <div className="min-w-0 flex-1">
                   <h3 className="text-base font-semibold leading-6 text-[var(--foreground)]" id="group-action-confirm-title">
-                    {pendingGroupAction === "delete"
+                    {pendingConfirmAction === "delete-group"
                       ? "Bạn có chắc chắn muốn giải tán nhóm?"
-                      : "Bạn có chắc chắn muốn rời nhóm?"}
+                      : pendingConfirmAction === "leave-group"
+                        ? "Bạn có chắc chắn muốn rời nhóm?"
+                        : pendingConfirmAction === "clear-chat"
+                          ? "Xóa đoạn chat này?"
+                          : `Chặn ${displayName}?`}
                   </h3>
                   <p className="mt-1.5 text-sm leading-5 text-[var(--text-secondary)]" id="group-action-confirm-desc">
-                    {pendingGroupAction === "delete"
+                    {pendingConfirmAction === "delete-group"
                       ? `Nhóm "${displayName}" cùng toàn bộ tin nhắn và tệp đính kèm sẽ bị xóa vĩnh viễn cho tất cả thành viên.`
-                      : `Bạn sẽ rời khỏi nhóm "${displayName}" và không còn nhận tin nhắn mới trừ khi được thêm lại.`}
+                      : pendingConfirmAction === "leave-group"
+                        ? `Bạn sẽ rời khỏi nhóm "${displayName}" và không còn nhận tin nhắn mới trừ khi được thêm lại.`
+                        : pendingConfirmAction === "clear-chat"
+                          ? "Đoạn chat này sẽ chỉ bị xóa ở phía bạn. Những người khác vẫn có thể xem nội dung bình thường."
+                          : "Bạn và người này sẽ không thể nhắn tin hoặc gọi điện cho nhau nữa."}
                   </p>
                 </div>
               </div>
-              {groupActionError ? (
+              {confirmActionError ? (
                 <p className="mt-3 rounded-lg bg-[var(--status-error)]/12 px-3 py-2 text-xs text-[var(--status-error)]" role="alert">
-                  {groupActionError}
+                  {confirmActionError}
                 </p>
               ) : null}
               <div className="mt-5 flex items-center justify-end gap-2">
                 <button
                   className="min-h-10 rounded-xl bg-[var(--surface-elevated)] px-4 text-sm font-semibold text-[var(--foreground)] transition-colors hover:bg-[var(--surface-input)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-50"
-                  disabled={isSubmittingGroupAction}
+                  disabled={isSubmittingConfirmAction}
                   onClick={() => {
-                    setPendingGroupAction(null);
-                    setGroupActionError(null);
+                    setPendingConfirmAction(null);
+                    setConfirmActionError(null);
                   }}
                   type="button"
                 >
@@ -1200,15 +1444,19 @@ export function ConversationDetailsPanel({
                 </button>
                 <button
                   className="min-h-10 rounded-xl bg-[var(--status-error)] px-4 text-sm font-semibold text-white transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-55"
-                  disabled={isSubmittingGroupAction}
-                  onClick={() => void handleConfirmGroupAction()}
+                  disabled={isSubmittingConfirmAction}
+                  onClick={() => void handleConfirmAction()}
                   type="button"
                 >
-                  {isSubmittingGroupAction
+                  {isSubmittingConfirmAction
                     ? "Đang xử lý…"
-                    : pendingGroupAction === "delete"
+                    : pendingConfirmAction === "delete-group"
                       ? "Xác nhận giải tán"
-                      : "Xác nhận rời nhóm"}
+                      : pendingConfirmAction === "leave-group"
+                        ? "Xác nhận rời nhóm"
+                        : pendingConfirmAction === "clear-chat"
+                          ? "Xác nhận xóa"
+                          : "Xác nhận chặn"}
                 </button>
               </div>
             </section>

@@ -138,19 +138,24 @@ export async function fetchRecentMessages(
   supabase: SupabaseBrowserClient,
   conversationId: string,
   userId?: string | null,
+  clearedAfter?: string | null,
 ) {
-  let { data, error } = await supabase
+  let query = supabase
     .from("messages")
     .select(MESSAGE_FIELDS)
-    .eq("conversation_id", conversationId)
+    .eq("conversation_id", conversationId);
+  if (clearedAfter) query = query.gt("created_at", clearedAfter);
+  let { data, error } = await query
     .order("created_at", { ascending: false })
     .order("id", { ascending: false })
     .limit(MESSAGE_PAGE_SIZE);
   if (hasMissingInteractionColumns(error)) {
-    const fallback = await supabase
+    let fallbackQuery = supabase
       .from("messages")
       .select(LEGACY_MESSAGE_FIELDS)
-      .eq("conversation_id", conversationId)
+      .eq("conversation_id", conversationId);
+    if (clearedAfter) fallbackQuery = fallbackQuery.gt("created_at", clearedAfter);
+    const fallback = await fallbackQuery
       .order("created_at", { ascending: false })
       .order("id", { ascending: false })
       .limit(MESSAGE_PAGE_SIZE);
@@ -171,25 +176,30 @@ export async function fetchOlderMessages(
   conversationId: string,
   cursor: MessageCursor,
   userId?: string | null,
+  clearedAfter?: string | null,
 ) {
-  let { data, error } = await supabase
+  let query = supabase
     .from("messages")
     .select(MESSAGE_FIELDS)
     .eq("conversation_id", conversationId)
     .or(
       `created_at.lt.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.lt.${cursor.id})`,
-    )
+    );
+  if (clearedAfter) query = query.gt("created_at", clearedAfter);
+  let { data, error } = await query
     .order("created_at", { ascending: false })
     .order("id", { ascending: false })
     .limit(MESSAGE_PAGE_SIZE);
   if (hasMissingInteractionColumns(error)) {
-    const fallback = await supabase
+    let fallbackQuery = supabase
       .from("messages")
       .select(LEGACY_MESSAGE_FIELDS)
       .eq("conversation_id", conversationId)
       .or(
         `created_at.lt.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.lt.${cursor.id})`,
-      )
+      );
+    if (clearedAfter) fallbackQuery = fallbackQuery.gt("created_at", clearedAfter);
+    const fallback = await fallbackQuery
       .order("created_at", { ascending: false })
       .order("id", { ascending: false })
       .limit(MESSAGE_PAGE_SIZE);

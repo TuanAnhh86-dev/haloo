@@ -10,7 +10,8 @@ import type {
   KeyboardEvent as ReactKeyboardEvent,
   PointerEvent as ReactPointerEvent,
 } from "react";
-import { useChatController } from "@/hooks/chat/use-chat-controller";
+import { useChatController, type IncomingMessageNotification } from "@/hooks/chat/use-chat-controller";
+import { isConversationMuted, playMessageNotificationChime } from "@/lib/chat/mute-and-notification";
 import { createClient } from "@/lib/supabase/client";
 import { startHalooCall, type CallMedia } from "@/lib/chat/call-launcher";
 import { Icon } from "@/components/chat/shared/chat-icons";
@@ -311,6 +312,49 @@ export function ChatHome() {
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [dragTargetZone, setDragTargetZone] = useState<"direct" | "composer" | null>(null);
   const dragCounterRef = useRef(0);
+  const [incomingToast, setIncomingToast] = useState<IncomingMessageNotification | null>(null);
+  const incomingToastTimerRef = useRef<number | null>(null);
+  const openConversationFromNotifRef = useRef<(conversationId: string) => void>(() => {});
+  const [muteExpiryNow, setMuteExpiryNow] = useState(0);
+  const [isUnblockingActivePeer, setIsUnblockingActivePeer] = useState(false);
+
+  const handleIncomingMessageNotification = useCallback((notification: IncomingMessageNotification) => {
+    playMessageNotificationChime();
+
+    if (
+      typeof document !== "undefined" &&
+      document.hidden &&
+      "Notification" in window &&
+      Notification.permission === "granted"
+    ) {
+      try {
+        const browserNotif = new Notification(notification.senderName, {
+          body: notification.preview,
+          icon: notification.senderAvatar ?? undefined,
+          tag: `haloo-msg-${notification.conversationId}`,
+        });
+        browserNotif.onclick = () => {
+          window.focus();
+          openConversationFromNotifRef.current(notification.conversationId);
+          browserNotif.close();
+        };
+      } catch {
+        // Ignore browsers requiring ServiceWorkerRegistration.showNotification
+      }
+      return;
+    }
+
+    if (notification.isDifferentConversation) {
+      setIncomingToast(notification);
+      if (incomingToastTimerRef.current !== null) {
+        window.clearTimeout(incomingToastTimerRef.current);
+      }
+      incomingToastTimerRef.current = window.setTimeout(() => {
+        setIncomingToast(null);
+      }, 4500);
+    }
+  }, []);
+
   const {
     currentUserId, currentProfile, isLoadingProfile, conversations, isLoadingConversations,
     conversationListError, activeId, isThreadOpen, messages, activeMessageActionsId,
@@ -338,7 +382,38 @@ export function ChatHome() {
     clearSelectedMessages, copySelectedMessages, saveMessageAttachments,
     saveSelectedFolders, recallSelectedMessages, deleteSelectedMessages,
     deleteGroup, leaveGroup,
-  } = useChatController();
+    activeBlockStatus, setConversationMute, clearConversation, blockUser, unblockUser,
+  } = useChatController({ onIncomingMessageNotification: handleIncomingMessageNotification });
+
+  useEffect(() => {
+    openConversationFromNotifRef.current = openConversation;
+  }, [openConversation]);
+
+  useEffect(() => {
+    return () => {
+      if (incomingToastTimerRef.current !== null) {
+        window.clearTimeout(incomingToastTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    const now = Date.now();
+    let nearestExpiryMs = Number.POSITIVE_INFINITY;
+    for (const conversation of conversations) {
+      if (!conversation.mutedUntil) continue;
+      const parsed = Date.parse(conversation.mutedUntil);
+      if (Number.isFinite(parsed) && parsed > now && parsed < nearestExpiryMs) {
+        nearestExpiryMs = parsed;
+      }
+    }
+    if (!Number.isFinite(nearestExpiryMs)) return;
+    const delay = Math.min(2_147_483_647, Math.max(250, nearestExpiryMs - now + 100));
+    const timer = window.setTimeout(() => {
+      setMuteExpiryNow(Date.now());
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [conversations, muteExpiryNow]);
 
   useEffect(() => {
     if (isLoadingMessages) {
@@ -849,8 +924,12 @@ export function ChatHome() {
                 >
                   <OpenMojiText text={previewText} />
                 </span>
-                {preferences?.muted ? (
-                  <Icon className="size-3.5 shrink-0 text-[var(--text-muted)]" name="bell" />
+                {isConversationMuted(conversation.mutedUntil, preferences?.muted, muteExpiryNow) ? (
+                  <Icon
+                    aria-label="Đã tắt thông báo"
+                    className="size-3.5 shrink-0 text-[var(--text-muted)]"
+                    name="bell-off"
+                  />
                 ) : null}
                 {conversation.id !== activeId && draftsByConversation[conversation.id]?.trim() ? (
                   <span className="shrink-0 text-[11px] font-medium text-red-400">
@@ -877,6 +956,7 @@ export function ChatHome() {
       conversations,
       currentUserId,
       draftsByConversation,
+      muteExpiryNow,
       presenceByUserId,
       presenceSynced,
       stableUiActions,
@@ -1430,6 +1510,7 @@ export function ChatHome() {
                                 ]}
                                 saveLabelOverride="Tải xuống tệp này"
                                 scope="attachment"
+                                canReact={activeBlockStatus === "none"}
                                 supportsCopyOverride={Boolean(message.body.trim())}
                                 supportsSaveOverride={true}
                               />
@@ -1461,7 +1542,10 @@ export function ChatHome() {
                     currentUserId={currentUserId}
                     isGroupConversation={activeConversation?.kind === "group"}
                     messageId={message.id}
-                    onSelect={(emoji) => void stableUiActions.reactToMessage(message, emoji)}
+                    onSelect={(emoji) => {
+                      if (activeBlockStatus !== "none") return;
+                      void stableUiActions.reactToMessage(message, emoji);
+                    }}
                   />
                 ) : null}
                 {showMessageTime && !isEmojiOnlyMessage && hasAudioAttachment && !message.body ? (
@@ -1474,6 +1558,7 @@ export function ChatHome() {
                     isOpen={activeMessageActionsId === message.id}
                     isOwn={isOwnMessage}
                     isPinned={isPinned}
+                    canReact={activeBlockStatus === "none"}
                     canUnpin={pinEntry?.pinned_by === currentUserId}
                     currentUserId={currentUserId}
                     quickReactions={[
@@ -1598,6 +1683,7 @@ export function ChatHome() {
         );
       }),
     [
+      activeBlockStatus,
       activeConversation,
       activeMessageActionsId,
       activePreferences.emoji,
@@ -2025,7 +2111,7 @@ export function ChatHome() {
         }
         const duration = voiceStartedAtRef.current === null
           ? 0
-          : Math.floor((Date.now() - voiceStartedAtRef.current) / 1000);
+          : Math.max(1, Math.round((Date.now() - voiceStartedAtRef.current) / 1000));
         voiceStartedAtRef.current = null;
         const recording = new Blob(voiceChunksRef.current, { type: mimeType });
         voiceChunksRef.current = [];
@@ -2350,7 +2436,7 @@ export function ChatHome() {
           data-conversation-theme={activePreferences.theme}
           className={`motion-mobile-panel ${isThreadOpen ? "motion-mobile-panel-visible" : "motion-mobile-panel-hidden"} relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--chat-canvas)]`}
           onDragEnter={(event) => {
-            if (!activeConversation || activeConversation.dissolved_at) return;
+            if (!activeConversation || activeConversation.dissolved_at || activeBlockStatus !== "none") return;
             if (event.dataTransfer?.types?.includes("Files")) {
               event.preventDefault();
               dragCounterRef.current += 1;
@@ -2358,7 +2444,7 @@ export function ChatHome() {
             }
           }}
           onDragOver={(event) => {
-            if (!activeConversation || activeConversation.dissolved_at) return;
+            if (!activeConversation || activeConversation.dissolved_at || activeBlockStatus !== "none") return;
             if (event.dataTransfer?.types?.includes("Files")) {
               event.preventDefault();
               event.dataTransfer.dropEffect = "copy";
@@ -2451,7 +2537,7 @@ export function ChatHome() {
               </span>
             </div>
             <div className="flex shrink-0 items-center gap-1 sm:gap-2">
-              {activeConversationView && currentUserId && !activeConversationView.dissolved_at ? (
+              {activeConversationView && currentUserId && !activeConversationView.dissolved_at && activeBlockStatus === "none" ? (
                 <ConversationCall
                   conversationId={activeConversationView.id}
                   currentUserId={currentUserId}
@@ -2717,6 +2803,30 @@ export function ChatHome() {
                   <Icon className="size-4" name="logout" />
                   <span>Rời nhóm</span>
                 </button>
+              </div>
+            ) : activeConversation.kind !== "group" && activeBlockStatus !== "none" ? (
+              <div className="flex flex-col items-center justify-between gap-3 py-2.5 text-center sm:flex-row sm:text-left">
+                <p className="min-w-0 text-sm text-[var(--text-secondary)]">
+                  {activeBlockStatus === "blocked_by_me"
+                    ? `Bạn đã chặn ${activeConversationView?.participant.display_name ?? activeConversation.participant.display_name}. Bạn không thể nhắn tin hoặc gọi điện cho người này.`
+                    : "Bạn không thể nhắn tin cho cuộc trò chuyện này."}
+                </p>
+                {activeBlockStatus === "blocked_by_me" ? (
+                  <button
+                    className="min-h-10 shrink-0 rounded-xl bg-[var(--accent-strong)] px-4 text-sm font-semibold text-white transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-55"
+                    disabled={isUnblockingActivePeer}
+                    onClick={() => {
+                      if (isUnblockingActivePeer) return;
+                      setIsUnblockingActivePeer(true);
+                      void unblockUser(activeConversation.participant.id).finally(() => {
+                        setIsUnblockingActivePeer(false);
+                      });
+                    }}
+                    type="button"
+                  >
+                    {isUnblockingActivePeer ? "Đang xử lý…" : "Bỏ chặn"}
+                  </button>
+                ) : null}
               </div>
             ) : (
               <>
@@ -3489,8 +3599,17 @@ export function ChatHome() {
               presenceSynced={presenceSynced}
               messages={messages}
               pinnedMessages={visiblePins}
+              blockStatus={activeBlockStatus}
               onClose={() => setIsConversationDetailsOpen(false)}
               onConversationChange={handleConversationChange}
+              onSetMute={setConversationMute}
+              onClearConversation={async (conversationId) => {
+                const result = await clearConversation(conversationId);
+                if (!result.error) setIsConversationDetailsOpen(false);
+                return result;
+              }}
+              onBlockUser={blockUser}
+              onUnblockUser={unblockUser}
               onDeleteGroup={async (conversationId) => {
                 const result = await deleteGroup(conversationId);
                 if (!result.error) setIsConversationDetailsOpen(false);
@@ -3505,6 +3624,7 @@ export function ChatHome() {
                 setIsConversationDetailsOpen(false);
                 void navigateToMessage(messageId);
               }}
+              onOpenAttachment={setLightboxAttachment}
               onPreferencesChange={handlePreferencesChange}
             />
           ) : null}
@@ -3664,6 +3784,48 @@ export function ChatHome() {
         </div>
       ) : null}
       <IncomingCallNotifier conversations={conversations} currentUserId={currentUserId} />
+      {incomingToast ? (
+        <div
+          aria-live="polite"
+          className="fixed right-4 top-4 z-[95] flex w-[min(22rem,calc(100vw-2rem))] items-start gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-3 shadow-2xl"
+          role="status"
+        >
+          <button
+            className="flex min-w-0 flex-1 items-start gap-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+            onClick={() => {
+              openConversation(incomingToast.conversationId);
+              setIncomingToast(null);
+            }}
+            type="button"
+          >
+            <ProfileAvatar
+              className="size-10 shrink-0 text-xs"
+              profile={{
+                id: incomingToast.senderId ?? incomingToast.conversationId,
+                username: null,
+                display_name: incomingToast.senderName,
+                avatar_url: incomingToast.senderAvatar,
+              }}
+            />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm font-semibold text-[var(--foreground)]">
+                {incomingToast.senderName}
+              </span>
+              <span className="mt-0.5 block truncate text-xs text-[var(--text-secondary)]">
+                <OpenMojiText text={incomingToast.preview} />
+              </span>
+            </span>
+          </button>
+          <button
+            aria-label="Đóng thông báo tin nhắn mới"
+            className="grid size-7 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)]"
+            onClick={() => setIncomingToast(null)}
+            type="button"
+          >
+            <Icon className="size-4" name="close" />
+          </button>
+        </div>
+      ) : null}
     </main>
   );
 }

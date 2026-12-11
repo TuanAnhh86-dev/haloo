@@ -35,7 +35,7 @@ function setCachedSignedUrl(path: string, url: string, expiresInSeconds = 3600) 
   });
 }
 
-function useAttachmentUrl(attachment: ChatAttachment, enabled: boolean) {
+export function useAttachmentUrl(attachment: ChatAttachment, enabled: boolean) {
   const canLoad = enabled && !attachment.recalled_at;
   const sourceKey = [
     attachment.id,
@@ -1026,6 +1026,8 @@ export function ChatAttachmentView({
   const voiceTrackRef = useRef<HTMLDivElement>(null);
   const scrubPointerIdRef = useRef<number | null>(null);
   const openImageTimerRef = useRef<number | null>(null);
+  const resolvingDurationSourceRef = useRef<string | null>(null);
+  const isResolvingInfinitySeekRef = useRef(false);
   const [isPreviewVisible, setIsPreviewVisible] = useState(false);
   const [audioMetadata, setAudioMetadata] = useState<{
     sourceKey: string;
@@ -1409,6 +1411,7 @@ export function ChatAttachmentView({
               aria-label={`Phát tin nhắn thoại ${attachment.file_name}`}
               onLoadStart={() => {
                 const storedDuration = attachment.duration_seconds ?? 0;
+                isResolvingInfinitySeekRef.current = false;
                 setAudioMetadata({
                   sourceKey: audioMetadataSourceKey,
                   duration: storedDuration,
@@ -1420,14 +1423,30 @@ export function ChatAttachmentView({
                 setAudioPlaybackError(false);
               }}
               onLoadedMetadata={(event) => {
-                const duration = event.currentTarget.duration;
+                const audio = event.currentTarget;
+                const duration = audio.duration;
                 if (Number.isFinite(duration) && duration > 0) {
                   setAudioMetadata({ sourceKey: audioMetadataSourceKey, duration, isReady: true });
+                  return;
+                }
+                if (
+                  (attachment.duration_seconds ?? 0) <= 0 &&
+                  resolvingDurationSourceRef.current !== audioMetadataSourceKey
+                ) {
+                  resolvingDurationSourceRef.current = audioMetadataSourceKey;
+                  isResolvingInfinitySeekRef.current = true;
+                  try {
+                    audio.currentTime = 1e101;
+                  } catch {
+                    isResolvingInfinitySeekRef.current = false;
+                  }
                 }
               }}
               onDurationChange={(event) => {
-                const duration = event.currentTarget?.duration ?? audioRef.current?.duration ?? 0;
+                const audio = event.currentTarget ?? audioRef.current;
+                const duration = audio?.duration ?? 0;
                 if (Number.isFinite(duration) && duration > 0) {
+                  isResolvingInfinitySeekRef.current = false;
                   setAudioMetadata({ sourceKey: audioMetadataSourceKey, duration, isReady: true });
                 }
               }}
@@ -1444,6 +1463,7 @@ export function ChatAttachmentView({
                 setAudioCurrentTime(0);
               }}
               onError={() => {
+                isResolvingInfinitySeekRef.current = false;
                 setAudioPlaybackError(true);
                 setIsAudioPlaying(false);
               }}
@@ -1456,8 +1476,37 @@ export function ChatAttachmentView({
               }}
               onWaiting={() => setIsAudioPlaying(false)}
               onTimeUpdate={(event) => {
+                const audio = audioRef.current ?? event.currentTarget;
+                if (isResolvingInfinitySeekRef.current && audio) {
+                  const resolved = audio.duration;
+                  isResolvingInfinitySeekRef.current = false;
+                  try {
+                    audio.currentTime = 0;
+                  } catch {
+                    // Ignore reset seek error
+                  }
+                  if (Number.isFinite(resolved) && resolved > 0) {
+                    setAudioMetadata({ sourceKey: audioMetadataSourceKey, duration: resolved, isReady: true });
+                  } else if (url) {
+                    void fetch(url)
+                      .then((response) => response.arrayBuffer())
+                      .then((buffer) => {
+                        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+                        if (!AudioCtx) return null;
+                        const ctx = new AudioCtx();
+                        return ctx.decodeAudioData(buffer).finally(() => void ctx.close().catch(() => {}));
+                      })
+                      .then((decoded) => {
+                        if (decoded && Number.isFinite(decoded.duration) && decoded.duration > 0) {
+                          setAudioMetadata({ sourceKey: audioMetadataSourceKey, duration: decoded.duration, isReady: true });
+                        }
+                      })
+                      .catch(() => {});
+                  }
+                  setAudioCurrentTime(0);
+                  return;
+                }
                 if (scrubPointerIdRef.current !== null) return;
-                const audio = audioRef.current;
                 const currentTime = event.currentTarget?.currentTime ?? audio?.currentTime ?? 0;
                 setAudioCurrentTime(currentTime);
                 const duration = audio?.duration ?? 0;
@@ -1606,7 +1655,7 @@ export function ChatAttachmentView({
                   ? formatMediaDuration(audioCurrentTime > 0 || isAudioPlaying || isScrubbingAudio ? audioCurrentTime : audioDuration)
                   : attachment.duration_seconds
                     ? formatMediaDuration(attachment.duration_seconds)
-                    : "…"}
+                    : "0:00"}
             </span>
             {deliveryStatus ? (
               <span className="ml-0.5 flex shrink-0 items-center text-white/95">

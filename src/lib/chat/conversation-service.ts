@@ -1,6 +1,7 @@
 import type { SupabaseBrowserClient } from "@/lib/supabase/client";
 import { describeSupabaseError } from "@/lib/chat/chat-utils";
 import { normalizeConversationTheme } from "@/lib/chat/conversation-themes";
+import { isConversationMuted } from "@/lib/chat/mute-and-notification";
 import type { Conversation, ConversationPreferences, UserProfile } from "@/types/chat";
 
 function formatGroupActionError(error: unknown, fallback: string) {
@@ -70,21 +71,102 @@ export async function countUnreadMessages(
   };
 }
 
+export async function updateConversationMute(
+  supabase: SupabaseBrowserClient,
+  conversationId: string,
+  userId: string,
+  mutedUntil: string | null,
+): Promise<{ error: string | null }> {
+  const { error } = await supabase
+    .from("conversation_members")
+    .update({ muted_until: mutedUntil })
+    .eq("conversation_id", conversationId)
+    .eq("user_id", userId);
+
+  if (error) {
+    return {
+      error:
+        error.code === "42703" || error.code === "PGRST204"
+          ? "Chưa chạy migration cột muted_until trên Supabase."
+          : describeSupabaseError(error) || "Không thể cập nhật cài đặt thông báo.",
+    };
+  }
+  return { error: null };
+}
+
+export async function clearConversationForMe(
+  supabase: SupabaseBrowserClient,
+  conversationId: string,
+  userId: string,
+): Promise<{ clearedAt: string | null; error: string | null }> {
+  const clearedAt = new Date().toISOString();
+  const { error } = await supabase
+    .from("conversation_members")
+    .update({
+      cleared_at: clearedAt,
+      last_read_at: clearedAt,
+    })
+    .eq("conversation_id", conversationId)
+    .eq("user_id", userId);
+
+  if (error) {
+    return {
+      clearedAt: null,
+      error:
+        error.code === "42703" || error.code === "PGRST204"
+          ? "Chưa chạy migration cột cleared_at trên Supabase."
+          : describeSupabaseError(error) || "Không thể xóa đoạn chat.",
+    };
+  }
+  return { clearedAt, error: null };
+}
+
 export async function loadDirectConversations(
   supabase: SupabaseBrowserClient,
   currentUserId: string,
 ): Promise<{ conversations: Conversation[]; error: boolean }> {
-  const { data: memberships, error: membershipError } = await supabase
+  const membershipsResult = await supabase
     .from("conversation_members")
-    .select("conversation_id, last_read_at")
+    .select("conversation_id, last_read_at, muted_until, cleared_at")
     .eq("user_id", currentUserId);
+
+  let memberships = membershipsResult.data as Array<{
+    conversation_id: string;
+    last_read_at: string | null;
+    muted_until?: string | null;
+    cleared_at?: string | null;
+  }> | null;
+  let membershipError = membershipsResult.error;
+
+  if (
+    membershipError &&
+    (membershipError.code === "42703" || membershipError.code === "PGRST204")
+  ) {
+    const legacyMemberships = await supabase
+      .from("conversation_members")
+      .select("conversation_id, last_read_at")
+      .eq("user_id", currentUserId);
+    memberships = (legacyMemberships.data ?? []).map((row) => ({
+      conversation_id: row.conversation_id as string,
+      last_read_at: row.last_read_at as string | null,
+      muted_until: null,
+      cleared_at: null,
+    }));
+    membershipError = legacyMemberships.error;
+  }
 
   if (membershipError) return { conversations: [], error: true };
 
   const conversationIds = [...new Set((memberships ?? []).map((row) => row.conversation_id))];
   if (conversationIds.length === 0) return { conversations: [], error: false };
   const lastReadAtByConversation = new Map(
-    memberships.map((row) => [row.conversation_id, row.last_read_at as string | null]),
+    (memberships ?? []).map((row) => [row.conversation_id, row.last_read_at as string | null]),
+  );
+  const mutedUntilByConversation = new Map(
+    (memberships ?? []).map((row) => [row.conversation_id, (row.muted_until as string | null) ?? null]),
+  );
+  const clearedAtByConversation = new Map(
+    (memberships ?? []).map((row) => [row.conversation_id, (row.cleared_at as string | null) ?? null]),
   );
 
   const conversationResult = await supabase
@@ -284,6 +366,28 @@ export async function loadDirectConversations(
 
   const conversations: Conversation[] = conversationRows.flatMap((row): Conversation[] => {
     const latestMessage = row.messages?.[0];
+    const clearedAt = clearedAtByConversation.get(row.id) ?? null;
+    if (clearedAt) {
+      const latestMs = latestMessage ? Date.parse(latestMessage.created_at) : Number.NaN;
+      const clearedMs = Date.parse(clearedAt);
+      if (!latestMessage || (Number.isFinite(latestMs) && Number.isFinite(clearedMs) && latestMs <= clearedMs)) {
+        return [];
+      }
+    }
+    const mutedUntil = mutedUntilByConversation.get(row.id) ?? null;
+    const rawPreference = preferencesByConversation.get(row.id);
+    const effectiveMuted = isConversationMuted(mutedUntil, rawPreference?.muted);
+    const resolvedPreferences = rawPreference
+      ? { ...rawPreference, muted: effectiveMuted }
+      : effectiveMuted
+        ? {
+            theme: "blue" as const,
+            emoji: "👍",
+            nickname: null,
+            muted: true,
+            avatar_path: null,
+          }
+        : undefined;
     const lastMessage = latestMessage
       ? latestMessage.recalled_at
         ? "Tin nhắn đã thu hồi"
@@ -314,7 +418,9 @@ export async function loadDirectConversations(
         avatar_path: row.avatar_path ?? null,
         members,
         memberCount: memberIdsByConversation.get(row.id)?.length ?? members.length,
-        preferences: preferencesByConversation.get(row.id),
+        preferences: resolvedPreferences,
+        mutedUntil,
+        clearedAt,
         participant: {
           id: row.id,
           username: null,
@@ -339,10 +445,12 @@ export async function loadDirectConversations(
       created_by: row.created_by ?? null,
       title: null,
       avatar_url: null,
-      preferences: preferencesByConversation.get(row.id),
+      preferences: resolvedPreferences,
+      mutedUntil,
+      clearedAt,
       participant: {
         ...participant,
-        display_name: preferencesByConversation.get(row.id)?.nickname?.trim() || participant.display_name,
+        display_name: rawPreference?.nickname?.trim() || participant.display_name,
       },
       lastMessage,
       lastMessageAt,

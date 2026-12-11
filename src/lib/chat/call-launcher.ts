@@ -1,3 +1,4 @@
+import { isBlockedBetweenUsers } from "@/lib/chat/block-service";
 import type { SupabaseBrowserClient } from "@/lib/supabase/client";
 import type { UserProfile } from "@/types/chat";
 
@@ -41,6 +42,15 @@ export async function startHalooCall({
 }) {
   if (!conversationId || !currentUserId) return;
   if (!isGroup && !participant.id) return;
+  if (!isGroup && client && participant.id) {
+    const blocked = await isBlockedBetweenUsers(client, currentUserId, participant.id);
+    if (blocked) {
+      if (typeof window !== "undefined") {
+        window.alert("Không thể thực hiện cuộc gọi vì cuộc trò chuyện này đang bị chặn.");
+      }
+      return;
+    }
+  }
 
   const callId = crypto.randomUUID();
   const recipientUserIds = isGroup
