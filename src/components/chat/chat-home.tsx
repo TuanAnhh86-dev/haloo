@@ -45,12 +45,11 @@ import {
   formatConversationTime,
   formatFileSize,
   formatMediaDuration,
-  formatMessageDate,
   formatMessageTime,
+  getMessageTimelineMarker,
   groupFolderAttachments,
   getLocalDateKey,
   isGroupDissolvedMessage,
-  shouldShowMessageTime,
 } from "@/lib/chat/chat-utils";
 
 function canSelectForBulkActions(message: ChatMessage) {
@@ -165,6 +164,16 @@ function BulkActionButton({
       <Icon className="size-4" name={icon} />
       {label}
     </button>
+  );
+}
+
+function MessageTimelineMarker({ label }: { label: string }) {
+  return (
+    <div aria-label={label} className="my-4 flex justify-center px-2" role="separator">
+      <span className="text-xs font-medium text-[var(--text-secondary)]">
+        {label}
+      </span>
+    </div>
   );
 }
 
@@ -1019,27 +1028,12 @@ export function ChatHome() {
         const isOwnMessage = message.sender_id === currentUserId;
         const previousMessage = messages[index - 1];
         const nextMessage = messages[index + 1];
-        const startsNewDay =
-          !previousMessage ||
-          getLocalDateKey(previousMessage.created_at) !== getLocalDateKey(message.created_at);
-        const formattedMessageTime = formatMessageTime(message.created_at);
+        const timelineMarker = getMessageTimelineMarker(messages, index);
 
         if (isGroupDissolvedMessage(message)) {
           return (
             <div className="flex w-full flex-col gap-1.5" key={message.client_message_id ?? message.id}>
-              {startsNewDay ? (
-                <div
-                  aria-label={formatMessageDate(message.created_at)}
-                  className="my-3 flex items-center justify-center gap-3"
-                  role="separator"
-                >
-                  <span aria-hidden="true" className="h-px max-w-28 flex-1 bg-white/10" />
-                  <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 py-1 text-xs text-[var(--text-secondary)]">
-                    {formatMessageDate(message.created_at)}
-                  </span>
-                  <span aria-hidden="true" className="h-px max-w-28 flex-1 bg-white/10" />
-                </div>
-              ) : null}
+              {timelineMarker ? <MessageTimelineMarker label={timelineMarker} /> : null}
               <div
                 className="my-2 flex w-full justify-center px-2"
                 data-message-index={index}
@@ -1051,7 +1045,7 @@ export function ChatHome() {
                     <span>Nhóm đã bị giải tán</span>
                   </div>
                   <p className="text-[11px] leading-4 text-[var(--text-secondary)]">
-                    Trưởng nhóm đã giải tán nhóm lúc {formattedMessageTime}.
+                    Trưởng nhóm đã giải tán nhóm.
                   </p>
                 </div>
               </div>
@@ -1091,7 +1085,6 @@ export function ChatHome() {
             message.sender_id &&
             membersById.has(message.sender_id),
         );
-        const showMessageTime = shouldShowMessageTime(messages, index);
         const { folders, files } = groupFolderAttachments(message.attachments ?? []);
         const images = files.filter((attachment) => attachment.file_kind === "image");
         const otherFiles = files.filter((attachment) => attachment.file_kind !== "image");
@@ -1178,13 +1171,9 @@ export function ChatHome() {
                   <p className="text-[15px] font-semibold leading-snug text-[var(--foreground)]">
                     {callTitle}
                   </p>
-                  <p className="mt-0.5 text-xs tabular-nums text-[var(--text-secondary)]">
-                    {isMissedCall
-                      ? formattedMessageTime
-                      : callDetail
-                        ? `${callDetail} · ${formattedMessageTime}`
-                        : formattedMessageTime}
-                  </p>
+                  {callDetail && !isMissedCall ? (
+                    <p className="mt-0.5 text-xs tabular-nums text-[var(--text-secondary)]">{callDetail}</p>
+                  ) : null}
                 </div>
               </div>
               <button
@@ -1245,19 +1234,7 @@ export function ChatHome() {
             }`}
             key={message.client_message_id ?? message.id}
           >
-            {startsNewDay ? (
-              <div
-                aria-label={formatMessageDate(message.created_at)}
-                className="my-3 flex items-center justify-center gap-3"
-                role="separator"
-              >
-                <span aria-hidden="true" className="h-px max-w-28 flex-1 bg-white/10" />
-                <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 py-1 text-xs text-[var(--text-secondary)]">
-                  {formatMessageDate(message.created_at)}
-                </span>
-                <span aria-hidden="true" className="h-px max-w-28 flex-1 bg-white/10" />
-              </div>
-            ) : null}
+            {timelineMarker ? <MessageTimelineMarker label={timelineMarker} /> : null}
             <div
               id={`message-${message.id}`}
               data-message-index={index}
@@ -1348,7 +1325,7 @@ export function ChatHome() {
               <div
                 className={`group/message relative flex min-w-0 w-fit flex-col ${isOwnMessage ? "items-end" : "items-start"} ${
                   isRowActionsOpen ? "z-30" : ""
-                }`}
+                } ${isOwnMessage ? "ml-auto" : "mr-auto"}`}
                 data-message-interaction="true"
                 data-message-side={isOwnMessage ? "own" : "incoming"}
                 data-actions-open={activeMessageActionsId === message.id ? "true" : "false"}
@@ -1581,11 +1558,6 @@ export function ChatHome() {
                       />
                     </div>
                   ) : null}
-                  {showMessageTime && !isEmojiOnlyMessage && !isCallLog && (!hasAudioAttachment || message.body) ? (
-                    <p className={`mt-1 text-xs leading-4 ${isOwnMessage && !isAttachmentOnly ? "text-white" : "text-[var(--text-secondary)]"}`}>
-                      {formattedMessageTime}
-                    </p>
-                  ) : null}
                 </div>
                 {!message.recalled_at ? (
                   <MessageReactionList
@@ -1597,11 +1569,6 @@ export function ChatHome() {
                       void stableUiActions.reactToMessage(message, emoji);
                     }}
                   />
-                ) : null}
-                {showMessageTime && !isEmojiOnlyMessage && hasAudioAttachment && !message.body ? (
-                  <p className={`mt-1 text-xs leading-4 ${isOwnMessage ? "text-white" : "text-[var(--text-secondary)]"}`}>
-                    {formattedMessageTime}
-                  </p>
                 ) : null}
                 {!message.local_send_state && !message.recalled_at && !hasStandaloneAttachmentActionsOnly && selectedForwardMessages.length === 0 ? (
                   <MessageActionMenu
@@ -2609,14 +2576,14 @@ export function ChatHome() {
                 <button
                   aria-expanded={isConversationDetailsOpen}
                   aria-label="Thông tin đoạn chat"
-                  className="relative grid size-11 shrink-0 place-items-center rounded-full text-[var(--call-info)] transition-colors hover:bg-[var(--call-info)]/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                  className="relative grid size-11 shrink-0 place-items-center rounded-full text-[var(--call-info)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                   data-tooltip="Thông tin đoạn chat"
                   data-tooltip-pos="bottom"
                   data-tooltip-align="right"
                   onClick={() => setIsConversationDetailsOpen((open) => !open)}
                   type="button"
                 >
-                  <Icon className="size-[22px]" name="alert" />
+                  <Icon className="size-6 [stroke-width:1.9]" name="info" />
                 </button>
               ) : null}
             </div>

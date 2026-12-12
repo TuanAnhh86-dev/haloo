@@ -54,23 +54,23 @@ export function ConversationCall({
     <div className="flex shrink-0 items-center gap-1 sm:gap-2">
       <button
         aria-label="Bắt đầu gọi thoại"
-        className="relative grid size-11 shrink-0 place-items-center rounded-full text-[var(--call-phone)] transition-colors hover:bg-[var(--call-phone)]/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+        className="relative grid size-11 shrink-0 place-items-center rounded-full text-[var(--call-phone)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
         data-tooltip="Bắt đầu gọi thoại"
         data-tooltip-pos="bottom"
         onClick={() => void startCall("audio")}
         type="button"
       >
-        <Icon className="size-[22px] fill-current" name="phone" />
+        <Icon className="size-6 [stroke-width:1.9]" name="phone" />
       </button>
       <button
         aria-label="Bắt đầu gọi video"
-        className="relative grid size-11 shrink-0 place-items-center rounded-full text-[var(--call-video)] transition-colors hover:bg-[var(--call-video)]/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+        className="relative grid size-11 shrink-0 place-items-center rounded-full text-[var(--call-video)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
         data-tooltip="Bắt đầu gọi video"
         data-tooltip-pos="bottom"
         onClick={() => void startCall("video")}
         type="button"
       >
-        <Icon className="size-[22px] fill-current" name="video" />
+        <Icon className="size-6 [stroke-width:1.9]" name="video" />
       </button>
     </div>
   );

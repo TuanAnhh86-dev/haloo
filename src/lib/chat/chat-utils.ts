@@ -109,17 +109,18 @@ export function isGroupDissolvedMessage(
 
 export function formatMessageDate(value: string) {
   const date = new Date(value);
-  const today = new Date();
-  const yesterday = new Date();
-  yesterday.setDate(yesterday.getDate() - 1);
-  if (getLocalDateKey(date) === getLocalDateKey(today)) return "Hôm nay";
-  if (getLocalDateKey(date) === getLocalDateKey(yesterday)) return "Hôm qua";
-  return date.toLocaleDateString("vi-VN", {
-    weekday: "long",
+  if (Number.isNaN(date.getTime())) return "";
+  const parts = new Intl.DateTimeFormat("vi-VN", {
     day: "numeric",
     month: "long",
     year: "numeric",
-  });
+  }).formatToParts(date);
+  const day = parts.find((part) => part.type === "day")?.value;
+  const month = parts.find((part) => part.type === "month")?.value;
+  const year = parts.find((part) => part.type === "year")?.value;
+  if (!day || !month || !year) return "";
+  const capitalizedMonth = `${month.slice(0, 1).toLocaleUpperCase("vi-VN")}${month.slice(1)}`;
+  return `${day} ${capitalizedMonth}, ${year}`;
 }
 
 export function mergeConversationMessages(
@@ -390,9 +391,24 @@ export function areMessagesInSameGroup(first: ChatMessage, second: ChatMessage) 
   );
 }
 
-export function shouldShowMessageTime(messages: ChatMessage[], index: number) {
-  const nextMessage = messages[index + 1];
-  return !nextMessage || !areMessagesInSameGroup(messages[index], nextMessage);
+export function getMessageTimelineMarker(messages: ChatMessage[], index: number): string | null {
+  if (!messages[index]) return null;
+  const message = messages[index];
+  const timestamp = Date.parse(message.created_at);
+  if (!Number.isFinite(timestamp)) return null;
+  if (index === 0) return `${formatMessageTime(message.created_at)} ${formatMessageDate(message.created_at)}`;
+
+  const previousMessage = messages[index - 1];
+  if (!previousMessage) return null;
+  const previousTimestamp = Date.parse(previousMessage.created_at);
+  if (!Number.isFinite(previousTimestamp) || timestamp <= previousTimestamp) return null;
+
+  const crossesDate = getLocalDateKey(previousMessage.created_at) !== getLocalDateKey(message.created_at);
+  if (crossesDate) {
+    return `${formatMessageTime(message.created_at)} ${formatMessageDate(message.created_at)}`;
+  }
+  if (timestamp - previousTimestamp > 30 * 60 * 1000) return formatMessageTime(message.created_at);
+  return null;
 }
 
 export function scrollElementToLatest(element: HTMLDivElement | null) {
