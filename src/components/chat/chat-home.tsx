@@ -3,7 +3,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useCallback } from "react";
 import type {
   CSSProperties,
@@ -36,7 +36,8 @@ import { AccountMenu } from "@/components/account/account-menu";
 import { useOnlinePresence } from "@/hooks/chat/use-online-presence";
 import { PresenceLabel } from "@/components/chat/shared/presence-label";
 import { formatPresenceLabel, getPresenceForUser } from "@/lib/chat/presence";
-import type { ChatAttachment, ChatMessage, ConversationPreferences, UserProfile } from "@/types/chat";
+import type { ChatAttachment, ChatMessage, Conversation, ConversationPreferences, UserProfile } from "@/types/chat";
+import type { UserPresence } from "@/lib/chat/presence";
 import {
   GROUP_DISSOLVED_MESSAGE_BODY,
   areMessagesInSameGroup,
@@ -166,6 +167,117 @@ function BulkActionButton({
     </button>
   );
 }
+
+const ConversationListItem = memo(function ConversationListItem({
+  conversation,
+  active,
+  displayName,
+  avatarUrl,
+  previewText,
+  isOwnLastMessage,
+  hasUnreadMessage,
+  unreadMessageCount,
+  isMuted,
+  hasDraft,
+  peerPresence,
+  onOpen,
+}: {
+  conversation: Conversation;
+  active: boolean;
+  displayName: string;
+  avatarUrl: string | null;
+  previewText: string;
+  isOwnLastMessage: boolean;
+  hasUnreadMessage: boolean;
+  unreadMessageCount: number;
+  isMuted: boolean;
+  hasDraft: boolean;
+  peerPresence: UserPresence | null;
+  onOpen: (id: string) => void;
+}) {
+  return (
+    <button
+      aria-pressed={active}
+      className={`motion-card flex min-h-[72px] w-full items-center gap-3 rounded-lg px-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)] ${
+        active ? "bg-[var(--active-surface)]" : "hover:bg-[var(--surface-elevated)]"
+      }`}
+      onClick={() => onOpen(conversation.id)}
+      type="button"
+    >
+      <span className="relative shrink-0">
+        <ConversationAvatar
+          className="size-12 text-sm"
+          isGroup={conversation.kind === "group"}
+          memberCount={conversation.memberCount}
+          members={conversation.members}
+          profile={{ ...conversation.participant, display_name: displayName, avatar_url: avatarUrl }}
+        />
+        {peerPresence && peerPresence.status !== "unknown" ? (
+          <span
+            aria-label={formatPresenceLabel(peerPresence)}
+            className={`absolute bottom-0 right-0 size-[14.4px] rounded-full border-2 border-[var(--surface-panel)] ${
+              peerPresence.status === "online"
+                ? "bg-[var(--presence-color)]"
+                : peerPresence.status === "recent"
+                  ? "bg-[var(--presence-away)]"
+                  : "bg-[var(--presence-offline)]"
+            }`}
+            title={formatPresenceLabel(peerPresence)}
+          />
+        ) : null}
+      </span>
+      <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1">
+        <span className="block min-w-0 truncate text-[15px] font-semibold leading-5 text-[var(--foreground)]">
+          {displayName}
+        </span>
+        <time
+          className="justify-self-end whitespace-nowrap text-xs leading-5 text-[var(--text-secondary)]"
+          dateTime={conversation.lastMessageAt ?? undefined}
+        >
+          {formatConversationTime(conversation.lastMessageAt)}
+        </time>
+        <span className="flex min-w-0 items-center gap-2">
+          <span
+            className={`block min-w-0 flex-1 truncate text-sm leading-5 ${
+              hasUnreadMessage && !(isOwnLastMessage && unreadMessageCount <= 3)
+                ? "text-[var(--foreground)]"
+                : "text-[var(--text-secondary)]"
+            }`}
+          >
+            <OpenMojiText text={previewText} />
+          </span>
+          {isMuted ? (
+            <Icon aria-label="Đã tắt thông báo" className="size-3.5 shrink-0 text-[var(--text-muted)]" name="bell-off" />
+          ) : null}
+          {hasDraft ? <span className="shrink-0 text-[11px] font-medium text-red-400">Chưa gửi</span> : null}
+        </span>
+        <span className="flex min-h-2 items-center justify-end">
+          {hasUnreadMessage ? (
+            <span
+              aria-label={`${unreadMessageCount} tin nhắn mới`}
+              className="size-2 rounded-full bg-blue-500"
+              title={`${unreadMessageCount} tin nhắn mới`}
+            />
+          ) : null}
+        </span>
+      </span>
+    </button>
+  );
+}, (previous, next) => (
+  previous.conversation === next.conversation &&
+  previous.active === next.active &&
+  previous.displayName === next.displayName &&
+  previous.avatarUrl === next.avatarUrl &&
+  previous.previewText === next.previewText &&
+  previous.isOwnLastMessage === next.isOwnLastMessage &&
+  previous.hasUnreadMessage === next.hasUnreadMessage &&
+  previous.unreadMessageCount === next.unreadMessageCount &&
+  previous.isMuted === next.isMuted &&
+  previous.hasDraft === next.hasDraft &&
+  previous.peerPresence?.status === next.peerPresence?.status &&
+  previous.peerPresence?.lastSeen === next.peerPresence?.lastSeen &&
+  previous.onOpen === next.onOpen
+));
 
 function VoiceRecordingWaveform({ stream }: { stream: MediaStream | null }) {
   const [levels, setLevels] = useState<number[]>(() => Array.from({ length: 26 }, () => 0.1));
@@ -871,83 +983,21 @@ export function ChatHome() {
                 ? `Bạn: ${conversation.lastMessage}`
                 : conversation.lastMessage;
         return (
-          <button
-            aria-pressed={activeId === conversation.id}
-            className={`motion-card flex min-h-[72px] w-full items-center gap-3 rounded-lg px-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)] ${
-              activeId === conversation.id
-                ? "bg-[var(--active-surface)]"
-                : "hover:bg-[var(--surface-elevated)]"
-            }`}
+          <ConversationListItem
+            active={activeId === conversation.id}
+            avatarUrl={avatarUrl}
+            conversation={conversation}
+            displayName={displayName}
+            hasDraft={conversation.id !== activeId && Boolean(draftsByConversation[conversation.id]?.trim())}
+            hasUnreadMessage={hasUnreadMessage}
+            isMuted={isConversationMuted(conversation.mutedUntil, preferences?.muted, muteExpiryNow)}
+            isOwnLastMessage={isOwnLastMessage}
             key={conversation.id}
-            onClick={() => stableUiActions.openConversation(conversation.id)}
-            type="button"
-          >
-            <span className="relative shrink-0">
-              <ConversationAvatar
-                className="size-12 text-sm"
-                isGroup={conversation.kind === "group"}
-                memberCount={conversation.memberCount}
-                members={conversation.members}
-                profile={{ ...conversation.participant, display_name: displayName, avatar_url: avatarUrl }}
-              />
-              {peerPresence && peerPresence.status !== "unknown" ? (
-                <span
-                  aria-label={formatPresenceLabel(peerPresence)}
-                  className={`absolute bottom-0 right-0 size-[14.4px] rounded-full border-2 border-[var(--surface-panel)] ${
-                    peerPresence.status === "online"
-                      ? "bg-[var(--presence-color)]"
-                      : peerPresence.status === "recent"
-                        ? "bg-[var(--presence-away)]"
-                        : "bg-[var(--presence-offline)]"
-                  }`}
-                  title={formatPresenceLabel(peerPresence)}
-                />
-              ) : null}
-            </span>
-            <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1">
-              <span className="block min-w-0 truncate text-[15px] font-semibold leading-5 text-[var(--foreground)]">
-                {displayName}
-              </span>
-              <time
-                className="justify-self-end whitespace-nowrap text-xs leading-5 text-[var(--text-secondary)]"
-                dateTime={conversation.lastMessageAt ?? undefined}
-              >
-                {formatConversationTime(conversation.lastMessageAt)}
-              </time>
-              <span className="flex min-w-0 items-center gap-2">
-                <span
-                  className={`block min-w-0 flex-1 truncate text-sm leading-5 ${
-                    hasUnreadMessage && !(isOwnLastMessage && unreadMessageCount <= 3)
-                      ? "text-[var(--foreground)]"
-                      : "text-[var(--text-secondary)]"
-                  }`}
-                >
-                  <OpenMojiText text={previewText} />
-                </span>
-                {isConversationMuted(conversation.mutedUntil, preferences?.muted, muteExpiryNow) ? (
-                  <Icon
-                    aria-label="Đã tắt thông báo"
-                    className="size-3.5 shrink-0 text-[var(--text-muted)]"
-                    name="bell-off"
-                  />
-                ) : null}
-                {conversation.id !== activeId && draftsByConversation[conversation.id]?.trim() ? (
-                  <span className="shrink-0 text-[11px] font-medium text-red-400">
-                    Chưa gửi
-                  </span>
-                ) : null}
-              </span>
-              <span className="flex min-h-2 items-center justify-end">
-                {hasUnreadMessage ? (
-                  <span
-                    aria-label={`${unreadMessageCount} tin nhắn mới`}
-                    className="size-2 rounded-full bg-blue-500"
-                    title={`${unreadMessageCount} tin nhắn mới`}
-                  />
-                ) : null}
-              </span>
-            </span>
-          </button>
+            onOpen={stableUiActions.openConversation}
+            peerPresence={peerPresence}
+            previewText={previewText}
+            unreadMessageCount={unreadMessageCount}
+          />
         );
       }),
     [
@@ -2381,9 +2431,17 @@ export function ChatHome() {
                 <div className="space-y-0.5">
                   {renderedSidebarConversations}
                   {isLoadingConversations && conversations.length === 0 ? (
-                    <p className="px-3 py-5 text-sm leading-5 text-[var(--text-secondary)]" role="status">
-                      Đang tải đoạn chat…
-                    </p>
+                    <div aria-label="Đang tải đoạn chat" className="space-y-0.5" role="status">
+                      {Array.from({ length: 6 }, (_, index) => (
+                        <div aria-hidden="true" className="flex items-center gap-3 px-3 py-3" key={index}>
+                          <span className="size-11 shrink-0 animate-pulse rounded-full bg-white/[0.07] motion-reduce:animate-none" />
+                          <span className="min-w-0 flex-1 space-y-2">
+                            <span className="block h-3.5 w-2/5 animate-pulse rounded bg-white/[0.08] motion-reduce:animate-none" />
+                            <span className="block h-3 w-4/5 animate-pulse rounded bg-white/[0.055] motion-reduce:animate-none" />
+                          </span>
+                        </div>
+                      ))}
+                    </div>
                   ) : null}
                   {conversationListError ? (
                     <div className="mx-2 my-3 border-l-2 border-[var(--status-error)] bg-[var(--surface-elevated)] px-3 py-3 text-sm leading-5 text-[var(--status-error)]" role="alert">
@@ -2658,7 +2716,7 @@ export function ChatHome() {
                 const isNearBottom = distanceFromBottom < 120;
                 shouldScrollToLatestRef.current = isNearBottom;
                 setShowJumpToLatest((visible) =>
-                  isNearBottom ? false : visible || distanceFromBottom > 600,
+                  isNearBottom ? false : visible || distanceFromBottom > 120,
                 );
               }}
               role="region"
@@ -2695,9 +2753,19 @@ export function ChatHome() {
                 </div>
               ) : null}
               {isLoadingMessages ? (
-              <p className="my-auto text-center text-sm text-[var(--text-secondary)]" role="status">
-                  Đang tải lịch sử tin nhắn…
-                </p>
+                <div aria-label="Đang tải lịch sử tin nhắn" className="my-auto mx-auto w-full max-w-3xl space-y-4 px-1" role="status">
+                  <span className="sr-only">Đang tải lịch sử tin nhắn…</span>
+                  <div aria-hidden="true" className="flex items-end gap-2">
+                    <span className="size-8 shrink-0 animate-pulse rounded-full bg-white/[0.07] motion-reduce:animate-none" />
+                    <span className="h-12 w-[min(19rem,62%)] animate-pulse rounded-2xl bg-white/[0.07] motion-reduce:animate-none" />
+                  </div>
+                  <div aria-hidden="true" className="ml-auto h-10 w-[min(15rem,54%)] animate-pulse rounded-2xl bg-[var(--accent)]/25 motion-reduce:animate-none" />
+                  <div aria-hidden="true" className="flex items-end gap-2">
+                    <span className="size-8 shrink-0 animate-pulse rounded-full bg-white/[0.07] motion-reduce:animate-none" />
+                    <span className="h-16 w-[min(23rem,72%)] animate-pulse rounded-2xl bg-white/[0.07] motion-reduce:animate-none" />
+                  </div>
+                  <div aria-hidden="true" className="ml-auto h-12 w-[min(18rem,62%)] animate-pulse rounded-2xl bg-[var(--accent)]/25 motion-reduce:animate-none" />
+                </div>
               ) : null}
               {!isLoadingMessages && !messageError && messages.length === 0 ? (
                 <div className="my-auto grid place-items-center px-6 py-12 text-center">
@@ -2727,7 +2795,8 @@ export function ChatHome() {
               <button
                 aria-label="Cuộn đến tin nhắn mới nhất"
                 className="absolute bottom-4 z-20 grid size-12 place-items-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--foreground)] shadow-lg transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-                data-tooltip="Cuộn xuống dưới cùng"
+                data-tooltip="Tin nhắn mới"
+                title="Tin nhắn mới"
                 style={{ left: "calc(50% - 1.5rem)", translate: "none" }}
                 onClick={() => {
                   shouldScrollToLatestRef.current = true;

@@ -17,6 +17,7 @@ import { createClient } from "@/lib/supabase/client";
 import type { ChatAttachment } from "@/types/chat";
 
 const signedUrlCache = new Map<string, { url: string; expiresAt: number }>();
+const CLOUDINARY_PROCESSING_RETRY_DELAYS_MS = [3_000, 6_000, 10_000, 16_000] as const;
 
 function getCachedSignedUrl(path: string): string | null {
   const cached = signedUrlCache.get(path);
@@ -633,7 +634,10 @@ export function VideoAttachmentPlayer({
             setUsePlainSrc(true);
             return;
           }
-          if (cloudinaryMedia.isCloudinary && cloudinaryRetryCount < 2) {
+          if (
+            cloudinaryMedia.isCloudinary &&
+            cloudinaryRetryCount < CLOUDINARY_PROCESSING_RETRY_DELAYS_MS.length
+          ) {
             setIsCloudinaryProcessing(true);
             setPlaybackError(false);
             setIsPlaying(false);
@@ -646,7 +650,7 @@ export function VideoAttachmentPlayer({
               window.requestAnimationFrame(() => {
                 videoRef.current?.load();
               });
-            }, 3000);
+            }, CLOUDINARY_PROCESSING_RETRY_DELAYS_MS[cloudinaryRetryCount]);
             return;
           }
           setIsCloudinaryProcessing(false);
@@ -794,6 +798,21 @@ export function VideoAttachmentPlayer({
               Tải video xuống
             </button>
           ) : null}
+          {cloudinaryMedia.isCloudinary ? (
+            <button
+              aria-label={`Thử phát lại video ${fileName}`}
+              className="rounded-lg bg-white/15 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              onClick={() => {
+                setIsCloudinaryProcessing(true);
+                setPlaybackError(false);
+                setHasLoadedData(false);
+                setCloudinaryRetryCount((count) => count + 1);
+              }}
+              type="button"
+            >
+              Thử lại
+            </button>
+          ) : null}
         </div>
       ) : null}
       {isCloudinaryProcessing && !playbackError && !hasUndecodableVideo ? (
@@ -823,6 +842,22 @@ export function VideoAttachmentPlayer({
               type="button"
             >
               Tải video xuống
+            </button>
+          ) : null}
+          {cloudinaryMedia.isCloudinary ? (
+            <button
+              aria-label={`Thử tối ưu và phát lại video ${fileName}`}
+              className="pointer-events-auto rounded-lg bg-white/15 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              onClick={(event) => {
+                event.stopPropagation();
+                setHasUndecodableVideo(false);
+                setIsCloudinaryProcessing(true);
+                setHasLoadedData(false);
+                setCloudinaryRetryCount((count) => count + 1);
+              }}
+              type="button"
+            >
+              Thử lại
             </button>
           ) : null}
         </div>

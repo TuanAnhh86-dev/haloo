@@ -284,8 +284,8 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: Inter, "Segoe UI", system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --radius-xl: 0.625rem;
   --radius-2xl: 0.75rem;
   --radius-3xl: 0.875rem;
@@ -297,7 +297,7 @@
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Inter, var(--font-geist-sans), Arial, Helvetica, sans-serif;
+  font-family: Inter, "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, Arial, sans-serif;
   transition:
     background-color var(--motion-slow) var(--motion-ease-standard),
     color var(--motion-slow) var(--motion-ease-standard);

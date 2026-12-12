@@ -108,6 +108,17 @@ function resolveLatestReadAt(
   return latest;
 }
 
+function isMessageAfterClearTime(message: ChatMessage, clearedAt: string | null): boolean {
+  if (!clearedAt) return true;
+  const clearedTimestamp = Date.parse(clearedAt);
+  const messageTimestamp = Date.parse(message.created_at);
+  return !Number.isFinite(clearedTimestamp) || !Number.isFinite(messageTimestamp) || messageTimestamp > clearedTimestamp;
+}
+
+function keepMessagesAfterClearTime(messages: ChatMessage[], clearedAt: string | null): ChatMessage[] {
+  return clearedAt ? messages.filter((message) => isMessageAfterClearTime(message, clearedAt)) : messages;
+}
+
 export function useChatController(options?: {
   onIncomingMessageNotification?: (notification: IncomingMessageNotification) => void;
 }) {
@@ -718,6 +729,15 @@ export function useChatController(options?: {
             forwarded_from_message_id: typeof row.forwarded_from_message_id === "string" ? row.forwarded_from_message_id : null,
             recalled_at: typeof row.recalled_at === "string" ? row.recalled_at : null,
           };
+          const existingConversation = conversationsRef.current.find(
+            (conversation) => conversation.id === incomingMessage.conversation_id,
+          );
+          if (
+            existingConversation?.clearedAt &&
+            !isMessageAfterClearTime(incomingMessage, existingConversation.clearedAt)
+          ) {
+            return;
+          }
           unreadCountRevisionRef.current.set(
             incomingMessage.conversation_id,
             (unreadCountRevisionRef.current.get(incomingMessage.conversation_id) ?? 0) + 1,
@@ -728,9 +748,6 @@ export function useChatController(options?: {
             [incomingMessage],
             incomingMessage.conversation_id,
             userId,
-          );
-          const existingConversation = conversationsRef.current.find(
-            (conversation) => conversation.id === incomingMessage.conversation_id,
           );
           if (!existingConversation) {
             setConversationReloadAttempt((attempt) => attempt + 1);
@@ -845,20 +862,34 @@ export function useChatController(options?: {
         (payload) => {
           if (!isActive) return;
           const row = payload.new as Record<string, unknown>;
-          if (typeof row.id !== "string" || typeof row.dissolved_at !== "string") return;
+          if (typeof row.id !== "string") return;
+          const currentConversation = conversationsRef.current.find(
+            (conversation) => conversation.id === row.id,
+          );
+          if (currentConversation?.kind === "group") {
+            const titleChanged =
+              typeof row.title === "string" &&
+              row.title.trim() !== currentConversation.title;
+            const avatarPathChanged =
+              (typeof row.avatar_path === "string" || row.avatar_path === null) &&
+              row.avatar_path !== (currentConversation.avatar_path ?? null);
+            if (titleChanged || avatarPathChanged) {
+              // Reloading also refreshes the signed avatar URL for a changed private storage path.
+              setConversationReloadAttempt((attempt) => attempt + 1);
+            }
+          }
+          if (typeof row.dissolved_at !== "string") return;
           const dissolvedAt = row.dissolved_at;
           const dissolvedBy = typeof row.dissolved_by === "string" ? row.dissolved_by : null;
-          setConversations((current) =>
-            current.map((conversation) =>
-              conversation.id === row.id
-                ? {
-                    ...conversation,
-                    dissolved_at: dissolvedAt,
-                    dissolved_by: dissolvedBy ?? conversation.dissolved_by ?? null,
-                  }
-                : conversation,
-            ),
-          );
+          setConversations((current) => current.map((conversation) =>
+            conversation.id === row.id
+              ? {
+                  ...conversation,
+                  dissolved_at: dissolvedAt,
+                  dissolved_by: dissolvedBy ?? conversation.dissolved_by ?? null,
+                }
+              : conversation,
+          ));
         },
       )
       .on(
@@ -877,6 +908,52 @@ export function useChatController(options?: {
           if ("muted_until" in row || "cleared_at" in row) {
             const nextMutedUntil = typeof row.muted_until === "string" ? row.muted_until : row.muted_until === null ? null : undefined;
             const nextClearedAt = typeof row.cleared_at === "string" ? row.cleared_at : row.cleared_at === null ? null : undefined;
+            const currentConversation = conversationsRef.current.find(
+              (conversation) => conversation.id === conversationId,
+            );
+            const clearedAtChanged =
+              typeof nextClearedAt === "string" &&
+              nextClearedAt !== currentConversation?.clearedAt;
+            conversationsRef.current = conversationsRef.current.map((conversation) =>
+              conversation.id === conversationId
+                ? {
+                    ...conversation,
+                    ...(nextMutedUntil !== undefined ? { mutedUntil: nextMutedUntil } : {}),
+                    ...(nextClearedAt !== undefined ? { clearedAt: nextClearedAt } : {}),
+                  }
+                : conversation,
+            );
+            if (typeof nextClearedAt === "string" && activeIdRef.current === conversationId) {
+              const visibleMessages = keepMessagesAfterClearTime(
+                loadedMessagesRef.current ?? [],
+                nextClearedAt,
+              );
+              loadedMessagesRef.current = visibleMessages;
+              setMessages((current) => keepMessagesAfterClearTime(current, nextClearedAt));
+              setDeliveredMessageIds((current) => {
+                const visibleIds = new Set(visibleMessages.map((message) => message.id));
+                return new Set([...current].filter((messageId) => visibleIds.has(messageId)));
+              });
+              setReplyTargetState((current) =>
+                current && !isMessageAfterClearTime(current, nextClearedAt) ? null : current,
+              );
+              setReplyTargetsByConversation((current) => {
+                const target = current[conversationId];
+                if (!target || isMessageAfterClearTime(target, nextClearedAt)) return current;
+                const next = { ...current };
+                delete next[conversationId];
+                return next;
+              });
+              const pendingMessages = keepMessagesAfterClearTime(
+                pendingMessagesRef.current.get(conversationId) ?? [],
+                nextClearedAt,
+              );
+              if (pendingMessages.length > 0) pendingMessagesRef.current.set(conversationId, pendingMessages);
+              else pendingMessagesRef.current.delete(conversationId);
+            }
+            if (clearedAtChanged) {
+              setConversationReloadAttempt((attempt) => attempt + 1);
+            }
             setConversations((current) =>
               current.map((conversation) =>
                 conversation.id === conversationId
@@ -1053,6 +1130,7 @@ export function useChatController(options?: {
     const userId = currentUserId;
     const recipientId = activeRecipientId;
     const isGroup = activeConversation?.kind === "group";
+    const clearedAt = activeConversation?.clearedAt ?? null;
 
     let isActive = true;
     async function loadMessages() {
@@ -1073,6 +1151,8 @@ export function useChatController(options?: {
       );
 
       if (!isActive) return;
+      const latestClearedAt =
+        conversationsRef.current.find((conversation) => conversation.id === conversationId)?.clearedAt ?? clearedAt;
 
       if (error) {
         if (process.env.NODE_ENV === "development") {
@@ -1080,7 +1160,11 @@ export function useChatController(options?: {
         }
         setMessageError("Không tải được lịch sử tin nhắn.");
         setIsMessageLoadError(true);
-        setMessages(pendingMessagesRef.current.get(conversationId) ?? []);
+        const pendingMessages = keepMessagesAfterClearTime(
+          pendingMessagesRef.current.get(conversationId) ?? [],
+          latestClearedAt,
+        );
+        setMessages(pendingMessages);
         loadedMessagesRef.current = [];
         setHasOlderMessages(false);
         setIsLoadingMessages(false);
@@ -1088,21 +1172,26 @@ export function useChatController(options?: {
         return;
       }
 
-      reconcilePendingMessages(conversationId, recentMessages);
+      const visibleRecentMessages = keepMessagesAfterClearTime(recentMessages, latestClearedAt);
+      reconcilePendingMessages(conversationId, visibleRecentMessages);
       loadedMessagesRef.current = mergeConversationMessages(
-        loadedMessagesRef.current ?? [],
-        recentMessages,
+        keepMessagesAfterClearTime(loadedMessagesRef.current ?? [], latestClearedAt),
+        visibleRecentMessages,
         conversationId,
       );
       setHasOlderMessages(hasMore);
       setOlderMessagesError(null);
       setMessages((current) =>
-        mergeConversationMessages(current, recentMessages, conversationId),
+        mergeConversationMessages(
+          keepMessagesAfterClearTime(current, latestClearedAt),
+          visibleRecentMessages,
+          conversationId,
+        ),
       );
       setMessageError(null);
       setIsMessageLoadError(false);
       setIsLoadingMessages(false);
-      const dissolvedNotice = recentMessages.find(
+      const dissolvedNotice = visibleRecentMessages.find(
         (msg) => !msg.recalled_at && msg.body === GROUP_DISSOLVED_MESSAGE_BODY,
       );
       if (dissolvedNotice) {
@@ -1118,8 +1207,8 @@ export function useChatController(options?: {
           ),
         );
       }
-      void markMessagesDelivered(client, recentMessages, conversationId, userId);
-      const latestMessage = recentMessages[recentMessages.length - 1];
+      void markMessagesDelivered(client, visibleRecentMessages, conversationId, userId);
+      const latestMessage = visibleRecentMessages[visibleRecentMessages.length - 1];
       if (isThreadOpenRef.current && latestMessage) {
         void markConversationRead(
           client,
@@ -1134,7 +1223,7 @@ export function useChatController(options?: {
           client,
           conversationId,
           userId,
-          recentMessages
+          visibleRecentMessages
             .filter((message) => message.sender_id === userId)
             .map((message) => message.id),
         ),
@@ -1164,6 +1253,7 @@ export function useChatController(options?: {
     const userId = currentUserId;
     const recipientId = activeRecipientId;
     const isGroup = activeConversation?.kind === "group";
+    const clearedAt = activeConversation?.clearedAt ?? null;
 
     let isActive = true;
     needsPostLoadSyncRef.current = false;
@@ -1179,31 +1269,37 @@ export function useChatController(options?: {
       try {
         const catchupResult = latestLoadedMessage
           ? await fetchMessagesAfter(client, conversationId, latestLoadedMessage, userId)
-          : await fetchRecentMessages(client, conversationId, userId);
-        const recentMessages = catchupResult.messages;
+          : await fetchRecentMessages(client, conversationId, userId, clearedAt);
         const error = catchupResult.error;
         if (!isActive || error) return;
+        const latestClearedAt =
+          conversationsRef.current.find((conversation) => conversation.id === conversationId)?.clearedAt ?? clearedAt;
+        const visibleRecentMessages = keepMessagesAfterClearTime(catchupResult.messages, latestClearedAt);
 
         if (!latestLoadedMessage && "hasMore" in catchupResult) {
           setHasOlderMessages(catchupResult.hasMore);
         }
         setMessageError(null);
         setIsMessageLoadError(false);
-        reconcilePendingMessages(conversationId, recentMessages);
+        reconcilePendingMessages(conversationId, visibleRecentMessages);
         const knownMessageIds = new Set(
           (loadedMessagesRef.current ?? []).map((message) => message.id),
         );
-        const newMessages = recentMessages.filter((message) => !knownMessageIds.has(message.id));
+        const newMessages = visibleRecentMessages.filter((message) => !knownMessageIds.has(message.id));
         loadedMessagesRef.current = mergeConversationMessages(
-          loadedMessagesRef.current ?? [],
-          recentMessages,
+          keepMessagesAfterClearTime(loadedMessagesRef.current ?? [], latestClearedAt),
+          visibleRecentMessages,
           conversationId,
         );
         setMessages((current) =>
-          mergeConversationMessages(current, recentMessages, conversationId),
+          mergeConversationMessages(
+            keepMessagesAfterClearTime(current, latestClearedAt),
+            visibleRecentMessages,
+            conversationId,
+          ),
         );
         void markMessagesDelivered(client, newMessages, conversationId, userId);
-        const latestMessage = recentMessages[recentMessages.length - 1];
+        const latestMessage = visibleRecentMessages[visibleRecentMessages.length - 1];
         if (isThreadOpenRef.current && latestMessage) {
           void markConversationRead(
             client,
@@ -1280,6 +1376,9 @@ export function useChatController(options?: {
             forwarded_from_message_id: typeof row.forwarded_from_message_id === "string" ? row.forwarded_from_message_id : null,
             recalled_at: typeof row.recalled_at === "string" ? row.recalled_at : null,
           };
+          const latestClearedAt =
+            conversationsRef.current.find((conversation) => conversation.id === conversationId)?.clearedAt ?? clearedAt;
+          if (!isMessageAfterClearTime(incomingMessage, latestClearedAt)) return;
 
           const isLocallySentInThisTab = Boolean(
             incomingMessage.client_message_id &&
@@ -1599,33 +1698,6 @@ export function useChatController(options?: {
       .on(
         "postgres_changes",
         {
-          event: "UPDATE",
-          schema: "public",
-          table: "conversations",
-          filter: `id=eq.${conversationId}`,
-        },
-        (payload) => {
-          if (!isActive) return;
-          const row = payload.new as Record<string, unknown>;
-          if (row.id !== conversationId || typeof row.dissolved_at !== "string") return;
-          const dissolvedAt = row.dissolved_at;
-          const dissolvedBy = typeof row.dissolved_by === "string" ? row.dissolved_by : null;
-          setConversations((current) =>
-            current.map((conversation) =>
-              conversation.id === conversationId
-                ? {
-                    ...conversation,
-                    dissolved_at: dissolvedAt,
-                    dissolved_by: dissolvedBy ?? conversation.dissolved_by ?? null,
-                  }
-                : conversation,
-            ),
-          );
-        },
-      )
-      .on(
-        "postgres_changes",
-        {
           event: "INSERT",
           schema: "public",
           table: "conversation_members",
@@ -1677,7 +1749,7 @@ export function useChatController(options?: {
       }
       void client.removeChannel(channel);
     };
-  }, [activeId, currentUserId, activeRecipientId, activeConversation?.kind, reconcilePendingMessages, removePendingMessage, reloadInteractions]);
+  }, [activeId, currentUserId, activeRecipientId, activeConversation?.kind, activeConversation?.clearedAt, reconcilePendingMessages, removePendingMessage, reloadInteractions]);
 
   useEffect(() => {
     if (isLoadingMessages) return;
@@ -1701,7 +1773,7 @@ export function useChatController(options?: {
       scrollContainer.scrollHeight - scrollContainer.scrollTop - scrollContainer.clientHeight;
     const isNearBottom = distanceFromBottom < 120;
     setShowJumpToLatest((visible) =>
-      isNearBottom ? false : visible || distanceFromBottom > 600,
+      isNearBottom ? false : visible || distanceFromBottom > 120,
     );
   }, [messages, isLoadingMessages]);
 
