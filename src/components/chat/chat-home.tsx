@@ -255,12 +255,14 @@ const ConversationListItem = memo(function ConversationListItem({
           >
             <OpenMojiText text={previewText} />
           </span>
-          {isMuted ? (
-            <Icon aria-label="Đã tắt thông báo" className="size-3.5 shrink-0 text-[var(--text-muted)]" name="bell-off" />
-          ) : null}
           {hasDraft ? <span className="shrink-0 text-[11px] font-medium text-red-400">Chưa gửi</span> : null}
         </span>
-        <span className="flex min-h-2 items-center justify-end">
+        <span className="flex min-h-5 items-center justify-end gap-2">
+          {isMuted ? (
+            <span aria-label="Đã tắt thông báo" className="grid size-4 place-items-center text-[var(--text-muted)]" role="img" title="Đã tắt thông báo">
+              <Icon className="size-3.5" name="bell-off" />
+            </span>
+          ) : null}
           {hasUnreadMessage ? (
             <span
               aria-label={`${unreadMessageCount} tin nhắn mới`}
@@ -930,7 +932,8 @@ export function ChatHome() {
         latestUiActionsRef.current.deleteMessageForMe(message),
       recallOwnMessage: (message: ChatMessage) =>
         latestUiActionsRef.current.recallOwnMessage(message),
-      togglePin: (message: ChatMessage) => latestUiActionsRef.current.togglePin(message),
+      togglePin: (message: Pick<ChatMessage, "id" | "conversation_id" | "local_send_state" | "recalled_at">) =>
+        latestUiActionsRef.current.togglePin(message),
       hideAttachmentForMe: (message: ChatMessage, attachment: ChatAttachment) =>
         latestUiActionsRef.current.hideAttachmentForMe(message, attachment),
       recallAttachment: (message: ChatMessage, attachment: ChatAttachment) =>
@@ -1647,10 +1650,7 @@ export function ChatHome() {
                 ) : null}
                 {message.local_send_state === "failed" ? (
                   <div className="mr-1 mt-1 flex flex-col items-end gap-0.5 text-xs text-[var(--status-error)]">
-                    <div
-                      className="flex items-center gap-2"
-                      title={message.local_error ?? "Không gửi được tin nhắn."}
-                    >
+                    <div className="flex items-center gap-2">
                       <span role="status">Chưa gửi được</span>
                       <button
                         aria-label="Gửi lại tin nhắn"
@@ -1661,11 +1661,6 @@ export function ChatHome() {
                         Thử lại
                       </button>
                     </div>
-                    {message.local_error ? (
-                      <p className="max-w-full text-right text-[11px] opacity-85">
-                        {message.local_error}
-                      </p>
-                    ) : null}
                   </div>
                 ) : null}
                 {isPinned ? (
@@ -2259,7 +2254,7 @@ export function ChatHome() {
 
   return (
     <main ref={chatRootRef} className={`chat-ui-scale h-dvh overflow-hidden bg-[var(--background)] text-[var(--foreground)] ${isResizingSidebar ? "select-none" : ""}`}>
-      <div className="chat-mobile-stage flex h-full w-full">
+      <div className="chat-mobile-stage relative flex h-full min-w-0 w-full">
         <aside className={`${isSidebarCollapsed ? "hidden md:flex" : "hidden"} relative w-14 shrink-0 flex-col items-center justify-between border-r border-[var(--border-subtle)] bg-[var(--surface-panel)] py-4`}>
           <nav aria-label="Điều hướng chính" className="flex flex-col items-center gap-3">
             <Link aria-label="Haloo trang chủ" className="mb-1 block rounded-lg p-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]" href="/">
@@ -3626,45 +3621,57 @@ export function ChatHome() {
               </div>
             </div>
           ) : null}
-          {isConversationDetailsOpen && activeConversationView && currentUserId ? (
-            <ConversationDetailsPanel
-              key={activeConversationView.id}
-              conversation={activeConversationView}
-              currentUserId={currentUserId}
-              presenceByUserId={presenceByUserId}
-              presenceSynced={presenceSynced}
-              messages={messages}
-              pinnedMessages={visiblePins}
-              blockStatus={activeBlockStatus}
-              onClose={() => setIsConversationDetailsOpen(false)}
-              onConversationChange={handleConversationChange}
-              onSetMute={setConversationMute}
-              onClearConversation={async (conversationId) => {
-                const result = await clearConversation(conversationId);
-                if (!result.error) setIsConversationDetailsOpen(false);
-                return result;
-              }}
-              onBlockUser={blockUser}
-              onUnblockUser={unblockUser}
-              onDeleteGroup={async (conversationId) => {
-                const result = await deleteGroup(conversationId);
-                if (!result.error) setIsConversationDetailsOpen(false);
-                return result;
-              }}
-              onLeaveGroup={async (conversationId) => {
-                const result = await leaveGroup(conversationId);
-                if (!result.error) setIsConversationDetailsOpen(false);
-                return result;
-              }}
-              onNavigateToMessage={(messageId) => {
-                setIsConversationDetailsOpen(false);
-                void navigateToMessage(messageId);
-              }}
-              onOpenAttachment={setLightboxAttachment}
-              onPreferencesChange={handlePreferencesChange}
-            />
-          ) : null}
         </section>
+        {isConversationDetailsOpen && activeConversationView && currentUserId ? (
+          <ConversationDetailsPanel
+            key={activeConversationView.id}
+            conversation={activeConversationView}
+            currentUserId={currentUserId}
+            currentUserProfile={currentProfile}
+            presenceByUserId={presenceByUserId}
+            presenceSynced={presenceSynced}
+            messages={messages}
+            pinnedMessages={visiblePins}
+            hasOlderMessages={hasOlderMessages}
+            isLoadingOlderMessages={isLoadingOlderMessages}
+            olderMessagesError={olderMessagesError}
+            onLoadOlderMessages={loadOlderMessages}
+            blockStatus={activeBlockStatus}
+            onClose={() => setIsConversationDetailsOpen(false)}
+            onConversationChange={handleConversationChange}
+            onSetMute={setConversationMute}
+            onClearConversation={async (conversationId) => {
+              const result = await clearConversation(conversationId);
+              if (!result.error) setIsConversationDetailsOpen(false);
+              return result;
+            }}
+            onBlockUser={blockUser}
+            onUnblockUser={unblockUser}
+            onDeleteGroup={async (conversationId) => {
+              const result = await deleteGroup(conversationId);
+              if (!result.error) setIsConversationDetailsOpen(false);
+              return result;
+            }}
+            onLeaveGroup={async (conversationId) => {
+              const result = await leaveGroup(conversationId);
+              if (!result.error) setIsConversationDetailsOpen(false);
+              return result;
+            }}
+            onNavigateToMessage={(messageId) => {
+              void navigateToMessage(messageId);
+            }}
+            onUnpinMessage={(messageId) => {
+              void stableUiActions.togglePin({
+                id: messageId,
+                conversation_id: activeConversationView.id,
+                local_send_state: undefined,
+                recalled_at: null,
+              });
+            }}
+            onOpenAttachment={setLightboxAttachment}
+            onPreferencesChange={handlePreferencesChange}
+          />
+        ) : null}
       </div>
       {lightboxAttachment ? (() => {
         const isStagedPreview = selectedAttachments.some((item) => item.id === lightboxAttachment.id);

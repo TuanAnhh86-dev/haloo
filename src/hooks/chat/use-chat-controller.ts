@@ -2643,7 +2643,7 @@ export function useChatController(options?: {
     savePendingMessage(normalizedMessage);
     setPendingSendCount((count) => count + 1);
 
-    const handleQueueFailure = (error: unknown) => {
+    const handleQueueFailure = () => {
       const latestPending = (pendingMessagesRef.current.get(message.conversation_id) ?? []).find(
         (pendingMessage) => pendingMessage.client_message_id === clientMessageId,
       );
@@ -2651,25 +2651,22 @@ export function useChatController(options?: {
         savePendingMessage({
           ...latestPending,
           local_send_state: "failed",
-          local_error: describeSupabaseError(error),
+          local_error: "Không gửi được tin nhắn.",
         });
-      }
-      if (process.env.NODE_ENV === "development") {
-        console.error("[chat] message send queue failed", error);
       }
     };
 
     let nextTask: Promise<void>;
     if (normalizedMessage.attachments?.length) {
       // Attachment messages share the parallel upload queue and isolate per-file failures.
-      nextTask = persistPendingMessage(normalizedMessage).catch(handleQueueFailure);
+      nextTask = persistPendingMessage(normalizedMessage).catch(() => handleQueueFailure());
     } else {
       const queueKey = message.conversation_id;
       const previousTask = sendQueuesRef.current.get(queueKey) ?? Promise.resolve();
       nextTask = previousTask
         .catch(() => undefined)
         .then(() => persistPendingMessage(normalizedMessage))
-        .catch(handleQueueFailure);
+        .catch(() => handleQueueFailure());
       sendQueuesRef.current.set(queueKey, nextTask);
     }
 
@@ -2879,7 +2876,9 @@ export function useChatController(options?: {
     void updateQuickReactionEmojis([...QUICK_REACTION_DEFAULTS]);
   }
 
-  async function togglePin(message: ChatMessage) {
+  async function togglePin(
+    message: Pick<ChatMessage, "id" | "conversation_id" | "local_send_state" | "recalled_at">,
+  ) {
     if (!currentUserId || message.local_send_state || message.recalled_at) return;
     const client = createClient();
     if (!client) return;

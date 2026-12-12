@@ -115,10 +115,9 @@ export function AccountMenu({
   const trigger = compact ? (
     <button
       aria-expanded={isOpen}
-      aria-label="Mở hồ sơ Haloo"
+      aria-label="Mở menu tài khoản"
       className="grid size-10 place-items-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-xs font-semibold text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
       onClick={() => { setIsOpen((open) => !open); setError(null); }}
-      title="Hồ sơ Haloo"
       type="button"
     >
       {profile ? <ProfileAvatar className="size-10 text-xs" profile={profile} /> : "H"}
@@ -126,15 +125,14 @@ export function AccountMenu({
   ) : (
     <button
       aria-expanded={isOpen}
-      aria-label="Mở hồ sơ Haloo"
+      aria-label="Mở menu tài khoản"
       className="flex min-w-0 w-full items-center gap-3 rounded-lg px-2 py-2 text-left transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
       onClick={() => { setIsOpen((open) => !open); setError(null); }}
       type="button"
     >
       {profile ? <ProfileAvatar className="size-8 text-[10px]" profile={profile} /> : <span aria-hidden="true" className="size-8 rounded-full bg-[var(--surface-elevated)]" />}
-      <span className="min-w-0 flex-1">
+      <span className="flex min-w-0 flex-1 items-center">
         <span className="block truncate text-sm font-medium text-[var(--foreground)]">{profile?.display_name ?? "Tài khoản"}</span>
-        <span className="block truncate text-xs text-[var(--text-muted)]">Hồ sơ Haloo</span>
       </span>
       <Icon className="size-4 shrink-0 text-[var(--text-muted)]" name="more" />
     </button>
@@ -147,7 +145,7 @@ export function AccountMenu({
         <>
           <button aria-label="Đóng menu hồ sơ" className="fixed inset-0 z-40 cursor-default" onClick={() => { setIsOpen(false); setIsSwitchListOpen(false); }} tabIndex={-1} type="button" />
           <div
-            aria-label="Menu hồ sơ Haloo"
+            aria-label="Menu tài khoản"
             className="absolute bottom-[calc(100%+0.5rem)] left-0 z-50 w-[min(23rem,calc(100vw-1rem))] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-2 shadow-xl"
             role="menu"
           >

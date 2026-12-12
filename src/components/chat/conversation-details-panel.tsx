@@ -1,13 +1,13 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AttachmentFileBadge, isVideoAttachment } from "@/components/chat/messages/attachment-view";
+import { AttachmentFileBadge, downloadChatAttachment, isVideoAttachment } from "@/components/chat/messages/attachment-view";
 import { OpenMojiText } from "@/components/chat/messages/openmoji-text";
 import { SharedMediaGallery } from "@/components/chat/shared-media-gallery";
 import { ProfileAvatar } from "@/components/chat/shared/user-avatar";
 import { ConversationAvatar } from "@/components/chat/shared/conversation-avatar";
 import { Icon } from "@/components/chat/shared/chat-icons";
-import { CHAT_ATTACHMENT_BUCKET, formatMessageTime } from "@/lib/chat/chat-utils";
+import { CHAT_ATTACHMENT_BUCKET, formatFileSize, formatMessageTime } from "@/lib/chat/chat-utils";
 import {
   CONVERSATION_THEMES,
   getConversationTheme,
@@ -36,10 +36,98 @@ const DEFAULT_PREFERENCES: ConversationPreferences = {
 };
 
 type SharedTab = "media" | "files" | "links";
+type RightPanelView = "main" | "search" | "pinned" | "customize" | "members" | "media" | "privacy";
+
+type MessageSearchResult = {
+  message: Pick<ChatMessage, "id" | "conversation_id" | "sender_id" | "body" | "created_at">;
+  sender: UserProfile | null;
+};
+
+function escapeRegExp(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function HighlightedMessageText({ text, query }: { text: string; query: string }) {
+  if (!query) return <OpenMojiText text={text} />;
+  const parts = text.split(new RegExp(`(${escapeRegExp(query)})`, "giu"));
+  return (
+    <>
+      {parts.map((part, index) => index % 2 === 1 ? (
+        <mark className="rounded bg-[var(--accent)]/25 text-[var(--foreground)]" key={`${index}:${part}`}>
+          {part}
+        </mark>
+      ) : <OpenMojiText key={`${index}:${part}`} text={part} />)}
+    </>
+  );
+}
+function SharedFileRow({
+  attachment,
+  createdAt,
+  sender,
+  senderName,
+  onNavigate,
+}: {
+  attachment: ChatAttachment;
+  createdAt: string;
+  sender: UserProfile | null;
+  senderName: string;
+  onNavigate: () => void;
+}) {
+  const [isDownloading, setIsDownloading] = useState(false);
+  const [downloadFailed, setDownloadFailed] = useState(false);
+
+  async function download() {
+    if (isDownloading) return;
+    setIsDownloading(true);
+    setDownloadFailed(false);
+    try {
+      setDownloadFailed(!(await downloadChatAttachment(attachment)));
+    } finally {
+      setIsDownloading(false);
+    }
+  }
+
+  return (
+    <div className="min-w-0 rounded-xl px-2 py-2 transition-colors hover:bg-[var(--surface-elevated)]">
+      <div className="flex min-w-0 items-center gap-2">
+        <button
+          className="flex min-w-0 flex-1 items-center gap-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+          onClick={onNavigate}
+          title="Đi tới tin nhắn gốc"
+          type="button"
+        >
+          <AttachmentFileBadge
+            className="size-9 shrink-0 rounded-lg text-[9px]"
+            fileName={attachment.file_name}
+            mimeType={attachment.mime_type}
+          />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-sm font-medium text-[var(--foreground)]">{attachment.file_name}</span>
+            <span className="mt-0.5 block truncate text-[11px] text-[var(--text-secondary)]">
+              {senderName} · {formatFileSize(attachment.file_size)} · {formatMessageTime(createdAt)}
+            </span>
+          </span>
+        </button>
+        {sender ? <ProfileAvatar className="size-7 shrink-0 text-[9px]" profile={sender} /> : null}
+        <button
+          aria-label={`Tải xuống ${attachment.file_name}`}
+          className="grid size-9 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-wait disabled:opacity-50"
+          disabled={isDownloading || Boolean(attachment.recalled_at)}
+          onClick={() => void download()}
+          type="button"
+        >
+          {isDownloading ? <span aria-hidden="true" className="size-3 animate-pulse rounded-full bg-current" /> : <Icon className="size-4" name="download" />}
+        </button>
+      </div>
+      {downloadFailed ? <p className="mt-1 text-right text-[11px] text-[var(--status-error)]" role="alert">Không tải được tệp.</p> : null}
+    </div>
+  );
+}
 
 export function ConversationDetailsPanel({
   conversation,
   currentUserId,
+  currentUserProfile,
   presenceByUserId,
   presenceSynced,
   messages,
@@ -49,6 +137,11 @@ export function ConversationDetailsPanel({
   onPreferencesChange,
   onConversationChange,
   onNavigateToMessage,
+  onUnpinMessage,
+  hasOlderMessages = false,
+  isLoadingOlderMessages = false,
+  olderMessagesError = null,
+  onLoadOlderMessages,
   onOpenAttachment,
   onSetMute,
   onClearConversation,
@@ -59,6 +152,7 @@ export function ConversationDetailsPanel({
 }: {
   conversation: Conversation;
   currentUserId: string;
+  currentUserProfile?: UserProfile | null;
   presenceByUserId: Record<string, UserPresence>;
   presenceSynced: boolean;
   messages: ChatMessage[];
@@ -68,6 +162,11 @@ export function ConversationDetailsPanel({
   onPreferencesChange: (preferences: ConversationPreferences) => void;
   onConversationChange: (updates: { title?: string; avatar_url?: string | null; avatar_path?: string | null }) => void;
   onNavigateToMessage: (messageId: string) => void;
+  onUnpinMessage?: (messageId: string) => void;
+  hasOlderMessages?: boolean;
+  isLoadingOlderMessages?: boolean;
+  olderMessagesError?: string | null;
+  onLoadOlderMessages?: () => void | Promise<void>;
   onOpenAttachment?: (attachment: ChatAttachment) => void;
   onSetMute?: (conversationId: string, mutedUntil: string | null) => Promise<{ error: string | null }>;
   onClearConversation?: (conversationId: string) => Promise<{ error: string | null }>;
@@ -136,10 +235,16 @@ export function ConversationDetailsPanel({
   );
   const [isEditingName, setIsEditingName] = useState(false);
   const [isThemePickerOpen, setIsThemePickerOpen] = useState(false);
-  const [isPinsExpanded, setIsPinsExpanded] = useState(false);
+  const [rightPanelView, setRightPanelView] = useState<RightPanelView>("main");
   const [search, setSearch] = useState("");
-  const [isSearchOpen, setIsSearchOpen] = useState(false);
-  const [activeSharedTab, setActiveSharedTab] = useState<SharedTab | null>(null);
+  const [searchResults, setSearchResults] = useState<MessageSearchResult[]>([]);
+  const [searchResultCount, setSearchResultCount] = useState(0);
+  const [searchResultLimit, setSearchResultLimit] = useState(100);
+  const [isSearchingMessages, setIsSearchingMessages] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [searchRetry, setSearchRetry] = useState(0);
+  const [activeSharedTab, setActiveSharedTab] = useState<SharedTab>("media");
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [isSavingName, setIsSavingName] = useState(false);
   const [isSavingTheme, setIsSavingTheme] = useState(false);
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
@@ -520,16 +625,117 @@ export function ConversationDetailsPanel({
     }
   }
 
-  const normalizedSearch = search.trim().toLocaleLowerCase("vi");
-  const matchingMessages = useMemo(
-    () => normalizedSearch
-      ? messages.filter((message) => message.body.toLocaleLowerCase("vi").includes(normalizedSearch))
-      : [],
-    [messages, normalizedSearch],
-  );
+  const normalizedSearch = search.trim();
+  const searchProfiles = useMemo(() => {
+    const profiles = new Map<string, UserProfile>();
+    if (currentUserProfile) profiles.set(currentUserProfile.id, currentUserProfile);
+    if (conversation.participant?.id) profiles.set(conversation.participant.id, conversation.participant);
+    for (const member of conversation.members ?? []) profiles.set(member.id, member);
+    return profiles;
+  }, [conversation.members, conversation.participant, currentUserProfile]);
+  useEffect(() => {
+    if (rightPanelView !== "search") return;
+    if (!normalizedSearch) return;
+
+    let active = true;
+    const timeoutId = window.setTimeout(() => {
+      async function searchConversationMessages() {
+        setIsSearchingMessages(true);
+        setSearchError(null);
+        try {
+          if (!client) throw new Error("Search unavailable");
+          const escapedTerm = normalizedSearch.replace(/[\\%_]/g, "\\$&");
+          const messagesQuery = client
+            .from("messages")
+            .select("id, conversation_id, sender_id, body, created_at", { count: "exact" })
+            .eq("conversation_id", conversation.id)
+            .is("recalled_at", null)
+            .ilike("body", `%${escapedTerm}%`);
+          const filteredMessagesQuery = conversation.clearedAt
+            ? messagesQuery.gt("created_at", conversation.clearedAt)
+            : messagesQuery;
+          const [messageResult, hiddenResult] = await Promise.all([
+            filteredMessagesQuery.order("created_at", { ascending: false }).limit(searchResultLimit),
+            client
+              .from("message_hidden_for_users")
+              .select("message_id")
+              .eq("conversation_id", conversation.id)
+              .eq("user_id", currentUserId),
+          ]);
+          if (!active) return;
+          if (messageResult.error) throw messageResult.error;
+          if (hiddenResult.error) throw hiddenResult.error;
+
+          const hiddenMessageIds = new Set((hiddenResult.data ?? []).map((row) => row.message_id as string));
+          const foundMessages = ((messageResult.data ?? []) as MessageSearchResult["message"][])
+            .filter((message) => !hiddenMessageIds.has(message.id));
+          setSearchResultCount(messageResult.count ?? foundMessages.length);
+          const missingSenderIds = [...new Set(
+            foundMessages.flatMap((message) => message.sender_id ? [message.sender_id] : []),
+          )].filter((senderId) => !searchProfiles.has(senderId));
+          const senderProfiles = new Map(searchProfiles);
+          if (missingSenderIds.length > 0) {
+            const { data: profiles, error: profilesError } = await client
+              .from("profiles")
+              .select("id, username, display_name, avatar_url")
+              .in("id", missingSenderIds);
+            if (!active) return;
+            if (profilesError) throw profilesError;
+            for (const profile of profiles ?? []) senderProfiles.set(profile.id, profile as UserProfile);
+          }
+
+          setSearchResults(foundMessages.map((message) => ({
+            message,
+            sender: message.sender_id ? senderProfiles.get(message.sender_id) ?? null : null,
+          })));
+        } catch {
+          if (active) {
+            setSearchResults([]);
+            setSearchResultCount(0);
+            setSearchError("Không tải được kết quả tìm kiếm. Hãy thử lại.");
+          }
+        } finally {
+          if (active) setIsSearchingMessages(false);
+        }
+      }
+
+      void searchConversationMessages();
+    }, 300);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timeoutId);
+    };
+  }, [client, conversation.clearedAt, conversation.id, currentUserId, normalizedSearch, rightPanelView, searchProfiles, searchResultLimit, searchRetry]);
+  useEffect(() => {
+    if (rightPanelView !== "search") return;
+    const frameId = window.requestAnimationFrame(() => searchInputRef.current?.focus({ preventScroll: true }));
+    return () => window.cancelAnimationFrame(frameId);
+  }, [rightPanelView]);
+  useEffect(() => {
+    if (rightPanelView === "main") return;
+    function handlePanelEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setRightPanelView("main");
+        setSearch("");
+        setSearchResults([]);
+        setSearchResultCount(0);
+        setSearchResultLimit(100);
+        setIsSearchingMessages(false);
+        setSearchError(null);
+      }
+    }
+    window.addEventListener("keydown", handlePanelEscape);
+    return () => window.removeEventListener("keydown", handlePanelEscape);
+  }, [rightPanelView]);
+
   const messagesById = useMemo(
     () => new Map(messages.map((message) => [message.id, message])),
     [messages],
+  );
+  const sortedPinnedMessages = useMemo(
+    () => [...pinnedMessages].sort((first, second) => Date.parse(second.created_at) - Date.parse(first.created_at)),
+    [pinnedMessages],
   );
   const sharedAttachments = useMemo(
     () => messages.flatMap((message) =>
@@ -550,8 +756,7 @@ export function ConversationDetailsPanel({
   const fileItems = useMemo(
     () => sharedAttachments.filter(({ attachment }) =>
       attachment.file_kind !== "image" &&
-      !isVideoAttachment(attachment) &&
-      !attachment.mime_type.startsWith("audio/"),
+      !isVideoAttachment(attachment),
     ),
     [sharedAttachments],
   );
@@ -560,25 +765,14 @@ export function ConversationDetailsPanel({
     return messages.flatMap((message) => {
       if (message.recalled_at) return [];
       const links = message.body.match(linkPattern) ?? [];
-      return links.map((url) => ({ url, messageId: message.id }));
+      return links.map((url) => ({
+        url,
+        messageId: message.id,
+        senderId: message.sender_id,
+        createdAt: message.created_at,
+      }));
     });
   }, [messages]);
-  const activeItems: Array<{ messageId: string; label: string; attachment?: ChatAttachment; url?: string }> =
-    activeSharedTab === "media"
-      ? mediaItems.map(({ attachment, messageId }) => ({
-          attachment,
-          messageId,
-          label: attachment.file_name,
-        }))
-      : activeSharedTab === "files"
-        ? fileItems.map(({ attachment, messageId }) => ({
-            attachment,
-            messageId,
-            label: attachment.file_name,
-          }))
-        : activeSharedTab === "links"
-          ? sharedLinks.map(({ url, messageId }) => ({ url, messageId, label: url }))
-          : [];
   const displayName = isGroup
     ? conversation.title ?? "Nhóm trò chuyện"
     : preferences.nickname || conversation.participant.display_name;
@@ -691,15 +885,50 @@ export function ConversationDetailsPanel({
     );
   }
 
+  const panelTitle: Record<RightPanelView, string> = {
+    main: "Thông tin đoạn chat",
+    search: "Tìm kiếm",
+    pinned: "Tin nhắn đã ghim",
+    customize: "Tùy chỉnh đoạn chat",
+    members: `Thành viên (${members.length})`,
+    media: "File phương tiện, file và liên kết",
+    privacy: "Quyền riêng tư & hỗ trợ",
+  };
+
   return (
-    <aside
-      aria-label="Thông tin và tùy chỉnh đoạn chat"
-      className="absolute inset-y-0 right-0 z-30 flex w-full max-w-[360px] flex-col border-l border-[var(--border-subtle)] bg-[var(--surface-panel)] shadow-2xl sm:inset-y-3 sm:right-3 sm:rounded-2xl sm:border"
-    >
-      <header className="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
-        <h2 className="text-base font-semibold text-[var(--foreground)]">Thông tin đoạn chat</h2>
+    <>
+      <button
+        aria-label="Đóng bảng thông tin đoạn chat"
+        className="absolute inset-0 z-40 bg-black/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)] xl:hidden"
+        onClick={onClose}
+        type="button"
+      />
+      <aside
+        aria-label="Thông tin và tùy chỉnh đoạn chat"
+        className="right-panel-shell absolute inset-y-0 right-0 z-50 flex w-full max-w-[360px] flex-col border-l border-[var(--border-subtle)] bg-[var(--surface-panel)] shadow-2xl max-xl:w-[min(420px,100%)] max-xl:max-w-full xl:relative xl:inset-auto xl:z-auto xl:w-[340px] xl:max-w-[34vw] xl:shrink-0 xl:rounded-none xl:border-y-0 xl:border-r-0 xl:shadow-none"
+      >
+      <header className="flex min-h-14 shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] px-3 py-2">
+        {rightPanelView !== "main" ? (
+          <button
+            aria-label="Quay lại thông tin đoạn chat"
+            className="grid size-10 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+            onClick={() => {
+              setRightPanelView("main");
+              setSearch("");
+              setSearchResults([]);
+              setSearchResultCount(0);
+              setSearchResultLimit(100);
+              setIsSearchingMessages(false);
+              setSearchError(null);
+            }}
+            type="button"
+          >
+            <Icon className="size-5" name="back" />
+          </button>
+        ) : null}
+        <h2 className="min-w-0 flex-1 truncate text-base font-semibold text-[var(--foreground)]">{panelTitle[rightPanelView]}</h2>
         <button
-          aria-label="Đóng thông tin đoạn chat"
+          aria-label="Đóng bảng thông tin đoạn chat"
           className="grid size-10 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
           onClick={onClose}
           type="button"
@@ -709,6 +938,8 @@ export function ConversationDetailsPanel({
       </header>
 
       <div className="chat-scrollbar min-h-0 flex-1 overflow-y-auto px-4 pb-6">
+        {rightPanelView === "main" ? (
+          <div className="right-panel-view">
         <div className="flex flex-col items-center py-6 text-center">
           <ConversationAvatar
             className="size-24 text-3xl"
@@ -744,9 +975,16 @@ export function ConversationDetailsPanel({
               <span>{isMuted ? "Bật thông báo" : "Tắt thông báo"}</span>
             </button>
             <button
-              aria-pressed={isSearchOpen}
               className="flex w-20 flex-col items-center gap-2 text-xs text-[var(--text-secondary)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-              onClick={() => setIsSearchOpen((open) => !open)}
+              onClick={() => {
+                setSearch("");
+                setSearchResults([]);
+                setSearchResultCount(0);
+                setSearchResultLimit(100);
+                setSearchError(null);
+                setIsSearchingMessages(false);
+                setRightPanelView("search");
+              }}
               type="button"
             >
               <span className="grid size-12 place-items-center rounded-full bg-[var(--surface-elevated)]">
@@ -756,115 +994,148 @@ export function ConversationDetailsPanel({
             </button>
           </div>
         </div>
-
-        {isSearchOpen ? (
-          <section aria-label="Tìm trong tin nhắn" className="mb-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)]/60 p-3">
-            <div className="flex items-center gap-2">
-              <label className="sr-only" htmlFor="conversation-search">Tìm trong tin nhắn</label>
-              <input
-                autoFocus
-                className="min-w-0 flex-1 rounded-lg bg-[var(--surface-input)] px-3 py-2 text-sm text-[var(--foreground)] placeholder:text-[var(--text-muted)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-                id="conversation-search"
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder="Tìm trong cuộc trò chuyện…"
-                value={search}
-              />
-              <button
-                aria-label="Đóng tìm kiếm tin nhắn"
-                className="grid size-8 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-white/10 hover:text-[var(--foreground)]"
-                onClick={() => {
-                  setIsSearchOpen(false);
-                  setSearch("");
-                }}
-                type="button"
-              >
-                <Icon className="size-4" name="close" />
+            <div className="space-y-1 border-t border-[var(--border-subtle)] pt-3">
+              <button className="flex min-h-12 w-full items-center gap-3 rounded-xl px-2.5 text-left transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => setRightPanelView("pinned")} type="button">
+                <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)]"><Icon className="size-4" name="pin" /></span>
+                <span className="min-w-0 flex-1 text-sm font-medium text-[var(--foreground)]">Tin nhắn đã ghim</span>
+                <span className="text-xs tabular-nums text-[var(--text-secondary)]">{pinnedMessages.length}</span>
+                <Icon className="size-4 shrink-0 text-[var(--text-secondary)]" name="chevron" />
+              </button>
+              <button className="flex min-h-12 w-full items-center gap-3 rounded-xl px-2.5 text-left transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => setRightPanelView("customize")} type="button">
+                <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)]"><Icon className="size-4" name="appearance" /></span>
+                <span className="min-w-0 flex-1 text-sm font-medium text-[var(--foreground)]">Tùy chỉnh đoạn chat</span>
+                <Icon className="size-4 shrink-0 text-[var(--text-secondary)]" name="chevron" />
+              </button>
+              <button className="flex min-h-12 w-full items-center gap-3 rounded-xl px-2.5 text-left transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => { setActiveSharedTab("media"); setRightPanelView("media"); }} type="button">
+                <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)]"><Icon className="size-4" name="image-stack" /></span>
+                <span className="min-w-0 flex-1 text-sm font-medium text-[var(--foreground)]">File phương tiện, file và liên kết</span>
+                <Icon className="size-4 shrink-0 text-[var(--text-secondary)]" name="chevron" />
+              </button>
+              {isGroup ? (
+                <button className="flex min-h-12 w-full items-center gap-3 rounded-xl px-2.5 text-left transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => setRightPanelView("members")} type="button">
+                  <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)]"><Icon className="size-4" name="users" /></span>
+                  <span className="min-w-0 flex-1 text-sm font-medium text-[var(--foreground)]">Thành viên trong đoạn chat</span>
+                  <span className="text-xs tabular-nums text-[var(--text-secondary)]">{members.length}</span>
+                  <Icon className="size-4 shrink-0 text-[var(--text-secondary)]" name="chevron" />
+                </button>
+              ) : null}
+              <button className="flex min-h-12 w-full items-center gap-3 rounded-xl px-2.5 text-left transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => setRightPanelView("privacy")} type="button">
+                <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)]"><Icon className="size-4" name="shield" /></span>
+                <span className="min-w-0 flex-1 text-sm font-medium text-[var(--foreground)]">Quyền riêng tư & hỗ trợ</span>
+                <Icon className="size-4 shrink-0 text-[var(--text-secondary)]" name="chevron" />
               </button>
             </div>
-            {normalizedSearch ? (
-              <div className="mt-2 max-h-44 space-y-1 overflow-y-auto">
-                {matchingMessages.map((message) => (
-                  <button
-                    className="block w-full truncate rounded-lg px-2.5 py-2 text-left text-xs text-[var(--foreground)] hover:bg-white/[0.06]"
-                    key={message.id}
-                    onClick={() => onNavigateToMessage(message.id)}
-                    type="button"
-                  >
-                    <OpenMojiText text={message.body} />
-                  </button>
-                ))}
-                {matchingMessages.length === 0 ? (
-                  <p className="px-2 py-2 text-xs text-[var(--text-secondary)]">Không tìm thấy tin nhắn phù hợp.</p>
-                ) : null}
+          </div>
+        ) : null}
+
+        {rightPanelView === "search" ? (
+          <section aria-label="Tìm trong tin nhắn" className="right-panel-view">
+            <div className="flex items-center gap-2">
+              <Icon className="size-5 shrink-0 text-[var(--text-secondary)]" name="search" />
+              <label className="sr-only" htmlFor="conversation-search">Tìm kiếm trong cuộc trò chuyện</label>
+              <input
+                ref={searchInputRef}
+                className="min-w-0 flex-1 rounded-full bg-[var(--surface-input)] px-3 py-2.5 text-sm text-[var(--foreground)] placeholder:text-[var(--text-muted)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                id="conversation-search"
+                onChange={(event) => {
+                  setSearch(event.target.value);
+                  setIsSearchingMessages(Boolean(event.target.value.trim()));
+                  setSearchResults([]);
+                  setSearchResultCount(0);
+                  setSearchResultLimit(100);
+                  setSearchError(null);
+                }}
+                placeholder="Tìm kiếm trong cuộc trò chuyện..."
+                value={search}
+              />
+              {search ? <button aria-label="Xóa từ khóa" className="grid size-8 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => { setSearch(""); setSearchResults([]); setSearchResultCount(0); setSearchResultLimit(100); setSearchError(null); setIsSearchingMessages(false); searchInputRef.current?.focus({ preventScroll: true }); }} type="button"><Icon className="size-4" name="close" /></button> : null}
+            </div>
+            <div aria-live="polite" className="mt-4 flex items-center justify-between text-xs text-[var(--text-secondary)]">
+              <span>{normalizedSearch ? `${searchResultCount} kết quả` : "Nhập từ khóa để tìm tin nhắn"}</span>
+              {isSearchingMessages ? <span className="animate-pulse">Đang tìm…</span> : null}
+            </div>
+            {searchError ? (
+              <div className="mt-3 rounded-xl bg-[var(--surface-elevated)] p-3 text-sm text-[var(--status-error)]" role="alert">
+                <p>{searchError}</p>
+                <button className="mt-2 font-semibold underline underline-offset-2" onClick={() => setSearchRetry((value) => value + 1)} type="button">Thử lại</button>
               </div>
+            ) : normalizedSearch && !isSearchingMessages && searchResults.length === 0 ? (
+              <p className="mt-6 text-center text-sm text-[var(--text-secondary)]">Không tìm thấy tin nhắn phù hợp.</p>
             ) : null}
+            <div className="mt-2 space-y-1">
+              {searchResults.map(({ message, sender }) => (
+                <button
+                  className="flex min-h-[68px] w-full min-w-0 items-center gap-3 rounded-xl px-2 py-2 text-left transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                  key={message.id}
+                  onClick={() => onNavigateToMessage(message.id)}
+                  type="button"
+                >
+                  {sender ? <ProfileAvatar className="size-10 shrink-0 text-xs" profile={sender} /> : <span className="grid size-10 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)]"><Icon className="size-4" name="account" /></span>}
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-semibold text-[var(--foreground)]">{message.sender_id === currentUserId ? "Bạn" : sender?.display_name ?? "Thành viên"}</span>
+                    <span className="block truncate text-xs text-[var(--text-secondary)]"><HighlightedMessageText query={normalizedSearch} text={message.body} /></span>
+                  </span>
+                  <time className="shrink-0 text-[11px] text-[var(--text-secondary)]" dateTime={message.created_at}>{formatMessageTime(message.created_at)}</time>
+                </button>
+              ))}
+              {searchResults.length < searchResultCount ? (
+                <button
+                  className="min-h-10 w-full rounded-xl text-sm font-medium text-[var(--accent)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-50"
+                  disabled={isSearchingMessages}
+                  onClick={() => {
+                    setIsSearchingMessages(true);
+                    setSearchResultLimit((limit) => limit + 100);
+                  }}
+                  type="button"
+                >
+                  Tải thêm kết quả
+                </button>
+              ) : null}
+            </div>
+          </section>
+        ) : null}
+
+        {rightPanelView === "pinned" ? (
+          <section aria-label="Tin nhắn đã ghim" className="right-panel-view space-y-1">
+            {sortedPinnedMessages.length > 0 ? sortedPinnedMessages.map((pin) => {
+              const message = messagesById.get(pin.message_id) ?? pin.message;
+              const senderId = message?.sender_id ?? null;
+              const sender = senderId ? searchProfiles.get(senderId) ?? null : null;
+              const folderName = message?.attachments?.find((attachment) => attachment.folder_name)?.folder_name;
+              const preview = folderName
+                ? `Thư mục: ${folderName}`
+                : message?.body?.trim() || message?.attachments?.[0]?.file_name || "Tệp đính kèm";
+              return (
+                <div className="flex min-w-0 items-center gap-2 rounded-xl px-2 py-2 transition-colors hover:bg-[var(--surface-elevated)]" key={pin.message_id}>
+                  <button className="flex min-w-0 flex-1 items-center gap-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => onNavigateToMessage(pin.message_id)} type="button">
+                    {sender ? <ProfileAvatar className="size-10 shrink-0 text-xs" profile={sender} /> : <span className="grid size-10 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)]"><Icon className="size-4" name="account" /></span>}
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-xs font-semibold text-[var(--foreground)]">{message?.sender_id === currentUserId ? "Bạn" : sender?.display_name ?? "Thành viên"}</span>
+                      <span className="mt-0.5 block truncate text-sm text-[var(--foreground)]"><OpenMojiText text={preview} /></span>
+                      <time className="mt-0.5 block text-[11px] text-[var(--text-secondary)]" dateTime={pin.created_at}>{formatMessageTime(pin.created_at)}</time>
+                    </span>
+                  </button>
+                  {onUnpinMessage ? (
+                    <button aria-label="Bỏ ghim tin nhắn" className="grid size-9 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--status-error)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => onUnpinMessage(pin.message_id)} title="Bỏ ghim" type="button">
+                      <Icon className="size-4" name="pin" />
+                    </button>
+                  ) : null}
+                </div>
+              );
+            }) : (
+              <div className="py-12 text-center">
+                <span className="mx-auto grid size-12 place-items-center rounded-full bg-[var(--surface-elevated)] text-[var(--text-secondary)]"><Icon className="size-5" name="pin" /></span>
+                <p className="mt-3 text-sm text-[var(--text-secondary)]">Chưa có tin nhắn nào được ghim.</p>
+              </div>
+            )}
           </section>
         ) : null}
 
         <div className="space-y-1">
-          <details className="group/details py-1" open>
-            <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between rounded-xl px-2 text-sm font-semibold text-[var(--foreground)] hover:bg-[var(--surface-elevated)]/60">
-              <span>Thông tin về đoạn chat</span>
-              <Icon className="size-4 rotate-90 text-[var(--text-secondary)] transition-transform group-open/details:rotate-[270deg]" name="chevron" />
-            </summary>
-            <div className="mt-1 space-y-1 pb-2">
-              <button
-                aria-expanded={isPinsExpanded}
-                className="flex min-h-11 w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left text-sm font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-                onClick={() => setIsPinsExpanded((expanded) => !expanded)}
-                type="button"
-              >
-                <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)] text-[var(--foreground)]">
-                  <Icon className="size-4" name="pin" />
-                </span>
-                <span className="min-w-0 flex-1">Xem tin nhắn đã ghim</span>
-                {pinnedMessages.length > 0 ? (
-                  <span className="rounded-full bg-[var(--surface-input)] px-2 py-0.5 text-xs tabular-nums text-[var(--text-secondary)]">
-                    {pinnedMessages.length}
-                  </span>
-                ) : null}
-              </button>
-              {isPinsExpanded ? (
-                <div className="max-h-52 space-y-1 overflow-y-auto rounded-xl bg-[var(--surface-elevated)]/45 p-2">
-                  {pinnedMessages.length > 0 ? (
-                    pinnedMessages.map((pin) => {
-                      const message = messagesById.get(pin.message_id) ?? pin.message;
-                      const folderName = message?.attachments?.find((att) => att.folder_name)?.folder_name;
-                      const preview = folderName
-                        ? `Thư mục: ${folderName}`
-                        : message?.body?.trim() || message?.attachments?.[0]?.file_name || "Tệp đính kèm";
-                      return (
-                        <button
-                          className="block w-full rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-                          key={pin.message_id}
-                          onClick={() => onNavigateToMessage(pin.message_id)}
-                          type="button"
-                        >
-                          <span className="block truncate text-xs font-medium text-[var(--foreground)]">
-                            <OpenMojiText text={preview} />
-                          </span>
-                          <span className="mt-0.5 block text-[11px] text-[var(--text-secondary)]">
-                            {formatMessageTime(pin.created_at)}
-                          </span>
-                        </button>
-                      );
-                    })
-                  ) : (
-                    <p className="px-2 py-2 text-xs text-[var(--text-secondary)]">
-                      Chưa có tin nhắn nào được ghim.
-                    </p>
-                  )}
-                </div>
-              ) : null}
-            </div>
-          </details>
 
-          <details className="group/details py-1" open>
-            <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between rounded-xl px-2 text-sm font-semibold text-[var(--foreground)] hover:bg-[var(--surface-elevated)]/60">
-              <span>Tùy chỉnh đoạn chat</span>
-              <Icon className="size-4 rotate-90 text-[var(--text-secondary)] transition-transform group-open/details:rotate-[270deg]" name="chevron" />
-            </summary>
-            <div className="mt-1 space-y-1 pb-2">
+          {rightPanelView === "customize" ? (
+          <section className="right-panel-view">
+            <div className="space-y-1 pb-2">
               {isGroup ? (
                 <>
                   <button
@@ -1046,14 +1317,11 @@ export function ConversationDetailsPanel({
                 </>
               )}
             </div>
-          </details>
+          </section>
+          ) : null}
 
-          {isGroup ? (
-            <details className="group/details py-1">
-              <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between rounded-xl px-2 text-sm font-semibold text-[var(--foreground)] hover:bg-[var(--surface-elevated)]/60">
-                <span>Thành viên trong đoạn chat ({members.length})</span>
-                <Icon className="size-4 rotate-90 text-[var(--text-secondary)] transition-transform group-open/details:rotate-[270deg]" name="chevron" />
-              </summary>
+          {rightPanelView === "members" && isGroup ? (
+            <section className="right-panel-view">
               <div className="mt-1 space-y-1 pb-2">
                 {members.map((member) => {
                   const presence = getPresenceForUser(presenceByUserId, presenceSynced, member.id);
@@ -1081,139 +1349,96 @@ export function ConversationDetailsPanel({
                   );
                 })}
               </div>
-            </details>
+            </section>
           ) : null}
 
-          <details className="group/details py-1" open>
-            <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between rounded-xl px-2 text-sm font-semibold text-[var(--foreground)] hover:bg-[var(--surface-elevated)]/60">
-              <span>{isGroup ? "File phương tiện, file và liên kết" : "File phương tiện và file"}</span>
-              <Icon className="size-4 rotate-90 text-[var(--text-secondary)] transition-transform group-open/details:rotate-[270deg]" name="chevron" />
-            </summary>
-            {activeSharedTab === null ? (
-              <div className="mt-1 space-y-1 pb-2">
-                <button
-                  className="flex min-h-11 w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left text-sm font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-                  onClick={() => setActiveSharedTab("media")}
-                  type="button"
-                >
-                  <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)] text-[var(--foreground)]">
-                    <Icon className="size-4" name="image" />
-                  </span>
-                  <span className="min-w-0 flex-1">File phương tiện</span>
-                  {mediaItems.length > 0 ? (
-                    <span className="text-xs tabular-nums text-[var(--text-secondary)]">{mediaItems.length}</span>
-                  ) : null}
-                </button>
-                <button
-                  className="flex min-h-11 w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left text-sm font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-                  onClick={() => setActiveSharedTab("files")}
-                  type="button"
-                >
-                  <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)] text-[var(--foreground)]">
-                    <Icon className="size-4" name="file" />
-                  </span>
-                  <span className="min-w-0 flex-1">File</span>
-                  {fileItems.length > 0 ? (
-                    <span className="text-xs tabular-nums text-[var(--text-secondary)]">{fileItems.length}</span>
-                  ) : null}
-                </button>
-                <button
-                  className="flex min-h-11 w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left text-sm font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-                  onClick={() => setActiveSharedTab("links")}
-                  type="button"
-                >
-                  <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)] text-[var(--foreground)]">
-                    <Icon className="size-4" name="link" />
-                  </span>
-                  <span className="min-w-0 flex-1">Liên kết</span>
-                  {sharedLinks.length > 0 ? (
-                    <span className="text-xs tabular-nums text-[var(--text-secondary)]">{sharedLinks.length}</span>
-                  ) : null}
-                </button>
-              </div>
-            ) : (
-              <div className="mt-1 pb-2">
-                <div className="mb-2 flex items-center gap-1 border-b border-[var(--border-subtle)] pb-2">
+          {rightPanelView === "media" ? (
+            <section aria-label="File phương tiện, file và liên kết" className="right-panel-view space-y-3">
+              <div aria-label="Loại nội dung chia sẻ" className="grid grid-cols-3 gap-1 rounded-xl bg-[var(--surface-elevated)] p-1" role="tablist">
+                {([
+                  ["media", "File phương tiện", "image"],
+                  ["files", "File", "file"],
+                  ["links", "Liên kết", "link"],
+                ] as const).map(([tab, label, icon]) => (
                   <button
-                    aria-label="Quay lại danh mục file"
-                    className="grid size-8 shrink-0 place-items-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)]"
-                    onClick={() => setActiveSharedTab(null)}
+                    aria-selected={activeSharedTab === tab}
+                    className={`flex min-h-10 min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-1 text-[10px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${activeSharedTab === tab ? "bg-[var(--active-surface)] text-[var(--foreground)]" : "text-[var(--text-secondary)] hover:text-[var(--foreground)]"}`}
+                    key={tab}
+                    onClick={() => setActiveSharedTab(tab)}
+                    role="tab"
                     type="button"
                   >
-                    <Icon className="size-4" name="back" />
+                    <span className="flex items-center gap-1"><Icon className="size-3.5" name={icon} />{label}</span>
+                    <span className="text-[9px] tabular-nums opacity-75">{tab === "media" ? mediaItems.length : tab === "files" ? fileItems.length : sharedLinks.length}</span>
                   </button>
-                  {([
-                    ["media", "Phương tiện"],
-                    ["files", "File"],
-                    ["links", "Liên kết"],
-                  ] as const).map(([tab, label]) => (
-                    <button
-                      aria-pressed={activeSharedTab === tab}
-                      className={`flex-1 rounded-lg px-2 py-1.5 text-xs font-medium ${activeSharedTab === tab ? "bg-[var(--active-surface)] text-[var(--foreground)]" : "text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)]"}`}
-                      key={tab}
-                      onClick={() => setActiveSharedTab(tab)}
-                      type="button"
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-                {activeSharedTab === "media" ? (
-                  <SharedMediaGallery
-                    items={mediaItems}
-                    onNavigateToMessage={onNavigateToMessage}
-                    onOpenAttachment={onOpenAttachment}
-                  />
-                ) : activeItems.length ? (
-                  <div className="max-h-60 space-y-1 overflow-y-auto">
-                    {activeItems.map((item, index) => (
-                      item.url ? (
-                        <a
-                          className="flex min-h-10 min-w-0 items-center gap-2.5 rounded-lg px-2 py-1 text-xs text-[var(--foreground)] hover:bg-[var(--surface-elevated)]"
-                          href={item.url.startsWith("www.") ? `https://${item.url}` : item.url}
-                          key={`${item.messageId}:${index}`}
-                          rel="noreferrer"
-                          target="_blank"
-                          title={item.label}
-                        >
-                          <Icon className="size-4 shrink-0 text-[var(--text-secondary)]" name="link" />
-                          <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                        </a>
-                      ) : (
-                        <button
-                          className="flex min-h-10 w-full min-w-0 items-center gap-2.5 rounded-lg px-2 py-1 text-left text-xs text-[var(--foreground)] hover:bg-[var(--surface-elevated)]"
-                          key={`${item.messageId}:${index}`}
-                          onClick={() => onNavigateToMessage(item.messageId)}
-                          title={item.label}
-                          type="button"
-                        >
-                          {item.attachment ? (
-                            <AttachmentFileBadge
-                              className="size-7 rounded-md text-[8px]"
-                              fileName={item.attachment.file_name}
-                              mimeType={item.attachment.mime_type}
-                            />
-                          ) : (
-                            <Icon className="size-4 shrink-0 text-[var(--text-secondary)]" name="image" />
-                          )}
-                          <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                        </button>
-                      )
-                    ))}
+                ))}
+              </div>
+
+              {activeSharedTab === "media" ? (
+                <SharedMediaGallery items={mediaItems} onNavigateToMessage={onNavigateToMessage} onOpenAttachment={onOpenAttachment} />
+              ) : activeSharedTab === "files" ? (
+                fileItems.length > 0 ? (
+                  <div className="max-h-[calc(100dvh-11rem)] space-y-1 overflow-y-auto">
+                    {[...fileItems].sort((first, second) => Date.parse(second.createdAt) - Date.parse(first.createdAt)).map(({ attachment, messageId, createdAt }) => {
+                      const sender = attachment.sender_id ? searchProfiles.get(attachment.sender_id) ?? null : null;
+                      const senderName = attachment.sender_id === currentUserId ? "Bạn" : sender?.display_name ?? "Thành viên";
+                      return (
+                        <SharedFileRow
+                          attachment={attachment}
+                          createdAt={createdAt}
+                          key={`${messageId}:${attachment.id}`}
+                          onNavigate={() => onNavigateToMessage(messageId)}
+                          sender={sender}
+                          senderName={senderName}
+                        />
+                      );
+                    })}
                   </div>
                 ) : (
-                  <p className="px-2 py-4 text-xs text-[var(--text-secondary)]">Chưa có nội dung được chia sẻ.</p>
-                )}
-              </div>
-            )}
-          </details>
+                  <div className="py-12 text-center text-sm text-[var(--text-secondary)]">Chưa có tệp được chia sẻ.</div>
+                )
+              ) : sharedLinks.length > 0 ? (
+                <div className="max-h-[calc(100dvh-11rem)] space-y-1 overflow-y-auto">
+                  {[...sharedLinks].sort((first, second) => Date.parse(second.createdAt) - Date.parse(first.createdAt)).map((item, index) => {
+                    const href = item.url.startsWith("www.") ? `https://${item.url}` : item.url;
+                    let domain = item.url;
+                    try { domain = new URL(href).hostname; } catch { /* Keep the original link label. */ }
+                    const sender = item.senderId ? searchProfiles.get(item.senderId) ?? null : null;
+                    const senderName = item.senderId === currentUserId ? "Bạn" : sender?.display_name ?? "Thành viên";
+                    return (
+                      <div className="flex min-w-0 items-center gap-2 rounded-xl px-2 py-2 hover:bg-[var(--surface-elevated)]" key={`${item.messageId}:${item.url}:${index}`}>
+                        <a className="flex min-w-0 flex-1 items-center gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" href={href} rel="noopener noreferrer" target="_blank" title={item.url}>
+                          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-[var(--surface-elevated)] text-[var(--accent)]"><Icon className="size-4" name="link" /></span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-semibold text-[var(--foreground)]">{domain}</span>
+                            <span className="block truncate text-xs text-[var(--text-secondary)]">{item.url}</span>
+                            <span className="mt-0.5 block truncate text-[10px] text-[var(--text-muted)]">{senderName} · {formatMessageTime(item.createdAt)}</span>
+                          </span>
+                        </a>
+                        <button aria-label="Đi tới tin nhắn chứa liên kết" className="grid size-9 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => onNavigateToMessage(item.messageId)} type="button"><Icon className="size-4" name="chevron" /></button>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="py-12 text-center text-sm text-[var(--text-secondary)]">Chưa có liên kết được chia sẻ.</div>
+              )}
+              {hasOlderMessages ? (
+                <button
+                  className="min-h-10 w-full rounded-xl bg-[var(--surface-elevated)] px-3 text-sm font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-wait disabled:opacity-60"
+                  disabled={isLoadingOlderMessages || !onLoadOlderMessages}
+                  onClick={() => void onLoadOlderMessages?.()}
+                  type="button"
+                >
+                  {isLoadingOlderMessages ? "Đang tải thêm…" : "Tải thêm nội dung"}
+                </button>
+              ) : null}
+              {olderMessagesError ? <p className="text-center text-xs text-[var(--status-error)]" role="alert">{olderMessagesError}</p> : null}
+            </section>
+          ) : null}
 
-          <details className="group/details py-1" open>
-            <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between rounded-xl px-2 text-sm font-semibold text-[var(--foreground)] hover:bg-[var(--surface-elevated)]/60">
-              <span>Quyền riêng tư và hỗ trợ</span>
-              <Icon className="size-4 rotate-90 text-[var(--text-secondary)] transition-transform group-open/details:rotate-[270deg]" name="chevron" />
-            </summary>
-            <div className="mt-1 space-y-1 pb-2">
+          {rightPanelView === "privacy" ? (
+            <section className="right-panel-view space-y-1">
               <button
                 className="flex min-h-11 w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
                 disabled={isSavingMute}
@@ -1275,13 +1500,10 @@ export function ConversationDetailsPanel({
                 </span>
                 <span>Xóa đoạn chat</span>
               </button>
-              <p className="px-2.5 pt-1 text-xs leading-5 text-[var(--text-secondary)]">
-                Cuộc gọi và tin nhắn chỉ hiển thị với thành viên trong đoạn chat.
-              </p>
-            </div>
-          </details>
+            </section>
+          ) : null}
 
-          {isGroup ? (
+          {rightPanelView === "privacy" && isGroup ? (
             <div className="pt-2">
               <button
                 className="flex min-h-12 w-full items-center gap-3 rounded-xl px-2.5 text-left text-sm font-semibold text-[var(--status-error)] transition-colors hover:bg-[var(--status-error)]/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-50"
@@ -1463,6 +1685,7 @@ export function ConversationDetailsPanel({
           </div>
         ) : null}
       </div>
-    </aside>
+      </aside>
+    </>
   );
 }
