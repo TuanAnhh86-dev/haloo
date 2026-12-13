@@ -43,6 +43,21 @@ export async function startHalooCall({
   if (!conversationId || !currentUserId) return;
   if (!isGroup && !participant.id) return;
   if (!isGroup && client && participant.id) {
+    const { data: canReceiveCall, error } = await client.rpc("can_receive_call", {
+      target_user_id: participant.id,
+    });
+    if (error) {
+      if (typeof window !== "undefined") {
+        window.alert("Không kiểm tra được quyền nhận cuộc gọi. Hãy áp dụng migration quyền riêng tư mới nhất rồi thử lại.");
+      }
+      return;
+    }
+    if (canReceiveCall !== true) {
+      if (typeof window !== "undefined") window.alert("Người này hiện không nhận cuộc gọi.");
+      return;
+    }
+  }
+  if (!isGroup && client && participant.id) {
     const blocked = await isBlockedBetweenUsers(client, currentUserId, participant.id);
     if (blocked) {
       if (typeof window !== "undefined") {

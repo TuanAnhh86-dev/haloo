@@ -445,7 +445,7 @@ export function ChatHome() {
 
   const handleIncomingMessageNotification = useCallback((notification: IncomingMessageNotification) => {
     if (appSettings.messageSoundEnabled) playMessageNotificationChime();
-    const preview = appSettings.showNotificationPreview ? notification.preview : "Tin nhắn mới";
+    const preview = "Tin nhắn mới";
 
     if (
       appSettings.browserNotificationsEnabled &&
@@ -480,7 +480,7 @@ export function ChatHome() {
         setIncomingToast(null);
       }, 4500);
     }
-  }, [appSettings.browserNotificationsEnabled, appSettings.messageSoundEnabled, appSettings.showNotificationPreview]);
+  }, [appSettings.browserNotificationsEnabled, appSettings.messageSoundEnabled]);
 
   const {
     currentUserId, currentProfile, isLoadingProfile, conversations, isLoadingConversations,
@@ -1350,7 +1350,7 @@ export function ChatHome() {
                 <div className="relative w-fit min-w-0 max-w-full">
                 <div
                   data-message-bubble="true"
-                  className={`${isAttachmentOnly || isCallLog ? "bg-transparent p-0" : isEmojiOnlyMessage ? "bg-transparent px-4 py-2.5 text-[var(--foreground)]" : "px-4 py-2.5 text-[var(--foreground)]"} ${
+                  className={`${isAttachmentOnly || isCallLog ? "bg-transparent p-0" : isEmojiOnlyMessage ? `bg-transparent py-2.5 text-[var(--foreground)] ${isOwnMessage ? "pl-4 pr-0" : "px-4"}` : "px-4 py-2.5 text-[var(--foreground)]"} ${
                     isAttachmentOnly || isEmojiOnlyMessage || isCallLog ? "" :
                     isOwnMessage
                       ? `rounded-[18px] bg-[var(--message-outgoing)] text-white ${
@@ -2425,7 +2425,7 @@ export function ChatHome() {
                   ) : null}
                   {!isLoadingConversations && !conversationListError && conversations.length === 0 ? (
                     <p className="px-3 py-5 text-sm leading-5 text-[var(--text-secondary)]">
-                      Chưa có đoạn chat. Tìm tên hoặc username để bắt đầu.
+                      Chưa có đoạn chat. Tìm bằng tên, username, email hoặc số điện thoại.
                     </p>
                   ) : null}
                 </div>
@@ -2666,6 +2666,13 @@ export function ChatHome() {
               aria-label="Lịch sử tin nhắn"
               data-message-scroll="true"
               className="chat-scrollbar flex h-full min-h-0 flex-col overflow-y-auto bg-[var(--chat-canvas)] px-3 py-4 sm:px-6 sm:py-6"
+              style={appSettings.useAvatarChatBackground && activeConversationView?.participant.avatar_url
+                ? {
+                    backgroundImage: `linear-gradient(var(--chat-wallpaper-overlay), var(--chat-wallpaper-overlay)), url(${JSON.stringify(activeConversationView.participant.avatar_url)})`,
+                    backgroundPosition: "center",
+                    backgroundSize: "cover",
+                  }
+                : undefined}
               onPointerMove={handleMessagePointerMove}
               onPointerLeave={clearHoveredMessageInteraction}
               onScroll={(event) => {
@@ -2749,7 +2756,7 @@ export function ChatHome() {
                   <p className="mt-2 max-w-sm text-sm leading-5 text-[var(--text-secondary)]">
                     {activeConversation
                       ? "Gửi lời chào đầu tiên nha !"
-                      : "Tìm tên hoặc username để bắt đầu trò chuyện."}
+                      : "Tìm bằng tên, username, email hoặc số điện thoại để bắt đầu trò chuyện."}
                   </p>
                 </div>
               ) : null}

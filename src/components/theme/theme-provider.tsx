@@ -2,25 +2,36 @@
 
 import { createContext, useCallback, useContext, useLayoutEffect, useSyncExternalStore } from "react";
 
-export type AppTheme = "dark" | "light";
+export type AppTheme = "dark" | "light" | "system";
 
-const ThemeContext = createContext<{ theme: AppTheme; setTheme: (theme: AppTheme) => void } | null>(null);
+const ThemeContext = createContext<{ theme: AppTheme; resolvedTheme: "dark" | "light"; setTheme: (theme: AppTheme) => void } | null>(null);
 const THEME_STORAGE_KEY = "haloo-theme";
 const SERVER_THEME_SNAPSHOT = "pending:dark";
 const themeSubscribers = new Set<() => void>();
 let sessionTheme: AppTheme | null = null;
 
+function readTheme(value: string | null): AppTheme {
+  return value === "light" || value === "dark" || value === "system" ? value : "system";
+}
+
+function resolveTheme(theme: AppTheme): "dark" | "light" {
+  if (theme !== "system") return theme;
+  return window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+}
+
 function applyTheme(theme: AppTheme) {
-  document.documentElement.dataset.theme = theme;
-  document.documentElement.style.colorScheme = theme;
+  const resolvedTheme = resolveTheme(theme);
+  document.documentElement.dataset.theme = resolvedTheme;
+  document.documentElement.dataset.themePreference = theme;
+  document.documentElement.style.colorScheme = resolvedTheme;
 }
 
 function getThemeSnapshot() {
   try {
-    const storedTheme = sessionTheme ?? (window.localStorage.getItem(THEME_STORAGE_KEY) === "light" ? "light" : "dark");
+    const storedTheme = sessionTheme ?? readTheme(window.localStorage.getItem(THEME_STORAGE_KEY));
     return `ready:${storedTheme}`;
   } catch {
-    return `ready:${sessionTheme ?? "dark"}`;
+    return `ready:${sessionTheme ?? "system"}`;
   }
 }
 
@@ -33,9 +44,15 @@ function subscribeToTheme(listener: () => void) {
     }
   };
   window.addEventListener("storage", handleStorage);
+  const media = window.matchMedia("(prefers-color-scheme: light)");
+  const handleSystemTheme = () => {
+    if (getThemeSnapshot() === "ready:system") listener();
+  };
+  media.addEventListener("change", handleSystemTheme);
   return () => {
     themeSubscribers.delete(listener);
     window.removeEventListener("storage", handleStorage);
+    media.removeEventListener("change", handleSystemTheme);
   };
 }
 
@@ -50,7 +67,10 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     () => SERVER_THEME_SNAPSHOT,
   );
   const isInitialized = themeSnapshot.startsWith("ready:");
-  const theme: AppTheme = themeSnapshot.endsWith(":light") ? "light" : "dark";
+  const theme = readTheme(themeSnapshot.slice("ready:".length));
+  const resolvedTheme = theme === "system" && typeof window !== "undefined"
+    ? (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark")
+    : theme === "light" ? "light" : "dark";
 
   useLayoutEffect(() => {
     if (!isInitialized) return;
@@ -68,7 +88,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     notifyThemeSubscribers();
   }, []);
 
-  return <ThemeContext.Provider value={{ theme, setTheme }}>{children}</ThemeContext.Provider>;
+  return <ThemeContext.Provider value={{ theme, resolvedTheme, setTheme }}>{children}</ThemeContext.Provider>;
 }
 
 export function useAppTheme() {

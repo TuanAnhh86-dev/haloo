@@ -12,6 +12,7 @@
   --surface-elevated: #2c2c2c;
   --surface-input: #252525;
   --chat-canvas: #191919;
+  --chat-wallpaper-overlay: rgb(25 25 25 / 78%);
   --active-surface: #303030;
   --message-incoming: #282828;
   --message-outgoing: #285b90;
@@ -86,6 +87,7 @@
   --surface-elevated: #e6e9ee;
   --surface-input: #f8f9fb;
   --chat-canvas: #f5f6f8;
+  --chat-wallpaper-overlay: rgb(245 246 248 / 84%);
   --active-surface: #dce7f5;
   --message-incoming: #e6e9ee;
   --message-outgoing: #3979c6;
@@ -733,20 +735,20 @@ button.motion-card {
 
 @media (max-height: 760px) {
   .account-profile-dialog-header {
-    height: 3rem;
+    height: 3.75rem;
   }
 
   .account-profile-dialog-cover {
-    height: clamp(10rem, 26dvh, 10.625rem);
+    height: clamp(6.5rem, 16dvh, 8rem);
   }
 
   .account-profile-dialog-identity {
-    min-height: 5.5rem;
-    padding-bottom: 0.5rem;
+    min-height: 6.25rem;
+    padding-bottom: 0.75rem;
   }
 
   .account-profile-dialog-identity h3 {
-    font-size: 1.25rem;
+    font-size: 1.125rem;
   }
 
   .account-profile-dialog-identity > div:first-child {
@@ -768,11 +770,7 @@ button.motion-card {
   }
 
   .account-profile-dialog-content {
-    padding: 0.75rem 1.25rem;
-  }
-
-  .account-profile-dialog-content > h3 {
-    font-size: 1.25rem;
+    padding: 1rem;
   }
 
   .account-profile-dialog-content dl {
@@ -791,15 +789,6 @@ button.motion-card {
     line-height: 1.125rem;
   }
 
-  .account-profile-dialog-content > div {
-    margin-top: 0.75rem;
-    padding-top: 0.5rem;
-  }
-
-  .account-profile-dialog-content > div > button {
-    min-height: 2.5rem;
-    font-size: 1rem;
-  }
 }
 
 [data-message-interaction][data-hovered="true"] [data-message-hover-control] {

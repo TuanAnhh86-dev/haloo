@@ -907,7 +907,7 @@ export function ConversationDetailsPanel({
         aria-label="Thông tin và tùy chỉnh đoạn chat"
         className="right-panel-shell absolute inset-y-0 right-0 z-50 flex h-full min-h-0 w-full max-w-[360px] flex-col border-l border-[var(--border-subtle)] bg-[var(--surface-panel)] shadow-2xl max-xl:w-[min(420px,100%)] max-xl:max-w-full xl:relative xl:inset-auto xl:z-auto xl:w-[340px] xl:max-w-[34vw] xl:shrink-0 xl:rounded-none xl:border-y-0 xl:border-r-0 xl:shadow-none"
       >
-      <header className="flex min-h-14 shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] px-3 py-2">
+      <header className="relative z-10 flex min-h-14 shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 py-2">
         {rightPanelView !== "main" ? (
           <button
             aria-label="Quay lại thông tin đoạn chat"
@@ -937,10 +937,10 @@ export function ConversationDetailsPanel({
         </button>
       </header>
 
-      <div className="chat-scrollbar flex min-h-0 flex-1 flex-col overflow-hidden px-4">
+      <div className={`flex min-h-0 flex-1 flex-col overflow-hidden ${rightPanelView === "main" ? "" : "px-4"}`}>
         {rightPanelView === "main" ? (
-          <div className="right-panel-view chat-scrollbar min-h-0 flex-1 overflow-y-auto pb-6">
-        <div className="flex flex-col items-center py-6 text-center">
+          <div className="right-panel-view chat-scrollbar min-h-0 flex-1 overflow-y-auto px-4 pb-6 pt-6">
+        <div className="flex flex-col items-center text-center">
           <ConversationAvatar
             className="size-24 text-3xl"
             isGroup={isGroup}

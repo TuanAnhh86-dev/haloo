@@ -3,17 +3,21 @@ export type MessageFontSize = "small" | "medium" | "large";
 export type AppSettings = {
   messageSoundEnabled: boolean;
   browserNotificationsEnabled: boolean;
-  showNotificationPreview: boolean;
   sendOnEnter: boolean;
   messageFontSize: MessageFontSize;
+  language: "vi" | "en";
+  showReadReceipts: boolean;
+  useAvatarChatBackground: boolean;
 };
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   messageSoundEnabled: true,
   browserNotificationsEnabled: false,
-  showNotificationPreview: true,
   sendOnEnter: true,
   messageFontSize: "medium",
+  language: "vi",
+  showReadReceipts: true,
+  useAvatarChatBackground: false,
 };
 
 const STORAGE_KEY = "haloo.app-settings.v1";
@@ -31,15 +35,19 @@ function normalizeSettings(value: unknown): AppSettings {
     browserNotificationsEnabled: typeof candidate.browserNotificationsEnabled === "boolean"
       ? candidate.browserNotificationsEnabled
       : DEFAULT_APP_SETTINGS.browserNotificationsEnabled,
-    showNotificationPreview: typeof candidate.showNotificationPreview === "boolean"
-      ? candidate.showNotificationPreview
-      : DEFAULT_APP_SETTINGS.showNotificationPreview,
     sendOnEnter: typeof candidate.sendOnEnter === "boolean"
       ? candidate.sendOnEnter
       : DEFAULT_APP_SETTINGS.sendOnEnter,
     messageFontSize: candidate.messageFontSize === "small" || candidate.messageFontSize === "large"
       ? candidate.messageFontSize
       : "medium",
+    language: candidate.language === "en" ? "en" : "vi",
+    showReadReceipts: typeof candidate.showReadReceipts === "boolean"
+      ? candidate.showReadReceipts
+      : DEFAULT_APP_SETTINGS.showReadReceipts,
+    useAvatarChatBackground: typeof candidate.useAvatarChatBackground === "boolean"
+      ? candidate.useAvatarChatBackground
+      : DEFAULT_APP_SETTINGS.useAvatarChatBackground,
   };
 }
 
@@ -49,6 +57,7 @@ function loadStoredSettings() {
   try {
     const storedValue = window.localStorage.getItem(STORAGE_KEY);
     if (storedValue) cachedSettings = normalizeSettings(JSON.parse(storedValue));
+    document.documentElement.lang = cachedSettings.language;
   } catch {
     // Keep the in-memory defaults when browser storage is unavailable or invalid.
   }
@@ -90,6 +99,7 @@ export function updateAppSettings(patch: Partial<AppSettings>) {
   const nextSettings = normalizeSettings({ ...loadStoredSettings(), ...patch });
   cachedSettings = nextSettings;
   hasLoadedStorage = true;
+  if (typeof document !== "undefined") document.documentElement.lang = nextSettings.language;
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(nextSettings));
   } catch {

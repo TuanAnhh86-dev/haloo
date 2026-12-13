@@ -73,6 +73,9 @@ import { loadQuickReactions, saveQuickReactions as persistQuickReactions } from 
 import { PROFILE_UPDATED_EVENT, type ProfileUpdate } from "@/lib/auth/profile-events";
 import { saveChatAttachments } from "@/lib/chat/save-chat-attachments";
 import { getMessageReactions, replaceConversationReactions, updateMessageReactions } from "@/lib/chat/message-reaction-store";
+import { useAppSettings } from "@/hooks/use-app-settings";
+import { updateAppSettings } from "@/lib/chat/app-settings";
+import { loadUserPrivacySettings } from "@/lib/chat/privacy-settings";
 import type { BlockStatus, ChatAttachment, ChatMessage, Conversation, RealtimeStatus, UserProfile } from "@/types/chat";
 
 export type IncomingMessageNotification = {
@@ -123,6 +126,11 @@ function keepMessagesAfterClearTime(messages: ChatMessage[], clearedAt: string |
 export function useChatController(options?: {
   onIncomingMessageNotification?: (notification: IncomingMessageNotification) => void;
 }) {
+  const appSettings = useAppSettings();
+  const showReadReceiptsRef = useRef(appSettings.showReadReceipts);
+  useEffect(() => {
+    showReadReceiptsRef.current = appSettings.showReadReceipts;
+  }, [appSettings.showReadReceipts]);
   const onIncomingMessageNotificationRef = useRef(options?.onIncomingMessageNotification);
   useEffect(() => {
     onIncomingMessageNotificationRef.current = options?.onIncomingMessageNotification;
@@ -501,12 +509,13 @@ export function useChatController(options?: {
 
   useEffect(() => {
     if (!isThreadOpen || !activeId || !currentUserId) return;
+    if (!appSettings.showReadReceipts) return;
     const latestMessage = loadedMessagesRef.current?.at(-1);
     if (!latestMessage) return;
     const client = createClient();
     if (!client) return;
     void markConversationRead(client, activeId, currentUserId, latestMessage.created_at);
-  }, [activeId, currentUserId, isThreadOpen]);
+  }, [activeId, appSettings.showReadReceipts, currentUserId, isThreadOpen]);
 
   useEffect(() => {
     function retryStagedAttachmentCleanup() {
@@ -600,6 +609,18 @@ export function useChatController(options?: {
       authListener.subscription.unsubscribe();
     };
   }, []);
+
+  useEffect(() => {
+    if (!currentUserId) return;
+    const client = createClient();
+    if (!client) return;
+    let active = true;
+    void loadUserPrivacySettings(client, currentUserId).then(({ settings, error }) => {
+      if (!active || error) return;
+      updateAppSettings({ showReadReceipts: settings.show_read_receipts });
+    });
+    return () => { active = false; };
+  }, [currentUserId]);
 
   useEffect(() => {
     if (!currentUserId) return;
@@ -1144,39 +1165,18 @@ export function useChatController(options?: {
       setSearchError(null);
       setSearchResults([]);
 
-      const pattern = `${searchTerm}%`;
-      const [nameResult, usernameResult] = await Promise.all([
-        client
-          .from("profiles")
-          .select("id, username, display_name, avatar_url")
-          .neq("id", currentUserId)
-          .ilike("display_name", pattern)
-          .order("display_name")
-          .limit(8),
-        client
-          .from("profiles")
-          .select("id, username, display_name, avatar_url")
-          .neq("id", currentUserId)
-          .ilike("username", pattern)
-          .order("username")
-          .limit(8),
-      ]);
+      const { data, error } = await client.rpc("search_people", { search_term: searchTerm });
 
       if (!isActive) return;
 
-      if (nameResult.error || usernameResult.error) {
-        setSearchError("Không tìm kiếm được người dùng. Hãy kiểm tra bảng profiles và quyền RLS.");
+      if (error) {
+        setSearchError("Không tìm kiếm được người dùng. Hãy áp dụng migration quyền riêng tư mới nhất trên Supabase.");
         setSearchResults([]);
         setIsSearching(false);
         return;
       }
 
-      const uniqueProfiles = new Map<string, UserProfile>();
-      for (const profile of [...(nameResult.data ?? []), ...(usernameResult.data ?? [])]) {
-        uniqueProfiles.set(profile.id, profile as UserProfile);
-      }
-
-      setSearchResults([...uniqueProfiles.values()].slice(0, 12));
+      setSearchResults(((data ?? []) as UserProfile[]).slice(0, 12));
       setIsSearching(false);
     }, 250);
 
@@ -1271,7 +1271,7 @@ export function useChatController(options?: {
       }
       void markMessagesDelivered(client, visibleRecentMessages, conversationId, userId);
       const latestMessage = visibleRecentMessages[visibleRecentMessages.length - 1];
-      if (isThreadOpenRef.current && latestMessage) {
+      if (showReadReceiptsRef.current && isThreadOpenRef.current && latestMessage) {
         void markConversationRead(
           client,
           conversationId,
@@ -1362,7 +1362,7 @@ export function useChatController(options?: {
         );
         void markMessagesDelivered(client, newMessages, conversationId, userId);
         const latestMessage = visibleRecentMessages[visibleRecentMessages.length - 1];
-        if (isThreadOpenRef.current && latestMessage) {
+        if (showReadReceiptsRef.current && isThreadOpenRef.current && latestMessage) {
           void markConversationRead(
             client,
             conversationId,
@@ -1514,7 +1514,7 @@ export function useChatController(options?: {
             ];
           });
           if (incomingMessage.sender_id !== userId) {
-            if (isThreadOpenRef.current) {
+            if (showReadReceiptsRef.current && isThreadOpenRef.current) {
               void markConversationRead(
                 client,
                 conversationId,
@@ -3379,7 +3379,9 @@ export function useChatController(options?: {
 
     if (error || typeof data !== "string") {
       setConversationError(
-        "Chưa tạo được đoạn chat. Kiểm tra RPC get_or_create_direct_conversation đã có trên Supabase.",
+        error?.code === "42501"
+          ? "Người này chỉ nhận tin nhắn từ bạn bè hoặc người đã từng trò chuyện."
+          : "Chưa tạo được đoạn chat. Kiểm tra RPC get_or_create_direct_conversation và migration mới nhất trên Supabase.",
       );
       setOpeningUserId(null);
       return;
@@ -4050,6 +4052,7 @@ export function useChatController(options?: {
 
   const seenUserIdsByMessageId = useMemo(() => {
     const byMessageId: Record<string, string[]> = {};
+    if (!appSettings.showReadReceipts) return byMessageId;
     const readerTimestamps: Array<[string, number]> = [];
     for (const [readerId, readAt] of Object.entries(memberReadAtByUserId)) {
       if (!readAt || readerId === currentUserId) continue;
@@ -4086,12 +4089,12 @@ export function useChatController(options?: {
       }
     }
     return byMessageId;
-  }, [currentUserId, memberReadAtByUserId, messages]);
+  }, [appSettings.showReadReceipts, currentUserId, memberReadAtByUserId, messages]);
 
   const recipientReadTimestamp = recipientLastReadAt
     ? Date.parse(recipientLastReadAt)
     : Number.NaN;
-  const seenMessageId = Number.isNaN(recipientReadTimestamp)
+  const seenMessageId = !appSettings.showReadReceipts || Number.isNaN(recipientReadTimestamp)
     ? null
     : [...messages]
         .reverse()
