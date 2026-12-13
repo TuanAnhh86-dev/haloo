@@ -195,33 +195,41 @@ $$;
 revoke all on function public.get_or_create_direct_conversation(uuid) from public, anon;
 grant execute on function public.get_or_create_direct_conversation(uuid) to authenticated;
 
-create or replace function public.can_receive_call(target_user_id uuid)
+create or replace function public.can_start_conversation_call(target_conversation_id uuid)
 returns boolean
 language sql
 stable
 security definer
 set search_path = ''
 as $$
-  select target_user_id is not null
-    and target_user_id <> (select auth.uid())
-    and private.user_allows_calls(target_user_id)
-    and not private.is_user_blocked_between((select auth.uid()), target_user_id)
-    and exists (
-      select 1
-      from public.conversations as conversation
-      join public.conversation_members as caller_member
-        on caller_member.conversation_id = conversation.id
-       and caller_member.user_id = (select auth.uid())
-      join public.conversation_members as target_member
-        on target_member.conversation_id = conversation.id
-       and target_member.user_id = target_user_id
-      where conversation.kind = 'direct'
-        and conversation.dissolved_at is null
-    );
+  select exists (
+    select 1
+    from public.conversations as conversation
+    where conversation.id = target_conversation_id
+      and conversation.dissolved_at is null
+      and exists (
+        select 1 from public.conversation_members as caller
+        where caller.conversation_id = conversation.id
+          and caller.user_id = (select auth.uid())
+      )
+      and not exists (
+        select 1 from public.conversation_members as recipient
+        where recipient.conversation_id = conversation.id
+          and recipient.user_id <> (select auth.uid())
+          and not private.user_allows_calls(recipient.user_id)
+      )
+      and (
+        conversation.kind <> 'direct'
+        or not private.is_user_blocked_between(
+          conversation.direct_user_low,
+          conversation.direct_user_high
+        )
+      )
+  );
 $$;
 
-revoke all on function public.can_receive_call(uuid) from public, anon;
-grant execute on function public.can_receive_call(uuid) to authenticated;
+revoke all on function public.can_start_conversation_call(uuid) from public, anon;
+grant execute on function public.can_start_conversation_call(uuid) to authenticated;
 
 create or replace function public.search_people(search_term text)
 returns table (
@@ -292,7 +300,11 @@ create policy user_call_send_signals
         pg_catalog.split_part(realtime.topic(), ':', 2)::uuid
       )
       and (
-        realtime.messages.payload #>> '{payload,type}' <> 'invite'
+        coalesce(
+          realtime.messages.payload #>> '{payload,type}',
+          realtime.messages.payload ->> 'type',
+          ''
+        ) <> 'invite'
         or private.user_allows_calls(pg_catalog.split_part(realtime.topic(), ':', 2)::uuid)
       )
       and not private.is_user_blocked_between(
@@ -304,20 +316,38 @@ create policy user_call_send_signals
         pg_catalog.split_part(realtime.topic(), ':', 2)::uuid
       )
       and (
-        realtime.messages.payload #>> '{payload,type}' <> 'invite'
+        coalesce(
+          realtime.messages.payload #>> '{payload,type}',
+          realtime.messages.payload ->> 'type',
+          ''
+        ) <> 'invite'
         or exists (
-        select 1
-        from public.conversations as conversation
-        join public.conversation_members as recipient
-          on recipient.conversation_id = conversation.id
-         and recipient.user_id <> (select auth.uid())
-        where conversation.id = pg_catalog.split_part(realtime.topic(), ':', 2)::uuid
-          and conversation.kind = 'direct'
-          and recipient.user_id::text = coalesce(
-            realtime.messages.payload #>> '{payload,to}',
-            recipient.user_id::text
-          )
-          and private.user_allows_calls(recipient.user_id)
+          select 1
+          from public.conversations as conversation
+          join public.conversation_members as recipient
+            on recipient.conversation_id = conversation.id
+           and recipient.user_id <> (select auth.uid())
+          where conversation.id = pg_catalog.split_part(realtime.topic(), ':', 2)::uuid
+            and conversation.kind = 'direct'
+            and recipient.user_id::text = coalesce(
+              realtime.messages.payload #>> '{payload,to}',
+              realtime.messages.payload ->> 'to',
+              recipient.user_id::text
+            )
+            and private.user_allows_calls(recipient.user_id)
+        )
+        or exists (
+          select 1
+          from public.conversations as conversation
+          where conversation.id = pg_catalog.split_part(realtime.topic(), ':', 2)::uuid
+            and conversation.kind = 'group'
+            and not exists (
+              select 1
+              from public.conversation_members as recipient
+              where recipient.conversation_id = conversation.id
+                and recipient.user_id <> (select auth.uid())
+                and not private.user_allows_calls(recipient.user_id)
+            )
         )
       )
       else false

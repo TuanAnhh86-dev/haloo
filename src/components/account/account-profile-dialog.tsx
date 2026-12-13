@@ -211,7 +211,7 @@ export function AccountProfileDialog({
             <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[var(--accent)]">Hồ sơ Haloo</p>
             <h2 className="mt-0.5 text-lg font-semibold sm:text-xl" id="profile-dialog-heading">Thông tin cá nhân</h2>
           </div>
-          <button aria-label="Đóng thông tin tài khoản" className="grid size-10 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-white/5 hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={closeWithAnimation} type="button"><span aria-hidden="true" className="text-4xl font-light leading-none">×</span></button>
+          <button aria-label="Đóng thông tin tài khoản" className="grid size-10 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={closeWithAnimation} type="button"><span aria-hidden="true" className="text-4xl font-light leading-none">×</span></button>
         </header>
 
         <div className="account-profile-dialog-scroll min-h-0 flex-1 overflow-y-auto bg-[var(--background)]">
@@ -226,7 +226,7 @@ export function AccountProfileDialog({
             {profile ? <ProfilePhotoEditor onFeedback={(feedback) => { setError(feedback.error ?? null); setNotice(feedback.notice ?? null); }} profile={{ ...profile, display_name: displayName }} /> : <div className="-mt-14 size-24 rounded-full bg-[var(--surface-panel)] sm:size-32" />}
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2">
               <h3 className="break-words text-xl font-semibold tracking-tight sm:text-[27px]">{displayName || "Người dùng"}</h3>
-              <button aria-label="Đổi tên hiển thị" className="grid size-9 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-white/5 hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => { setNameDraft(displayName); setIsEditingName((value) => !value); setError(null); }} type="button"><Icon className="size-5" name="compose" /></button>
+              <button aria-label="Đổi tên hiển thị" className="grid size-9 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => { setNameDraft(displayName); setIsEditingName((value) => !value); setError(null); }} type="button"><Icon className="size-5" name="compose" /></button>
               {presence && presence.status !== "unknown" ? (
                 <PresenceLabel
                   className="w-full text-sm text-[var(--text-secondary)]"
@@ -238,7 +238,7 @@ export function AccountProfileDialog({
                 <span className="truncate">{profile?.username ? `@${profile.username}` : profile?.id ?? ""}</span>
                 {profile ? <button aria-label="Sao chép tên người dùng hoặc ID" className="grid size-7 shrink-0 place-items-center rounded-full hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => void copyProfileHandle()} title="Sao chép" type="button"><Icon className="size-3.5" name="copy" /></button> : null}
               </div>
-              {isEditingName ? <form className="mt-2 flex w-full gap-2" onSubmit={(event) => void saveName(event)}><input aria-label="Tên hiển thị" autoFocus className="min-h-10 min-w-0 flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-input)] px-3 outline-none focus:border-[var(--focus-ring)]" maxLength={40} minLength={2} onChange={(event) => setNameDraft(event.target.value)} value={nameDraft} /><button className="rounded-lg bg-[var(--accent)] px-3 text-sm font-medium text-[#101010] disabled:opacity-50" disabled={busy} type="submit">Lưu tên</button></form> : null}
+              {isEditingName ? <form className="mt-2 flex w-full gap-2" onSubmit={(event) => void saveName(event)}><input aria-label="Tên hiển thị" autoFocus className="min-h-10 min-w-0 flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-input)] px-3 outline-none focus:border-[var(--focus-ring)]" maxLength={40} minLength={2} onChange={(event) => setNameDraft(event.target.value)} value={nameDraft} /><button className="rounded-lg bg-[var(--accent-strong)] px-3 text-sm font-medium text-white disabled:opacity-50" disabled={busy} type="submit">Lưu tên</button></form> : null}
             </div>
           </section>
 
