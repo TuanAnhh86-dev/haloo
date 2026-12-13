@@ -91,7 +91,7 @@ export function ProfilePhotoEditor({
     <div className="relative z-10 flex shrink-0 flex-col items-center gap-2">
       <div className="relative">
         <ProfileAvatar
-          className="size-16 border-4 border-[var(--surface-panel)] text-xl shadow-sm sm:size-20 sm:text-2xl"
+          className="size-20 border-4 border-[var(--surface-panel)] text-2xl shadow-sm sm:size-24 sm:text-3xl"
           profile={{ ...profile, avatar_url: previewUrl ?? avatarUrl }}
         />
         {previewUrl ? <span className="absolute inset-0 rounded-full border-4 border-[var(--accent)]" title="Ảnh xem trước" /> : null}
@@ -108,13 +108,13 @@ export function ProfilePhotoEditor({
         />
         <button
           aria-label="Chọn ảnh đại diện mới"
-          className="absolute bottom-0 right-0 grid size-7 place-items-center rounded-full border-2 border-[var(--surface-panel)] bg-[var(--surface-elevated)] text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60 sm:size-8"
+          className="absolute bottom-0 right-0 grid size-8 place-items-center rounded-full border-2 border-[var(--surface-panel)] bg-[var(--surface-elevated)] text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60 sm:size-9"
           disabled={isUploading}
           onClick={() => inputRef.current?.click()}
           title="Chọn ảnh đại diện"
           type="button"
         >
-          <Icon className="size-3.5 sm:size-4" name="camera" />
+          <Icon className="size-4" name="camera" />
         </button>
       </div>
       {selectedFile ? (

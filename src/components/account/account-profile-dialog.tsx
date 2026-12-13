@@ -239,14 +239,14 @@ export function AccountProfileDialog({
           </p>
         </div>
       ) : null}
-      <section aria-labelledby="profile-dialog-heading" aria-modal="true" className="account-profile-dialog chat-scrollbar max-h-[85vh] w-full max-w-[640px] overflow-y-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--background)] text-[var(--foreground)] shadow-2xl" data-motion-closing={isClosing || undefined} role="dialog">
+      <section aria-labelledby="profile-dialog-heading" aria-modal="true" className="account-profile-dialog chat-scrollbar max-h-[90vh] w-full max-w-[530px] overflow-y-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--background)] text-[var(--foreground)] shadow-2xl" data-motion-closing={isClosing || undefined} role="dialog">
         <header className="account-profile-dialog-header sticky top-0 z-30 flex min-h-14 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] px-4 sm:px-6">
-          <h2 className="text-lg font-semibold" id="profile-dialog-heading">Thông tin cá nhân</h2>
+          <h2 className="text-lg font-semibold" id="profile-dialog-heading">Thông tin tài khoản</h2>
           <button aria-label="Đóng thông tin tài khoản" className="grid size-10 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={closeWithAnimation} type="button"><span aria-hidden="true" className="text-4xl font-light leading-none">×</span></button>
         </header>
 
         <div className="min-w-0 bg-[var(--background)]">
-          <div className="account-profile-dialog-cover group relative h-32 overflow-hidden sm:h-40">
+          <div className="account-profile-dialog-cover group relative h-40 overflow-hidden sm:h-56">
             <Image
               alt="Ảnh bìa hồ sơ"
               className="object-cover"
@@ -262,11 +262,11 @@ export function AccountProfileDialog({
             </button>
           </div>
 
-          <section className="account-profile-dialog-identity relative z-10 mx-4 -mt-3 flex min-w-0 items-center gap-3 sm:mx-6 sm:-mt-4 sm:gap-4">
-            {profile ? <ProfilePhotoEditor onFeedback={(feedback) => { setError(feedback.error ?? null); setNotice(feedback.notice ?? null); }} profile={{ ...profile, display_name: displayName }} /> : <div className="size-16 shrink-0 rounded-full border-4 border-[var(--surface-panel)] bg-[var(--surface-elevated)] sm:size-20" />}
+          <section className="account-profile-dialog-identity relative z-10 mx-4 -mt-3 flex min-w-0 items-center gap-3 sm:mx-6 sm:-mt-3 sm:gap-4">
+            {profile ? <ProfilePhotoEditor onFeedback={(feedback) => { setError(feedback.error ?? null); setNotice(feedback.notice ?? null); }} profile={{ ...profile, display_name: displayName }} /> : <div className="size-20 shrink-0 rounded-full border-4 border-[var(--surface-panel)] bg-[var(--surface-elevated)] sm:size-24" />}
             <div className="min-w-0 flex-1">
               <div className="flex min-w-0 items-center gap-1">
-                <h3 className="min-w-0 break-words text-2xl font-semibold tracking-tight sm:text-3xl">{displayName || "Người dùng"}</h3>
+                <h3 className="min-w-0 break-words text-xl font-semibold tracking-tight sm:text-2xl">{displayName || "Người dùng"}</h3>
                 <button aria-label="Đổi tên hiển thị" className="grid size-9 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-10" onClick={() => { setNameDraft(displayName); setIsEditingName((value) => !value); setError(null); }} type="button"><Icon className="size-4 sm:size-5" name="compose" /></button>
               </div>
               {isEditingName ? (
@@ -291,7 +291,7 @@ export function AccountProfileDialog({
           </section>
 
           <section aria-busy={isLoadingDetails} className="account-profile-dialog-content mx-4 mb-3 mt-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-3 sm:mx-6 sm:p-4">
-            <h3 className="sr-only">Chi tiết hồ sơ</h3>
+            <h3 className="mb-1 text-base font-semibold">Thông tin cá nhân</h3>
             {isEditing ? (
               <form className="mt-4 space-y-4" noValidate onSubmit={(event) => void saveDetails(event)}>
                 <label className="block text-sm font-medium" htmlFor="profile-bio">Tiểu sử
@@ -382,7 +382,7 @@ export function AccountProfileDialog({
 
 function Detail({ label, value }: { label: string; value: string }) {
   return (
-    <div className="grid grid-cols-[6.5rem_minmax(0,1fr)] items-start gap-3 py-2 first:pt-2 last:pb-2 sm:grid-cols-[8rem_minmax(0,1fr)] sm:gap-5">
+    <div className="grid grid-cols-[6.5rem_minmax(0,1fr)] items-start gap-3 py-1 first:pt-1 last:pb-1 sm:grid-cols-[8rem_minmax(0,1fr)] sm:gap-5">
       <dt className="text-sm text-[var(--text-secondary)]">{label}</dt>
       <dd className="min-w-0 break-words whitespace-pre-wrap text-sm text-[var(--foreground)]">{value}</dd>
     </div>
