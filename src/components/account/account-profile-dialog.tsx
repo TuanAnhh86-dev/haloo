@@ -246,7 +246,7 @@ export function AccountProfileDialog({
         </header>
 
         <div className="min-w-0 bg-[var(--background)]">
-          <div className="account-profile-dialog-cover group relative h-48 overflow-hidden sm:h-72">
+          <div className="account-profile-dialog-cover group relative h-32 overflow-hidden sm:h-40">
             <Image
               alt="Ảnh bìa hồ sơ"
               className="object-cover"
@@ -262,8 +262,8 @@ export function AccountProfileDialog({
             </button>
           </div>
 
-          <section className="account-profile-dialog-identity relative z-10 mx-4 -mt-5 flex min-w-0 items-center gap-3 sm:mx-6 sm:-mt-6 sm:gap-4">
-            {profile ? <ProfilePhotoEditor onFeedback={(feedback) => { setError(feedback.error ?? null); setNotice(feedback.notice ?? null); }} profile={{ ...profile, display_name: displayName }} /> : <div className="size-20 shrink-0 rounded-full border-4 border-[var(--surface-panel)] bg-[var(--surface-elevated)] sm:size-28" />}
+          <section className="account-profile-dialog-identity relative z-10 mx-4 -mt-3 flex min-w-0 items-center gap-3 sm:mx-6 sm:-mt-4 sm:gap-4">
+            {profile ? <ProfilePhotoEditor onFeedback={(feedback) => { setError(feedback.error ?? null); setNotice(feedback.notice ?? null); }} profile={{ ...profile, display_name: displayName }} /> : <div className="size-16 shrink-0 rounded-full border-4 border-[var(--surface-panel)] bg-[var(--surface-elevated)] sm:size-20" />}
             <div className="min-w-0 flex-1">
               <div className="flex min-w-0 items-center gap-1">
                 <h3 className="min-w-0 break-words text-2xl font-semibold tracking-tight sm:text-3xl">{displayName || "Người dùng"}</h3>
@@ -290,8 +290,8 @@ export function AccountProfileDialog({
             </div>
           </section>
 
-          <section aria-busy={isLoadingDetails} className="account-profile-dialog-content mx-4 mb-5 mt-5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-4 sm:mx-6 sm:p-5">
-            <h3 className="text-base font-semibold">Chi tiết hồ sơ</h3>
+          <section aria-busy={isLoadingDetails} className="account-profile-dialog-content mx-4 mb-3 mt-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-3 sm:mx-6 sm:p-4">
+            <h3 className="sr-only">Chi tiết hồ sơ</h3>
             {isEditing ? (
               <form className="mt-4 space-y-4" noValidate onSubmit={(event) => void saveDetails(event)}>
                 <label className="block text-sm font-medium" htmlFor="profile-bio">Tiểu sử
@@ -363,7 +363,7 @@ export function AccountProfileDialog({
                 </div>
               </form>
             ) : (
-              <dl className="mt-2 divide-y divide-[var(--border-subtle)]">
+              <dl className="divide-y divide-[var(--border-subtle)]">
                 <Detail label="Tiểu sử" value={details.bio || loadingLabel} />
                 <Detail label="Email" value={email || loadingLabel} />
                 <Detail label="Giới tính" value={details.gender || loadingLabel} />
@@ -372,8 +372,7 @@ export function AccountProfileDialog({
                 <Detail label="Ngày tham gia" value={profile?.created_at ? new Intl.DateTimeFormat("vi-VN", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(profile.created_at)) : loadingLabel} />
               </dl>
             )}
-            <p className="mt-4 text-xs leading-5 text-[var(--text-secondary)]">Thông tin cá nhân hiển thị theo quyền riêng tư và chính sách tài khoản của bạn.</p>
-            {!isEditing ? <div className="mt-4 border-t border-[var(--border-subtle)] pt-4"><button className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-[var(--active-surface)] text-sm font-semibold transition hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-wait disabled:opacity-60" disabled={isLoadingDetails} onClick={() => { setIsEditing(true); setError(null); setNotice(null); }} type="button"><Icon className="size-4" name="compose" />{isLoadingDetails ? "Đang tải…" : "Chỉnh sửa thông tin"}</button></div> : null}
+            {!isEditing ? <div className="mt-3 border-t border-[var(--border-subtle)] pt-3"><button className="flex min-h-10 w-full items-center justify-center gap-2 rounded-xl bg-[var(--active-surface)] text-sm font-semibold transition hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-wait disabled:opacity-60" disabled={isLoadingDetails} onClick={() => { setIsEditing(true); setError(null); setNotice(null); }} type="button"><Icon className="size-4" name="compose" />{isLoadingDetails ? "Đang tải…" : "Chỉnh sửa thông tin"}</button></div> : null}
           </section>
         </div>
       </section>
@@ -383,7 +382,7 @@ export function AccountProfileDialog({
 
 function Detail({ label, value }: { label: string; value: string }) {
   return (
-    <div className="grid grid-cols-[6.5rem_minmax(0,1fr)] items-start gap-3 py-3 first:pt-3 last:pb-3 sm:grid-cols-[8rem_minmax(0,1fr)] sm:gap-5">
+    <div className="grid grid-cols-[6.5rem_minmax(0,1fr)] items-start gap-3 py-2 first:pt-2 last:pb-2 sm:grid-cols-[8rem_minmax(0,1fr)] sm:gap-5">
       <dt className="text-sm text-[var(--text-secondary)]">{label}</dt>
       <dd className="min-w-0 break-words whitespace-pre-wrap text-sm text-[var(--foreground)]">{value}</dd>
     </div>
