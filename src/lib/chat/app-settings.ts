@@ -7,7 +7,6 @@ export type AppSettings = {
   messageFontSize: MessageFontSize;
   language: "vi" | "en";
   showReadReceipts: boolean;
-  useAvatarChatBackground: boolean;
 };
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
@@ -17,7 +16,6 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   messageFontSize: "medium",
   language: "vi",
   showReadReceipts: true,
-  useAvatarChatBackground: false,
 };
 
 const STORAGE_KEY = "haloo.app-settings.v1";
@@ -45,9 +43,6 @@ function normalizeSettings(value: unknown): AppSettings {
     showReadReceipts: typeof candidate.showReadReceipts === "boolean"
       ? candidate.showReadReceipts
       : DEFAULT_APP_SETTINGS.showReadReceipts,
-    useAvatarChatBackground: typeof candidate.useAvatarChatBackground === "boolean"
-      ? candidate.useAvatarChatBackground
-      : DEFAULT_APP_SETTINGS.useAvatarChatBackground,
   };
 }
 
@@ -56,7 +51,13 @@ function loadStoredSettings() {
   hasLoadedStorage = true;
   try {
     const storedValue = window.localStorage.getItem(STORAGE_KEY);
-    if (storedValue) cachedSettings = normalizeSettings(JSON.parse(storedValue));
+    if (storedValue) {
+      const parsedSettings: unknown = JSON.parse(storedValue);
+      cachedSettings = normalizeSettings(parsedSettings);
+      if (JSON.stringify(parsedSettings) !== JSON.stringify(cachedSettings)) {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(cachedSettings));
+      }
+    }
     document.documentElement.lang = cachedSettings.language;
   } catch {
     // Keep the in-memory defaults when browser storage is unavailable or invalid.

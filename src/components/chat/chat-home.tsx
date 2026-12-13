@@ -2666,13 +2666,6 @@ export function ChatHome() {
               aria-label="Lịch sử tin nhắn"
               data-message-scroll="true"
               className="chat-scrollbar flex h-full min-h-0 flex-col overflow-y-auto bg-[var(--chat-canvas)] px-3 py-4 sm:px-6 sm:py-6"
-              style={appSettings.useAvatarChatBackground && activeConversationView?.participant.avatar_url
-                ? {
-                    backgroundImage: `linear-gradient(var(--chat-wallpaper-overlay), var(--chat-wallpaper-overlay)), url(${JSON.stringify(activeConversationView.participant.avatar_url)})`,
-                    backgroundPosition: "center",
-                    backgroundSize: "cover",
-                  }
-                : undefined}
               onPointerMove={handleMessagePointerMove}
               onPointerLeave={clearHoveredMessageInteraction}
               onScroll={(event) => {

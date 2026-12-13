@@ -371,14 +371,6 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
           </fieldset>
         </SettingCard>
       </div>
-      <div>
-        <h4 className="mb-3 text-base font-semibold">Hình nền chat</h4>
-        <SettingCard>
-          <SettingRow description="Làm mờ ảnh đại diện người đối thoại phía sau lịch sử tin nhắn." title="Sử dụng Avatar làm hình nền">
-            <SettingSwitch checked={settings.useAvatarChatBackground} label="Sử dụng Avatar làm hình nền" onChange={(checked) => updateAppSettings({ useAvatarChatBackground: checked })} />
-          </SettingRow>
-        </SettingCard>
-      </div>
     </>
   ) : (
     <>

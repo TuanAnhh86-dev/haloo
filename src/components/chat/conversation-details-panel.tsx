@@ -905,7 +905,7 @@ export function ConversationDetailsPanel({
       />
       <aside
         aria-label="Thông tin và tùy chỉnh đoạn chat"
-        className="right-panel-shell absolute inset-y-0 right-0 z-50 flex h-full min-h-0 w-full max-w-[360px] flex-col border-l border-[var(--border-subtle)] bg-[var(--surface-panel)] shadow-2xl max-xl:w-[min(420px,100%)] max-xl:max-w-full xl:relative xl:inset-auto xl:z-auto xl:w-[340px] xl:max-w-[34vw] xl:shrink-0 xl:rounded-none xl:border-y-0 xl:border-r-0 xl:shadow-none"
+        className="right-panel-shell absolute inset-y-0 right-0 z-50 flex h-full min-h-0 w-full max-w-[360px] flex-col overflow-hidden border-l border-[var(--border-subtle)] bg-[var(--surface-panel)] shadow-2xl max-xl:w-[min(420px,100%)] max-xl:max-w-full xl:relative xl:inset-auto xl:z-auto xl:w-[340px] xl:max-w-[34vw] xl:shrink-0 xl:rounded-none xl:border-y-0 xl:border-r-0 xl:shadow-none"
       >
       <header className="relative z-10 flex min-h-14 shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 py-2">
         {rightPanelView !== "main" ? (
@@ -937,9 +937,9 @@ export function ConversationDetailsPanel({
         </button>
       </header>
 
-      <div className={`flex min-h-0 flex-1 flex-col overflow-hidden ${rightPanelView === "main" ? "" : "px-4"}`}>
+      <div className="chat-scrollbar min-h-0 flex-1 overflow-y-auto px-4 pb-8 pt-6">
         {rightPanelView === "main" ? (
-          <div className="right-panel-view chat-scrollbar min-h-0 flex-1 overflow-y-auto px-4 pb-6 pt-6">
+          <div className="right-panel-view">
         <div className="flex flex-col items-center text-center">
           <ConversationAvatar
             className="size-24 text-3xl"
@@ -1029,7 +1029,7 @@ export function ConversationDetailsPanel({
         ) : null}
 
         {rightPanelView === "search" ? (
-          <section aria-label="Tìm trong tin nhắn" className="right-panel-view flex min-h-0 flex-1 flex-col pb-4">
+          <section aria-label="Tìm trong tin nhắn" className="right-panel-view pb-4">
             <div className="flex items-center gap-2">
               <Icon className="size-5 shrink-0 text-[var(--text-secondary)]" name="search" />
               <label className="sr-only" htmlFor="conversation-search">Tìm kiếm trong cuộc trò chuyện</label>
@@ -1062,7 +1062,7 @@ export function ConversationDetailsPanel({
             ) : normalizedSearch && !isSearchingMessages && searchResults.length === 0 ? (
               <p className="mt-6 text-center text-sm text-[var(--text-secondary)]">Không tìm thấy tin nhắn phù hợp.</p>
             ) : null}
-            <div className="chat-scrollbar mt-2 min-h-0 flex-1 space-y-1 overflow-y-auto">
+            <div className="mt-2 space-y-1">
               {searchResults.map(({ message, sender }) => (
                 <button
                   className="flex min-h-[68px] w-full min-w-0 items-center gap-3 rounded-xl px-2 py-2 text-left transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
@@ -1096,7 +1096,7 @@ export function ConversationDetailsPanel({
         ) : null}
 
         {rightPanelView === "pinned" ? (
-          <section aria-label="Tin nhắn đã ghim" className="right-panel-view chat-scrollbar min-h-0 flex-1 space-y-1 overflow-y-auto pb-4">
+          <section aria-label="Tin nhắn đã ghim" className="right-panel-view space-y-1 pb-4">
             {sortedPinnedMessages.length > 0 ? sortedPinnedMessages.map((pin) => {
               const message = messagesById.get(pin.message_id) ?? pin.message;
               const senderId = message?.sender_id ?? null;
@@ -1131,10 +1131,10 @@ export function ConversationDetailsPanel({
           </section>
         ) : null}
 
-        <div className="flex min-h-0 flex-1 flex-col">
+        <div className="flex flex-col gap-1">
 
           {rightPanelView === "customize" ? (
-          <section className="right-panel-view chat-scrollbar min-h-0 flex-1 overflow-y-auto pb-4">
+          <section className="right-panel-view pb-4">
             <div className="space-y-1 pb-2">
               {isGroup ? (
                 <>
@@ -1321,7 +1321,7 @@ export function ConversationDetailsPanel({
           ) : null}
 
           {rightPanelView === "members" && isGroup ? (
-            <section className="right-panel-view chat-scrollbar min-h-0 flex-1 overflow-y-auto pb-4">
+            <section className="right-panel-view pb-4">
               <div className="mt-1 space-y-1 pb-2">
                 {members.map((member) => {
                   const presence = getPresenceForUser(presenceByUserId, presenceSynced, member.id);
@@ -1353,7 +1353,7 @@ export function ConversationDetailsPanel({
           ) : null}
 
           {rightPanelView === "media" ? (
-            <section aria-label="File phương tiện, file và liên kết" className="right-panel-view flex min-h-0 flex-1 flex-col gap-3 pb-4">
+            <section aria-label="File phương tiện, file và liên kết" className="right-panel-view flex flex-col gap-3 pb-4">
               <div aria-label="Loại nội dung chia sẻ" className="grid grid-cols-3 gap-1 rounded-xl bg-[var(--surface-elevated)] p-1" role="tablist">
                 {([
                   ["media", "File phương tiện", "image"],
@@ -1378,7 +1378,7 @@ export function ConversationDetailsPanel({
                 <SharedMediaGallery items={mediaItems} onNavigateToMessage={onNavigateToMessage} onOpenAttachment={onOpenAttachment} />
               ) : activeSharedTab === "files" ? (
                 fileItems.length > 0 ? (
-                  <div className="chat-scrollbar min-h-0 flex-1 space-y-1 overflow-y-auto">
+                  <div className="space-y-1">
                     {[...fileItems].sort((first, second) => Date.parse(second.createdAt) - Date.parse(first.createdAt)).map(({ attachment, messageId, createdAt }) => {
                       const sender = attachment.sender_id ? searchProfiles.get(attachment.sender_id) ?? null : null;
                       const senderName = attachment.sender_id === currentUserId ? "Bạn" : sender?.display_name ?? "Thành viên";
@@ -1395,10 +1395,10 @@ export function ConversationDetailsPanel({
                     })}
                   </div>
                 ) : (
-                  <div className="flex min-h-0 flex-1 items-center justify-center py-12 text-center text-sm text-[var(--text-secondary)]">Chưa có tệp được chia sẻ.</div>
+                  <div className="py-12 text-center text-sm text-[var(--text-secondary)]">Chưa có tệp được chia sẻ.</div>
                 )
               ) : sharedLinks.length > 0 ? (
-                <div className="chat-scrollbar min-h-0 flex-1 space-y-1 overflow-y-auto">
+                <div className="space-y-1">
                   {[...sharedLinks].sort((first, second) => Date.parse(second.createdAt) - Date.parse(first.createdAt)).map((item, index) => {
                     const href = item.url.startsWith("www.") ? `https://${item.url}` : item.url;
                     let domain = item.url;
@@ -1421,7 +1421,7 @@ export function ConversationDetailsPanel({
                   })}
                 </div>
               ) : (
-                <div className="flex min-h-0 flex-1 items-center justify-center py-12 text-center text-sm text-[var(--text-secondary)]">Chưa có liên kết được chia sẻ.</div>
+                <div className="py-12 text-center text-sm text-[var(--text-secondary)]">Chưa có liên kết được chia sẻ.</div>
               )}
               {hasOlderMessages ? (
                 <button
@@ -1438,7 +1438,7 @@ export function ConversationDetailsPanel({
           ) : null}
 
           {rightPanelView === "privacy" ? (
-            <section className="right-panel-view chat-scrollbar min-h-0 flex-1 space-y-1 overflow-y-auto pb-4">
+            <section className="right-panel-view space-y-1 pb-4">
               <button
                 className="flex min-h-11 w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
                 disabled={isSavingMute}

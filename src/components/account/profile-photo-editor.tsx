@@ -35,14 +35,17 @@ export function ProfilePhotoEditor({
   }, [previewUrl]);
 
   function selectAvatar(file: File) {
-    if (!MIME_EXTENSIONS[file.type] || file.size > 5 * 1024 * 1024) {
-      onFeedback({ error: "Chọn ảnh JPG, PNG hoặc WebP nhỏ hơn 5 MB." });
+    if (!MIME_EXTENSIONS[file.type] || file.size < 1 || file.size > 5 * 1024 * 1024) {
+      onFeedback({ error: "Ảnh đại diện phải là JPEG, PNG hoặc WebP, có dung lượng tối đa 5 MB." });
+      setSelectedFile(null);
+      setPreviewUrl(null);
       if (inputRef.current) inputRef.current.value = "";
       return;
     }
     onFeedback({});
     setSelectedFile(file);
     setPreviewUrl(URL.createObjectURL(file));
+    if (inputRef.current) inputRef.current.value = "";
   }
 
   async function saveAvatar() {
@@ -85,10 +88,10 @@ export function ProfilePhotoEditor({
   }
 
   return (
-    <div className="relative z-10 -mt-[4.8rem] flex shrink-0 flex-col items-center gap-2">
+    <div className="relative z-10 flex shrink-0 flex-col items-center gap-2">
       <div className="relative">
         <ProfileAvatar
-          className="size-[7.5rem] border-4 border-[var(--surface-panel)] text-3xl shadow-sm sm:size-[8.2rem]"
+          className="size-20 border-4 border-[var(--surface-panel)] text-2xl shadow-sm"
           profile={{ ...profile, avatar_url: previewUrl ?? avatarUrl }}
         />
         {previewUrl ? <span className="absolute inset-0 rounded-full border-4 border-[var(--accent)]" title="Ảnh xem trước" /> : null}
@@ -105,7 +108,7 @@ export function ProfilePhotoEditor({
         />
         <button
           aria-label="Chọn ảnh đại diện mới"
-          className="absolute bottom-1 right-1 grid size-10 place-items-center rounded-full border-2 border-[var(--surface-panel)] bg-[var(--surface-elevated)] text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
+          className="absolute bottom-0 right-0 grid size-8 place-items-center rounded-full border-2 border-[var(--surface-panel)] bg-[var(--surface-elevated)] text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
           disabled={isUploading}
           onClick={() => inputRef.current?.click()}
           title="Chọn ảnh đại diện"
