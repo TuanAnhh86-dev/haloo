@@ -170,7 +170,8 @@ export function AccountMenu({
             </div>
             <button
               aria-expanded={isSwitchListOpen}
-              className="flex min-h-12 w-full items-center gap-3 rounded-lg px-3 text-left text-sm text-[var(--foreground)] transition-colors hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+              aria-controls="account-switcher-list"
+              className="flex min-h-16 w-full items-center gap-3 rounded-xl px-3 text-left text-sm text-[var(--foreground)] transition-colors hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
               onClick={() => {
                 const nextOpen = !isSwitchListOpen;
                 setIsSwitchListOpen(nextOpen);
@@ -180,49 +181,75 @@ export function AccountMenu({
               role="menuitem"
               type="button"
             >
-              <Icon className="size-5 text-[var(--text-secondary)]" name="switch-account" />
-              <span className="min-w-0 flex-1">Chuyển đổi tài khoản nhanh</span>
-              <Icon className={`size-4 text-[var(--text-secondary)] transition-transform ${isSwitchListOpen ? "rotate-180" : ""}`} name="down" />
+              <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-[var(--surface-panel)] text-[var(--text-secondary)]">
+                <Icon className="size-5" name="switch-account" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block font-medium">Chuyển đổi tài khoản</span>
+                <span className="mt-0.5 block text-xs text-[var(--text-secondary)]">
+                  {accounts.length} tài khoản đã lưu trên thiết bị
+                </span>
+              </span>
+              <Icon className={`size-4 shrink-0 text-[var(--text-secondary)] transition-transform ${isSwitchListOpen ? "rotate-180" : ""}`} name="down" />
             </button>
             <div
+              id="account-switcher-list"
               aria-hidden={!isSwitchListOpen}
               className={`motion-accordion ${isSwitchListOpen ? "is-open" : ""}`}
               inert={!isSwitchListOpen}
             >
               <div className="motion-accordion-inner">
-                <div className="mx-2 mb-2 max-h-56 overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-1.5">
-                <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">Tài khoản trên thiết bị này</p>
-                {accounts.map((account) => {
-                  const isCurrent = account.userId === profile?.id;
-                  return (
-                    <button
-                      aria-current={isCurrent ? "true" : undefined}
-                      className="flex min-h-11 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left hover:bg-white/5 disabled:cursor-default disabled:opacity-70"
-                      disabled={isCurrent || busyUserId !== null}
-                      key={account.userId}
-                      onClick={() => void switchAccount(account)}
-                      type="button"
-                    >
-                      <span className="grid size-7 shrink-0 place-items-center rounded-full bg-[var(--active-surface)] text-xs font-semibold text-[var(--foreground)]">{account.displayName.trim().charAt(0).toLocaleUpperCase("vi") || "H"}</span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-xs font-medium text-[var(--foreground)]">{account.displayName}</span>
-                        <span className="block truncate text-[10px] text-[var(--text-secondary)]">{account.email ?? account.userId}</span>
-                      </span>
-                      {isCurrent ? <span className="text-[10px] text-[var(--text-secondary)]">Đang dùng</span> : null}
-                      {busyUserId === account.userId ? <span className="text-[10px] text-[var(--text-secondary)]">Đang chuyển…</span> : null}
-                    </button>
-                  );
-                })}
-                {accounts.filter((account) => account.userId !== profile?.id).length === 0 ? (
-                  <p className="px-2 py-2 text-xs text-[var(--text-secondary)]">Chưa có tài khoản khác trên thiết bị này.</p>
-                ) : null}
-                <Link
-                  className="mt-1 flex min-h-10 items-center gap-2 rounded-md border-t border-[var(--border-subtle)] px-2 text-xs font-medium text-[var(--accent)] hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-                  href="/login?add-account=1"
-                  onClick={() => setIsOpen(false)}
-                >
-                  <Icon className="size-4" name="plus" /> Thêm tài khoản
-                </Link>
+                <div className="mx-2 mb-2 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)]">
+                  <div className="flex items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-3 py-2.5">
+                    <span className="text-xs font-semibold text-[var(--text-secondary)]">Tài khoản trên thiết bị này</span>
+                    <span className="rounded-full bg-[var(--surface-elevated)] px-2 py-0.5 text-[10px] tabular-nums text-[var(--text-secondary)]">{accounts.length}</span>
+                  </div>
+                  <div className="chat-scrollbar max-h-64 space-y-1 overflow-y-auto p-1.5">
+                    {accounts.map((account) => {
+                      const isCurrent = account.userId === profile?.id;
+                      const isSwitching = busyUserId === account.userId;
+                      return (
+                        <button
+                          aria-current={isCurrent ? "true" : undefined}
+                          aria-label={isCurrent ? `${account.displayName}, tài khoản hiện tại` : `Chuyển sang tài khoản ${account.displayName}`}
+                          className={`flex min-h-14 w-full min-w-0 items-center gap-3 rounded-lg px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)] disabled:cursor-default disabled:opacity-75 ${isCurrent ? "bg-[var(--active-surface)]" : "hover:bg-[var(--surface-elevated)]"}`}
+                          disabled={isCurrent || busyUserId !== null}
+                          key={account.userId}
+                          onClick={() => void switchAccount(account)}
+                          type="button"
+                        >
+                          <span className="grid size-10 shrink-0 place-items-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-sm font-semibold text-[var(--foreground)]">
+                            {account.displayName.trim().charAt(0).toLocaleUpperCase("vi") || "H"}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-medium text-[var(--foreground)]">{account.displayName}</span>
+                            <span className="mt-0.5 block truncate text-xs text-[var(--text-secondary)]">{account.email ?? "Email chưa cập nhật"}</span>
+                          </span>
+                          {isSwitching ? (
+                            <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-[var(--text-secondary)]">
+                              <span aria-hidden="true" className="size-3 animate-spin rounded-full border-2 border-current border-t-transparent motion-reduce:animate-none" />
+                              <span className="sr-only">Đang chuyển</span>
+                            </span>
+                          ) : isCurrent ? (
+                            <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2 py-1 text-[10px] font-medium text-[var(--text-secondary)]">
+                              <Icon className="size-3" name="check" />Hiện tại
+                            </span>
+                          ) : null}
+                        </button>
+                      );
+                    })}
+                    {accounts.length === 0 ? (
+                      <p className="px-3 py-4 text-center text-xs text-[var(--text-secondary)]">Chưa có tài khoản nào được lưu trên thiết bị này.</p>
+                    ) : null}
+                  </div>
+                  <Link
+                    className="flex min-h-12 items-center gap-2.5 border-t border-[var(--border-subtle)] px-3 text-sm font-medium text-[var(--accent)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)]"
+                    href="/login?add-account=1"
+                    onClick={() => setIsOpen(false)}
+                  >
+                    <span className="grid size-7 place-items-center rounded-full bg-[var(--surface-elevated)]"><Icon className="size-4" name="plus" /></span>
+                    Thêm tài khoản khác
+                  </Link>
                 </div>
               </div>
             </div>

@@ -246,7 +246,7 @@ export function AccountProfileDialog({
         </header>
 
         <div className="min-w-0 bg-[var(--background)]">
-          <div className="account-profile-dialog-cover group relative h-32 overflow-hidden sm:h-40">
+          <div className="account-profile-dialog-cover group relative h-48 overflow-hidden sm:h-72">
             <Image
               alt="Ảnh bìa hồ sơ"
               className="object-cover"
@@ -262,8 +262,8 @@ export function AccountProfileDialog({
             </button>
           </div>
 
-          <section className="account-profile-dialog-identity relative z-10 mx-4 -mt-10 flex min-w-0 items-center gap-3 sm:mx-6 sm:-mt-14 sm:gap-4">
-            {profile ? <ProfilePhotoEditor onFeedback={(feedback) => { setError(feedback.error ?? null); setNotice(feedback.notice ?? null); }} profile={{ ...profile, display_name: displayName }} /> : <div className="size-24 shrink-0 rounded-full border-4 border-[var(--surface-panel)] bg-[var(--surface-elevated)] sm:size-36" />}
+          <section className="account-profile-dialog-identity relative z-10 mx-4 -mt-5 flex min-w-0 items-center gap-3 sm:mx-6 sm:-mt-6 sm:gap-4">
+            {profile ? <ProfilePhotoEditor onFeedback={(feedback) => { setError(feedback.error ?? null); setNotice(feedback.notice ?? null); }} profile={{ ...profile, display_name: displayName }} /> : <div className="size-20 shrink-0 rounded-full border-4 border-[var(--surface-panel)] bg-[var(--surface-elevated)] sm:size-28" />}
             <div className="min-w-0 flex-1">
               <div className="flex min-w-0 items-center gap-1">
                 <h3 className="min-w-0 break-words text-2xl font-semibold tracking-tight sm:text-3xl">{displayName || "Người dùng"}</h3>
