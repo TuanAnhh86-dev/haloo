@@ -42,9 +42,9 @@ export async function startHalooCall({
 }) {
   if (!conversationId || !currentUserId) return;
   if (!isGroup && !participant.id) return;
-  if (!isGroup && client && participant.id) {
-    const { data: canReceiveCall, error } = await client.rpc("can_receive_call", {
-      target_user_id: participant.id,
+  if (client) {
+    const { data: canStartCall, error } = await client.rpc("can_start_conversation_call", {
+      target_conversation_id: conversationId,
     });
     if (error) {
       if (typeof window !== "undefined") {
@@ -52,8 +52,10 @@ export async function startHalooCall({
       }
       return;
     }
-    if (canReceiveCall !== true) {
-      if (typeof window !== "undefined") window.alert("Người này hiện không nhận cuộc gọi.");
+    if (canStartCall !== true) {
+      if (typeof window !== "undefined") {
+        window.alert(isGroup ? "Có thành viên hiện không nhận cuộc gọi nhóm." : "Người này hiện không nhận cuộc gọi.");
+      }
       return;
     }
   }
