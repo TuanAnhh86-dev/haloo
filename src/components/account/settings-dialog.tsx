@@ -9,6 +9,7 @@ import { useAnimatedClose } from "@/hooks/use-animated-close";
 import { loadBlockedUsers, unblockUserAccount, type BlockRecord } from "@/lib/chat/block-service";
 import { describeSupabaseError } from "@/lib/chat/chat-utils";
 import { updateAppSettings } from "@/lib/chat/app-settings";
+import { publishProfileUpdate } from "@/lib/auth/profile-events";
 import {
   DEFAULT_USER_PRIVACY_SETTINGS,
   loadUserPrivacySettings,
@@ -19,12 +20,172 @@ import { createClient } from "@/lib/supabase/client";
 import type { UserProfile } from "@/types/chat";
 
 type SectionId = "general" | "privacy" | "appearance" | "notifications";
-const sections: { id: SectionId; label: string; icon: IconName }[] = [
-  { id: "general", label: "Cài đặt chung", icon: "settings" },
-  { id: "privacy", label: "Quyền riêng tư", icon: "lock" },
-  { id: "appearance", label: "Giao diện", icon: "appearance" },
-  { id: "notifications", label: "Thông báo", icon: "bell" },
+const sections: { id: SectionId; icon: IconName }[] = [
+  { id: "general", icon: "settings" },
+  { id: "privacy", icon: "lock" },
+  { id: "appearance", icon: "appearance" },
+  { id: "notifications", icon: "bell" },
 ];
+
+const settingsTranslations = {
+  vi: {
+    appTitle: "Cài đặt",
+    navGeneral: "Cài đặt chung",
+    navPrivacy: "Quyền riêng tư",
+    navAppearance: "Giao diện",
+    navNotifications: "Thông báo",
+    languageTitle: "Ngôn ngữ",
+    changeLanguage: "Thay đổi ngôn ngữ",
+    languageDescription: "Ngôn ngữ được lưu trên thiết bị này và áp dụng ngay cho Cài đặt.",
+    languageLabel: "Ngôn ngữ",
+    vietnamese: "Tiếng Việt",
+    english: "English",
+    messagesCalls: "Tin nhắn và cuộc gọi",
+    readReceipts: 'Hiện trạng thái "Đã xem"',
+    readReceiptsDescription: "Bật để gửi và hiển thị trạng thái đã xem trong đoạn chat.",
+    activityStatus: "Hiển thị trạng thái hoạt động",
+    activityOn: "ĐANG BẬT · Bạn bè có thể thấy khi bạn đang hoạt động.",
+    activityOff: "ĐANG TẮT · Trạng thái hoạt động của bạn được ẩn.",
+    allowMessages: "Cho phép nhắn tin",
+    whoCanMessage: "Ai được nhắn tin cho bạn",
+    everyone: "Tất cả mọi người",
+    friends: "Bạn bè",
+    friendsDefinition: "Bạn bè là người đã trao đổi tin nhắn hai chiều với bạn.",
+    allowCalls: "Cho phép gọi điện",
+    whoCanCall: "Ai được gọi điện cho bạn",
+    friendsAndContacted: "Bạn bè và người lạ từng liên hệ",
+    contactedDefinition: "Người lạ từng liên hệ là người bạn đã chủ động nhắn tin trước đó.",
+    blockedMessages: "Chặn tin nhắn",
+    blockedList: "Danh sách chặn",
+    loading: "Đang tải…",
+    accountUnavailable: "Tài khoản không còn tồn tại",
+    unblock: "Bỏ chặn",
+    unblocking: "Đang bỏ…",
+    noBlockedUsers: "Bạn chưa chặn tài khoản nào.",
+    unblockDone: "Đã bỏ chặn tài khoản.",
+    discoverySource: "Nguồn tìm kiếm",
+    discoverEmail: "Cho phép tìm bằng email và username",
+    discoverEmailDescription: "Người khác có thể tìm bạn bằng username hoặc email đã xác minh.",
+    discoverPhone: "Cho phép tìm kiếm qua số điện thoại",
+    discoverPhoneHasNumber: "Số điện thoại đang dùng để tìm bạn: ",
+    discoverPhoneNoNumber: "Thêm số điện thoại trong Thông tin cá nhân để người khác tìm bạn bằng số.",
+    phoneRequired: "Hãy thêm số điện thoại trong Thông tin cá nhân trước khi bật tìm kiếm bằng số.",
+    appearanceTitle: "Cài đặt giao diện",
+    chooseAppearance: "Chọn giao diện",
+    light: "Sáng",
+    dark: "Tối",
+    system: "Hệ thống",
+    browserNotificationsTitle: "Cài đặt thông báo",
+    browserNotificationsDescription: "Nhận được thông báo mỗi khi có tin nhắn mới",
+    browserNotificationsLegend: "Thông báo trên trình duyệt",
+    on: "Bật",
+    off: "Tắt",
+    notificationUnsupported: "Trình duyệt không hỗ trợ thông báo.",
+    notificationDenied: "Quyền thông báo đã bị chặn trong trình duyệt.",
+    notificationEnabled: "Thông báo trình duyệt đang bật.",
+    notificationPrompt: "Chọn Bật để cấp quyền thông báo cho Haloo.",
+    soundTitle: "Âm thanh thông báo",
+    soundDescription: "Phát âm thanh khi có tin nhắn mới ở cuộc trò chuyện khác.",
+    soundLabel: "Phát âm thanh khi có tin nhắn và thông báo mới",
+    supabaseUnavailable: "Chưa kết nối được Supabase.",
+    userUnavailable: "Không xác định được tài khoản hiện tại.",
+    privacyMigration: "Cần áp dụng migration quyền riêng tư mới nhất trên Supabase.",
+    activityMigration: "Cần áp dụng migration trạng thái hoạt động mới nhất trên Supabase.",
+    privacySaveFailed: "Không lưu được cài đặt quyền riêng tư.",
+    privacySaved: "Đã lưu cài đặt quyền riêng tư.",
+    activitySavedOn: "Đã bật trạng thái hoạt động.",
+    activitySavedOff: "Đã tắt trạng thái hoạt động.",
+    activitySaveFailed: "Không lưu được trạng thái hoạt động. Vui lòng thử lại.",
+    unblockFailed: "Không thể bỏ chặn tài khoản. Vui lòng thử lại.",
+    closeSettings: "Đóng cài đặt",
+    settingsSections: "Các mục cài đặt",
+    close: "Đóng",
+    emptySearch: "Không tìm thấy kết quả phù hợp.",
+    settingAppearanceDescription: "Chọn giao diện phù hợp với thiết bị của bạn.",
+  },
+  en: {
+    appTitle: "Settings",
+    navGeneral: "General",
+    navPrivacy: "Privacy",
+    navAppearance: "Appearance",
+    navNotifications: "Notifications",
+    languageTitle: "Language",
+    changeLanguage: "Change language",
+    languageDescription: "Your language choice is saved on this device and applied to Settings immediately.",
+    languageLabel: "Language",
+    vietnamese: "Vietnamese",
+    english: "English",
+    messagesCalls: "Messages and calls",
+    readReceipts: "Show read receipts",
+    readReceiptsDescription: "Send and show read receipts in conversations.",
+    activityStatus: "Show activity status",
+    activityOn: "ON · Friends can see when you are active.",
+    activityOff: "OFF · Your activity status is hidden.",
+    allowMessages: "Allow messages",
+    whoCanMessage: "Who can message you",
+    everyone: "Everyone",
+    friends: "Friends",
+    friendsDefinition: "Friends are people you have exchanged messages with.",
+    allowCalls: "Allow calls",
+    whoCanCall: "Who can call you",
+    friendsAndContacted: "Friends and people you have contacted",
+    contactedDefinition: "Previously contacted people are users you have messaged first.",
+    blockedMessages: "Message blocking",
+    blockedList: "Blocked list",
+    loading: "Loading…",
+    accountUnavailable: "This account is no longer available",
+    unblock: "Unblock",
+    unblocking: "Unblocking…",
+    noBlockedUsers: "You have not blocked anyone.",
+    unblockDone: "Account unblocked.",
+    discoverySource: "Search visibility",
+    discoverEmail: "Allow search by email and username",
+    discoverEmailDescription: "People can find you by username or verified email.",
+    discoverPhone: "Allow search by phone number",
+    discoverPhoneHasNumber: "Phone number used to find you: ",
+    discoverPhoneNoNumber: "Add a phone number in Personal Information so people can find you by number.",
+    phoneRequired: "Add a phone number in Personal Information before enabling phone search.",
+    appearanceTitle: "Appearance settings",
+    chooseAppearance: "Choose a theme",
+    light: "Light",
+    dark: "Dark",
+    system: "System",
+    browserNotificationsTitle: "Browser notifications",
+    browserNotificationsDescription: "Get notified when a new message arrives.",
+    browserNotificationsLegend: "Browser notifications",
+    on: "On",
+    off: "Off",
+    notificationUnsupported: "This browser does not support notifications.",
+    notificationDenied: "Notifications are blocked in your browser settings.",
+    notificationEnabled: "Browser notifications are on.",
+    notificationPrompt: "Choose On to allow notifications from Haloo.",
+    soundTitle: "Notification sound",
+    soundDescription: "Play a sound when a new message arrives in another conversation.",
+    soundLabel: "Play a sound for new messages and notifications",
+    supabaseUnavailable: "Could not connect to Supabase.",
+    userUnavailable: "Could not identify the current account.",
+    privacyMigration: "Apply the latest privacy settings migration to Supabase.",
+    activityMigration: "Apply the latest activity status migration to Supabase.",
+    privacySaveFailed: "Could not save privacy settings.",
+    privacySaved: "Privacy settings saved.",
+    activitySavedOn: "Activity status is on.",
+    activitySavedOff: "Activity status is off.",
+    activitySaveFailed: "Could not save activity status. Please try again.",
+    unblockFailed: "Could not unblock this account. Please try again.",
+    closeSettings: "Close settings",
+    settingsSections: "Settings sections",
+    close: "Close",
+    emptySearch: "No matching results.",
+    settingAppearanceDescription: "Choose a theme that works for your device.",
+  },
+} as const;
+
+const sectionLabelKeys: Record<SectionId, keyof typeof settingsTranslations.vi> = {
+  general: "navGeneral",
+  privacy: "navPrivacy",
+  appearance: "navAppearance",
+  notifications: "navNotifications",
+};
 
 type BlockedProfile = { record: BlockRecord; profile: UserProfile | null };
 
@@ -55,7 +216,7 @@ function SettingSwitch({
 }
 
 function SettingCard({ children, className = "" }: { children: React.ReactNode; className?: string }) {
-  return <section className={`rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-4 sm:p-5 ${className}`}>{children}</section>;
+  return <section className={`rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-4 shadow-sm sm:p-5 ${className}`}>{children}</section>;
 }
 
 function SettingRow({
@@ -68,7 +229,7 @@ function SettingRow({
   title: string;
 }) {
   return (
-    <div className="flex items-center justify-between gap-5 border-b border-[var(--border-subtle)] py-4 first:pt-0 last:border-b-0 last:pb-0">
+    <div className="flex items-center justify-between gap-4 border-b border-[var(--border-subtle)] py-4 first:pt-0 last:border-b-0 last:pb-0 sm:gap-6 sm:py-5">
       <div className="min-w-0">
         <h4 className="text-sm font-medium text-[var(--foreground)]">{title}</h4>
         {description ? <p className="mt-1 text-xs leading-5 text-[var(--text-secondary)]">{description}</p> : null}
@@ -92,15 +253,18 @@ function SelectControl({
   onChange: (value: string) => void;
 }) {
   return (
-    <select
-      aria-label={label}
-      className="min-h-10 w-[min(13rem,48vw)] shrink-0 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-input)] px-3 text-sm text-[var(--foreground)] outline-none transition focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
-      disabled={disabled}
-      onChange={(event) => onChange(event.target.value)}
-      value={value}
-    >
-      {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-    </select>
+    <div className="relative w-[min(15rem,47vw)] shrink-0">
+      <select
+        aria-label={label}
+        className="min-h-11 w-full appearance-none rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-input)] px-3 pr-10 text-sm text-[var(--foreground)] outline-none transition hover:border-[var(--text-muted)] focus-visible:border-[var(--accent)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-not-allowed disabled:opacity-60"
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.value)}
+        value={value}
+      >
+        {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+      </select>
+      <Icon className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 rotate-90 text-[var(--text-secondary)]" name="chevron" />
+    </div>
   );
 }
 
@@ -133,6 +297,9 @@ function NotificationPreview({ enabled }: { enabled: boolean }) {
 export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const [activeSection, setActiveSection] = useState<SectionId>("general");
   const [privacy, setPrivacy] = useState<UserPrivacySettings>(DEFAULT_USER_PRIVACY_SETTINGS);
+  const [activityStatusEnabled, setActivityStatusEnabled] = useState(true);
+  const [isSavingActivityStatus, setIsSavingActivityStatus] = useState(false);
+  const [phoneNumber, setPhoneNumber] = useState("");
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [blockedProfiles, setBlockedProfiles] = useState<BlockedProfile[]>([]);
   const [isLoadingPrivacy, setIsLoadingPrivacy] = useState(true);
@@ -147,7 +314,9 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const [notificationPermission, setNotificationPermission] = useState<NotificationPermission | "unsupported">(() =>
     typeof window === "undefined" ? "default" : "Notification" in window ? Notification.permission : "unsupported",
   );
+  const t = <Key extends keyof typeof settingsTranslations.vi>(key: Key) => settingsTranslations[settings.language][key];
   const active = sections.find((section) => section.id === activeSection) ?? sections[0];
+  const activeLabel = t(sectionLabelKeys[active.id]);
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -158,10 +327,27 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   }, [closeWithAnimation]);
 
   useEffect(() => {
+    const syncNotificationPermission = () => {
+      if (document.visibilityState !== "visible") return;
+      const permission = "Notification" in window ? Notification.permission : "unsupported";
+      setNotificationPermission(permission);
+      if (permission !== "granted" && settings.browserNotificationsEnabled) {
+        updateAppSettings({ browserNotificationsEnabled: false });
+      }
+    };
+    window.addEventListener("focus", syncNotificationPermission);
+    document.addEventListener("visibilitychange", syncNotificationPermission);
+    return () => {
+      window.removeEventListener("focus", syncNotificationPermission);
+      document.removeEventListener("visibilitychange", syncNotificationPermission);
+    };
+  }, [settings.browserNotificationsEnabled]);
+
+  useEffect(() => {
     const client = createClient();
     if (!client) {
       const timeout = window.setTimeout(() => {
-        setPrivacyError("Chưa kết nối được Supabase.");
+        setPrivacyError(settingsTranslations[settings.language].supabaseUnavailable);
         setIsLoadingPrivacy(false);
       }, 0);
       return () => window.clearTimeout(timeout);
@@ -171,26 +357,41 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
       const { data, error } = await client.auth.getUser();
       if (error || !data.user) {
         if (activeRequest) {
-          setPrivacyError("Không xác định được tài khoản hiện tại.");
+          setPrivacyError(settingsTranslations[settings.language].userUnavailable);
           setIsLoadingPrivacy(false);
         }
         return;
       }
       const userId = data.user.id;
       if (activeRequest) setCurrentUserId(userId);
-      const [privacyResult, blockedResult] = await Promise.all([
+      const [privacyResult, blockedResult, activityStatusResult, phoneResult] = await Promise.all([
         loadUserPrivacySettings(client, userId),
         loadBlockedUsers(client, userId),
+        client.from("profiles").select("show_activity_status").eq("id", userId).maybeSingle(),
+        client.from("user_private_profiles").select("phone_number").eq("user_id", userId).maybeSingle(),
       ]);
       if (!activeRequest) return;
       if (privacyResult.error) {
         const error = privacyResult.error as { code?: string };
         setPrivacyError(error.code === "PGRST205" || error.code === "PGRST204" || error.code === "42P01"
-          ? "Cần áp dụng migration 20261213000200_user_privacy_preferences.sql để bật các tùy chọn riêng tư."
+          ? settingsTranslations[settings.language].privacyMigration
           : describeSupabaseError(privacyResult.error));
       } else {
         setPrivacy(privacyResult.settings);
         updateAppSettings({ showReadReceipts: privacyResult.settings.show_read_receipts });
+      }
+      if (activityStatusResult.error) {
+        const error = activityStatusResult.error as { code?: string };
+        setPrivacyError((current) => current ?? (error.code === "PGRST204" || error.code === "PGRST205" || error.code === "42703"
+          ? settingsTranslations[settings.language].activityMigration
+          : describeSupabaseError(activityStatusResult.error)));
+      } else {
+        setActivityStatusEnabled(activityStatusResult.data?.show_activity_status !== false);
+      }
+      if (phoneResult.error) {
+        setPrivacyError((current) => current ?? describeSupabaseError(phoneResult.error));
+      } else {
+        setPhoneNumber(phoneResult.data?.phone_number?.trim() ?? "");
       }
       if (blockedResult.error) {
         setPrivacyError((current) => current ?? blockedResult.error);
@@ -212,10 +413,14 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
       setIsLoadingPrivacy(false);
     })();
     return () => { activeRequest = false; };
-  }, []);
+  }, [settings.language]);
 
   async function savePrivacy<K extends keyof UserPrivacySettings>(key: K, value: UserPrivacySettings[K]) {
     if (!currentUserId || busySetting) return;
+    if (key === "discoverable_by_phone" && value === true && !phoneNumber) {
+      setPrivacyError(t("phoneRequired"));
+      return;
+    }
     const client = createClient();
     if (!client) return;
     const previous = privacy;
@@ -228,11 +433,41 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
     if (!result.saved) {
       setPrivacy(previous);
       if (key === "show_read_receipts") updateAppSettings({ showReadReceipts: previous.show_read_receipts });
-      setPrivacyError(result.error ? describeSupabaseError(result.error) : "Không lưu được cài đặt riêng tư.");
+      setPrivacyError(result.error ? describeSupabaseError(result.error) : t("privacySaveFailed"));
     } else {
-      setFeedback("Đã lưu cài đặt riêng tư.");
+      setFeedback(t("privacySaved"));
     }
     setBusySetting(null);
+  }
+
+  async function saveActivityStatus(enabled: boolean) {
+    if (!currentUserId || isSavingActivityStatus) return;
+    const client = createClient();
+    if (!client) {
+      setPrivacyError(t("supabaseUnavailable"));
+      return;
+    }
+    const previous = activityStatusEnabled;
+    setActivityStatusEnabled(enabled);
+    setIsSavingActivityStatus(true);
+    setPrivacyError(null);
+    setFeedback(null);
+    publishProfileUpdate({ show_activity_status: enabled });
+
+    const { data, error } = await client
+      .from("profiles")
+      .update({ show_activity_status: enabled })
+      .eq("id", currentUserId)
+      .select("id")
+      .maybeSingle();
+    if (error || !data) {
+      setActivityStatusEnabled(previous);
+      publishProfileUpdate({ show_activity_status: previous });
+      setPrivacyError(t("activitySaveFailed"));
+    } else {
+      setFeedback(enabled ? t("activitySavedOn") : t("activitySavedOff"));
+    }
+    setIsSavingActivityStatus(false);
   }
 
   async function toggleBrowserNotifications(enabled: boolean) {
@@ -243,21 +478,28 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
     }
     if (!("Notification" in window)) {
       setNotificationPermission("unsupported");
-      setFeedback("Trình duyệt này không hỗ trợ thông báo.");
+      setFeedback(t("notificationUnsupported"));
       updateAppSettings({ browserNotificationsEnabled: false });
       return;
     }
-    const permission = Notification.permission === "default"
-      ? await Notification.requestPermission()
-      : Notification.permission;
+    let permission: NotificationPermission;
+    try {
+      permission = Notification.permission === "default"
+        ? await Notification.requestPermission()
+        : Notification.permission;
+    } catch {
+      updateAppSettings({ browserNotificationsEnabled: false });
+      setFeedback(t("notificationDenied"));
+      return;
+    }
     setNotificationPermission(permission);
     if (permission !== "granted") {
       updateAppSettings({ browserNotificationsEnabled: false });
-      setFeedback(permission === "denied" ? "Thông báo đang bị chặn trong cài đặt của trình duyệt." : "Chưa cấp quyền thông báo cho Haloo.");
+      setFeedback(permission === "denied" ? t("notificationDenied") : t("notificationPrompt"));
       return;
     }
     updateAppSettings({ browserNotificationsEnabled: true });
-    setFeedback("Đã bật thông báo trên trình duyệt.");
+    setFeedback(t("notificationEnabled"));
   }
 
   async function unblock(profile: UserProfile | null, record: BlockRecord) {
@@ -267,10 +509,10 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
     setUnblockingId(record.blocked_id);
     setPrivacyError(null);
     const result = await unblockUserAccount(client, currentUserId, record.blocked_id);
-    if (result.error) setPrivacyError(result.error);
+    if (result.error) setPrivacyError(t("unblockFailed"));
     else {
       setBlockedProfiles((current) => current.filter((item) => item.record.id !== record.id));
-      setFeedback(profile ? `Đã bỏ chặn ${profile.display_name}.` : "Đã bỏ chặn tài khoản.");
+      setFeedback(profile ? `${t("unblockDone")} ${profile.display_name}` : t("unblockDone"));
     }
     setUnblockingId(null);
   }
@@ -278,71 +520,84 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const sectionContent = activeSection === "general" ? (
     <>
       <div>
-        <h4 className="mb-3 text-base font-semibold">Ngôn ngữ</h4>
+        <h4 className="mb-3 text-base font-semibold">{t("languageTitle")}</h4>
         <SettingCard>
-          <SettingRow description="Chọn ngôn ngữ ưu tiên cho tài khoản này trên thiết bị." title="Thay đổi ngôn ngữ">
+          <SettingRow description={t("languageDescription")} title={t("changeLanguage")}>
             <SelectControl
-              label="Ngôn ngữ"
+              label={t("languageLabel")}
               onChange={(value) => updateAppSettings({ language: value === "en" ? "en" : "vi" })}
-              options={[{ value: "vi", label: "Tiếng Việt" }, { value: "en", label: "English" }]}
+              options={[{ value: "vi", label: t("vietnamese") }, { value: "en", label: t("english") }]}
               value={settings.language}
             />
           </SettingRow>
         </SettingCard>
       </div>
-      <p className="text-xs leading-5 text-[var(--text-secondary)]">Ngôn ngữ được lưu trên thiết bị này và đồng bộ thuộc tính ngôn ngữ của trang.</p>
     </>
   ) : activeSection === "privacy" ? (
     <>
       <div>
-        <h4 className="mb-3 text-base font-semibold">Tin nhắn và cuộc gọi</h4>
+        <h4 className="mb-3 text-base font-semibold">{t("messagesCalls")}</h4>
         <SettingCard>
-          <SettingRow description="Bật để gửi và hiển thị trạng thái đã xem trong đoạn chat." title={'Hiện trạng thái "Đã xem"'}>
-            <SettingSwitch checked={privacy.show_read_receipts} disabled={isLoadingPrivacy || busySetting !== null} label={'Hiện trạng thái "Đã xem"'} onChange={(checked) => void savePrivacy("show_read_receipts", checked)} />
+          <SettingRow description={t("readReceiptsDescription")} title={t("readReceipts")}>
+            <SettingSwitch checked={privacy.show_read_receipts} disabled={isLoadingPrivacy || busySetting !== null} label={t("readReceipts")} onChange={(checked) => void savePrivacy("show_read_receipts", checked)} />
           </SettingRow>
-          <SettingRow description="Ai được nhắn tin cho bạn" title="Cho phép nhắn tin">
-            <SelectControl disabled={isLoadingPrivacy || busySetting !== null} label="Cho phép nhắn tin" onChange={(value) => void savePrivacy("direct_message_policy", value as UserPrivacySettings["direct_message_policy"])} options={[{ value: "everyone", label: "Tất cả mọi người" }, { value: "known", label: "Bạn bè hoặc người đã nhắn" }]} value={privacy.direct_message_policy} />
+          <SettingRow
+            description={activityStatusEnabled ? t("activityOn") : t("activityOff")}
+            title={t("activityStatus")}
+          >
+            <SettingSwitch checked={activityStatusEnabled} disabled={isLoadingPrivacy || isSavingActivityStatus || !currentUserId} label={t("activityStatus")} onChange={(checked) => void saveActivityStatus(checked)} />
           </SettingRow>
-          <SettingRow description="Ai được gọi điện cho bạn" title="Cho phép gọi điện">
-            <SelectControl disabled={isLoadingPrivacy || busySetting !== null} label="Cho phép gọi điện" onChange={(value) => void savePrivacy("call_policy", value as UserPrivacySettings["call_policy"])} options={[{ value: "everyone", label: "Tất cả mọi người" }, { value: "nobody", label: "Không ai" }]} value={privacy.call_policy} />
+          <SettingRow description={t("whoCanMessage")} title={t("allowMessages")}>
+            <SelectControl disabled={isLoadingPrivacy || busySetting !== null} label={t("allowMessages")} onChange={(value) => void savePrivacy("direct_message_policy", value as UserPrivacySettings["direct_message_policy"])} options={[{ value: "everyone", label: t("everyone") }, { value: "friends", label: t("friends") }]} value={privacy.direct_message_policy} />
           </SettingRow>
+          <p className="border-t border-[var(--border-subtle)] pt-3 text-xs leading-5 text-[var(--text-secondary)]">{t("friendsDefinition")}</p>
+          <SettingRow description={t("whoCanCall")} title={t("allowCalls")}>
+            <SelectControl disabled={isLoadingPrivacy || busySetting !== null} label={t("allowCalls")} onChange={(value) => void savePrivacy("call_policy", value as UserPrivacySettings["call_policy"])} options={[{ value: "everyone", label: t("everyone") }, { value: "friends", label: t("friends") }, { value: "known", label: t("friendsAndContacted") }]} value={privacy.call_policy} />
+          </SettingRow>
+          <p className="border-t border-[var(--border-subtle)] pt-3 text-xs leading-5 text-[var(--text-secondary)]">{t("contactedDefinition")}</p>
         </SettingCard>
       </div>
 
       <div>
-        <h4 className="mb-3 text-base font-semibold">Chặn tin nhắn</h4>
+        <h4 className="mb-3 text-base font-semibold">{t("blockedMessages")}</h4>
         <SettingCard className="!p-2">
           <button aria-expanded={showBlockedList} className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3 text-left text-sm transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => setShowBlockedList((value) => !value)} type="button">
-            <span className="min-w-0 flex-1 font-medium">Danh sách chặn</span>
-            <span className="text-xs tabular-nums text-[var(--text-secondary)]">{blockedProfiles.length}</span>
+            <span className="min-w-0 flex-1 font-medium">{t("blockedList")}</span>
+            <span className="rounded-full bg-[var(--surface-elevated)] px-2 py-1 text-xs tabular-nums text-[var(--text-secondary)]">{blockedProfiles.length}</span>
             <Icon className={`size-4 text-[var(--text-secondary)] transition-transform ${showBlockedList ? "rotate-90" : ""}`} name="chevron" />
           </button>
           {showBlockedList ? (
             <div className="border-t border-[var(--border-subtle)] px-2 py-2">
-              {isLoadingPrivacy ? <p className="px-2 py-4 text-sm text-[var(--text-secondary)]">Đang tải danh sách…</p> : blockedProfiles.length ? (
+              {isLoadingPrivacy ? <p className="px-2 py-4 text-sm text-[var(--text-secondary)]">{t("loading")}</p> : blockedProfiles.length ? (
                 <div className="divide-y divide-[var(--border-subtle)]">
                   {blockedProfiles.map(({ record, profile }) => (
                     <div className="flex min-w-0 items-center gap-3 py-3" key={record.id}>
                       {profile ? <ProfileAvatar className="size-9 shrink-0 text-xs" profile={profile} /> : <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)]"><Icon className="size-4" name="account" /></span>}
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-medium">{profile?.display_name ?? "Tài khoản không còn tồn tại"}</p>
+                        <p className="truncate text-sm font-medium">{profile?.display_name ?? t("accountUnavailable")}</p>
                         {profile?.username ? <p className="truncate text-xs text-[var(--text-secondary)]">@{profile.username}</p> : null}
                       </div>
-                      <button className="min-h-9 shrink-0 rounded-lg px-3 text-xs font-semibold text-[var(--accent)] transition-colors hover:bg-[var(--accent)]/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-50" disabled={unblockingId !== null} onClick={() => void unblock(profile, record)} type="button">{unblockingId === record.blocked_id ? "Đang bỏ…" : "Bỏ chặn"}</button>
+                      <button className="min-h-9 shrink-0 rounded-lg px-3 text-xs font-semibold text-[var(--accent)] transition-colors hover:bg-[var(--accent)]/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-50" disabled={unblockingId !== null} onClick={() => void unblock(profile, record)} type="button">{unblockingId === record.blocked_id ? t("unblocking") : t("unblock")}</button>
                     </div>
                   ))}
                 </div>
-              ) : <p className="px-2 py-4 text-sm text-[var(--text-secondary)]">Bạn chưa chặn tài khoản nào.</p>}
+              ) : <p className="px-2 py-4 text-sm text-[var(--text-secondary)]">{t("noBlockedUsers")}</p>}
             </div>
           ) : null}
         </SettingCard>
       </div>
 
       <div>
-        <h4 className="mb-3 text-base font-semibold">Nguồn tìm kiếm</h4>
+        <h4 className="mb-3 text-base font-semibold">{t("discoverySource")}</h4>
         <SettingCard>
-          <SettingRow description="Người khác có thể tìm bạn bằng username hoặc email đã xác minh." title="Cho phép người lạ tìm thấy và kết bạn">
-            <SettingSwitch checked={privacy.discoverable} disabled={isLoadingPrivacy || busySetting !== null} label="Cho phép người lạ tìm thấy và kết bạn" onChange={(checked) => void savePrivacy("discoverable", checked)} />
+          <SettingRow description={t("discoverEmailDescription")} title={t("discoverEmail")}>
+            <SettingSwitch checked={privacy.discoverable} disabled={isLoadingPrivacy || busySetting !== null} label={t("discoverEmail")} onChange={(checked) => void savePrivacy("discoverable", checked)} />
+          </SettingRow>
+          <SettingRow
+            description={phoneNumber ? `${t("discoverPhoneHasNumber")}${phoneNumber}` : t("discoverPhoneNoNumber")}
+            title={t("discoverPhone")}
+          >
+            <SettingSwitch checked={privacy.discoverable_by_phone} disabled={isLoadingPrivacy || busySetting !== null} label={t("discoverPhone")} onChange={(checked) => void savePrivacy("discoverable_by_phone", checked)} />
           </SettingRow>
         </SettingCard>
       </div>
@@ -350,13 +605,14 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   ) : activeSection === "appearance" ? (
     <>
       <div>
-        <h4 className="mb-3 text-base font-semibold">Cài đặt giao diện</h4>
+        <h4 className="mb-1 text-base font-semibold">{t("appearanceTitle")}</h4>
+        <p className="mb-3 text-sm text-[var(--text-secondary)]">{t("settingAppearanceDescription")}</p>
         <SettingCard>
           <fieldset>
-            <legend className="sr-only">Chọn giao diện</legend>
+            <legend className="sr-only">{t("chooseAppearance")}</legend>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               {([
-                ["light", "Sáng"], ["dark", "Tối"], ["system", "Hệ thống"],
+                ["light", t("light")], ["dark", t("dark")], ["system", t("system")],
               ] as [AppTheme, string][]).map(([value, label]) => (
                 <label className={`cursor-pointer rounded-2xl border p-2.5 transition-colors focus-within:ring-2 focus-within:ring-[var(--focus-ring)] ${theme === value ? "border-[var(--accent)] bg-[var(--accent)]/5" : "border-[var(--border-subtle)] hover:bg-[var(--surface-elevated)]"}`} key={value}>
                   <input checked={theme === value} className="sr-only" name="app-theme" onChange={() => setTheme(value)} type="radio" value={value} />
@@ -375,33 +631,33 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   ) : (
     <>
       <div>
-        <h4 className="mb-1 text-base font-semibold">Cài đặt thông báo</h4>
-        <p className="mb-3 text-sm text-[var(--text-secondary)]">Nhận được thông báo mỗi khi có tin nhắn mới</p>
+        <h4 className="mb-1 text-base font-semibold">{t("browserNotificationsTitle")}</h4>
+        <p className="mb-3 text-sm text-[var(--text-secondary)]">{t("browserNotificationsDescription")}</p>
         <SettingCard>
           <fieldset>
-            <legend className="sr-only">Thông báo trên trình duyệt</legend>
+            <legend className="sr-only">{t("browserNotificationsLegend")}</legend>
             <div className="grid grid-cols-2 gap-3">
               {([true, false] as const).map((enabled) => (
                 <button aria-pressed={settings.browserNotificationsEnabled === enabled} className={`rounded-2xl border p-3 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${settings.browserNotificationsEnabled === enabled ? "border-[var(--accent)] bg-[var(--accent)]/5" : "border-[var(--border-subtle)] hover:bg-[var(--surface-elevated)]"}`} key={String(enabled)} onClick={() => void toggleBrowserNotifications(enabled)} type="button">
                   <NotificationPreview enabled={enabled} />
                   <span className="mt-1 flex items-center justify-center gap-2 text-sm font-medium">
                     <span aria-hidden="true" className={`grid size-[18px] place-items-center rounded-full border ${settings.browserNotificationsEnabled === enabled ? "border-[var(--accent)]" : "border-[var(--text-muted)]"}`}>{settings.browserNotificationsEnabled === enabled ? <span className="size-2.5 rounded-full bg-[var(--accent)]" /> : null}</span>
-                    {enabled ? "Bật" : "Tắt"}
+                    {enabled ? t("on") : t("off")}
                   </span>
                 </button>
               ))}
             </div>
           </fieldset>
           <p className="mt-4 text-xs leading-5 text-[var(--text-secondary)]" role="status">
-            {notificationPermission === "unsupported" ? "Trình duyệt không hỗ trợ thông báo." : notificationPermission === "denied" ? "Quyền thông báo đã bị chặn trong trình duyệt." : settings.browserNotificationsEnabled && notificationPermission === "granted" ? "Thông báo trình duyệt đang bật." : "Chọn Bật để cấp quyền thông báo cho Haloo."}
+            {notificationPermission === "unsupported" ? t("notificationUnsupported") : notificationPermission === "denied" ? t("notificationDenied") : settings.browserNotificationsEnabled && notificationPermission === "granted" ? t("notificationEnabled") : t("notificationPrompt")}
           </p>
         </SettingCard>
       </div>
       <div>
-        <h4 className="mb-3 text-base font-semibold">Âm thanh thông báo</h4>
+        <h4 className="mb-3 text-base font-semibold">{t("soundTitle")}</h4>
         <SettingCard>
-          <SettingRow description="Phát âm thanh khi có tin nhắn và thông báo mới ở cuộc trò chuyện khác." title="Phát âm thanh khi có tin nhắn & thông báo mới">
-            <SettingSwitch checked={settings.messageSoundEnabled} label="Phát âm thanh khi có tin nhắn và thông báo mới" onChange={(checked) => updateAppSettings({ messageSoundEnabled: checked })} />
+          <SettingRow description={t("soundDescription")} title={t("soundLabel")}>
+            <SettingSwitch checked={settings.messageSoundEnabled} label={t("soundLabel")} onChange={(checked) => updateAppSettings({ messageSoundEnabled: checked })} />
           </SettingRow>
         </SettingCard>
       </div>
@@ -409,27 +665,27 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   );
 
   return (
-    <div className="motion-overlay fixed inset-0 z-[100] flex items-center justify-center bg-black/65 p-2 sm:p-5" data-motion-closing={isClosing || undefined} onMouseDown={(event) => { if (event.target === event.currentTarget) closeWithAnimation(); }}>
-      <section aria-labelledby="settings-dialog-heading" aria-modal="true" className="relative flex h-[min(92dvh,900px)] w-full max-w-[1050px] flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--background)] text-[var(--foreground)] shadow-2xl md:flex-row" data-motion-closing={isClosing || undefined} role="dialog">
-        <aside className="flex max-h-[10rem] w-full shrink-0 flex-col border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] p-2 md:max-h-none md:w-[230px] md:border-b-0 md:border-r md:p-4">
+    <div className="motion-overlay fixed inset-0 z-[100] flex items-center justify-center bg-black/65 p-2 backdrop-blur-sm sm:p-5" data-motion-closing={isClosing || undefined} onMouseDown={(event) => { if (event.target === event.currentTarget) closeWithAnimation(); }}>
+      <section aria-labelledby="settings-dialog-heading" aria-modal="true" className="relative flex h-[min(92dvh,900px)] w-full max-w-[1080px] flex-col overflow-hidden rounded-3xl border border-[var(--border-subtle)] bg-[var(--background)] text-[var(--foreground)] shadow-2xl md:flex-row" data-motion-closing={isClosing || undefined} role="dialog">
+        <aside className="flex max-h-[10rem] w-full shrink-0 flex-col border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] p-2 md:max-h-none md:w-[250px] md:border-b-0 md:border-r md:p-5">
           <div className="flex shrink-0 items-center justify-between px-3 py-2 md:py-3">
-            <h2 className="text-lg font-semibold md:text-xl" id="settings-dialog-heading">Cài đặt</h2>
-            <button aria-label="Đóng cài đặt" className="grid size-9 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] md:hidden" onClick={closeWithAnimation} type="button"><Icon className="size-5" name="close" /></button>
+            <h2 className="text-lg font-semibold tracking-tight md:text-xl" id="settings-dialog-heading">{t("appTitle")}</h2>
+            <button aria-label={t("closeSettings")} className="grid size-9 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] md:hidden" onClick={closeWithAnimation} type="button"><Icon className="size-5" name="close" /></button>
           </div>
-          <nav aria-label="Các mục cài đặt" className="mt-1 flex min-h-0 gap-1 overflow-x-auto overflow-y-hidden md:mt-2 md:flex-1 md:flex-col md:overflow-x-hidden md:overflow-y-auto">
+          <nav aria-label={t("settingsSections")} className="mt-1 flex min-h-0 gap-1 overflow-x-auto overflow-y-hidden md:mt-5 md:flex-1 md:flex-col md:overflow-x-hidden md:overflow-y-auto">
             {sections.map((section) => (
               <button aria-current={activeSection === section.id ? "page" : undefined} className={`flex min-h-10 w-auto shrink-0 items-center gap-2 rounded-xl px-3 text-left text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] md:min-h-11 md:w-full md:gap-3 md:text-sm ${activeSection === section.id ? "bg-[var(--active-surface)] font-medium text-[var(--foreground)]" : "text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)]"}`} key={section.id} onClick={() => { setActiveSection(section.id); setFeedback(null); }} type="button">
                 <Icon className="size-4 shrink-0 md:size-5" name={section.icon} />
-                <span>{section.label}</span>
+                <span>{t(sectionLabelKeys[section.id])}</span>
               </button>
             ))}
           </nav>
         </aside>
 
-        <main className="relative min-h-0 min-w-0 flex-1 overflow-y-auto px-4 pb-6 pt-5 sm:px-8 sm:pt-7">
-          <button aria-label="Đóng cài đặt" className="absolute right-4 top-3 z-10 hidden size-10 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] md:grid" onClick={closeWithAnimation} type="button"><Icon className="size-5" name="close" /></button>
-          <div className="motion-content-enter mx-auto max-w-2xl" key={activeSection}>
-            <h3 className="mb-5 pr-12 text-xl font-semibold sm:text-2xl">{active.label}</h3>
+        <main className="relative min-h-0 min-w-0 flex-1 overflow-y-auto px-4 pb-6 pt-5 sm:px-8 sm:pt-8">
+          <button aria-label={t("closeSettings")} className="absolute right-4 top-3 z-10 hidden size-10 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] md:grid" onClick={closeWithAnimation} type="button"><Icon className="size-5" name="close" /></button>
+          <div className="motion-content-enter mx-auto max-w-3xl" key={activeSection}>
+            <h3 className="mb-6 pr-12 text-xl font-semibold tracking-tight sm:text-2xl">{activeLabel}</h3>
             <div className="space-y-6">{sectionContent}</div>
             {privacyError ? <p className="mt-4 text-sm text-[var(--status-error)]" role="alert">{privacyError}</p> : null}
             {feedback ? <p className="mt-4 text-sm text-[var(--status-success)]" role="status">{feedback}</p> : null}

@@ -23,7 +23,14 @@ export default function RootLayout({
     >
       <body className="min-h-full flex flex-col">
         <Script id="haloo-theme-init" strategy="beforeInteractive">
-          {`try { if (window.localStorage.getItem("haloo-theme") === "light") { document.documentElement.dataset.theme = "light"; document.documentElement.style.colorScheme = "light"; } } catch {}`}
+          {`try {
+            const savedTheme = window.localStorage.getItem("haloo-theme");
+            const preference = savedTheme === "light" || savedTheme === "dark" || savedTheme === "system" ? savedTheme : "system";
+            const resolved = preference === "system" ? (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark") : preference;
+            document.documentElement.dataset.theme = resolved;
+            document.documentElement.dataset.themePreference = preference;
+            document.documentElement.style.colorScheme = resolved;
+          } catch {}`}
         </Script>
         <ThemeProvider>
           <AuthSessionVault />

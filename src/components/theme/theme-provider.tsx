@@ -14,6 +14,14 @@ function readTheme(value: string | null): AppTheme {
   return value === "light" || value === "dark" || value === "system" ? value : "system";
 }
 
+function getStoredTheme() {
+  try {
+    return sessionTheme ?? readTheme(window.localStorage.getItem(THEME_STORAGE_KEY));
+  } catch {
+    return sessionTheme ?? "system";
+  }
+}
+
 function resolveTheme(theme: AppTheme): "dark" | "light" {
   if (theme !== "system") return theme;
   return window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
@@ -27,12 +35,8 @@ function applyTheme(theme: AppTheme) {
 }
 
 function getThemeSnapshot() {
-  try {
-    const storedTheme = sessionTheme ?? readTheme(window.localStorage.getItem(THEME_STORAGE_KEY));
-    return `ready:${storedTheme}`;
-  } catch {
-    return `ready:${sessionTheme ?? "system"}`;
-  }
+  const storedTheme = getStoredTheme();
+  return `ready:${storedTheme}:${resolveTheme(storedTheme)}`;
 }
 
 function subscribeToTheme(listener: () => void) {
@@ -46,7 +50,7 @@ function subscribeToTheme(listener: () => void) {
   window.addEventListener("storage", handleStorage);
   const media = window.matchMedia("(prefers-color-scheme: light)");
   const handleSystemTheme = () => {
-    if (getThemeSnapshot() === "ready:system") listener();
+    if (getStoredTheme() === "system") listener();
   };
   media.addEventListener("change", handleSystemTheme);
   return () => {
@@ -67,15 +71,14 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     () => SERVER_THEME_SNAPSHOT,
   );
   const isInitialized = themeSnapshot.startsWith("ready:");
-  const theme = readTheme(themeSnapshot.slice("ready:".length));
-  const resolvedTheme = theme === "system" && typeof window !== "undefined"
-    ? (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark")
-    : theme === "light" ? "light" : "dark";
+  const [, storedTheme, resolvedValue] = themeSnapshot.split(":");
+  const theme = isInitialized ? readTheme(storedTheme) : "system";
+  const resolvedTheme: "dark" | "light" = resolvedValue === "light" ? "light" : "dark";
 
   useLayoutEffect(() => {
     if (!isInitialized) return;
     applyTheme(theme);
-  }, [isInitialized, theme]);
+  }, [isInitialized, resolvedTheme, theme]);
 
   const setTheme = useCallback((nextTheme: AppTheme) => {
     sessionTheme = nextTheme;

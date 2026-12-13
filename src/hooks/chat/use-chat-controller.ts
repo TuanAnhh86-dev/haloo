@@ -91,6 +91,14 @@ export type IncomingMessageNotification = {
 const STAGED_ATTACHMENT_CLEANUP_NOTICE =
   "Không thể dọn tệp đã bỏ do lỗi kết nối. Ứng dụng sẽ thử lại khi mạng ổn định.";
 
+function describeMessageSendError(error: unknown) {
+  const candidate = error as { code?: unknown; message?: unknown } | null;
+  if (candidate?.code === "42501" && typeof candidate.message === "string" && candidate.message.includes("only accepts messages from friends")) {
+    return "Người này chỉ nhận tin nhắn từ bạn bè (hai bên đã trao đổi tin nhắn trước đó).";
+  }
+  return describeSupabaseError(error);
+}
+
 function resolveLatestReadAt(
   readAtByUserId: Record<string, string | null>,
   isGroup: boolean,
@@ -2348,7 +2356,7 @@ export function useChatController(options?: {
       savePendingMessage({
         ...latestPending,
         local_send_state: "failed",
-        local_error: describeSupabaseError(error),
+        local_error: describeMessageSendError(error),
       });
       if (process.env.NODE_ENV === "development") {
         console.error(
@@ -2618,7 +2626,7 @@ export function useChatController(options?: {
         ...message,
         local_send_state: "failed",
         local_error: sendError
-          ? describeSupabaseError(sendError)
+          ? describeMessageSendError(sendError)
           : "Supabase không xác nhận đã lưu tin nhắn.",
       });
       return;
@@ -3380,7 +3388,7 @@ export function useChatController(options?: {
     if (error || typeof data !== "string") {
       setConversationError(
         error?.code === "42501"
-          ? "Người này chỉ nhận tin nhắn từ bạn bè hoặc người đã từng trò chuyện."
+          ? "Người này chỉ nhận tin nhắn từ bạn bè (hai bên đã trao đổi tin nhắn trước đó)."
           : "Chưa tạo được đoạn chat. Kiểm tra RPC get_or_create_direct_conversation và migration mới nhất trên Supabase.",
       );
       setOpeningUserId(null);

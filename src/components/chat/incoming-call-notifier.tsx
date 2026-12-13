@@ -76,22 +76,6 @@ export function IncomingCallNotifier({
     }
   }, []);
 
-  // Request browser notification permission for system notification bar
-  useEffect(() => {
-    if (typeof window === "undefined" || !("Notification" in window)) return;
-    if (Notification.permission === "default") {
-      const handleUserGesture = () => {
-        void Notification.requestPermission();
-      };
-      window.addEventListener("click", handleUserGesture, { once: true, passive: true });
-      window.addEventListener("touchstart", handleUserGesture, { once: true, passive: true });
-      return () => {
-        window.removeEventListener("click", handleUserGesture);
-        window.removeEventListener("touchstart", handleUserGesture);
-      };
-    }
-  }, []);
-
   const stopTitleFlash = useCallback(() => {
     if (titleFlashIntervalRef.current) {
       window.clearInterval(titleFlashIntervalRef.current);

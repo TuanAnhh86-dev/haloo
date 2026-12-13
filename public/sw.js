@@ -9,19 +9,33 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const urlToOpen = event.notification.data?.url || "/";
+  const notificationData = event.notification.data || {};
+  const conversationId = notificationData.conversationId;
+  const url = new URL(notificationData.url || "/", self.location.origin);
+  if (typeof conversationId === "string" && conversationId.length > 0) {
+    url.searchParams.set("openConversation", conversationId);
+  }
 
   event.waitUntil(
     self.clients
       .matchAll({ type: "window", includeUncontrolled: true })
       .then((windowClients) => {
         for (const client of windowClients) {
-          if (client.url.includes(urlToOpen) && "focus" in client) {
+          const clientUrl = new URL(client.url);
+          if (conversationId && clientUrl.origin === self.location.origin && clientUrl.pathname === "/" && "focus" in client) {
+            return client.focus().then((focusedClient) => {
+              if ("postMessage" in focusedClient) {
+                focusedClient.postMessage({ type: "haloo:open-conversation", conversationId });
+              }
+            });
+          }
+          const targetPath = `${url.pathname}${url.search}${url.hash}`;
+          if (!conversationId && client.url.includes(targetPath) && "focus" in client) {
             return client.focus();
           }
         }
         if (self.clients.openWindow) {
-          return self.clients.openWindow(urlToOpen);
+          return self.clients.openWindow(url.toString());
         }
       }),
   );

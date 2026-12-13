@@ -454,20 +454,37 @@ export function ChatHome() {
       "Notification" in window &&
       Notification.permission === "granted"
     ) {
-      try {
-        const browserNotif = new Notification(notification.senderName, {
-          body: preview,
-          icon: notification.senderAvatar ?? undefined,
-          tag: `haloo-msg-${notification.conversationId}`,
-        });
-        browserNotif.onclick = () => {
-          window.focus();
-          openConversationFromNotifRef.current(notification.conversationId);
-          browserNotif.close();
-        };
-      } catch {
-        // Ignore browsers requiring ServiceWorkerRegistration.showNotification
-      }
+      const options: NotificationOptions = {
+        body: preview,
+        icon: notification.senderAvatar ?? undefined,
+        tag: `haloo-msg-${notification.conversationId}`,
+        data: { url: "/", conversationId: notification.conversationId },
+      };
+      const openConversation = () => {
+        window.focus();
+        openConversationFromNotifRef.current(notification.conversationId);
+      };
+      void (async () => {
+        if ("serviceWorker" in navigator) {
+          try {
+            const registration = await navigator.serviceWorker.getRegistration();
+            if (!registration) throw new Error("No notification worker is registered");
+            await registration.showNotification(notification.senderName, options);
+            return;
+          } catch {
+            // Fall back to classic notifications where supported.
+          }
+        }
+        try {
+          const browserNotif = new Notification(notification.senderName, options);
+          browserNotif.onclick = () => {
+            openConversation();
+            browserNotif.close();
+          };
+        } catch {
+          // The browser may block notifications despite a granted permission.
+        }
+      })();
       return;
     }
 
@@ -515,6 +532,35 @@ export function ChatHome() {
   useEffect(() => {
     openConversationFromNotifRef.current = openConversation;
   }, [openConversation]);
+
+  useEffect(() => {
+    const openFromNotification = (conversationId: unknown) => {
+      if (typeof conversationId === "string" && conversationId.length > 0) {
+        openConversationFromNotifRef.current(conversationId);
+      }
+    };
+    const handleServiceWorkerMessage = (event: MessageEvent<unknown>) => {
+      if (!event.data || typeof event.data !== "object") return;
+      const message = event.data as { type?: unknown; conversationId?: unknown };
+      if (message.type === "haloo:open-conversation") openFromNotification(message.conversationId);
+    };
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.addEventListener("message", handleServiceWorkerMessage);
+    }
+
+    const url = new URL(window.location.href);
+    const requestedConversationId = url.searchParams.get("openConversation");
+    if (requestedConversationId) {
+      openFromNotification(requestedConversationId);
+      url.searchParams.delete("openConversation");
+      window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+    }
+    return () => {
+      if ("serviceWorker" in navigator) {
+        navigator.serviceWorker.removeEventListener("message", handleServiceWorkerMessage);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     return () => {
