@@ -34,6 +34,7 @@ import { ConversationDetailsPanel } from "@/components/chat/conversation-details
 import { BrandMark } from "@/components/brand/brand-mark";
 import { AccountMenu } from "@/components/account/account-menu";
 import { useOnlinePresence } from "@/hooks/chat/use-online-presence";
+import { useAppSettings } from "@/hooks/use-app-settings";
 import { PresenceLabel } from "@/components/chat/shared/presence-label";
 import { formatPresenceLabel, getPresenceForUser } from "@/lib/chat/presence";
 import type { ChatAttachment, ChatMessage, Conversation, ConversationPreferences, UserProfile } from "@/types/chat";
@@ -375,6 +376,7 @@ function VoiceRecordingWaveform({ stream }: { stream: MediaStream | null }) {
 
 export function ChatHome() {
   const router = useRouter();
+  const appSettings = useAppSettings();
   const callClient = useMemo(() => createClient(), []);
   const chatRootRef = useRef<HTMLElement>(null);
   const [isForwardingMessage, setIsForwardingMessage] = useState(false);
@@ -442,9 +444,11 @@ export function ChatHome() {
   const [isUnblockingActivePeer, setIsUnblockingActivePeer] = useState(false);
 
   const handleIncomingMessageNotification = useCallback((notification: IncomingMessageNotification) => {
-    playMessageNotificationChime();
+    if (appSettings.messageSoundEnabled) playMessageNotificationChime();
+    const preview = appSettings.showNotificationPreview ? notification.preview : "Tin nhắn mới";
 
     if (
+      appSettings.browserNotificationsEnabled &&
       typeof document !== "undefined" &&
       document.hidden &&
       "Notification" in window &&
@@ -452,7 +456,7 @@ export function ChatHome() {
     ) {
       try {
         const browserNotif = new Notification(notification.senderName, {
-          body: notification.preview,
+          body: preview,
           icon: notification.senderAvatar ?? undefined,
           tag: `haloo-msg-${notification.conversationId}`,
         });
@@ -468,7 +472,7 @@ export function ChatHome() {
     }
 
     if (notification.isDifferentConversation) {
-      setIncomingToast(notification);
+      setIncomingToast({ ...notification, preview });
       if (incomingToastTimerRef.current !== null) {
         window.clearTimeout(incomingToastTimerRef.current);
       }
@@ -476,7 +480,7 @@ export function ChatHome() {
         setIncomingToast(null);
       }, 4500);
     }
-  }, []);
+  }, [appSettings.browserNotificationsEnabled, appSettings.messageSoundEnabled, appSettings.showNotificationPreview]);
 
   const {
     currentUserId, currentProfile, isLoadingProfile, conversations, isLoadingConversations,
@@ -603,7 +607,7 @@ export function ChatHome() {
   const {
     presenceByUserId,
     presenceSynced,
-  } = useOnlinePresence(currentUserId, presenceUserIds);
+  } = useOnlinePresence(currentUserId, presenceUserIds, currentProfile?.show_activity_status ?? false);
   const currentUserPresence = currentUserId ? presenceByUserId[currentUserId] ?? null : null;
   const activePeerPresence = activePeerId
     ? getPresenceForUser(presenceByUserId, presenceSynced, activePeerId)
@@ -1189,8 +1193,8 @@ export function ChatHome() {
               </button>
             </div>
           ) : (
-            <div className={isOwnMessage && !hasAudioAttachment && !hasNonAudioAttachment ? "flex items-end gap-3" : ""}>
-              <p className="min-w-0 max-w-full whitespace-pre-wrap [overflow-wrap:anywhere] text-[15px] leading-relaxed sm:text-base">
+            <div className={isOwnMessage && !hasAudioAttachment && !hasNonAudioAttachment ? `flex items-end ${isEmojiOnlyMessage ? "gap-1" : "gap-3"}` : ""}>
+              <p className="min-w-0 max-w-full whitespace-pre-wrap [overflow-wrap:anywhere] leading-relaxed" style={{ fontSize: "var(--chat-message-font-size, 1rem)" }}>
                 <OpenMojiText enlargeEmojiOnly text={message.body} />
                 {isOwnMessage && hasAudioAttachment && !message.local_send_state ? (
                   <span className="ml-1 inline-flex align-middle">
@@ -2253,7 +2257,7 @@ export function ChatHome() {
   }
 
   return (
-    <main ref={chatRootRef} className={`chat-ui-scale h-dvh overflow-hidden bg-[var(--background)] text-[var(--foreground)] ${isResizingSidebar ? "select-none" : ""}`}>
+    <main ref={chatRootRef} className={`chat-ui-scale h-dvh overflow-hidden bg-[var(--background)] text-[var(--foreground)] ${isResizingSidebar ? "select-none" : ""}`} style={{ "--chat-message-font-size": appSettings.messageFontSize === "small" ? "0.875rem" : appSettings.messageFontSize === "large" ? "1.125rem" : "1rem" } as CSSProperties}>
       <div className="chat-mobile-stage relative flex h-full min-w-0 w-full">
         <aside className={`${isSidebarCollapsed ? "hidden md:flex" : "hidden"} relative w-14 shrink-0 flex-col items-center justify-between border-r border-[var(--border-subtle)] bg-[var(--surface-panel)] py-4`}>
           <nav aria-label="Điều hướng chính" className="flex flex-col items-center gap-3">
@@ -3299,6 +3303,7 @@ export function ChatHome() {
                   ref={messageInputRef}
                   disabled={!activeConversation}
                   draft={draft}
+                  sendOnEnter={appSettings.sendOnEnter}
                   onDraftChange={setDraft}
                   onDropFiles={(files) => queueSelectedFiles(files)}
                   onEscape={() => setIsComposerMenuOpen(false)}

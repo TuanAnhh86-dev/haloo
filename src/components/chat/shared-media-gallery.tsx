@@ -195,8 +195,8 @@ export function SharedMediaGallery({
   }
 
   return (
-    <div className="space-y-3">
-      <div aria-label="Lọc loại phương tiện" className="flex items-center gap-2" role="group">
+    <div className="flex min-h-0 flex-1 flex-col gap-3">
+      <div aria-label="Lọc loại phương tiện" className="flex shrink-0 items-center gap-2" role="group">
         <button
           aria-pressed={filter === "image"}
           className={`rounded-full px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
@@ -224,7 +224,7 @@ export function SharedMediaGallery({
       </div>
 
       {groupedSections.length > 0 ? (
-        <div className="max-h-80 space-y-4 overflow-y-auto pr-0.5">
+        <div className="chat-scrollbar min-h-0 flex-1 space-y-4 overflow-y-auto pr-0.5">
           {groupedSections.map((group) => (
             <section aria-label={group.title} className="space-y-2" key={group.key}>
               <h4 className="text-xs font-semibold text-[var(--text-secondary)]">{group.title}</h4>
@@ -260,7 +260,7 @@ export function SharedMediaGallery({
           ) : null}
         </div>
       ) : (
-        <p className="px-2 py-4 text-xs text-[var(--text-secondary)]">
+        <p className="flex min-h-0 flex-1 items-center justify-center px-2 py-4 text-center text-xs text-[var(--text-secondary)]">
           {filter === "image"
             ? "Chưa có ảnh nào được chia sẻ."
             : filter === "video"

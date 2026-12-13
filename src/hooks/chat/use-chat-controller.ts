@@ -70,6 +70,7 @@ import {
 import { getSupabaseConfig, SUPABASE_CONFIG_ERROR } from "@/lib/supabase/config";
 import { QUICK_REACTION_DEFAULTS } from "@/lib/chat/reaction-emoji-catalog";
 import { loadQuickReactions, saveQuickReactions as persistQuickReactions } from "@/lib/chat/chat-preferences-service";
+import { PROFILE_UPDATED_EVENT, type ProfileUpdate } from "@/lib/auth/profile-events";
 import { saveChatAttachments } from "@/lib/chat/save-chat-attachments";
 import { getMessageReactions, replaceConversationReactions, updateMessageReactions } from "@/lib/chat/message-reaction-store";
 import type { BlockStatus, ChatAttachment, ChatMessage, Conversation, RealtimeStatus, UserProfile } from "@/types/chat";
@@ -544,11 +545,23 @@ export function useChatController(options?: {
       }
 
       setCurrentUserId(user.id);
-      const { data, error } = await client
+      const profileResult = await client
         .from("profiles")
-        .select("id, username, display_name, avatar_url")
+        .select("id, username, display_name, avatar_url, created_at, show_activity_status")
         .eq("id", user.id)
         .maybeSingle();
+      let data = profileResult.data as UserProfile | null;
+      let error = profileResult.error;
+      if (error && (error.code === "PGRST204" || error.code === "42703")) {
+        const legacyProfileResult = await client
+          .from("profiles")
+          .select("id, username, display_name, avatar_url, created_at")
+          .eq("id", user.id)
+          .maybeSingle();
+        data = legacyProfileResult.data as UserProfile | null;
+        error = legacyProfileResult.error;
+        if (data) data.show_activity_status = true;
+      }
 
       if (!isActive || requestId !== profileRequest) return;
       if (error) {
@@ -587,6 +600,55 @@ export function useChatController(options?: {
       authListener.subscription.unsubscribe();
     };
   }, []);
+
+  useEffect(() => {
+    if (!currentUserId) return;
+    const client = createClient();
+    if (!client) return;
+    let active = true;
+
+    const applyProfileUpdate = (update: ProfileUpdate) => {
+      setCurrentProfile((current) => current ? { ...current, ...update } : current);
+      setConversations((current) => current.map((conversation) => ({
+        ...conversation,
+        participant: conversation.participant.id === currentUserId
+          ? { ...conversation.participant, ...update }
+          : conversation.participant,
+        members: conversation.members?.map((member) => member.id === currentUserId
+          ? { ...member, ...update }
+          : member),
+      })));
+    };
+    const handleLocalProfileUpdate = (event: Event) => {
+      const update = (event as CustomEvent<ProfileUpdate>).detail;
+      if (update && typeof update === "object") applyProfileUpdate(update);
+    };
+
+    window.addEventListener(PROFILE_UPDATED_EVENT, handleLocalProfileUpdate);
+    const profileChannel = client
+      .channel(`profile-updates:${currentUserId}`)
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "profiles", filter: `id=eq.${currentUserId}` },
+        (payload) => {
+          if (!active) return;
+          const row = payload.new as Record<string, unknown>;
+          const update: ProfileUpdate = {};
+          if (typeof row.username === "string" || row.username === null) update.username = row.username as string | null;
+          if (typeof row.display_name === "string") update.display_name = row.display_name;
+          if (typeof row.avatar_url === "string" || row.avatar_url === null) update.avatar_url = row.avatar_url as string | null;
+          if (typeof row.show_activity_status === "boolean") update.show_activity_status = row.show_activity_status;
+          applyProfileUpdate(update);
+        },
+      )
+      .subscribe();
+
+    return () => {
+      active = false;
+      window.removeEventListener(PROFILE_UPDATED_EVENT, handleLocalProfileUpdate);
+      void client.removeChannel(profileChannel);
+    };
+  }, [currentUserId]);
 
   useEffect(() => {
     if (!currentUserId) return;

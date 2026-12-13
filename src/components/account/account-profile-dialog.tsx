@@ -7,6 +7,7 @@ import { useAnimatedClose } from "@/hooks/use-animated-close";
 import { createClient } from "@/lib/supabase/client";
 import { describeSupabaseError } from "@/lib/chat/chat-utils";
 import { PresenceLabel } from "@/components/chat/shared/presence-label";
+import { publishProfileUpdate } from "@/lib/auth/profile-events";
 import type { UserPresence } from "@/lib/chat/presence";
 import type { UserProfile } from "@/types/chat";
 
@@ -109,6 +110,15 @@ export function AccountProfileDialog({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [closeWithAnimation]);
 
+  useEffect(() => {
+    if (!error && !notice) return;
+    const timeout = window.setTimeout(() => {
+      setError(null);
+      setNotice(null);
+    }, 4000);
+    return () => window.clearTimeout(timeout);
+  }, [error, notice]);
+
   async function uploadCover(file: File) {
     if (!profile) return;
     const extension = IMAGE_TYPES[file.type];
@@ -148,7 +158,20 @@ export function AccountProfileDialog({
     const { data, error: saveError } = await client.from("profiles").update({ display_name: nextName }).eq("id", profile.id).select("id").maybeSingle();
     if (saveError || !data) { setError(saveError ? describeSupabaseError(saveError) : "Chưa lưu được tên. Vui lòng thử lại."); setBusy(false); return; }
     await client.auth.updateUser({ data: { display_name: nextName } });
+    publishProfileUpdate({ display_name: nextName });
     setDisplayName(nextName); setNameDraft(nextName); setIsEditingName(false); setNotice("Đã cập nhật tên hiển thị."); setBusy(false);
+  }
+
+  async function copyProfileHandle() {
+    if (!profile) return;
+    const value = profile.username ? `@${profile.username}` : profile.id;
+    try {
+      await navigator.clipboard.writeText(value);
+      setNotice("Đã sao chép tên người dùng.");
+      setError(null);
+    } catch {
+      setError("Không thể sao chép. Hãy thử lại trong trình duyệt này.");
+    }
   }
 
   async function saveDetails(event: React.FormEvent<HTMLFormElement>) {
@@ -174,14 +197,22 @@ export function AccountProfileDialog({
 
   return (
     <div className="motion-overlay fixed inset-0 z-[100] flex items-center justify-center bg-black/65 p-2 sm:p-5" data-motion-closing={isClosing || undefined} onMouseDown={(event) => { if (event.target === event.currentTarget) closeWithAnimation(); }}>
-      <section aria-labelledby="profile-dialog-heading" aria-modal="true" className="account-profile-dialog flex h-[min(92dvh,980px)] w-full max-w-[460px] flex-col overflow-hidden rounded-lg border border-white/5 bg-[var(--surface-panel)] text-[var(--foreground)] shadow-2xl" data-motion-closing={isClosing || undefined} role="dialog">
+      {error || notice ? (
+        <div className="pointer-events-none fixed left-1/2 top-4 z-[120] w-[min(32rem,calc(100vw-2rem))] -translate-x-1/2">
+          <p aria-live="polite" className={`flex items-center gap-2 rounded-xl border px-4 py-3 text-sm shadow-2xl ${error ? "border-[var(--status-error)]/30 bg-[var(--surface-elevated)] text-[var(--status-error)]" : "border-[var(--status-success)]/30 bg-[var(--surface-elevated)] text-[var(--status-success)]"}`} role={error ? "alert" : "status"}>
+            <Icon className="size-4 shrink-0" name={error ? "alert" : "check"} />
+            <span className="min-w-0 flex-1">{error ?? notice}</span>
+          </p>
+        </div>
+      ) : null}
+      <section aria-labelledby="profile-dialog-heading" aria-modal="true" className="account-profile-dialog flex h-[min(92dvh,900px)] w-full max-w-[520px] flex-col overflow-hidden rounded-2xl border border-white/10 bg-[var(--surface-panel)] text-[var(--foreground)] shadow-2xl" data-motion-closing={isClosing || undefined} role="dialog">
         <header className="account-profile-dialog-header flex h-16 shrink-0 items-center justify-between bg-[var(--surface-elevated)] px-5 sm:h-20 sm:px-6">
           <h2 className="text-lg font-semibold sm:text-2xl" id="profile-dialog-heading">Thông tin tài khoản</h2>
           <button aria-label="Đóng thông tin tài khoản" className="grid size-10 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-white/5 hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={closeWithAnimation} type="button"><span aria-hidden="true" className="text-4xl font-light leading-none">×</span></button>
         </header>
 
         <div className="account-profile-dialog-scroll min-h-0 flex-1 overflow-y-auto">
-          <div className="account-profile-dialog-cover group relative h-36 bg-cover bg-center sm:h-[17.5rem]" role="img" aria-label="Ảnh bìa hồ sơ" style={{ backgroundImage: `url('${details.cover_url || "/account-cover.svg"}')` }}>
+          <div className="account-profile-dialog-cover group relative h-36 bg-cover bg-center sm:h-44" role="img" aria-label="Ảnh bìa hồ sơ" style={{ backgroundImage: `linear-gradient(115deg, rgba(31,41,55,.18), rgba(59,130,246,.26)), url('${details.cover_url || "/account-cover.svg"}')` }}>
             <input accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={(event) => { const file = event.currentTarget.files?.[0]; if (file) void uploadCover(file); }} ref={coverInputRef} type="file" />
             <button aria-label="Đổi ảnh bìa" className="absolute bottom-3 right-3 inline-flex min-h-10 items-center gap-2 rounded-lg bg-black/65 px-3 text-sm font-medium opacity-100 transition hover:bg-black/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100" disabled={busy} onClick={() => coverInputRef.current?.click()} type="button">
               <Icon className="size-4" name="image" />{busy ? "Đang lưu…" : "Đổi ảnh bìa"}
@@ -189,8 +220,8 @@ export function AccountProfileDialog({
           </div>
 
           <section className="account-profile-dialog-identity flex min-h-[116px] items-center gap-4 bg-[var(--surface-elevated)] px-5 pb-4 sm:min-h-[142px] sm:gap-6 sm:px-7">
-            {profile ? <ProfilePhotoEditor profile={{ ...profile, display_name: displayName }} /> : <div className="-mt-14 size-24 rounded-full bg-[var(--surface-panel)] sm:size-32" />}
-            <div className="flex min-w-0 flex-wrap items-center gap-x-2">
+            {profile ? <ProfilePhotoEditor onFeedback={(feedback) => { setError(feedback.error ?? null); setNotice(feedback.notice ?? null); }} profile={{ ...profile, display_name: displayName }} /> : <div className="-mt-14 size-24 rounded-full bg-[var(--surface-panel)] sm:size-32" />}
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2">
               <h3 className="break-words text-xl font-semibold sm:text-3xl">{displayName || "Người dùng"}</h3>
               <button aria-label="Đổi tên hiển thị" className="grid size-9 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-white/5 hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => { setNameDraft(displayName); setIsEditingName((value) => !value); setError(null); }} type="button"><Icon className="size-5" name="compose" /></button>
               {presence && presence.status !== "unknown" ? (
@@ -200,6 +231,10 @@ export function AccountProfileDialog({
                   showTitle
                 />
               ) : null}
+              <div className="flex w-full items-center gap-1.5 text-xs text-[var(--text-secondary)]">
+                <span className="truncate">{profile?.username ? `@${profile.username}` : profile?.id ?? ""}</span>
+                {profile ? <button aria-label="Sao chép tên người dùng hoặc ID" className="grid size-7 shrink-0 place-items-center rounded-full hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => void copyProfileHandle()} title="Sao chép" type="button"><Icon className="size-3.5" name="copy" /></button> : null}
+              </div>
               {isEditingName ? <form className="mt-2 flex w-full gap-2" onSubmit={(event) => void saveName(event)}><input aria-label="Tên hiển thị" autoFocus className="min-h-10 min-w-0 flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-input)] px-3 outline-none focus:border-[var(--focus-ring)]" maxLength={40} minLength={2} onChange={(event) => setNameDraft(event.target.value)} value={nameDraft} /><button className="rounded-lg bg-[var(--accent)] px-3 text-sm font-medium text-[#101010] disabled:opacity-50" disabled={busy} type="submit">Lưu tên</button></form> : null}
             </div>
           </section>
@@ -218,6 +253,7 @@ export function AccountProfileDialog({
             ) : (
               <dl className="mt-4 space-y-3 text-base sm:mt-5 sm:space-y-4 sm:text-lg">
                 <Detail label="Bio" value={details.bio || loadingLabel} />
+                <Detail label="Ngày tham gia" value={profile?.created_at ? new Intl.DateTimeFormat("vi-VN", { day: "numeric", month: "long", year: "numeric" }).format(new Date(profile.created_at)) : loadingLabel} />
                 <Detail label="Email" value={email || loadingLabel} />
                 <Detail label="Giới tính" value={details.gender || loadingLabel} />
                 <Detail label="Ngày sinh" value={dateLabel} />
@@ -225,8 +261,6 @@ export function AccountProfileDialog({
               </dl>
             )}
             <p className="mt-4 text-sm leading-6 text-[var(--text-secondary)] sm:mt-5 sm:text-base">Chỉ bạn bè có lưu số của bạn trong danh bạ máy xem được số này.</p>
-            {error ? <p className="mt-3 text-sm text-[var(--status-error)]" role="alert">{error}</p> : null}
-            {notice ? <p className="mt-3 text-sm text-[var(--status-success)]" role="status">{notice}</p> : null}
             {!isEditing ? <div className="mt-5 border-t border-[var(--border-subtle)] pt-4 sm:mt-6 sm:pt-5"><button className="flex min-h-12 w-full items-center justify-center gap-2 rounded-lg text-lg font-semibold transition hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-wait disabled:opacity-60 sm:text-xl" disabled={isLoadingDetails} onClick={() => { setIsEditing(true); setError(null); setNotice(null); }} type="button"><Icon className="size-6" name="compose" />{isLoadingDetails ? "Đang tải…" : "Cập nhật"}</button></div> : null}
           </section>
         </div>

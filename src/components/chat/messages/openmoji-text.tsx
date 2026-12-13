@@ -170,13 +170,14 @@ export const OpenMojiComposerInput = forwardRef<
   {
     draft: string;
     disabled: boolean;
+    sendOnEnter?: boolean;
     onDraftChange: (draft: string) => void;
     onEscape: () => void;
     onPasteFiles?: (files: File[]) => void;
     onDropFiles?: (files: File[]) => void;
   }
 >(function OpenMojiComposerInput(
-  { draft, disabled, onDraftChange, onEscape, onPasteFiles, onDropFiles },
+  { draft, disabled, sendOnEnter = true, onDraftChange, onEscape, onPasteFiles, onDropFiles },
   forwardedRef,
 ) {
   const localRef = useRef<HTMLDivElement | null>(null);
@@ -277,7 +278,8 @@ export const OpenMojiComposerInput = forwardRef<
     if (event.key === "Escape") onEscape();
     if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
     event.preventDefault();
-    if (event.shiftKey) {
+    const shouldSend = sendOnEnter ? !event.shiftKey : event.shiftKey;
+    if (!shouldSend) {
       insertPlainText(event.currentTarget, "\n");
       commitInput(event);
       return;

@@ -31,14 +31,22 @@ export function AccountMenu({
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isSwitchListOpen, setIsSwitchListOpen] = useState(false);
   const [accounts, setAccounts] = useState<StoredAuthAccount[]>([]);
+  const [accountEmail, setAccountEmail] = useState<string | null>(null);
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
+    let active = true;
     const refreshAccounts = () => setAccounts(getStoredAuthAccounts());
     refreshAccounts();
+    const client = createClient();
+    if (client) {
+      void client.auth.getSession().then(({ data }) => {
+        if (active) setAccountEmail(data.session?.user.email ?? null);
+      });
+    }
     window.addEventListener(ACCOUNT_VAULT_UPDATED_EVENT, refreshAccounts);
     window.addEventListener("storage", refreshAccounts);
     function closeOnEscape(event: KeyboardEvent) {
@@ -49,6 +57,7 @@ export function AccountMenu({
     }
     window.addEventListener("keydown", closeOnEscape);
     return () => {
+      active = false;
       window.removeEventListener(ACCOUNT_VAULT_UPDATED_EVENT, refreshAccounts);
       window.removeEventListener("storage", refreshAccounts);
       window.removeEventListener("keydown", closeOnEscape);
@@ -146,9 +155,19 @@ export function AccountMenu({
           <button aria-label="Đóng menu hồ sơ" className="fixed inset-0 z-40 cursor-default" onClick={() => { setIsOpen(false); setIsSwitchListOpen(false); }} tabIndex={-1} type="button" />
           <div
             aria-label="Menu tài khoản"
-            className="absolute bottom-[calc(100%+0.5rem)] left-0 z-50 w-[min(23rem,calc(100vw-1rem))] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-2 shadow-xl"
+            className="account-menu-popover absolute bottom-[calc(100%+0.5rem)] left-0 z-50 w-[min(23rem,calc(100vw-1rem))] rounded-2xl border border-white/10 bg-[var(--surface-elevated)] p-2 shadow-2xl"
             role="menu"
           >
+            <div className="mb-1 flex min-w-0 items-center gap-3 border-b border-white/10 px-3 py-3">
+              <span className="relative shrink-0">
+                {profile ? <ProfileAvatar className="size-11 text-sm" profile={profile} /> : <span aria-hidden="true" className="block size-11 rounded-full bg-[var(--surface-panel)]" />}
+                {presence?.status === "online" ? <span aria-label="Đang hoạt động" className="absolute bottom-0 right-0 size-3.5 rounded-full border-2 border-[var(--surface-elevated)] bg-[var(--status-success)]" /> : null}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm font-semibold text-[var(--foreground)]">{profile?.display_name ?? "Tài khoản"}</span>
+                <span className="mt-0.5 block truncate text-xs text-[var(--text-secondary)]">{profile?.username ? `@${profile.username}` : accountEmail ?? profile?.id ?? ""}</span>
+              </span>
+            </div>
             <button
               aria-expanded={isSwitchListOpen}
               className="flex min-h-12 w-full items-center gap-3 rounded-lg px-3 text-left text-sm text-[var(--foreground)] transition-colors hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"

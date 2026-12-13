@@ -3,6 +3,8 @@ export type UserProfile = {
   username: string | null;
   display_name: string;
   avatar_url: string | null;
+  created_at?: string;
+  show_activity_status?: boolean;
 };
 
 export type Conversation = {

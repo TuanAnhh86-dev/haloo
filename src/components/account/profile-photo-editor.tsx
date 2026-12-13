@@ -1,10 +1,11 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Icon } from "@/components/chat/shared/chat-icons";
 import { ProfileAvatar } from "@/components/chat/shared/user-avatar";
 import { describeSupabaseError } from "@/lib/chat/chat-utils";
+import { publishProfileUpdate } from "@/lib/auth/profile-events";
 import { createClient } from "@/lib/supabase/client";
 import type { UserProfile } from "@/types/chat";
 
@@ -15,31 +16,50 @@ const MIME_EXTENSIONS: Record<string, string> = {
   "image/webp": "webp",
 };
 
-export function ProfilePhotoEditor({ profile }: { profile: UserProfile }) {
+export function ProfilePhotoEditor({
+  profile,
+  onFeedback,
+}: {
+  profile: UserProfile;
+  onFeedback: (feedback: { error?: string; notice?: string }) => void;
+}) {
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
   const [avatarUrl, setAvatarUrl] = useState(profile.avatar_url);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
-  async function uploadAvatar(file: File) {
-    const extension = MIME_EXTENSIONS[file.type];
-    if (!extension || file.size > 5 * 1024 * 1024) {
-      setError("Chọn ảnh JPG, PNG hoặc WebP nhỏ hơn 5 MB.");
+  useEffect(() => () => {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+  }, [previewUrl]);
+
+  function selectAvatar(file: File) {
+    if (!MIME_EXTENSIONS[file.type] || file.size > 5 * 1024 * 1024) {
+      onFeedback({ error: "Chọn ảnh JPG, PNG hoặc WebP nhỏ hơn 5 MB." });
+      if (inputRef.current) inputRef.current.value = "";
       return;
     }
+    onFeedback({});
+    setSelectedFile(file);
+    setPreviewUrl(URL.createObjectURL(file));
+  }
+
+  async function saveAvatar() {
+    if (!selectedFile) return;
+    const extension = MIME_EXTENSIONS[selectedFile.type];
     const client = createClient();
     if (!client) {
-      setError("Chưa kết nối được Supabase.");
+      onFeedback({ error: "Chưa kết nối được Supabase." });
       return;
     }
     setIsUploading(true);
-    setError(null);
+    onFeedback({});
     const path = `${profile.id}/${crypto.randomUUID()}.${extension}`;
     try {
       const { error: uploadError } = await client.storage
         .from(AVATAR_BUCKET)
-        .upload(path, file, { cacheControl: "3600", contentType: file.type, upsert: false });
+        .upload(path, selectedFile, { cacheControl: "3600", contentType: selectedFile.type, upsert: false });
       if (uploadError) throw uploadError;
       const { data: { publicUrl } } = client.storage.from(AVATAR_BUCKET).getPublicUrl(path);
       const { error: profileError } = await client
@@ -51,9 +71,13 @@ export function ProfilePhotoEditor({ profile }: { profile: UserProfile }) {
         throw profileError;
       }
       setAvatarUrl(publicUrl);
+      setSelectedFile(null);
+      setPreviewUrl(null);
+      onFeedback({ notice: "Đã cập nhật ảnh đại diện." });
+      publishProfileUpdate({ avatar_url: publicUrl });
       router.refresh();
     } catch (caughtError) {
-      setError(describeSupabaseError(caughtError));
+      onFeedback({ error: describeSupabaseError(caughtError) });
     } finally {
       setIsUploading(false);
       if (inputRef.current) inputRef.current.value = "";
@@ -61,33 +85,44 @@ export function ProfilePhotoEditor({ profile }: { profile: UserProfile }) {
   }
 
   return (
-    <div className="relative z-10 -mt-[4.8rem] shrink-0">
-      <ProfileAvatar
-        className="size-[8.2rem] border-4 border-[var(--surface-panel)] text-3xl shadow-sm"
-        profile={{ ...profile, avatar_url: avatarUrl }}
-      />
-      <input
-        accept="image/jpeg,image/png,image/webp"
-        aria-label="Chọn ảnh đại diện"
-        className="sr-only"
-        onChange={(event) => {
-          const file = event.currentTarget.files?.[0];
-          if (file) void uploadAvatar(file);
-        }}
-        ref={inputRef}
-        type="file"
-      />
-      <button
-        aria-label="Đổi ảnh đại diện"
-        className="absolute bottom-1 right-1 grid size-11 place-items-center rounded-full border-2 border-[var(--surface-panel)] bg-[var(--surface-elevated)] text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
-        disabled={isUploading}
-        onClick={() => inputRef.current?.click()}
-        title={isUploading ? "Đang tải ảnh lên" : "Đổi ảnh đại diện"}
-        type="button"
-      >
-        {isUploading ? <span className="size-4 animate-spin rounded-full border-2 border-current border-t-transparent" /> : <Icon className="size-5" name="image" />}
-      </button>
-      {error ? <p className="absolute left-0 top-full mt-2 w-56 rounded-md bg-[var(--surface-panel)] px-2 py-1 text-xs text-[var(--status-error)]" role="alert">{error}</p> : null}
+    <div className="relative z-10 -mt-[4.8rem] flex shrink-0 flex-col items-center gap-2">
+      <div className="relative">
+        <ProfileAvatar
+          className="size-[7.5rem] border-4 border-[var(--surface-panel)] text-3xl shadow-sm sm:size-[8.2rem]"
+          profile={{ ...profile, avatar_url: previewUrl ?? avatarUrl }}
+        />
+        {previewUrl ? <span className="absolute inset-0 rounded-full border-4 border-[var(--accent)]" title="Ảnh xem trước" /> : null}
+        <input
+          accept="image/jpeg,image/png,image/webp"
+          aria-label="Chọn ảnh đại diện"
+          className="sr-only"
+          onChange={(event) => {
+            const file = event.currentTarget.files?.[0];
+            if (file) selectAvatar(file);
+          }}
+          ref={inputRef}
+          type="file"
+        />
+        <button
+          aria-label="Chọn ảnh đại diện mới"
+          className="absolute bottom-1 right-1 grid size-10 place-items-center rounded-full border-2 border-[var(--surface-panel)] bg-[var(--surface-elevated)] text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
+          disabled={isUploading}
+          onClick={() => inputRef.current?.click()}
+          title="Chọn ảnh đại diện"
+          type="button"
+        >
+          <Icon className="size-4" name="camera" />
+        </button>
+      </div>
+      {selectedFile ? (
+        <div className="flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-1 shadow-lg">
+          <button className="min-h-8 rounded-full px-3 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-50" disabled={isUploading} onClick={() => { setSelectedFile(null); setPreviewUrl(null); onFeedback({}); }} type="button">Hủy</button>
+          <button className="inline-flex min-h-8 items-center gap-1.5 rounded-full bg-[var(--accent)] px-3 text-xs font-semibold text-white hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-50" disabled={isUploading} onClick={() => void saveAvatar()} type="button">
+            {isUploading ? <span className="size-3 animate-spin rounded-full border-2 border-current border-t-transparent" /> : null}
+            {isUploading ? "Đang lưu…" : "Lưu ảnh"}
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }
