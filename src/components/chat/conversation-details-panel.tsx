@@ -962,7 +962,7 @@ export function ConversationDetailsPanel({
             <p className="mt-0.5 text-xs text-[var(--text-secondary)]">@{conversation.participant.username}</p>
           ) : null}
 
-          <div className="mt-5 flex gap-5">
+          <div className="mt-5 mb-[10px] flex gap-5">
             <button
               className="flex w-20 flex-col items-center gap-2 text-xs text-[var(--text-secondary)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
               disabled={isSavingMute}

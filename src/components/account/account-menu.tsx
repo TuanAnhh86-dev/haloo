@@ -260,7 +260,7 @@ export function AccountMenu({
           </div>
         </>
       ) : null}
-      {isProfileOpen ? <AccountProfileDialog onClose={() => setIsProfileOpen(false)} presence={presence} profile={profile} /> : null}
+      {isProfileOpen ? <AccountProfileDialog onClose={() => setIsProfileOpen(false)} profile={profile} /> : null}
       {isSettingsOpen ? <SettingsDialog onClose={() => setIsSettingsOpen(false)} /> : null}
     </div>
   );

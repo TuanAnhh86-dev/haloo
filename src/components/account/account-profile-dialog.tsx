@@ -7,9 +7,7 @@ import { ProfilePhotoEditor } from "@/components/account/profile-photo-editor";
 import { useAnimatedClose } from "@/hooks/use-animated-close";
 import { createClient } from "@/lib/supabase/client";
 import { describeSupabaseError } from "@/lib/chat/chat-utils";
-import { PresenceLabel } from "@/components/chat/shared/presence-label";
 import { publishProfileUpdate } from "@/lib/auth/profile-events";
-import type { UserPresence } from "@/lib/chat/presence";
 import type { UserProfile } from "@/types/chat";
 
 type Details = { bio: string; gender: string; birth_date: string; phone_number: string; cover_url: string | null };
@@ -68,11 +66,9 @@ function getCurrentLocalDate() {
 
 export function AccountProfileDialog({
   profile,
-  presence,
   onClose,
 }: {
   profile: UserProfile | null;
-  presence: UserPresence | null;
   onClose: () => void;
 }) {
   const { isClosing, closeWithAnimation } = useAnimatedClose(onClose);
@@ -216,18 +212,6 @@ export function AccountProfileDialog({
     setDisplayName(nextName); setNameDraft(nextName); setIsEditingName(false); setNotice("Đã cập nhật tên hiển thị."); setBusy(false);
   }
 
-  async function copyProfileHandle() {
-    if (!profile) return;
-    const value = profile.username ? `@${profile.username}` : profile.id;
-    try {
-      await navigator.clipboard.writeText(value);
-      setNotice("Đã sao chép tên người dùng.");
-      setError(null);
-    } catch {
-      setError("Không thể sao chép. Hãy thử lại trong trình duyệt này.");
-    }
-  }
-
   async function saveDetails(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!profile) return;
@@ -278,27 +262,13 @@ export function AccountProfileDialog({
             </button>
           </div>
 
-          <section className="account-profile-dialog-identity relative z-10 mx-4 -mt-10 flex min-w-0 items-start gap-3 sm:mx-6 sm:gap-4">
-            {profile ? <ProfilePhotoEditor onFeedback={(feedback) => { setError(feedback.error ?? null); setNotice(feedback.notice ?? null); }} profile={{ ...profile, display_name: displayName }} /> : <div className="size-20 shrink-0 rounded-full border-4 border-[var(--surface-panel)] bg-[var(--surface-elevated)]" />}
-            <div className="min-w-0 flex-1 pt-9">
+          <section className="account-profile-dialog-identity relative z-10 mx-4 -mt-10 flex min-w-0 items-center gap-3 sm:mx-6 sm:-mt-14 sm:gap-4">
+            {profile ? <ProfilePhotoEditor onFeedback={(feedback) => { setError(feedback.error ?? null); setNotice(feedback.notice ?? null); }} profile={{ ...profile, display_name: displayName }} /> : <div className="size-24 shrink-0 rounded-full border-4 border-[var(--surface-panel)] bg-[var(--surface-elevated)] sm:size-36" />}
+            <div className="min-w-0 flex-1">
               <div className="flex min-w-0 items-center gap-1">
-                <h3 className="min-w-0 break-words text-xl font-semibold tracking-tight sm:text-2xl">{displayName || "Người dùng"}</h3>
-                <button aria-label="Đổi tên hiển thị" className="grid size-8 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => { setNameDraft(displayName); setIsEditingName((value) => !value); setError(null); }} type="button"><Icon className="size-4" name="compose" /></button>
+                <h3 className="min-w-0 break-words text-2xl font-semibold tracking-tight sm:text-3xl">{displayName || "Người dùng"}</h3>
+                <button aria-label="Đổi tên hiển thị" className="grid size-9 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-10" onClick={() => { setNameDraft(displayName); setIsEditingName((value) => !value); setError(null); }} type="button"><Icon className="size-4 sm:size-5" name="compose" /></button>
               </div>
-              {presence && presence.status !== "unknown" ? (
-                <span className="mt-1 inline-flex items-center gap-1.5 text-sm text-[var(--text-secondary)]">
-                  <span aria-hidden="true" className={`size-2 rounded-full ${presence.status === "online" ? "bg-[var(--presence-color)]" : presence.status === "recent" ? "bg-[var(--presence-away)]" : "bg-[var(--text-muted)]"}`} />
-                  <PresenceLabel presence={presence} showTitle />
-                </span>
-              ) : null}
-              {profile ? (
-                <div className="mt-1 flex min-w-0 items-center gap-1.5">
-                  <span className="min-w-0 max-w-full truncate rounded-full bg-[var(--surface-elevated)] px-2.5 py-1 text-xs text-[var(--text-secondary)]">
-                    {profile.username ? `@${profile.username}` : `ID: ${profile.id.slice(0, 8)}…`}
-                  </span>
-                  <button aria-label="Sao chép tên người dùng hoặc ID" className="grid size-7 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => void copyProfileHandle()} title="Sao chép" type="button"><Icon className="size-3.5" name="copy" /></button>
-                </div>
-              ) : null}
               {isEditingName ? (
                 <form className="mt-2 flex w-full flex-wrap gap-2" noValidate onSubmit={(event) => void saveName(event)}>
                   <div className="min-w-0 flex-1">
