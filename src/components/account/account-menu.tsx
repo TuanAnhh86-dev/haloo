@@ -16,6 +16,9 @@ import {
 import { createClient } from "@/lib/supabase/client";
 import type { UserPresence } from "@/lib/chat/presence";
 import type { UserProfile } from "@/types/chat";
+import { LocalizedText } from "@/components/common/localized-text";
+import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
+import { useAppSettings } from "@/hooks/use-app-settings";
 
 export function AccountMenu({
   profile,
@@ -26,6 +29,7 @@ export function AccountMenu({
   presence?: UserPresence | null;
   compact?: boolean;
 }) {
+  useAppSettings();
   const [isOpen, setIsOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -124,7 +128,7 @@ export function AccountMenu({
   const trigger = compact ? (
     <button
       aria-expanded={isOpen}
-      aria-label="Mở menu tài khoản"
+      aria-label={translateCurrentUiText("Mở menu tài khoản")}
       className="grid size-10 place-items-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-xs font-semibold text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
       onClick={() => { setIsOpen((open) => !open); setError(null); }}
       type="button"
@@ -134,14 +138,14 @@ export function AccountMenu({
   ) : (
     <button
       aria-expanded={isOpen}
-      aria-label="Mở menu tài khoản"
+      aria-label={translateCurrentUiText("Mở menu tài khoản")}
       className="flex min-w-0 w-full items-center gap-3 rounded-lg px-2 py-2 text-left transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
       onClick={() => { setIsOpen((open) => !open); setError(null); }}
       type="button"
     >
       {profile ? <ProfileAvatar className="size-8 text-[10px]" profile={profile} /> : <span aria-hidden="true" className="size-8 rounded-full bg-[var(--surface-elevated)]" />}
       <span className="flex min-w-0 flex-1 items-center">
-        <span className="block truncate text-sm font-medium text-[var(--foreground)]">{profile?.display_name ?? "Tài khoản"}</span>
+        <span className="block truncate text-sm font-medium text-[var(--foreground)]">{profile?.display_name ?? translateCurrentUiText("Tài khoản")}</span>
       </span>
       <Icon className="size-4 shrink-0 text-[var(--text-muted)]" name="more" />
     </button>
@@ -152,19 +156,19 @@ export function AccountMenu({
       {trigger}
       {isOpen ? (
         <>
-          <button aria-label="Đóng menu hồ sơ" className="fixed inset-0 z-40 cursor-default" onClick={() => { setIsOpen(false); setIsSwitchListOpen(false); }} tabIndex={-1} type="button" />
+          <button aria-label={translateCurrentUiText("Đóng menu hồ sơ")} className="fixed inset-0 z-40 cursor-default" onClick={() => { setIsOpen(false); setIsSwitchListOpen(false); }} tabIndex={-1} type="button" />
           <div
-            aria-label="Menu tài khoản"
+            aria-label={translateCurrentUiText("Menu tài khoản")}
             className="account-menu-popover absolute bottom-[calc(100%+0.5rem)] left-0 z-50 w-[min(23rem,calc(100vw-1rem))] rounded-2xl border border-white/10 bg-[var(--surface-elevated)] p-2 shadow-2xl"
             role="menu"
           >
             <div className="mb-1 flex min-w-0 items-center gap-3 border-b border-white/10 px-3 py-3">
               <span className="relative shrink-0">
                 {profile ? <ProfileAvatar className="size-11 text-sm" profile={profile} /> : <span aria-hidden="true" className="block size-11 rounded-full bg-[var(--surface-panel)]" />}
-                {presence?.status === "online" ? <span aria-label="Đang hoạt động" className="absolute bottom-0 right-0 size-3.5 rounded-full border-2 border-[var(--surface-elevated)] bg-[var(--status-success)]" /> : null}
+                {presence?.status === "online" ? <span aria-label={translateCurrentUiText("Đang hoạt động")} className="absolute bottom-0 right-0 size-3.5 rounded-full border-2 border-[var(--surface-elevated)] bg-[var(--status-success)]" /> : null}
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-semibold text-[var(--foreground)]">{profile?.display_name ?? "Tài khoản"}</span>
+                <span className="block truncate text-sm font-semibold text-[var(--foreground)]">{profile?.display_name ?? translateCurrentUiText("Tài khoản")}</span>
                 <span className="mt-0.5 block truncate text-xs text-[var(--text-secondary)]">{profile?.username ? `@${profile.username}` : accountEmail ?? profile?.id ?? ""}</span>
               </span>
             </div>
@@ -185,10 +189,9 @@ export function AccountMenu({
                 <Icon className="size-5" name="switch-account" />
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block font-medium">Chuyển đổi tài khoản</span>
+                <span className="block font-medium"><LocalizedText text={"Chuyển đổi tài khoản"} /></span>
                 <span className="mt-0.5 block text-xs text-[var(--text-secondary)]">
-                  {accounts.length} tài khoản đã lưu trên thiết bị
-                </span>
+                  {accounts.length} <LocalizedText text={"tài khoản đã lưu trên thiết bị"} /></span>
               </span>
               <Icon className={`size-4 shrink-0 text-[var(--text-secondary)] transition-transform ${isSwitchListOpen ? "rotate-180" : ""}`} name="down" />
             </button>
@@ -201,7 +204,7 @@ export function AccountMenu({
               <div className="motion-accordion-inner">
                 <div className="mx-2 mb-2 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)]">
                   <div className="flex items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-3 py-2.5">
-                    <span className="text-xs font-semibold text-[var(--text-secondary)]">Tài khoản trên thiết bị này</span>
+                    <span className="text-xs font-semibold text-[var(--text-secondary)]"><LocalizedText text={"Tài khoản trên thiết bị này"} /></span>
                     <span className="rounded-full bg-[var(--surface-elevated)] px-2 py-0.5 text-[10px] tabular-nums text-[var(--text-secondary)]">{accounts.length}</span>
                   </div>
                   <div className="chat-scrollbar max-h-64 space-y-1 overflow-y-auto p-1.5">
@@ -223,12 +226,12 @@ export function AccountMenu({
                           </span>
                           <span className="min-w-0 flex-1">
                             <span className="block truncate text-sm font-medium text-[var(--foreground)]">{account.displayName}</span>
-                            <span className="mt-0.5 block truncate text-xs text-[var(--text-secondary)]">{account.email ?? "Email chưa cập nhật"}</span>
+                            <span className="mt-0.5 block truncate text-xs text-[var(--text-secondary)]">{account.email ?? translateCurrentUiText("Email chưa cập nhật")}</span>
                           </span>
                           {isSwitching ? (
                             <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-[var(--text-secondary)]">
                               <span aria-hidden="true" className="size-3 animate-spin rounded-full border-2 border-current border-t-transparent motion-reduce:animate-none" />
-                              <span className="sr-only">Đang chuyển</span>
+                              <span className="sr-only"><LocalizedText text={"Đang chuyển"} /></span>
                             </span>
                           ) : isCurrent ? (
                             <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2 py-1 text-[10px] font-medium text-[var(--text-secondary)]">
@@ -239,7 +242,7 @@ export function AccountMenu({
                       );
                     })}
                     {accounts.length === 0 ? (
-                      <p className="px-3 py-4 text-center text-xs text-[var(--text-secondary)]">Chưa có tài khoản nào được lưu trên thiết bị này.</p>
+                      <p className="px-3 py-4 text-center text-xs text-[var(--text-secondary)]"><LocalizedText text={"Chưa có tài khoản nào được lưu trên thiết bị này."} /></p>
                     ) : null}
                   </div>
                   <Link
@@ -248,8 +251,7 @@ export function AccountMenu({
                     onClick={() => setIsOpen(false)}
                   >
                     <span className="grid size-7 place-items-center rounded-full bg-[var(--surface-elevated)]"><Icon className="size-4" name="plus" /></span>
-                    Thêm tài khoản khác
-                  </Link>
+                    <LocalizedText text={"Thêm tài khoản khác"} /></Link>
                 </div>
               </div>
             </div>
@@ -261,7 +263,7 @@ export function AccountMenu({
               type="button"
             >
               <Icon className="size-5 text-[var(--text-secondary)]" name="account" />
-              <span>Thông tin cá nhân</span>
+              <span><LocalizedText text={"Thông tin cá nhân"} /></span>
             </button>
             <button
               className="flex min-h-12 w-full items-center gap-3 rounded-lg px-3 text-left text-sm text-[var(--foreground)] transition-colors hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
@@ -270,7 +272,7 @@ export function AccountMenu({
               type="button"
             >
               <Icon className="size-5 text-[var(--text-secondary)]" name="settings" />
-              <span>Cài đặt</span>
+              <span><LocalizedText text={"Cài đặt"} /></span>
             </button>
             <div className="my-1 border-t border-[var(--border-subtle)]" />
             <button
@@ -281,9 +283,9 @@ export function AccountMenu({
               type="button"
             >
               <Icon className="size-5" name="logout" />
-              <span>{isSigningOut ? "Đang đăng xuất…" : "Đăng xuất"}</span>
+              <span>{isSigningOut ? translateCurrentUiText("Đang đăng xuất…") : translateCurrentUiText("Đăng xuất")}</span>
             </button>
-            {error ? <p className="mx-2 mt-1 px-1 text-xs text-[var(--status-error)]" role="alert">{error}</p> : null}
+            {error ? <p className="mx-2 mt-1 px-1 text-xs text-[var(--status-error)]" role="alert"><LocalizedText text={error} /></p> : null}
           </div>
         </>
       ) : null}

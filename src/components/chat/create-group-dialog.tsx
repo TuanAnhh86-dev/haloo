@@ -7,6 +7,8 @@ import { useAnimatedClose } from "@/hooks/use-animated-close";
 import { createClient } from "@/lib/supabase/client";
 import { describeSupabaseError } from "@/lib/chat/chat-utils";
 import type { Conversation, UserProfile } from "@/types/chat";
+import { LocalizedText } from "@/components/common/localized-text";
+import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
 
 const AVATAR_BUCKET = "haloo-profile-avatars";
 const IMAGE_TYPES: Record<string, string> = {
@@ -295,18 +297,16 @@ export function CreateGroupDialog({
             className="text-lg font-semibold tracking-tight text-white"
             id="create-group-title"
           >
-            Tạo nhóm
-          </h2>
+            <LocalizedText text={"Tạo nhóm"} /></h2>
           <button
-            aria-label="Đóng hộp thoại tạo nhóm"
+            aria-label={translateCurrentUiText("Đóng hộp thoại tạo nhóm")}
             className="grid size-9 place-items-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
             disabled={isSubmitting}
             onClick={handleClose}
             type="button"
           >
             <span aria-hidden="true" className="text-2xl font-light leading-none">
-              ×
-            </span>
+              <LocalizedText text={"×"} /></span>
           </button>
         </header>
 
@@ -320,16 +320,16 @@ export function CreateGroupDialog({
             type="file"
           />
           <button
-            aria-label="Chọn ảnh đại diện cho nhóm"
+            aria-label={translateCurrentUiText("Chọn ảnh đại diện cho nhóm")}
             className="group relative grid size-12 shrink-0 place-items-center overflow-hidden rounded-full border border-white/15 bg-[#3a3b3c] text-white/80 transition-colors hover:bg-[#4e4f50] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
             onClick={() => fileInputRef.current?.click()}
-            title="Đổi ảnh nhóm"
+            title={translateCurrentUiText("Đổi ảnh nhóm")}
             type="button"
           >
             {avatarPreviewUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
-                alt="Ảnh đại diện nhóm"
+                alt={translateCurrentUiText("Ảnh đại diện nhóm")}
                 className="size-full object-cover"
                 src={avatarPreviewUrl}
               />
@@ -344,11 +344,11 @@ export function CreateGroupDialog({
           </button>
 
           <input
-            aria-label="Tên nhóm"
+            aria-label={translateCurrentUiText("Tên nhóm")}
             className="flex-1 bg-transparent text-[15px] text-white placeholder:text-white/45 outline-none"
             maxLength={60}
             onChange={(event) => setGroupName(event.target.value)}
-            placeholder="Nhập tên nhóm..."
+            placeholder={translateCurrentUiText("Nhập tên nhóm...")}
             type="text"
             value={groupName}
           />
@@ -359,22 +359,21 @@ export function CreateGroupDialog({
           <label className="flex h-10 items-center gap-2.5 rounded-full bg-[#3a3b3c] px-3.5 text-white/60 transition-colors focus-within:ring-1 focus-within:ring-[var(--text-muted)]">
             <Icon className="size-4 shrink-0 text-white/60" name="search" />
             <input
-              aria-label="Tìm kiếm người dùng"
+              aria-label={translateCurrentUiText("Tìm kiếm người dùng")}
               className="min-w-0 flex-1 bg-transparent text-sm text-white placeholder:text-white/50 outline-none"
               onChange={(event) => setSearchQuery(event.target.value)}
-              placeholder="Tìm theo tên hoặc username"
+              placeholder={translateCurrentUiText("Tìm theo tên hoặc username")}
               type="text"
               value={searchQuery}
             />
             {searchQuery ? (
               <button
-                aria-label="Xóa tìm kiếm"
+                aria-label={translateCurrentUiText("Xóa tìm kiếm")}
                 className="grid size-5 place-items-center rounded-full text-xs text-white/60 hover:text-white"
                 onClick={() => setSearchQuery("")}
                 type="button"
               >
-                ×
-              </button>
+                <LocalizedText text={"×"} /></button>
             ) : null}
           </label>
         </div>
@@ -385,8 +384,7 @@ export function CreateGroupDialog({
           {filteredRecentContacts.length > 0 ? (
             <div className="mb-2">
               <h3 className="px-3 pb-1 pt-2 text-sm font-semibold text-white/90">
-                Trò chuyện gần đây
-              </h3>
+                <LocalizedText text={"Trò chuyện gần đây"} /></h3>
               <div className="space-y-0.5">
                 {filteredRecentContacts.map((contact) => {
                   const isSelected = selectedUserIds.includes(contact.id);
@@ -504,10 +502,10 @@ export function CreateGroupDialog({
           {filteredRecentContacts.length === 0 && groupedOtherContacts.length === 0 ? (
             <div className="py-8 text-center text-sm text-[var(--text-secondary)]">
               {isLoadingProfiles
-                ? "Đang tải danh sách người dùng…"
+                ? translateCurrentUiText("Đang tải danh sách người dùng…")
                 : normalizedQuery
-                  ? "Không tìm thấy người dùng phù hợp."
-                  : "Chưa có danh sách liên hệ."}
+                  ? translateCurrentUiText("Không tìm thấy người dùng phù hợp.")
+                  : translateCurrentUiText("Chưa có danh sách liên hệ.")}
             </div>
           ) : null}
         </div>
@@ -515,7 +513,7 @@ export function CreateGroupDialog({
         {/* Error message */}
         {error ? (
           <div className="px-5 pb-2 text-xs text-[var(--status-error)]" role="alert">
-            {error}
+            <LocalizedText text={error ?? ""} />
           </div>
         ) : null}
 
@@ -536,7 +534,7 @@ export function CreateGroupDialog({
             type="button"
           >
             {isSubmitting
-              ? "Đang tạo…"
+              ? translateCurrentUiText("Đang tạo…")
               : `Tạo nhóm${selectedUserIds.length > 0 ? ` (${selectedUserIds.length})` : ""}`}
           </button>
         </footer>

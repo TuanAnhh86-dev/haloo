@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import { AuthForm } from "@/components/auth/auth-form";
+import { LocalizedText } from "@/components/common/localized-text";
 
 type LoginPageProps = {
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
@@ -13,8 +14,7 @@ export default function LoginPage({ searchParams }: LoginPageProps) {
           aria-busy="true"
           className="flex min-h-dvh items-center justify-center bg-[var(--background)] text-sm text-[var(--text-secondary)]"
         >
-          Đang tải…
-        </main>
+          <LocalizedText text={"Đang tải…"} /></main>
       }
     >
       <LoginForm searchParams={searchParams} />

@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import { PasswordResetRequestForm } from "@/app/password-recovery-forms";
+import { LocalizedText } from "@/components/common/localized-text";
 
 type ForgotPasswordPageProps = {
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
@@ -13,8 +14,7 @@ export default function ForgotPasswordPage({ searchParams }: ForgotPasswordPageP
           aria-busy="true"
           className="flex min-h-dvh items-center justify-center bg-[var(--background)] text-sm text-[var(--text-secondary)]"
         >
-          Đang tải…
-        </main>
+          <LocalizedText text={"Đang tải…"} /></main>
       }
     >
       <ResetRequestForm searchParams={searchParams} />

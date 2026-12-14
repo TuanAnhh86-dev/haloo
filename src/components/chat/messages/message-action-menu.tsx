@@ -7,6 +7,7 @@ import { ReactionEmoji } from "@/components/chat/messages/reaction-emoji";
 import { ReactionCustomizer } from "@/components/chat/messages/reaction-customizer";
 import { useMessageReactions } from "@/lib/chat/message-reaction-store";
 import type { ChatMessage } from "@/types/chat";
+import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
 
 export function MessageActionMenu({
   message,
@@ -287,7 +288,7 @@ export function MessageActionMenu({
         }`}
       >
         <div className="relative" ref={menuAnchorRef}>
-          <ActionButton ariaExpanded={isOpen} label="Thao tác khác" onClick={() => { if (isOpen) setPickerOpen(false); toggleActionsMenu(); }}>
+          <ActionButton ariaExpanded={isOpen} label={translateCurrentUiText("Thao tác khác")} onClick={() => { if (isOpen) setPickerOpen(false); toggleActionsMenu(); }}>
             <Icon className="size-[18px]" name="more" />
           </ActionButton>
           {isOpen ? (
@@ -305,7 +306,7 @@ export function MessageActionMenu({
               style={{ maxHeight: "var(--message-menu-max-height, 22rem)" }}
             >
               <Action label="Trả lời tin nhắn" onClick={() => { setPickerOpen(false); onReply(); }} />
-              {supportsCopy ? <Action label="Sao chép" onClick={() => { setPickerOpen(false); onCopy(); }} /> : null}
+              {supportsCopy ? <Action label={translateCurrentUiText("Sao chép")} onClick={() => { setPickerOpen(false); onCopy(); }} /> : null}
               {supportsSave ? <Action label={saveLabel} onClick={() => { setPickerOpen(false); onSave(); }} /> : null}
               {canSelectForBulk ? <Action label="Chọn nhiều tin nhắn" onClick={() => { setPickerOpen(false); onSelectForForward(); }} /> : null}
               <Action disabled={isPinned && !canUnpin} label={isPinned ? canUnpin ? "Bỏ ghim" : "Đã ghim bởi thành viên khác" : "Ghim tin nhắn"} onClick={() => { setPickerOpen(false); onPin(); }} />
@@ -325,7 +326,7 @@ export function MessageActionMenu({
             aria-pressed={Boolean(currentUserReaction)}
             aria-expanded={isQuickReactionPickerOpen}
             aria-controls={`message-reactions-${message.id}`}
-            data-tooltip="Bày tỏ cảm xúc"
+            data-tooltip={translateCurrentUiText("Bày tỏ cảm xúc")}
             className={`relative grid size-10 shrink-0 place-items-center rounded-full border border-[var(--border-subtle)] bg-[#303030] text-[var(--text-secondary)] shadow-md transition duration-150 hover:scale-105 hover:border-white/20 hover:bg-[var(--surface-hover)] hover:text-white aria-pressed:text-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${reveal} ${isOpen ? "pointer-events-auto opacity-100" : ""}`}
             ref={quickReactionButtonRef}
             onPointerDown={(event) => {
@@ -362,7 +363,7 @@ export function MessageActionMenu({
               id={`message-reactions-${message.id}`}
               ref={reactionBarRef}
               role="toolbar"
-              aria-label="Cảm xúc nhanh"
+              aria-label={translateCurrentUiText("Cảm xúc nhanh")}
               style={{
                 left: reactionBarPosition?.left ?? 0,
                 top: reactionBarPosition?.top ?? 0,
@@ -386,7 +387,7 @@ export function MessageActionMenu({
               ))}
               <button
                 aria-expanded={pickerOpen}
-                aria-label="Thêm biểu cảm"
+                aria-label={translateCurrentUiText("Thêm biểu cảm")}
                 className="grid size-9 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                 onClick={toggleEmojiPicker}
                 type="button"

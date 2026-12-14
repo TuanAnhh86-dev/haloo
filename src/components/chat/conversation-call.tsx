@@ -6,6 +6,7 @@ import { Icon } from "@/components/chat/shared/chat-icons";
 import { startHalooCall, type CallMedia } from "@/lib/chat/call-launcher";
 import { createClient } from "@/lib/supabase/client";
 import type { UserProfile } from "@/types/chat";
+import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
 
 export function ConversationCall({
   conversationId,
@@ -53,9 +54,9 @@ export function ConversationCall({
   return (
     <div className="flex shrink-0 items-center gap-1 sm:gap-2">
       <button
-        aria-label="Bắt đầu gọi thoại"
+        aria-label={translateCurrentUiText("Bắt đầu gọi thoại")}
         className="relative grid size-11 shrink-0 place-items-center rounded-full text-[var(--call-phone)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-        data-tooltip="Bắt đầu gọi thoại"
+        data-tooltip={translateCurrentUiText("Bắt đầu gọi thoại")}
         data-tooltip-pos="bottom"
         onClick={() => void startCall("audio")}
         type="button"
@@ -63,9 +64,9 @@ export function ConversationCall({
         <Icon className="size-6 [stroke-width:1.9]" name="phone" />
       </button>
       <button
-        aria-label="Bắt đầu gọi video"
+        aria-label={translateCurrentUiText("Bắt đầu gọi video")}
         className="relative grid size-11 shrink-0 place-items-center rounded-full text-[var(--call-video)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-        data-tooltip="Bắt đầu gọi video"
+        data-tooltip={translateCurrentUiText("Bắt đầu gọi video")}
         data-tooltip-pos="bottom"
         onClick={() => void startCall("video")}
         type="button"

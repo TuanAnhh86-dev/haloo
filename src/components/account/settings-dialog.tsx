@@ -18,6 +18,7 @@ import {
 } from "@/lib/chat/privacy-settings";
 import { createClient } from "@/lib/supabase/client";
 import type { UserProfile } from "@/types/chat";
+import { LocalizedText } from "@/components/common/localized-text";
 
 type SectionId = "general" | "privacy" | "appearance" | "notifications";
 const sections: { id: SectionId; icon: IconName }[] = [
@@ -90,7 +91,7 @@ const settingsTranslations = {
     supabaseUnavailable: "Chưa kết nối được Supabase.",
     userUnavailable: "Không xác định được tài khoản hiện tại.",
     privacyMigration: "Cần áp dụng migration quyền riêng tư mới nhất trên Supabase.",
-    activityMigration: "Cần áp dụng migration trạng thái hoạt động mới nhất trên Supabase.",
+    activityMigration: "Không đọc được profiles.show_activity_status. Hãy chạy 20261213000100_activity_status_privacy.sql; migration 003 không tạo cột này.",
     privacySaveFailed: "Không lưu được cài đặt quyền riêng tư.",
     privacySaved: "Đã lưu cài đặt quyền riêng tư.",
     activitySavedOn: "Đã bật trạng thái hoạt động.",
@@ -165,7 +166,7 @@ const settingsTranslations = {
     supabaseUnavailable: "Could not connect to Supabase.",
     userUnavailable: "Could not identify the current account.",
     privacyMigration: "Apply the latest privacy settings migration to Supabase.",
-    activityMigration: "Apply the latest activity status migration to Supabase.",
+    activityMigration: "Could not read profiles.show_activity_status. Apply 20261213000100_activity_status_privacy.sql; migration 003 does not create this column.",
     privacySaveFailed: "Could not save privacy settings.",
     privacySaved: "Privacy settings saved.",
     activitySavedOn: "Activity status is on.",
@@ -383,7 +384,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
       if (activityStatusResult.error) {
         const error = activityStatusResult.error as { code?: string };
         setPrivacyError((current) => current ?? (error.code === "PGRST204" || error.code === "PGRST205" || error.code === "42703"
-          ? settingsTranslations[settings.language].activityMigration
+          ? `${settingsTranslations[settings.language].activityMigration} (${error.code})`
           : describeSupabaseError(activityStatusResult.error)));
       } else {
         setActivityStatusEnabled(activityStatusResult.data?.show_activity_status !== false);
@@ -687,7 +688,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
           <div className="motion-content-enter mx-auto max-w-3xl" key={activeSection}>
             <h3 className="mb-6 pr-12 text-xl font-semibold tracking-tight sm:text-2xl">{activeLabel}</h3>
             <div className="space-y-6">{sectionContent}</div>
-            {privacyError ? <p className="mt-4 text-sm text-[var(--status-error)]" role="alert">{privacyError}</p> : null}
+            {privacyError ? <p className="mt-4 text-sm text-[var(--status-error)]" role="alert"><LocalizedText text={privacyError ?? ""} /></p> : null}
             {feedback ? <p className="mt-4 text-sm text-[var(--status-success)]" role="status">{feedback}</p> : null}
           </div>
         </main>

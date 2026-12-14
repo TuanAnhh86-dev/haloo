@@ -9,6 +9,8 @@ import { ProfileAvatar } from "@/components/chat/shared/user-avatar";
 import { createClient } from "@/lib/supabase/client";
 import { formatConversationTime, formatFileSize } from "@/lib/chat/chat-utils";
 import type { Conversation, UserProfile } from "@/types/chat";
+import { LocalizedText } from "@/components/common/localized-text";
+import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
 
 type SearchTab = "all" | "contacts" | "groups" | "messages" | "files";
 
@@ -291,7 +293,7 @@ export function ConversationSearch({
   return (
     <div className="min-w-0">
       <div className="sticky top-0 z-10 overflow-x-auto border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2">
-        <div aria-label="Loại kết quả tìm kiếm" className="flex min-w-max gap-1" role="tablist">
+        <div aria-label={translateCurrentUiText("Loại kết quả tìm kiếm")} className="flex min-w-max gap-1" role="tablist">
           {TABS.map((item) => (
             <button
               aria-selected={tab === item.id}
@@ -313,46 +315,45 @@ export function ConversationSearch({
 
       {!hasEnoughCharacters ? (
         <p className="px-4 py-5 text-sm leading-5 text-[var(--text-secondary)]">
-          Nhập ít nhất 2 ký tự để tìm liên hệ, nhóm, tin nhắn và tệp.
-        </p>
+          <LocalizedText text={"Nhập ít nhất 2 ký tự để tìm liên hệ, nhóm, tin nhắn và tệp."} /></p>
       ) : null}
       {!currentUserId && isUserLoading && hasEnoughCharacters ? (
-        <p className="px-4 py-5 text-sm text-[var(--text-secondary)]" role="status">Đang tải tài khoản…</p>
+        <p className="px-4 py-5 text-sm text-[var(--text-secondary)]" role="status"><LocalizedText text={"Đang tải tài khoản…"} /></p>
       ) : null}
       {!currentUserId && !isUserLoading && hasEnoughCharacters ? (
-        <p className="px-4 py-5 text-sm text-[var(--status-error)]" role="alert">Cần đăng nhập để tìm kiếm.</p>
+        <p className="px-4 py-5 text-sm text-[var(--status-error)]" role="alert"><LocalizedText text={"Cần đăng nhập để tìm kiếm."} /></p>
       ) : null}
       {isSearchingContent && hasEnoughCharacters ? (
-        <p className="px-4 py-3 text-xs text-[var(--text-secondary)]" role="status">Đang tìm tin nhắn và tệp…</p>
+        <p className="px-4 py-3 text-xs text-[var(--text-secondary)]" role="status"><LocalizedText text={"Đang tìm tin nhắn và tệp…"} /></p>
       ) : null}
       {contentError && hasEnoughCharacters ? (
         <p className="mx-3 my-3 rounded-lg border border-[var(--status-error)]/30 bg-[var(--status-error-surface)] px-3 py-2 text-xs leading-5 text-[var(--status-error)]" role="alert">
-          {contentError}
+          <LocalizedText text={contentError ?? ""} />
         </p>
       ) : null}
 
       {showContacts ? (
-        <SearchSection force={contactsLoading || Boolean(contactsError) || tab === "contacts"} title="Liên hệ" count={contacts.length} onViewAll={tab === "all" && contacts.length > 3 ? () => setTab("contacts") : undefined}>
-          {contactsLoading ? <p className="px-3 py-3 text-xs text-[var(--text-secondary)]" role="status">Đang tìm liên hệ…</p> : null}
-          {!contactsLoading && contactsError ? <p className="px-3 py-3 text-xs text-[var(--status-error)]" role="alert">{contactsError}</p> : null}
+        <SearchSection force={contactsLoading || Boolean(contactsError) || tab === "contacts"} title={translateCurrentUiText("Liên hệ")} count={contacts.length} onViewAll={tab === "all" && contacts.length > 3 ? () => setTab("contacts") : undefined}>
+          {contactsLoading ? <p className="px-3 py-3 text-xs text-[var(--text-secondary)]" role="status"><LocalizedText text={"Đang tìm liên hệ…"} /></p> : null}
+          {!contactsLoading && contactsError ? <p className="px-3 py-3 text-xs text-[var(--status-error)]" role="alert"><LocalizedText text={contactsError ?? ""} /></p> : null}
           {visibleContacts.map((profile) => (
             <ResultButton key={profile.id} label={`Mở cuộc trò chuyện với ${profile.display_name}`} onClick={() => onOpenContact(profile)}>
               <ProfileAvatar className="size-10 text-sm" profile={profile} />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm font-semibold text-[var(--foreground)]">{profile.display_name}</span>
-                <span className="mt-0.5 block truncate text-xs text-[var(--text-secondary)]">{profile.username ? `@${profile.username}` : "Người dùng Haloo"}</span>
+                <span className="mt-0.5 block truncate text-xs text-[var(--text-secondary)]">{profile.username ? `@${profile.username}` : translateCurrentUiText("Người dùng Haloo")}</span>
               </span>
-              <span className="shrink-0 text-[11px] text-[var(--text-secondary)]">{openingUserId === profile.id ? "Đang mở…" : "Nhắn tin"}</span>
+              <span className="shrink-0 text-[11px] text-[var(--text-secondary)]">{openingUserId === profile.id ? translateCurrentUiText("Đang mở…") : "Nhắn tin"}</span>
             </ResultButton>
           ))}
           {!contactsLoading && !contactsError && contacts.length === 0 && (tab === "contacts" || !contentError && !matchingGroups.length && !messages.length && !files.length) ? (
-            <p className="px-3 py-3 text-xs text-[var(--text-secondary)]">Không tìm thấy liên hệ phù hợp.</p>
+            <p className="px-3 py-3 text-xs text-[var(--text-secondary)]"><LocalizedText text={"Không tìm thấy liên hệ phù hợp."} /></p>
           ) : null}
         </SearchSection>
       ) : null}
 
       {showGroups ? (
-        <SearchSection force={tab === "groups"} title="Nhóm" count={matchingGroups.length} onViewAll={tab === "all" && matchingGroups.length > 3 ? () => setTab("groups") : undefined}>
+        <SearchSection force={tab === "groups"} title={translateCurrentUiText("Nhóm")} count={matchingGroups.length} onViewAll={tab === "all" && matchingGroups.length > 3 ? () => setTab("groups") : undefined}>
           {visibleGroups.map((conversation) => {
             const displayName = conversation.title ?? conversation.participant.display_name;
             return (
@@ -360,13 +361,13 @@ export function ConversationSearch({
                 <ConversationAvatar className="size-10 text-xs" isGroup memberCount={conversation.memberCount} members={conversation.members} profile={{ ...conversation.participant, display_name: displayName, avatar_url: conversation.avatar_url ?? null }} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-semibold text-[var(--foreground)]">{displayName}</span>
-                  <span className="mt-0.5 block truncate text-xs text-[var(--text-secondary)]">{conversation.memberCount ?? conversation.members?.length ?? 0} thành viên</span>
+                  <span className="mt-0.5 block truncate text-xs text-[var(--text-secondary)]">{conversation.memberCount ?? conversation.members?.length ?? 0} <LocalizedText text={"thành viên"} /></span>
                 </span>
                 <Icon className="size-4 shrink-0 text-[var(--text-muted)]" name="users" />
               </ResultButton>
             );
           })}
-          {matchingGroups.length === 0 ? <p className="px-3 py-3 text-xs text-[var(--text-secondary)]">Không tìm thấy nhóm phù hợp.</p> : null}
+          {matchingGroups.length === 0 ? <p className="px-3 py-3 text-xs text-[var(--text-secondary)]"><LocalizedText text={"Không tìm thấy nhóm phù hợp."} /></p> : null}
         </SearchSection>
       ) : null}
 
@@ -394,7 +395,7 @@ export function ConversationSearch({
               </ResultButton>
             );
           })}
-          {!isSearchingContent && messages.length === 0 ? <p className="px-3 py-3 text-xs text-[var(--text-secondary)]">Không tìm thấy tin nhắn phù hợp.</p> : null}
+          {!isSearchingContent && messages.length === 0 ? <p className="px-3 py-3 text-xs text-[var(--text-secondary)]"><LocalizedText text={"Không tìm thấy tin nhắn phù hợp."} /></p> : null}
         </SearchSection>
       ) : null}
 
@@ -420,12 +421,12 @@ export function ConversationSearch({
               </ResultButton>
             );
           })}
-          {!isSearchingContent && files.length === 0 ? <p className="px-3 py-3 text-xs text-[var(--text-secondary)]">Không tìm thấy tệp phù hợp.</p> : null}
+          {!isSearchingContent && files.length === 0 ? <p className="px-3 py-3 text-xs text-[var(--text-secondary)]"><LocalizedText text={"Không tìm thấy tệp phù hợp."} /></p> : null}
         </SearchSection>
       ) : null}
 
       {hasEnoughCharacters && !contactsLoading && !isSearchingContent && contacts.length === 0 && matchingGroups.length === 0 && messages.length === 0 && files.length === 0 && !contactsError && !contentError ? (
-        <p className="px-4 py-5 text-sm text-[var(--text-secondary)]">Không tìm thấy kết quả phù hợp.</p>
+        <p className="px-4 py-5 text-sm text-[var(--text-secondary)]"><LocalizedText text={"Không tìm thấy kết quả phù hợp."} /></p>
       ) : null}
     </div>
   );

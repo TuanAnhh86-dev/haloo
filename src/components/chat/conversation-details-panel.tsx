@@ -26,6 +26,8 @@ import { PresenceLabel } from "@/components/chat/shared/presence-label";
 import { getPresenceForUser, type UserPresence } from "@/lib/chat/presence";
 import { createClient } from "@/lib/supabase/client";
 import type { BlockStatus, ChatAttachment, ChatMessage, Conversation, ConversationPreferences, UserProfile } from "@/types/chat";
+import { LocalizedText } from "@/components/common/localized-text";
+import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
 
 const DEFAULT_PREFERENCES: ConversationPreferences = {
   theme: "blue",
@@ -93,7 +95,7 @@ function SharedFileRow({
         <button
           className="flex min-w-0 flex-1 items-center gap-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
           onClick={onNavigate}
-          title="Đi tới tin nhắn gốc"
+          title={translateCurrentUiText("Đi tới tin nhắn gốc")}
           type="button"
         >
           <AttachmentFileBadge
@@ -119,7 +121,7 @@ function SharedFileRow({
           {isDownloading ? <span aria-hidden="true" className="size-3 animate-pulse rounded-full bg-current" /> : <Icon className="size-4" name="download" />}
         </button>
       </div>
-      {downloadFailed ? <p className="mt-1 text-right text-[11px] text-[var(--status-error)]" role="alert">Không tải được tệp.</p> : null}
+      {downloadFailed ? <p className="mt-1 text-right text-[11px] text-[var(--status-error)]" role="alert"><LocalizedText text={"Không tải được tệp."} /></p> : null}
     </div>
   );
 }
@@ -812,7 +814,7 @@ export function ConversationDetailsPanel({
             </span>
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block">Đổi chủ đề</span>
+            <span className="block"><LocalizedText text={"Đổi chủ đề"} /></span>
             <span className="block truncate text-xs font-normal text-[var(--text-secondary)]">
               {activeTheme.label}
             </span>
@@ -831,16 +833,15 @@ export function ConversationDetailsPanel({
             >
               <div className="flex justify-start">
                 <span className="max-w-[78%] rounded-2xl rounded-bl-sm bg-[var(--message-incoming)] px-2.5 py-1.5 text-xs text-[var(--foreground)]">
-                  Xin chào!
-                </span>
+                  <LocalizedText text={"Xin chào!"} /></span>
               </div>
               <div className="flex justify-end">
                 <span className="max-w-[78%] rounded-2xl rounded-br-sm bg-[var(--message-outgoing)] px-2.5 py-1.5 text-xs font-medium text-white">
-                  Chủ đề {activeTheme.label}
+                  <LocalizedText text={"Chủ đề "} />{activeTheme.label}
                 </span>
               </div>
             </div>
-            <div aria-label="Chọn chủ đề đoạn chat" className="space-y-1" role="group">
+            <div aria-label={translateCurrentUiText("Chọn chủ đề đoạn chat")} className="space-y-1" role="group">
               {CONVERSATION_THEMES.map((theme) => {
                 const isSelected = activeTheme.id === theme.id;
                 return (
@@ -898,19 +899,19 @@ export function ConversationDetailsPanel({
   return (
     <>
       <button
-        aria-label="Đóng bảng thông tin đoạn chat"
+        aria-label={translateCurrentUiText("Đóng bảng thông tin đoạn chat")}
         className="absolute inset-0 z-40 bg-black/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)] xl:hidden"
         onClick={onClose}
         type="button"
       />
       <aside
-        aria-label="Thông tin và tùy chỉnh đoạn chat"
+        aria-label={translateCurrentUiText("Thông tin và tùy chỉnh đoạn chat")}
         className="right-panel-shell absolute inset-y-0 right-0 z-50 flex h-full min-h-0 w-full max-w-[360px] flex-col overflow-hidden border-l border-[var(--border-subtle)] bg-[var(--surface-panel)] shadow-2xl max-xl:w-[min(420px,100%)] max-xl:max-w-full xl:relative xl:inset-auto xl:z-auto xl:w-[340px] xl:max-w-[34vw] xl:shrink-0 xl:rounded-none xl:border-y-0 xl:border-r-0 xl:shadow-none"
       >
       <header className="relative z-10 flex min-h-14 shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 py-2">
         {rightPanelView !== "main" ? (
           <button
-            aria-label="Quay lại thông tin đoạn chat"
+            aria-label={translateCurrentUiText("Quay lại thông tin đoạn chat")}
             className="grid size-10 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
             onClick={() => {
               setRightPanelView("main");
@@ -928,7 +929,7 @@ export function ConversationDetailsPanel({
         ) : null}
         <h2 className="min-w-0 flex-1 truncate text-base font-semibold text-[var(--foreground)]">{panelTitle[rightPanelView]}</h2>
         <button
-          aria-label="Đóng bảng thông tin đoạn chat"
+          aria-label={translateCurrentUiText("Đóng bảng thông tin đoạn chat")}
           className="grid size-10 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
           onClick={onClose}
           type="button"
@@ -972,7 +973,7 @@ export function ConversationDetailsPanel({
               <span className="grid size-12 place-items-center rounded-full bg-[var(--surface-elevated)]">
                 <Icon className="size-5" name={isMuted ? "bell-off" : "bell"} />
               </span>
-              <span>{isMuted ? "Bật thông báo" : "Tắt thông báo"}</span>
+              <span>{isMuted ? translateCurrentUiText("Bật thông báo") : translateCurrentUiText("Tắt thông báo")}</span>
             </button>
             <button
               className="flex w-20 flex-col items-center gap-2 text-xs text-[var(--text-secondary)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
@@ -990,38 +991,38 @@ export function ConversationDetailsPanel({
               <span className="grid size-12 place-items-center rounded-full bg-[var(--surface-elevated)]">
                 <Icon className="size-5" name="search" />
               </span>
-              <span>Tìm kiếm</span>
+              <span><LocalizedText text={"Tìm kiếm"} /></span>
             </button>
           </div>
         </div>
             <div className="space-y-1 border-t border-[var(--border-subtle)] pt-3">
               <button className="flex min-h-12 w-full items-center gap-3 rounded-xl px-2.5 text-left transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => setRightPanelView("pinned")} type="button">
                 <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)]"><Icon className="size-4" name="pin" /></span>
-                <span className="min-w-0 flex-1 text-sm font-medium text-[var(--foreground)]">Tin nhắn đã ghim</span>
+                <span className="min-w-0 flex-1 text-sm font-medium text-[var(--foreground)]"><LocalizedText text={"Tin nhắn đã ghim"} /></span>
                 <span className="text-xs tabular-nums text-[var(--text-secondary)]">{pinnedMessages.length}</span>
                 <Icon className="size-4 shrink-0 text-[var(--text-secondary)]" name="chevron" />
               </button>
               <button className="flex min-h-12 w-full items-center gap-3 rounded-xl px-2.5 text-left transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => setRightPanelView("customize")} type="button">
                 <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)]"><Icon className="size-4" name="appearance" /></span>
-                <span className="min-w-0 flex-1 text-sm font-medium text-[var(--foreground)]">Tùy chỉnh đoạn chat</span>
+                <span className="min-w-0 flex-1 text-sm font-medium text-[var(--foreground)]"><LocalizedText text={"Tùy chỉnh đoạn chat"} /></span>
                 <Icon className="size-4 shrink-0 text-[var(--text-secondary)]" name="chevron" />
               </button>
               <button className="flex min-h-12 w-full items-center gap-3 rounded-xl px-2.5 text-left transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => { setActiveSharedTab("media"); setRightPanelView("media"); }} type="button">
                 <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)]"><Icon className="size-4" name="image-stack" /></span>
-                <span className="min-w-0 flex-1 text-sm font-medium text-[var(--foreground)]">File phương tiện, file và liên kết</span>
+                <span className="min-w-0 flex-1 text-sm font-medium text-[var(--foreground)]"><LocalizedText text={"File phương tiện, file và liên kết"} /></span>
                 <Icon className="size-4 shrink-0 text-[var(--text-secondary)]" name="chevron" />
               </button>
               {isGroup ? (
                 <button className="flex min-h-12 w-full items-center gap-3 rounded-xl px-2.5 text-left transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => setRightPanelView("members")} type="button">
                   <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)]"><Icon className="size-4" name="users" /></span>
-                  <span className="min-w-0 flex-1 text-sm font-medium text-[var(--foreground)]">Thành viên trong đoạn chat</span>
+                  <span className="min-w-0 flex-1 text-sm font-medium text-[var(--foreground)]"><LocalizedText text={"Thành viên trong đoạn chat"} /></span>
                   <span className="text-xs tabular-nums text-[var(--text-secondary)]">{members.length}</span>
                   <Icon className="size-4 shrink-0 text-[var(--text-secondary)]" name="chevron" />
                 </button>
               ) : null}
               <button className="flex min-h-12 w-full items-center gap-3 rounded-xl px-2.5 text-left transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => setRightPanelView("privacy")} type="button">
                 <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)]"><Icon className="size-4" name="shield" /></span>
-                <span className="min-w-0 flex-1 text-sm font-medium text-[var(--foreground)]">Quyền riêng tư & hỗ trợ</span>
+                <span className="min-w-0 flex-1 text-sm font-medium text-[var(--foreground)]"><LocalizedText text={"Quyền riêng tư & hỗ trợ"} /></span>
                 <Icon className="size-4 shrink-0 text-[var(--text-secondary)]" name="chevron" />
               </button>
             </div>
@@ -1029,10 +1030,10 @@ export function ConversationDetailsPanel({
         ) : null}
 
         {rightPanelView === "search" ? (
-          <section aria-label="Tìm trong tin nhắn" className="right-panel-view pb-4">
+          <section aria-label={translateCurrentUiText("Tìm trong tin nhắn")} className="right-panel-view pb-4">
             <div className="flex items-center gap-2">
               <Icon className="size-5 shrink-0 text-[var(--text-secondary)]" name="search" />
-              <label className="sr-only" htmlFor="conversation-search">Tìm kiếm trong cuộc trò chuyện</label>
+              <label className="sr-only" htmlFor="conversation-search"><LocalizedText text={"Tìm kiếm trong cuộc trò chuyện"} /></label>
               <input
                 ref={searchInputRef}
                 className="min-w-0 flex-1 rounded-full bg-[var(--surface-input)] px-3 py-2.5 text-sm text-[var(--foreground)] placeholder:text-[var(--text-muted)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
@@ -1045,22 +1046,22 @@ export function ConversationDetailsPanel({
                   setSearchResultLimit(100);
                   setSearchError(null);
                 }}
-                placeholder="Tìm kiếm trong cuộc trò chuyện..."
+                placeholder={translateCurrentUiText("Tìm kiếm trong cuộc trò chuyện...")}
                 value={search}
               />
-              {search ? <button aria-label="Xóa từ khóa" className="grid size-8 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => { setSearch(""); setSearchResults([]); setSearchResultCount(0); setSearchResultLimit(100); setSearchError(null); setIsSearchingMessages(false); searchInputRef.current?.focus({ preventScroll: true }); }} type="button"><Icon className="size-4" name="close" /></button> : null}
+              {search ? <button aria-label={translateCurrentUiText("Xóa từ khóa")} className="grid size-8 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => { setSearch(""); setSearchResults([]); setSearchResultCount(0); setSearchResultLimit(100); setSearchError(null); setIsSearchingMessages(false); searchInputRef.current?.focus({ preventScroll: true }); }} type="button"><Icon className="size-4" name="close" /></button> : null}
             </div>
             <div aria-live="polite" className="mt-4 flex items-center justify-between text-xs text-[var(--text-secondary)]">
-              <span>{normalizedSearch ? `${searchResultCount} kết quả` : "Nhập từ khóa để tìm tin nhắn"}</span>
-              {isSearchingMessages ? <span className="animate-pulse">Đang tìm…</span> : null}
+              <span>{normalizedSearch ? `${searchResultCount} kết quả` : translateCurrentUiText("Nhập từ khóa để tìm tin nhắn")}</span>
+              {isSearchingMessages ? <span className="animate-pulse"><LocalizedText text={"Đang tìm…"} /></span> : null}
             </div>
             {searchError ? (
               <div className="mt-3 rounded-xl bg-[var(--surface-elevated)] p-3 text-sm text-[var(--status-error)]" role="alert">
-                <p>{searchError}</p>
+                <p><LocalizedText text={searchError ?? ""} /></p>
                 <button className="mt-2 font-semibold underline underline-offset-2" onClick={() => setSearchRetry((value) => value + 1)} type="button">Thử lại</button>
               </div>
             ) : normalizedSearch && !isSearchingMessages && searchResults.length === 0 ? (
-              <p className="mt-6 text-center text-sm text-[var(--text-secondary)]">Không tìm thấy tin nhắn phù hợp.</p>
+              <p className="mt-6 text-center text-sm text-[var(--text-secondary)]"><LocalizedText text={"Không tìm thấy tin nhắn phù hợp."} /></p>
             ) : null}
             <div className="mt-2 space-y-1">
               {searchResults.map(({ message, sender }) => (
@@ -1072,7 +1073,7 @@ export function ConversationDetailsPanel({
                 >
                   {sender ? <ProfileAvatar className="size-10 shrink-0 text-xs" profile={sender} /> : <span className="grid size-10 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)]"><Icon className="size-4" name="account" /></span>}
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-semibold text-[var(--foreground)]">{message.sender_id === currentUserId ? "Bạn" : sender?.display_name ?? "Thành viên"}</span>
+                    <span className="block truncate text-sm font-semibold text-[var(--foreground)]">{message.sender_id === currentUserId ? "Bạn" : sender?.display_name ?? translateCurrentUiText("Thành viên")}</span>
                     <span className="block truncate text-xs text-[var(--text-secondary)]"><HighlightedMessageText query={normalizedSearch} text={message.body} /></span>
                   </span>
                   <time className="shrink-0 text-[11px] text-[var(--text-secondary)]" dateTime={message.created_at}>{formatMessageTime(message.created_at)}</time>
@@ -1088,15 +1089,14 @@ export function ConversationDetailsPanel({
                   }}
                   type="button"
                 >
-                  Tải thêm kết quả
-                </button>
+                  <LocalizedText text={"Tải thêm kết quả"} /></button>
               ) : null}
             </div>
           </section>
         ) : null}
 
         {rightPanelView === "pinned" ? (
-          <section aria-label="Tin nhắn đã ghim" className="right-panel-view space-y-1 pb-4">
+          <section aria-label={translateCurrentUiText("Tin nhắn đã ghim")} className="right-panel-view space-y-1 pb-4">
             {sortedPinnedMessages.length > 0 ? sortedPinnedMessages.map((pin) => {
               const message = messagesById.get(pin.message_id) ?? pin.message;
               const senderId = message?.sender_id ?? null;
@@ -1110,7 +1110,7 @@ export function ConversationDetailsPanel({
                   <button className="flex min-w-0 flex-1 items-center gap-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => onNavigateToMessage(pin.message_id)} type="button">
                     {sender ? <ProfileAvatar className="size-10 shrink-0 text-xs" profile={sender} /> : <span className="grid size-10 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)]"><Icon className="size-4" name="account" /></span>}
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-xs font-semibold text-[var(--foreground)]">{message?.sender_id === currentUserId ? "Bạn" : sender?.display_name ?? "Thành viên"}</span>
+                      <span className="block truncate text-xs font-semibold text-[var(--foreground)]">{message?.sender_id === currentUserId ? "Bạn" : sender?.display_name ?? translateCurrentUiText("Thành viên")}</span>
                       <span className="mt-0.5 block truncate text-sm text-[var(--foreground)]"><OpenMojiText text={preview} /></span>
                       <time className="mt-0.5 block text-[11px] text-[var(--text-secondary)]" dateTime={pin.created_at}>{formatMessageTime(pin.created_at)}</time>
                     </span>
@@ -1125,7 +1125,7 @@ export function ConversationDetailsPanel({
             }) : (
               <div className="py-12 text-center">
                 <span className="mx-auto grid size-12 place-items-center rounded-full bg-[var(--surface-elevated)] text-[var(--text-secondary)]"><Icon className="size-5" name="pin" /></span>
-                <p className="mt-3 text-sm text-[var(--text-secondary)]">Chưa có tin nhắn nào được ghim.</p>
+                <p className="mt-3 text-sm text-[var(--text-secondary)]"><LocalizedText text={"Chưa có tin nhắn nào được ghim."} /></p>
               </div>
             )}
           </section>
@@ -1153,7 +1153,7 @@ export function ConversationDetailsPanel({
                       <Icon className="size-4" name="edit" />
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block">Đổi tên đoạn chat</span>
+                      <span className="block"><LocalizedText text={"Đổi tên đoạn chat"} /></span>
                       {conversation.title ? (
                         <span className="block truncate text-xs font-normal text-[var(--text-secondary)]">
                           {conversation.title}
@@ -1163,7 +1163,7 @@ export function ConversationDetailsPanel({
                   </button>
                   {isEditingName ? (
                     <div className="rounded-xl bg-[var(--surface-elevated)]/55 p-2.5">
-                      <label className="sr-only" htmlFor="conversation-name-input">Tên đoạn chat</label>
+                      <label className="sr-only" htmlFor="conversation-name-input"><LocalizedText text={"Tên đoạn chat"} /></label>
                       <input
                         autoFocus
                         className="w-full rounded-lg bg-[var(--surface-input)] px-3 py-2 text-sm text-[var(--foreground)] placeholder:text-[var(--text-muted)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
@@ -1179,7 +1179,7 @@ export function ConversationDetailsPanel({
                             setIsEditingName(false);
                           }
                         }}
-                        placeholder="Nhập tên nhóm…"
+                        placeholder={translateCurrentUiText("Nhập tên nhóm…")}
                         value={draftName}
                       />
                       <div className="mt-2 flex items-center justify-end gap-2">
@@ -1197,7 +1197,7 @@ export function ConversationDetailsPanel({
                           onClick={() => void saveName()}
                           type="button"
                         >
-                          {isSavingName ? "Đang lưu…" : "Lưu"}
+                          {isSavingName ? translateCurrentUiText("Đang lưu…") : translateCurrentUiText("Lưu")}
                         </button>
                       </div>
                     </div>
@@ -1213,7 +1213,7 @@ export function ConversationDetailsPanel({
                       <Icon className="size-4" name="image" />
                     </span>
                     <span className="min-w-0 flex-1">
-                      {isUploadingPhoto ? "Đang tải ảnh…" : "Thay đổi ảnh"}
+                      {isUploadingPhoto ? translateCurrentUiText("Đang tải ảnh…") : translateCurrentUiText("Thay đổi ảnh")}
                     </span>
                   </button>
                   <input
@@ -1229,12 +1229,10 @@ export function ConversationDetailsPanel({
                   />
                   {isGroupDissolved ? (
                     <p className="px-2.5 py-1 text-xs leading-5 text-[var(--text-secondary)]">
-                      Nhóm đã bị giải tán, không thể chỉnh sửa tên và ảnh.
-                    </p>
+                      <LocalizedText text={"Nhóm đã bị giải tán, không thể chỉnh sửa tên và ảnh."} /></p>
                   ) : !isGroupAdmin ? (
                     <p className="px-2.5 py-1 text-xs leading-5 text-[var(--text-secondary)]">
-                      Chỉ quản trị viên mới có thể đổi tên và ảnh nhóm.
-                    </p>
+                      <LocalizedText text={"Chỉ quản trị viên mới có thể đổi tên và ảnh nhóm."} /></p>
                   ) : null}
                   {renderThemePickerSection()}
                 </>
@@ -1265,7 +1263,7 @@ export function ConversationDetailsPanel({
                   </button>
                   {isEditingName ? (
                     <div className="rounded-xl bg-[var(--surface-elevated)]/55 p-2.5">
-                      <label className="sr-only" htmlFor="direct-nickname-input">Biệt danh trong đoạn chat</label>
+                      <label className="sr-only" htmlFor="direct-nickname-input"><LocalizedText text={"Biệt danh trong đoạn chat"} /></label>
                       <input
                         autoFocus
                         className="w-full rounded-lg bg-[var(--surface-input)] px-3 py-2 text-sm text-[var(--foreground)] placeholder:text-[var(--text-muted)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
@@ -1309,7 +1307,7 @@ export function ConversationDetailsPanel({
                           onClick={() => void saveName()}
                           type="button"
                         >
-                          {isSavingName ? "Đang lưu…" : "Lưu"}
+                          {isSavingName ? translateCurrentUiText("Đang lưu…") : translateCurrentUiText("Lưu")}
                         </button>
                       </div>
                     </div>
@@ -1334,12 +1332,12 @@ export function ConversationDetailsPanel({
                         <span className="block truncate text-sm font-medium text-[var(--foreground)]">{member.display_name}</span>
                         <span className="mt-0.5 block truncate text-xs text-[var(--text-secondary)]">
                           {isCreatorMember
-                            ? "Trưởng nhóm"
+                            ? translateCurrentUiText("Trưởng nhóm")
                             : isAdminMember
-                              ? "Quản trị viên"
+                              ? translateCurrentUiText("Quản trị viên")
                               : presence.status !== "unknown"
                                 ? <PresenceLabel presence={presence} showTitle />
-                                : "Thành viên"}
+                                : translateCurrentUiText("Thành viên")}
                         </span>
                       </span>
                       {member.id === currentUserId ? (
@@ -1353,7 +1351,7 @@ export function ConversationDetailsPanel({
           ) : null}
 
           {rightPanelView === "media" ? (
-            <section aria-label="File phương tiện, file và liên kết" className="right-panel-view flex flex-col gap-3 pb-4">
+            <section aria-label={translateCurrentUiText("File phương tiện, file và liên kết")} className="right-panel-view flex flex-col gap-3 pb-4">
               <div aria-label="Loại nội dung chia sẻ" className="grid grid-cols-3 gap-1 rounded-xl bg-[var(--surface-elevated)] p-1" role="tablist">
                 {([
                   ["media", "File phương tiện", "image"],
@@ -1395,7 +1393,7 @@ export function ConversationDetailsPanel({
                     })}
                   </div>
                 ) : (
-                  <div className="py-12 text-center text-sm text-[var(--text-secondary)]">Chưa có tệp được chia sẻ.</div>
+                  <div className="py-12 text-center text-sm text-[var(--text-secondary)]"><LocalizedText text={"Chưa có tệp được chia sẻ."} /></div>
                 )
               ) : sharedLinks.length > 0 ? (
                 <div className="space-y-1">
@@ -1415,13 +1413,13 @@ export function ConversationDetailsPanel({
                             <span className="mt-0.5 block truncate text-[10px] text-[var(--text-muted)]">{senderName} · {formatMessageTime(item.createdAt)}</span>
                           </span>
                         </a>
-                        <button aria-label="Đi tới tin nhắn chứa liên kết" className="grid size-9 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => onNavigateToMessage(item.messageId)} type="button"><Icon className="size-4" name="chevron" /></button>
+                        <button aria-label={translateCurrentUiText("Đi tới tin nhắn chứa liên kết")} className="grid size-9 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => onNavigateToMessage(item.messageId)} type="button"><Icon className="size-4" name="chevron" /></button>
                       </div>
                     );
                   })}
                 </div>
               ) : (
-                <div className="py-12 text-center text-sm text-[var(--text-secondary)]">Chưa có liên kết được chia sẻ.</div>
+                <div className="py-12 text-center text-sm text-[var(--text-secondary)]"><LocalizedText text={"Chưa có liên kết được chia sẻ."} /></div>
               )}
               {hasOlderMessages ? (
                 <button
@@ -1430,10 +1428,10 @@ export function ConversationDetailsPanel({
                   onClick={() => void onLoadOlderMessages?.()}
                   type="button"
                 >
-                  {isLoadingOlderMessages ? "Đang tải thêm…" : "Tải thêm nội dung"}
+                  {isLoadingOlderMessages ? translateCurrentUiText("Đang tải thêm…") : translateCurrentUiText("Tải thêm nội dung")}
                 </button>
               ) : null}
-              {olderMessagesError ? <p className="text-center text-xs text-[var(--status-error)]" role="alert">{olderMessagesError}</p> : null}
+              {olderMessagesError ? <p className="text-center text-xs text-[var(--status-error)]" role="alert"><LocalizedText text={olderMessagesError ?? ""} /></p> : null}
             </section>
           ) : null}
 
@@ -1450,10 +1448,10 @@ export function ConversationDetailsPanel({
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block text-sm font-medium text-[var(--foreground)]">
-                    {isMuted ? "Bật thông báo" : "Tắt thông báo"}
+                    {isMuted ? translateCurrentUiText("Bật thông báo") : translateCurrentUiText("Tắt thông báo")}
                   </span>
                   <span className="block text-xs text-[var(--text-secondary)]">
-                    {mutedSubtitle ?? "Đang bật"}
+                    {mutedSubtitle ?? translateCurrentUiText("Đang bật")}
                   </span>
                 </span>
               </button>
@@ -1476,12 +1474,11 @@ export function ConversationDetailsPanel({
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block text-[var(--status-error)]">
-                      {blockStatus === "blocked_by_me" ? "Bỏ chặn tài khoản" : "Chặn tài khoản"}
+                      {blockStatus === "blocked_by_me" ? translateCurrentUiText("Bỏ chặn tài khoản") : translateCurrentUiText("Chặn tài khoản")}
                     </span>
                     {blockStatus === "blocked_by_other" ? (
                       <span className="block text-xs font-normal text-[var(--text-secondary)]">
-                        Bạn đang bị người này chặn
-                      </span>
+                        <LocalizedText text={"Bạn đang bị người này chặn"} /></span>
                     ) : null}
                   </span>
                 </button>
@@ -1498,7 +1495,7 @@ export function ConversationDetailsPanel({
                 <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--status-error)]/12">
                   <Icon className="size-4" name="trash" />
                 </span>
-                <span>Xóa đoạn chat</span>
+                <span><LocalizedText text={"Xóa đoạn chat"} /></span>
               </button>
             </section>
           ) : null}
@@ -1517,14 +1514,14 @@ export function ConversationDetailsPanel({
                 <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--status-error)]/12">
                   <Icon className="size-4" name={isGroupCreator ? "trash" : "logout"} />
                 </span>
-                <span>{isGroupCreator ? "Giải tán nhóm" : "Rời nhóm"}</span>
+                <span>{isGroupCreator ? translateCurrentUiText("Giải tán nhóm") : translateCurrentUiText("Rời nhóm")}</span>
               </button>
             </div>
           ) : null}
         </div>
 
-        {error ? <p className="mt-3 px-2 text-xs text-[var(--status-error)]" role="alert">{error}</p> : null}
-        {notice ? <p className="mt-3 px-2 text-xs text-[var(--status-success)]" role="status">{notice}</p> : null}
+        {error ? <p className="mt-3 px-2 text-xs text-[var(--status-error)]" role="alert"><LocalizedText text={error ?? ""} /></p> : null}
+        {notice ? <p className="mt-3 px-2 text-xs text-[var(--status-success)]" role="status"><LocalizedText text={notice ?? ""} /></p> : null}
 
         {isMuteModalOpen ? (
           <div
@@ -1543,12 +1540,10 @@ export function ConversationDetailsPanel({
               role="dialog"
             >
               <h3 className="text-base font-semibold leading-6 text-[var(--foreground)]" id="mute-dialog-title">
-                Tắt thông báo đoạn chat
-              </h3>
+                <LocalizedText text={"Tắt thông báo đoạn chat"} /></h3>
               <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                Chọn khoảng thời gian bạn muốn tạm dừng thông báo cho cuộc trò chuyện này.
-              </p>
-              <div className="mt-4 space-y-1.5" role="radiogroup" aria-label="Thời gian tắt thông báo">
+                <LocalizedText text={"Chọn khoảng thời gian bạn muốn tạm dừng thông báo cho cuộc trò chuyện này."} /></p>
+              <div className="mt-4 space-y-1.5" role="radiogroup" aria-label={translateCurrentUiText("Thời gian tắt thông báo")}>
                 {MUTE_DURATION_OPTIONS.map((option) => {
                   const selected = selectedMuteOption === option.id;
                   return (
@@ -1568,7 +1563,7 @@ export function ConversationDetailsPanel({
                         type="radio"
                         value={option.id}
                       />
-                      <span>{option.label}</span>
+                      <span>{translateCurrentUiText(option.label)}</span>
                     </label>
                   );
                 })}
@@ -1588,7 +1583,7 @@ export function ConversationDetailsPanel({
                   onClick={() => void handleConfirmMute()}
                   type="button"
                 >
-                  {isSavingMute ? "Đang lưu…" : "Xác nhận"}
+                  {isSavingMute ? translateCurrentUiText("Đang lưu…") : translateCurrentUiText("Xác nhận")}
                 </button>
               </div>
             </section>
@@ -1629,11 +1624,11 @@ export function ConversationDetailsPanel({
                 <div className="min-w-0 flex-1">
                   <h3 className="text-base font-semibold leading-6 text-[var(--foreground)]" id="group-action-confirm-title">
                     {pendingConfirmAction === "delete-group"
-                      ? "Bạn có chắc chắn muốn giải tán nhóm?"
+                      ? translateCurrentUiText("Bạn có chắc chắn muốn giải tán nhóm?")
                       : pendingConfirmAction === "leave-group"
-                        ? "Bạn có chắc chắn muốn rời nhóm?"
+                        ? translateCurrentUiText("Bạn có chắc chắn muốn rời nhóm?")
                         : pendingConfirmAction === "clear-chat"
-                          ? "Xóa đoạn chat này?"
+                          ? translateCurrentUiText("Xóa đoạn chat này?")
                           : `Chặn ${displayName}?`}
                   </h3>
                   <p className="mt-1.5 text-sm leading-5 text-[var(--text-secondary)]" id="group-action-confirm-desc">
@@ -1642,14 +1637,14 @@ export function ConversationDetailsPanel({
                       : pendingConfirmAction === "leave-group"
                         ? `Bạn sẽ rời khỏi nhóm "${displayName}" và không còn nhận tin nhắn mới trừ khi được thêm lại.`
                         : pendingConfirmAction === "clear-chat"
-                          ? "Đoạn chat này sẽ chỉ bị xóa ở phía bạn. Những người khác vẫn có thể xem nội dung bình thường."
-                          : "Bạn và người này sẽ không thể nhắn tin hoặc gọi điện cho nhau nữa."}
+                          ? translateCurrentUiText("Đoạn chat này sẽ chỉ bị xóa ở phía bạn. Những người khác vẫn có thể xem nội dung bình thường.")
+                          : translateCurrentUiText("Bạn và người này sẽ không thể nhắn tin hoặc gọi điện cho nhau nữa.")}
                   </p>
                 </div>
               </div>
               {confirmActionError ? (
                 <p className="mt-3 rounded-lg bg-[var(--status-error)]/12 px-3 py-2 text-xs text-[var(--status-error)]" role="alert">
-                  {confirmActionError}
+                  <LocalizedText text={confirmActionError ?? ""} />
                 </p>
               ) : null}
               <div className="mt-5 flex items-center justify-end gap-2">
@@ -1671,14 +1666,14 @@ export function ConversationDetailsPanel({
                   type="button"
                 >
                   {isSubmittingConfirmAction
-                    ? "Đang xử lý…"
+                    ? translateCurrentUiText("Đang xử lý…")
                     : pendingConfirmAction === "delete-group"
-                      ? "Xác nhận giải tán"
+                      ? translateCurrentUiText("Xác nhận giải tán")
                       : pendingConfirmAction === "leave-group"
-                        ? "Xác nhận rời nhóm"
+                        ? translateCurrentUiText("Xác nhận rời nhóm")
                         : pendingConfirmAction === "clear-chat"
-                          ? "Xác nhận xóa"
-                          : "Xác nhận chặn"}
+                          ? translateCurrentUiText("Xác nhận xóa")
+                          : translateCurrentUiText("Xác nhận chặn")}
                 </button>
               </div>
             </section>

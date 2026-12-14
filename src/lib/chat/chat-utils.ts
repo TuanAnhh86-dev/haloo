@@ -4,6 +4,7 @@ import type {
   ChatMessage,
   Conversation,
 } from "@/types/chat";
+import { getAppSettingsSnapshot } from "@/lib/chat/app-settings";
 
 export const MESSAGE_PAGE_SIZE = 50;
 export const CHAT_ATTACHMENT_BUCKET = "haloo-chat-attachments";
@@ -30,11 +31,6 @@ export const ATTACHMENT_MIME_TYPES = new Set([
   "application/x-7z-compressed", "application/x-rar-compressed", "application/vnd.rar",
   "text/plain", "text/csv", "application/zip", "application/octet-stream",
 ]);
-
-const messageTimeFormatter = new Intl.DateTimeFormat("vi-VN", {
-  hour: "2-digit",
-  minute: "2-digit",
-});
 
 export function readMonotonicTime() {
   return performance.now();
@@ -65,7 +61,8 @@ export function sortMessages(messages: ChatMessage[]) {
 }
 
 export function formatMessageTime(value: string) {
-  return messageTimeFormatter.format(new Date(value));
+  const locale = getAppSettingsSnapshot().language === "en" ? "en-US" : "vi-VN";
+  return new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }).format(new Date(value));
 }
 
 export function getLocalDateKey(value: string | Date) {
@@ -82,7 +79,9 @@ export function formatConversationTime(value: string | null) {
   const todayStart = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
   const messageStart = Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
   const daysAgo = Math.max(1, Math.round((todayStart - messageStart) / (24 * 60 * 60 * 1000)));
-  return `${daysAgo} ngày trước`;
+  return getAppSettingsSnapshot().language === "en"
+    ? `${daysAgo} ${daysAgo === 1 ? "day" : "days"} ago`
+    : `${daysAgo} ngày trước`;
 }
 
 export function shouldKeepConversationPreview(conversation: Conversation, message: ChatMessage) {
@@ -96,7 +95,7 @@ export function shouldKeepConversationPreview(conversation: Conversation, messag
 }
 
 export function getMessagePreview(message: ChatMessage) {
-  return message.body.trim() || "Tệp đính kèm";
+  return message.body.trim() || (getAppSettingsSnapshot().language === "en" ? "Attachment" : "Tệp đính kèm");
 }
 
 export const GROUP_DISSOLVED_MESSAGE_BODY = "🚫 Nhóm đã bị giải tán";
@@ -110,7 +109,8 @@ export function isGroupDissolvedMessage(
 export function formatMessageDate(value: string) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
-  const parts = new Intl.DateTimeFormat("vi-VN", {
+  const locale = getAppSettingsSnapshot().language === "en" ? "en-US" : "vi-VN";
+  const parts = new Intl.DateTimeFormat(locale, {
     day: "numeric",
     month: "long",
     year: "numeric",
@@ -119,6 +119,7 @@ export function formatMessageDate(value: string) {
   const month = parts.find((part) => part.type === "month")?.value;
   const year = parts.find((part) => part.type === "year")?.value;
   if (!day || !month || !year) return "";
+  if (locale === "en-US") return `${month} ${day}, ${year}`;
   const capitalizedMonth = `${month.slice(0, 1).toLocaleUpperCase("vi-VN")}${month.slice(1)}`;
   return `${day} ${capitalizedMonth}, ${year}`;
 }

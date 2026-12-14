@@ -5,10 +5,13 @@ import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/chat/shared/chat-icons";
 import { ProfilePhotoEditor } from "@/components/account/profile-photo-editor";
 import { useAnimatedClose } from "@/hooks/use-animated-close";
+import { useAppSettings } from "@/hooks/use-app-settings";
 import { createClient } from "@/lib/supabase/client";
 import { describeSupabaseError } from "@/lib/chat/chat-utils";
 import { publishProfileUpdate } from "@/lib/auth/profile-events";
 import type { UserProfile } from "@/types/chat";
+import { LocalizedText } from "@/components/common/localized-text";
+import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
 
 type Details = { bio: string; gender: string; birth_date: string; phone_number: string; cover_url: string | null };
 const EMPTY_DETAILS: Details = { bio: "", gender: "", birth_date: "", phone_number: "", cover_url: null };
@@ -71,6 +74,7 @@ export function AccountProfileDialog({
   profile: UserProfile | null;
   onClose: () => void;
 }) {
+  const { language } = useAppSettings();
   const { isClosing, closeWithAnimation } = useAnimatedClose(onClose);
   const [details, setDetails] = useState(EMPTY_DETAILS);
   const [isLoadingDetails, setIsLoadingDetails] = useState(Boolean(profile));
@@ -226,7 +230,7 @@ export function AccountProfileDialog({
 
   const loadingLabel = isLoadingDetails ? "Đang tải…" : "Chưa cập nhật";
   const dateLabel = details.birth_date
-    ? new Intl.DateTimeFormat("vi-VN", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${details.birth_date}T00:00:00Z`))
+    ? new Intl.DateTimeFormat(language === "en" ? "en-US" : "vi-VN", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${details.birth_date}T00:00:00Z`))
     : loadingLabel;
 
   return (
@@ -235,20 +239,20 @@ export function AccountProfileDialog({
         <div className="pointer-events-none fixed left-1/2 top-4 z-[120] w-[min(32rem,calc(100vw-2rem))] -translate-x-1/2">
           <p aria-live="polite" className={`flex items-center gap-2 rounded-xl border px-4 py-3 text-sm shadow-2xl ${error ? "border-[var(--status-error)]/30 bg-[var(--surface-elevated)] text-[var(--status-error)]" : "border-[var(--status-success)]/30 bg-[var(--surface-elevated)] text-[var(--status-success)]"}`} role={error ? "alert" : "status"}>
             <Icon className="size-4 shrink-0" name={error ? "alert" : "check"} />
-            <span className="min-w-0 flex-1">{error ?? notice}</span>
+            <span className="min-w-0 flex-1"><LocalizedText text={error ?? notice ?? ""} /></span>
           </p>
         </div>
       ) : null}
       <section aria-labelledby="profile-dialog-heading" aria-modal="true" className="account-profile-dialog chat-scrollbar max-h-[90vh] w-full max-w-[530px] overflow-y-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--background)] text-[var(--foreground)] shadow-2xl" data-motion-closing={isClosing || undefined} role="dialog">
         <header className="account-profile-dialog-header sticky top-0 z-30 flex min-h-14 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] px-4 sm:px-6">
-          <h2 className="text-lg font-semibold" id="profile-dialog-heading">Thông tin tài khoản</h2>
-          <button aria-label="Đóng thông tin tài khoản" className="grid size-10 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={closeWithAnimation} type="button"><span aria-hidden="true" className="text-4xl font-light leading-none">×</span></button>
+          <h2 className="text-lg font-semibold" id="profile-dialog-heading"><LocalizedText text={"Thông tin tài khoản"} /></h2>
+          <button aria-label={translateCurrentUiText("Đóng thông tin tài khoản")} className="grid size-10 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={closeWithAnimation} type="button"><span aria-hidden="true" className="text-4xl font-light leading-none"><LocalizedText text={"×"} /></span></button>
         </header>
 
         <div className="min-w-0 bg-[var(--background)]">
           <div className="account-profile-dialog-cover group relative h-40 overflow-hidden sm:h-56">
             <Image
-              alt="Ảnh bìa hồ sơ"
+              alt={translateCurrentUiText("Ảnh bìa hồ sơ")}
               className="object-cover"
               fill
               priority
@@ -257,8 +261,8 @@ export function AccountProfileDialog({
               unoptimized
             />
             <input accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={(event) => { const file = event.currentTarget.files?.[0]; if (file) void uploadCover(file); }} ref={coverInputRef} type="file" />
-            <button aria-label="Đổi ảnh bìa" className="absolute bottom-3 right-3 inline-flex min-h-10 items-center gap-2 rounded-xl border border-white/15 bg-black/65 px-3.5 text-sm font-medium text-white shadow-lg transition hover:bg-black/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" disabled={busy} onClick={() => coverInputRef.current?.click()} type="button">
-              <Icon className="size-4" name="image" />{busy ? "Đang lưu…" : "Đổi ảnh bìa"}
+            <button aria-label={translateCurrentUiText("Đổi ảnh bìa")} className="absolute bottom-3 right-3 inline-flex min-h-10 items-center gap-2 rounded-xl border border-white/15 bg-black/65 px-3.5 text-sm font-medium text-white shadow-lg transition hover:bg-black/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" disabled={busy} onClick={() => coverInputRef.current?.click()} type="button">
+              <Icon className="size-4" name="image" />{busy ? translateCurrentUiText("Đang lưu…") : translateCurrentUiText("Đổi ảnh bìa")}
             </button>
           </div>
 
@@ -266,13 +270,13 @@ export function AccountProfileDialog({
             {profile ? <ProfilePhotoEditor onFeedback={(feedback) => { setError(feedback.error ?? null); setNotice(feedback.notice ?? null); }} profile={{ ...profile, display_name: displayName }} /> : <div className="size-20 shrink-0 rounded-full border-4 border-[var(--surface-panel)] bg-[var(--surface-elevated)] sm:size-24" />}
             <div className="min-w-0 flex-1">
               <div className="flex min-w-0 items-center gap-1">
-                <h3 className="min-w-0 break-words text-xl font-semibold tracking-tight sm:text-2xl">{displayName || "Người dùng"}</h3>
-                <button aria-label="Đổi tên hiển thị" className="grid size-9 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-10" onClick={() => { setNameDraft(displayName); setIsEditingName((value) => !value); setError(null); }} type="button"><Icon className="size-4 sm:size-5" name="compose" /></button>
+                <h3 className="min-w-0 break-words text-xl font-semibold tracking-tight sm:text-2xl">{displayName || translateCurrentUiText("Người dùng")}</h3>
+                <button aria-label={translateCurrentUiText("Đổi tên hiển thị")} className="grid size-9 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-10" onClick={() => { setNameDraft(displayName); setIsEditingName((value) => !value); setError(null); }} type="button"><Icon className="size-4 sm:size-5" name="compose" /></button>
               </div>
               {isEditingName ? (
                 <form className="mt-2 flex w-full flex-wrap gap-2" noValidate onSubmit={(event) => void saveName(event)}>
                   <div className="min-w-0 flex-1">
-                    <label className="sr-only" htmlFor="profile-display-name">Tên hiển thị</label>
+                    <label className="sr-only" htmlFor="profile-display-name"><LocalizedText text={"Tên hiển thị"} /></label>
                     <input
                       aria-describedby={nameError ? "profile-name-error" : undefined}
                       aria-invalid={Boolean(nameError)}
@@ -282,16 +286,16 @@ export function AccountProfileDialog({
                       onChange={(event) => setNameDraft(event.target.value)}
                       value={nameDraft}
                     />
-                    {nameError ? <p className="mt-1 text-xs text-[var(--status-error)]" id="profile-name-error" role="alert">{nameError}</p> : null}
+                    {nameError ? <p className="mt-1 text-xs text-[var(--status-error)]" id="profile-name-error" role="alert"><LocalizedText text={nameError} /></p> : null}
                   </div>
-                  <button className="min-h-10 self-start rounded-lg bg-[var(--accent-strong)] px-3 text-sm font-medium text-white disabled:opacity-50" disabled={busy || Boolean(nameError)} type="submit">Lưu tên</button>
+                  <button className="min-h-10 self-start rounded-lg bg-[var(--accent-strong)] px-3 text-sm font-medium text-white disabled:opacity-50" disabled={busy || Boolean(nameError)} type="submit"><LocalizedText text={"Lưu tên"} /></button>
                 </form>
               ) : null}
             </div>
           </section>
 
           <section aria-busy={isLoadingDetails} className="account-profile-dialog-content mx-4 mb-3 mt-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-3 sm:mx-6 sm:p-4">
-            <h3 className="mb-1 text-base font-semibold">Thông tin cá nhân</h3>
+            <h3 className="mb-1 text-base font-semibold"><LocalizedText text={"Thông tin cá nhân"} /></h3>
             {isEditing ? (
               <form className="mt-4 space-y-4" noValidate onSubmit={(event) => void saveDetails(event)}>
                 <label className="block text-sm font-medium" htmlFor="profile-bio">Tiểu sử
@@ -301,17 +305,16 @@ export function AccountProfileDialog({
                     className="mt-1.5 min-h-24 w-full resize-y break-words rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-input)] px-3.5 py-3 text-sm font-normal outline-none transition focus:border-[var(--focus-ring)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] aria-[invalid=true]:border-[var(--status-error)]"
                     id="profile-bio"
                     onChange={(event) => setDetails((value) => ({ ...value, bio: event.target.value }))}
-                    placeholder="Một vài dòng về bạn…"
+                    placeholder={translateCurrentUiText("Một vài dòng về bạn…")}
                     value={details.bio}
                   />
                   <span className="mt-1 flex justify-between gap-3 text-xs font-normal text-[var(--text-secondary)]">
-                    {bioError ? <span className="text-[var(--status-error)]" id="profile-bio-error" role="alert">{bioError}</span> : <span>Chia sẻ đôi điều về bạn.</span>}
+                    {bioError ? <span className="text-[var(--status-error)]" id="profile-bio-error" role="alert"><LocalizedText text={bioError} /></span> : <span><LocalizedText text={"Chia sẻ đôi điều về bạn."} /></span>}
                     <span className="shrink-0 tabular-nums">{Array.from(details.bio).length}/{MAX_BIO_LENGTH}</span>
                   </span>
                 </label>
 
-                <label className="block text-sm font-medium" htmlFor="profile-gender">Giới tính
-                  <select
+                <label className="block text-sm font-medium" htmlFor="profile-gender"><LocalizedText text={"Giới tính"} /><select
                     aria-describedby={genderError ? "profile-gender-error" : undefined}
                     aria-invalid={Boolean(genderError)}
                     className="mt-1.5 min-h-11 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-input)] px-3 text-sm font-normal outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] aria-[invalid=true]:border-[var(--status-error)]"
@@ -319,14 +322,13 @@ export function AccountProfileDialog({
                     onChange={(event) => setDetails((value) => ({ ...value, gender: event.target.value }))}
                     value={details.gender}
                   >
-                    <option value="">Chưa cập nhật</option>
-                    {GENDER_OPTIONS.map((gender) => <option key={gender} value={gender}>{gender}</option>)}
+                    <option value=""><LocalizedText text={"Chưa cập nhật"} /></option>
+                    {GENDER_OPTIONS.map((gender) => <option key={gender} value={gender}><LocalizedText text={gender} /></option>)}
                   </select>
-                  {genderError ? <span className="mt-1 block text-xs font-normal text-[var(--status-error)]" id="profile-gender-error" role="alert">{genderError}</span> : null}
+                  {genderError ? <span className="mt-1 block text-xs font-normal text-[var(--status-error)]" id="profile-gender-error" role="alert"><LocalizedText text={genderError} /></span> : null}
                 </label>
 
-                <label className="block text-sm font-medium" htmlFor="profile-birth-date">Ngày sinh
-                  <input
+                <label className="block text-sm font-medium" htmlFor="profile-birth-date"><LocalizedText text={"Ngày sinh"} /><input
                     aria-describedby={birthDateError ? "profile-birth-date-error" : undefined}
                     aria-invalid={Boolean(birthDateError)}
                     className="mt-1.5 min-h-11 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-input)] px-3 text-sm font-normal outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] aria-[invalid=true]:border-[var(--status-error)]"
@@ -337,11 +339,10 @@ export function AccountProfileDialog({
                     type="date"
                     value={details.birth_date}
                   />
-                  {birthDateError ? <span className="mt-1 block text-xs font-normal text-[var(--status-error)]" id="profile-birth-date-error" role="alert">{birthDateError}</span> : null}
+                  {birthDateError ? <span className="mt-1 block text-xs font-normal text-[var(--status-error)]" id="profile-birth-date-error" role="alert"><LocalizedText text={birthDateError} /></span> : null}
                 </label>
 
-                <label className="block text-sm font-medium" htmlFor="profile-phone">Điện thoại
-                  <input
+                <label className="block text-sm font-medium" htmlFor="profile-phone"><LocalizedText text={"Điện thoại"} /><input
                     aria-describedby={phoneError ? "profile-phone-error" : undefined}
                     aria-invalid={Boolean(phoneError)}
                     autoComplete="tel"
@@ -354,25 +355,25 @@ export function AccountProfileDialog({
                     type="tel"
                     value={details.phone_number}
                   />
-                  {phoneError ? <span className="mt-1 block text-xs font-normal text-[var(--status-error)]" id="profile-phone-error" role="alert">{phoneError}</span> : null}
+                  {phoneError ? <span className="mt-1 block text-xs font-normal text-[var(--status-error)]" id="profile-phone-error" role="alert"><LocalizedText text={phoneError} /></span> : null}
                 </label>
 
                 <div className="flex justify-end gap-2 border-t border-[var(--border-subtle)] pt-4">
                   <button className="min-h-10 rounded-xl px-4 text-sm text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)]" onClick={() => setIsEditing(false)} type="button">Hủy</button>
-                  <button className="min-h-10 rounded-xl bg-[var(--accent)] px-5 text-sm font-semibold text-white shadow-sm transition hover:opacity-90 disabled:opacity-50" disabled={busy || detailsHaveErrors} type="submit">{busy ? "Đang lưu…" : "Lưu thay đổi"}</button>
+                  <button className="min-h-10 rounded-xl bg-[var(--accent)] px-5 text-sm font-semibold text-white shadow-sm transition hover:opacity-90 disabled:opacity-50" disabled={busy || detailsHaveErrors} type="submit">{busy ? translateCurrentUiText("Đang lưu…") : translateCurrentUiText("Lưu thay đổi")}</button>
                 </div>
               </form>
             ) : (
               <dl className="divide-y divide-[var(--border-subtle)]">
                 <Detail label="Tiểu sử" value={details.bio || loadingLabel} />
                 <Detail label="Email" value={email || loadingLabel} />
-                <Detail label="Giới tính" value={details.gender || loadingLabel} />
-                <Detail label="Ngày sinh" value={dateLabel} />
-                <Detail label="Điện thoại" value={details.phone_number || loadingLabel} />
-                <Detail label="Ngày tham gia" value={profile?.created_at ? new Intl.DateTimeFormat("vi-VN", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(profile.created_at)) : loadingLabel} />
+                <Detail label={translateCurrentUiText("Giới tính")} value={details.gender || loadingLabel} />
+                <Detail label={translateCurrentUiText("Ngày sinh")} value={dateLabel} />
+                <Detail label={translateCurrentUiText("Điện thoại")} value={details.phone_number || loadingLabel} />
+                <Detail label={translateCurrentUiText("Ngày tham gia")} value={profile?.created_at ? new Intl.DateTimeFormat(language === "en" ? "en-US" : "vi-VN", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(profile.created_at)) : loadingLabel} />
               </dl>
             )}
-            {!isEditing ? <div className="mt-3 border-t border-[var(--border-subtle)] pt-3"><button className="flex min-h-10 w-full items-center justify-center gap-2 rounded-xl bg-[var(--active-surface)] text-sm font-semibold transition hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-wait disabled:opacity-60" disabled={isLoadingDetails} onClick={() => { setIsEditing(true); setError(null); setNotice(null); }} type="button"><Icon className="size-4" name="compose" />{isLoadingDetails ? "Đang tải…" : "Chỉnh sửa thông tin"}</button></div> : null}
+            {!isEditing ? <div className="mt-3 border-t border-[var(--border-subtle)] pt-3"><button className="flex min-h-10 w-full items-center justify-center gap-2 rounded-xl bg-[var(--active-surface)] text-sm font-semibold transition hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-wait disabled:opacity-60" disabled={isLoadingDetails} onClick={() => { setIsEditing(true); setError(null); setNotice(null); }} type="button"><Icon className="size-4" name="compose" />{isLoadingDetails ? translateCurrentUiText("Đang tải…") : translateCurrentUiText("Chỉnh sửa thông tin")}</button></div> : null}
           </section>
         </div>
       </section>

@@ -6,8 +6,12 @@ import { QUICK_REACTION_DEFAULTS } from "@/lib/chat/reaction-emoji-catalog";
 import { describeSupabaseError } from "@/lib/chat/chat-utils";
 import { loadQuickReactions, saveQuickReactions } from "@/lib/chat/chat-preferences-service";
 import { createClient } from "@/lib/supabase/client";
+import { LocalizedText } from "@/components/common/localized-text";
+import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
+import { useAppSettings } from "@/hooks/use-app-settings";
 
 export function SettingsReactions() {
+  useAppSettings();
   const [userId, setUserId] = useState<string | null>(null);
   const [emojis, setEmojis] = useState<string[]>([...QUICK_REACTION_DEFAULTS]);
   const [isLoading, setIsLoading] = useState(true);
@@ -74,11 +78,11 @@ export function SettingsReactions() {
   }
 
   if (isLoading) {
-    return <p className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-5 text-sm text-[var(--text-secondary)]" role="status">Đang tải cài đặt…</p>;
+    return <p className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-5 text-sm text-[var(--text-secondary)]" role="status"><LocalizedText text={"Đang tải cài đặt…"} /></p>;
   }
 
   if (!userId) {
-    return <p className="rounded-lg border border-[var(--status-error)]/30 bg-[var(--status-error-surface)] p-4 text-sm text-[var(--status-error)]" role="alert">{error ?? "Bạn cần đăng nhập lại để sửa cài đặt."}</p>;
+    return <p className="rounded-lg border border-[var(--status-error)]/30 bg-[var(--status-error-surface)] p-4 text-sm text-[var(--status-error)]" role="alert">{error ?? translateCurrentUiText("Bạn cần đăng nhập lại để sửa cài đặt.")}</p>;
   }
 
   return (

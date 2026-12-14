@@ -1,3 +1,5 @@
+import { getAppSettingsSnapshot } from "@/lib/chat/app-settings";
+
 export type PresenceStatus = "online" | "recent" | "offline" | "unknown";
 
 export type UserPresence = {
@@ -37,16 +39,19 @@ export function getPresenceForUser(
 }
 
 export function formatPresenceLabel(presence: UserPresence): string {
-  if (presence.status === "online") return "Đang hoạt động";
-  if (presence.status === "unknown") return "Đang kiểm tra trạng thái";
-  if (presence.status === "offline") return "Không hoạt động";
+  const isEnglish = getAppSettingsSnapshot().language === "en";
+  if (presence.status === "online") return isEnglish ? "Active now" : "Đang hoạt động";
+  if (presence.status === "unknown") return isEnglish ? "Checking status" : "Đang kiểm tra trạng thái";
+  if (presence.status === "offline") return isEnglish ? "Offline" : "Không hoạt động";
 
   const lastSeenTime = presence.lastSeen ? Date.parse(presence.lastSeen) : Number.NaN;
-  if (!Number.isFinite(lastSeenTime)) return "Không hoạt động";
+  if (!Number.isFinite(lastSeenTime)) return isEnglish ? "Offline" : "Không hoạt động";
   const elapsedSeconds = Math.max(0, Math.floor((Date.now() - lastSeenTime) / 1000));
-  if (elapsedSeconds < 60) return "Hoạt động dưới 1 phút trước";
+  if (elapsedSeconds < 60) return isEnglish ? "Active less than a minute ago" : "Hoạt động dưới 1 phút trước";
   if (elapsedSeconds < 60 * 60) {
-    return `Hoạt động ${Math.max(1, Math.floor(elapsedSeconds / 60))} phút trước`;
+    const minutes = Math.max(1, Math.floor(elapsedSeconds / 60));
+    return isEnglish ? `Active ${minutes} ${minutes === 1 ? "minute" : "minutes"} ago` : `Hoạt động ${minutes} phút trước`;
   }
-  return `Hoạt động ${Math.floor(elapsedSeconds / (60 * 60))} giờ trước`;
+  const hours = Math.floor(elapsedSeconds / (60 * 60));
+  return isEnglish ? `Active ${hours} ${hours === 1 ? "hour" : "hours"} ago` : `Hoạt động ${hours} giờ trước`;
 }

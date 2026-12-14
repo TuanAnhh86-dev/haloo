@@ -4,6 +4,7 @@ alter table public.profiles
 grant update (show_activity_status) on public.profiles to authenticated;
 
 drop policy if exists user_presence_read_self_and_conversation_members on public.user_presence;
+drop policy if exists user_presence_read_self_and_visible_conversation_members on public.user_presence;
 create policy user_presence_read_self_and_visible_conversation_members
   on public.user_presence
   for select

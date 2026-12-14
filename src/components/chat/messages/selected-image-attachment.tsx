@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import type { ChatAttachment } from "@/types/chat";
 import { formatFileSize } from "@/lib/chat/chat-utils";
+import { LocalizedText } from "@/components/common/localized-text";
 
 export function SelectedImageAttachment({
   attachment,
@@ -75,8 +76,7 @@ export function SelectedImageAttachment({
           onClick={onRemove}
           type="button"
         >
-          ×
-        </button>
+          <LocalizedText text={"×"} /></button>
       </div>
       <div className="px-1.5 py-1">
         <p className="truncate text-[10px] leading-4 text-[var(--foreground)]" title={attachment.file_name}>{attachment.file_name}</p>

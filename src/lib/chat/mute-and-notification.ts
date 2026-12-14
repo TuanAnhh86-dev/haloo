@@ -1,3 +1,5 @@
+import { getAppSettingsSnapshot } from "@/lib/chat/app-settings";
+
 export const FOREVER_MUTE_ISO = "9999-12-31T23:59:59.000Z";
 
 export type MuteDurationOptionId = "15m" | "1h" | "8h" | "24h" | "forever";
@@ -48,16 +50,18 @@ export function formatMutedUntilLabel(
   legacyMuted?: boolean,
   nowMs = Date.now(),
 ): string | null {
+  const isEnglish = getAppSettingsSnapshot().language === "en";
   if (!isConversationMuted(mutedUntil, legacyMuted, nowMs)) return null;
-  if (!mutedUntil) return "Đã tắt thông báo";
+  if (!mutedUntil) return isEnglish ? "Notifications muted" : "Đã tắt thông báo";
 
   const parsed = new Date(mutedUntil);
   if (Number.isNaN(parsed.getTime()) || parsed.getFullYear() >= 9000) {
-    return "Đã tắt thông báo";
+    return isEnglish ? "Notifications muted" : "Đã tắt thông báo";
   }
 
   const now = new Date(nowMs);
-  const timeText = parsed.toLocaleTimeString("vi-VN", {
+  const locale = isEnglish ? "en-US" : "vi-VN";
+  const timeText = parsed.toLocaleTimeString(locale, {
     hour: "2-digit",
     minute: "2-digit",
   });
@@ -67,14 +71,14 @@ export function formatMutedUntilLabel(
     parsed.getDate() === now.getDate();
 
   if (isSameDay) {
-    return `Tắt đến ${timeText}`;
+    return isEnglish ? `Muted until ${timeText}` : `Tắt đến ${timeText}`;
   }
 
-  const dateText = parsed.toLocaleDateString("vi-VN", {
+  const dateText = parsed.toLocaleDateString(locale, {
     day: "2-digit",
     month: "2-digit",
   });
-  return `Tắt đến ${timeText} ${dateText}`;
+  return isEnglish ? `Muted until ${timeText} ${dateText}` : `Tắt đến ${timeText} ${dateText}`;
 }
 
 export function playMessageNotificationChime(): void {

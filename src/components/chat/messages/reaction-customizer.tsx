@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ReactionEmoji } from "@/components/chat/messages/reaction-emoji";
 import { EMOJI_CATALOG, searchEmojiCatalog } from "@/lib/chat/reaction-emoji-catalog";
+import { LocalizedText } from "@/components/common/localized-text";
+import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
 
 export function ReactionCustomizer({
   quickReactions,
@@ -56,7 +58,7 @@ export function ReactionCustomizer({
 
   return (
     <section
-      aria-label="Tùy chỉnh thanh reaction"
+      aria-label={translateCurrentUiText("Tùy chỉnh thanh reaction")}
       className={layout === "page"
         ? "flex max-h-[min(44rem,75dvh)] w-full flex-col overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-4 sm:p-5"
         : "flex max-h-[min(36rem,75dvh)] w-[min(23rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-3 shadow-2xl"}
@@ -65,18 +67,17 @@ export function ReactionCustomizer({
     >
       <header className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
-          <h3 className="text-sm font-semibold text-[var(--foreground)]">Tùy chỉnh cảm xúc nhanh</h3>
+          <h3 className="text-sm font-semibold text-[var(--foreground)]"><LocalizedText text={"Tùy chỉnh cảm xúc nhanh"} /></h3>
         </div>
         <button
           className="shrink-0 rounded-md px-2 py-1 text-xs font-medium text-[var(--text-secondary)] hover:bg-white/10 hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
           onClick={() => { onReset(); setEditingIndex(null); setShakingIndex(null); }}
           type="button"
         >
-          Mặc định
-        </button>
+          <LocalizedText text={"Mặc định"} /></button>
       </header>
 
-      <div className="mt-3" aria-label="Emoji trên thanh nhanh">
+      <div className="mt-3" aria-label={translateCurrentUiText("Emoji trên thanh nhanh")}>
         <div className="grid grid-cols-5 gap-1">
           {quickReactions.map((emoji, index) => {
             const name = EMOJI_CATALOG.find((entry) => entry.emoji === emoji)?.name ?? emoji;
@@ -96,19 +97,19 @@ export function ReactionCustomizer({
           })}
         </div>
         {editingIndex !== null && quickReactions[editingIndex] ? (
-          <p className="mt-1 text-[10px] text-[var(--text-secondary)]">Đang thay vị trí {editingIndex + 1}</p>
+          <p className="mt-1 text-[10px] text-[var(--text-secondary)]"><LocalizedText text={"Đang thay vị trí "} />{editingIndex + 1}</p>
         ) : (
-          <p className="mt-1 text-[10px] text-[var(--text-secondary)]">Chọn một vị trí ở trên để thay biểu tượng.</p>
+          <p className="mt-1 text-[10px] text-[var(--text-secondary)]"><LocalizedText text={"Chọn một vị trí ở trên để thay biểu tượng."} /></p>
         )}
       </div>
 
       <label className="mt-3 block">
-        <span className="sr-only">Tìm emoji</span>
+        <span className="sr-only"><LocalizedText text={"Tìm emoji"} /></span>
         <input
-          aria-label="Tìm emoji theo tên hoặc từ khóa"
+          aria-label={translateCurrentUiText("Tìm emoji theo tên hoặc từ khóa")}
           className="h-10 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-input)] px-3 text-sm text-[var(--foreground)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--focus-ring)]"
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="Tìm emoji…"
+          placeholder={translateCurrentUiText("Tìm emoji…")}
           type="search"
           value={query}
         />
@@ -135,7 +136,7 @@ export function ReactionCustomizer({
             })}
           </div>
         ) : (
-          <p className="px-2 py-6 text-center text-xs text-[var(--text-secondary)]">Không tìm thấy emoji phù hợp.</p>
+          <p className="px-2 py-6 text-center text-xs text-[var(--text-secondary)]"><LocalizedText text={"Không tìm thấy emoji phù hợp."} /></p>
         )}
       </div>
       <p aria-live="polite" className="mt-2 min-h-4 text-[10px] text-[var(--text-secondary)]">

@@ -8,6 +8,9 @@ import { createClient } from "@/lib/supabase/client";
 import { SUPABASE_CONFIG_ERROR } from "@/lib/supabase/config";
 import { BrandMark } from "@/components/brand/brand-mark";
 import { forgetAuthAccount, rememberAuthSession } from "@/lib/auth/account-vault";
+import { LocalizedText } from "@/components/common/localized-text";
+import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
+import { useAppSettings } from "@/hooks/use-app-settings";
 
 type AuthFormProps = {
   mode: "login" | "signup";
@@ -79,6 +82,7 @@ export function AuthForm({
   prefillPendingEmail = false,
   addAccount = false,
 }: AuthFormProps) {
+  useAppSettings();
   const router = useRouter();
   const isSignup = mode === "signup";
   const isLogin = mode === "login";
@@ -207,21 +211,20 @@ export function AuthForm({
           <BrandMark className="mb-2 size-[72px] object-contain" />
         </Link>
         <h1 className="mt-1 text-2xl font-semibold tracking-tight text-[var(--foreground)]">
-          {isSignup ? "Tạo tài khoản" : addAccount ? "Thêm tài khoản" : "Đăng nhập"}
+          {isSignup ? translateCurrentUiText("Tạo tài khoản") : addAccount ? translateCurrentUiText("Thêm tài khoản") : translateCurrentUiText("Đăng nhập")}
         </h1>
         <p className="mt-2 text-sm leading-6 text-[var(--text-secondary)]">
           {isSignup
-            ? "Dùng email và mật khẩu để đăng ký."
+            ? translateCurrentUiText("Dùng email và mật khẩu để đăng ký.")
             : addAccount
-              ? "Đăng nhập hoặc tạo tài khoản khác. Tài khoản hiện tại vẫn được lưu trên thiết bị này."
-              : "Nhập thông tin tài khoản của bạn."}
+              ? translateCurrentUiText("Đăng nhập hoặc tạo tài khoản khác. Tài khoản hiện tại vẫn được lưu trên thiết bị này.")
+              : translateCurrentUiText("Nhập thông tin tài khoản của bạn.")}
         </p>
 
         <form className="mt-8 space-y-5" onSubmit={handleSubmit}>
           {isSignup ? (
             <label className="block space-y-2 text-sm font-medium text-[var(--foreground)]">
-              Tên tài khoản
-              <input
+              <LocalizedText text={"Tên tài khoản"} /><input
                 autoComplete="nickname"
                 className="min-h-11 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-input)] px-4 font-normal text-[var(--foreground)] outline-none transition placeholder:text-[var(--text-muted)] focus:border-[var(--focus-ring)] focus:ring-2 focus:ring-[var(--focus-ring)]/20"
                 maxLength={40}
@@ -263,19 +266,18 @@ export function AuthForm({
                 className="text-sm font-medium text-[var(--accent)] underline-offset-4 hover:underline"
                 href="/forgot-password"
               >
-                Quên mật khẩu?
-              </Link>
+                <LocalizedText text={"Quên mật khẩu?"} /></Link>
             </div>
           ) : null}
 
           {error ? (
             <p className="rounded-lg bg-[var(--status-error-surface)] px-4 py-3 text-sm text-[var(--status-error)]" role="alert">
-              {error}
+              <LocalizedText text={error} />
             </p>
           ) : null}
           {notice ? (
             <p className="rounded-lg bg-[var(--status-success-surface)] px-4 py-3 text-sm text-[var(--status-success)]" role="status">
-              {notice}
+              <LocalizedText text={notice} />
             </p>
           ) : null}
 
@@ -284,17 +286,17 @@ export function AuthForm({
             disabled={isSubmitting}
             type="submit"
           >
-            {isSubmitting ? "Đang xử lý…" : isSignup ? "Tạo tài khoản" : "Đăng nhập"}
+            {isSubmitting ? translateCurrentUiText("Đang xử lý…") : isSignup ? translateCurrentUiText("Tạo tài khoản") : translateCurrentUiText("Đăng nhập")}
           </button>
         </form>
 
         <p className="mt-6 text-center text-sm text-[var(--text-secondary)]">
-          {isSignup ? "Đã có tài khoản? " : "Chưa có tài khoản? "}
+          {isSignup ? translateCurrentUiText("Đã có tài khoản? ") : translateCurrentUiText("Chưa có tài khoản? ")}
           <Link
             className="font-medium text-[var(--accent)] underline-offset-4 hover:underline"
             href={isSignup ? (addAccount ? "/login?add-account=1" : "/login") : (addAccount ? "/signup?add-account=1" : "/signup")}
           >
-            {isSignup ? "Đăng nhập" : "Đăng ký"}
+            {isSignup ? translateCurrentUiText("Đăng nhập") : translateCurrentUiText("Đăng ký")}
           </Link>
         </p>
       </section>

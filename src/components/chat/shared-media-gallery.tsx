@@ -6,6 +6,7 @@ import { isVideoAttachment, useAttachmentUrl } from "@/components/chat/messages/
 import { formatMediaDuration } from "@/lib/chat/chat-utils";
 import { getCloudinaryVideoUrls } from "@/lib/chat/cloudinary";
 import type { ChatAttachment } from "@/types/chat";
+import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
 
 export type SharedMediaItem = {
   attachment: ChatAttachment;
@@ -196,7 +197,7 @@ export function SharedMediaGallery({
 
   return (
     <div className="space-y-3">
-      <div aria-label="Lọc loại phương tiện" className="flex shrink-0 items-center gap-2" role="group">
+      <div aria-label={translateCurrentUiText("Lọc loại phương tiện")} className="flex shrink-0 items-center gap-2" role="group">
         <button
           aria-pressed={filter === "image"}
           className={`rounded-full px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
@@ -262,10 +263,10 @@ export function SharedMediaGallery({
       ) : (
         <p className="px-2 py-4 text-center text-xs text-[var(--text-secondary)]">
           {filter === "image"
-            ? "Chưa có ảnh nào được chia sẻ."
+            ? translateCurrentUiText("Chưa có ảnh nào được chia sẻ.")
             : filter === "video"
-              ? "Chưa có video nào được chia sẻ."
-              : "Chưa có file phương tiện nào được chia sẻ."}
+              ? translateCurrentUiText("Chưa có video nào được chia sẻ.")
+              : translateCurrentUiText("Chưa có file phương tiện nào được chia sẻ.")}
         </p>
       )}
     </div>

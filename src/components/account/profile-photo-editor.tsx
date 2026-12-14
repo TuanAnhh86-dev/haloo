@@ -8,6 +8,7 @@ import { describeSupabaseError } from "@/lib/chat/chat-utils";
 import { publishProfileUpdate } from "@/lib/auth/profile-events";
 import { createClient } from "@/lib/supabase/client";
 import type { UserProfile } from "@/types/chat";
+import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
 
 const AVATAR_BUCKET = "haloo-profile-avatars";
 const MIME_EXTENSIONS: Record<string, string> = {
@@ -94,10 +95,10 @@ export function ProfilePhotoEditor({
           className="size-20 border-4 border-[var(--surface-panel)] text-2xl shadow-sm sm:size-24 sm:text-3xl"
           profile={{ ...profile, avatar_url: previewUrl ?? avatarUrl }}
         />
-        {previewUrl ? <span className="absolute inset-0 rounded-full border-4 border-[var(--accent)]" title="Ảnh xem trước" /> : null}
+        {previewUrl ? <span className="absolute inset-0 rounded-full border-4 border-[var(--accent)]" title={translateCurrentUiText("Ảnh xem trước")} /> : null}
         <input
           accept="image/jpeg,image/png,image/webp"
-          aria-label="Chọn ảnh đại diện"
+          aria-label={translateCurrentUiText("Chọn ảnh đại diện")}
           className="sr-only"
           onChange={(event) => {
             const file = event.currentTarget.files?.[0];
@@ -107,11 +108,11 @@ export function ProfilePhotoEditor({
           type="file"
         />
         <button
-          aria-label="Chọn ảnh đại diện mới"
+          aria-label={translateCurrentUiText("Chọn ảnh đại diện mới")}
           className="absolute bottom-0 right-0 grid size-8 place-items-center rounded-full border-2 border-[var(--surface-panel)] bg-[var(--surface-elevated)] text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60 sm:size-9"
           disabled={isUploading}
           onClick={() => inputRef.current?.click()}
-          title="Chọn ảnh đại diện"
+          title={translateCurrentUiText("Chọn ảnh đại diện")}
           type="button"
         >
           <Icon className="size-4" name="camera" />
@@ -122,7 +123,7 @@ export function ProfilePhotoEditor({
           <button className="min-h-8 rounded-full px-3 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-50" disabled={isUploading} onClick={() => { setSelectedFile(null); setPreviewUrl(null); onFeedback({}); }} type="button">Hủy</button>
           <button className="inline-flex min-h-8 items-center gap-1.5 rounded-full bg-[var(--accent)] px-3 text-xs font-semibold text-white hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-50" disabled={isUploading} onClick={() => void saveAvatar()} type="button">
             {isUploading ? <span className="size-3 animate-spin rounded-full border-2 border-current border-t-transparent" /> : null}
-            {isUploading ? "Đang lưu…" : "Lưu ảnh"}
+            {isUploading ? translateCurrentUiText("Đang lưu…") : translateCurrentUiText("Lưu ảnh")}
           </button>
         </div>
       ) : null}

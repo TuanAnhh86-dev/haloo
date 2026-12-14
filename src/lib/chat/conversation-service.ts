@@ -2,6 +2,7 @@ import type { SupabaseBrowserClient } from "@/lib/supabase/client";
 import { describeSupabaseError } from "@/lib/chat/chat-utils";
 import { normalizeConversationTheme } from "@/lib/chat/conversation-themes";
 import { isConversationMuted } from "@/lib/chat/mute-and-notification";
+import { getAppSettingsSnapshot } from "@/lib/chat/app-settings";
 import type { Conversation, ConversationPreferences, UserProfile } from "@/types/chat";
 
 function formatGroupActionError(error: unknown, fallback: string) {
@@ -364,6 +365,7 @@ export async function loadDirectConversations(
     }
   }
 
+  const isEnglish = getAppSettingsSnapshot().language === "en";
   const conversations: Conversation[] = conversationRows.flatMap((row): Conversation[] => {
     const latestMessage = row.messages?.[0];
     const clearedAt = clearedAtByConversation.get(row.id) ?? null;
@@ -390,14 +392,14 @@ export async function loadDirectConversations(
         : undefined;
     const lastMessage = latestMessage
       ? latestMessage.recalled_at
-        ? "Tin nhắn đã thu hồi"
-        : latestMessage.body.trim() || "Tệp đính kèm"
-      : "Nhấn để chat";
+        ? isEnglish ? "Message recalled" : "Tin nhắn đã thu hồi"
+        : latestMessage.body.trim() || (isEnglish ? "Attachment" : "Tệp đính kèm")
+      : isEnglish ? "Start chatting" : "Nhấn để chat";
     const lastMessageAt = latestMessage?.created_at ?? row.last_message_at ?? (row.kind === "group" ? row.created_at : null);
     const unreadMessageCount = unreadCountByConversation.get(row.id) ?? 0;
     const hasUnreadMessage = unreadMessageCount > 0;
     if (row.kind === "group") {
-      const groupTitle = row.title?.trim() || "Nhóm trò chuyện";
+      const groupTitle = row.title?.trim() || (isEnglish ? "Group chat" : "Nhóm trò chuyện");
       const avatarUrl = row.avatar_path
         ? signedAvatarByPath.get(row.avatar_path) ?? row.avatar_url ?? null
         : row.avatar_url ?? null;
@@ -406,7 +408,7 @@ export async function loadDirectConversations(
           const profile = profileById.get(memberId);
           return profile ? [profile] : [];
         })
-        .sort((a, b) => a.display_name.localeCompare(b.display_name, "vi"));
+        .sort((a, b) => a.display_name.localeCompare(b.display_name, isEnglish ? "en" : "vi"));
       return [{
         id: row.id,
         kind: "group",

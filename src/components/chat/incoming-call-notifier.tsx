@@ -7,6 +7,7 @@ import { ProfileAvatar } from "@/components/chat/shared/user-avatar";
 import { createClient } from "@/lib/supabase/client";
 import { startIncomingRing } from "@/lib/call/call-audio";
 import type { Conversation, UserProfile } from "@/types/chat";
+import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
 
 type CallMedia = "audio" | "video";
 
@@ -377,7 +378,7 @@ export function IncomingCallNotifier({
 
   return (
     <div
-      aria-label="Cuộc gọi đến"
+      aria-label={translateCurrentUiText("Cuộc gọi đến")}
       aria-live="assertive"
       className="fixed top-4 right-4 sm:top-5 sm:right-5 z-[9999] w-84 max-w-[calc(100vw-2rem)] rounded-2xl border border-white/10 bg-[#242526]/95 p-4 text-white shadow-2xl backdrop-blur-xl transition-all duration-300 animate-in fade-in slide-in-from-top-4"
       role="alertdialog"
@@ -405,35 +406,35 @@ export function IncomingCallNotifier({
             />
             <span>
               {incomingCall.media === "video"
-                ? "Cuộc gọi video đến..."
-                : "Cuộc gọi thoại đến..."}
+                ? translateCurrentUiText("Cuộc gọi video đến...")
+                : translateCurrentUiText("Cuộc gọi thoại đến...")}
             </span>
           </p>
         </div>
       </div>
 
-      {/* Action Buttons */}
+      {/* Action Buttons: Cúp máy & Nhấc máy */}
       <div className="mt-4 flex items-center justify-end gap-3 pt-2 border-t border-white/5">
-        {/* Decline button */}
+        {/* Hang up / Decline button */}
         <button
-          aria-label="Từ chối cuộc gọi"
-          className="flex items-center gap-2 rounded-xl bg-[#3a3b3c] px-3.5 py-2 text-xs font-medium text-white transition-all hover:bg-[#ff3b30] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+          aria-label="Cúp máy"
+          className="flex items-center gap-2 rounded-xl bg-[#ff3b30] px-3.5 py-2 text-xs font-semibold text-white shadow-lg transition-all hover:bg-[#e0352b] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
           onClick={() => void declineCall()}
           type="button"
         >
-          <Icon className="size-4 rotate-[135deg] text-red-400" name="phone" />
-          <span>Từ chối</span>
+          <Icon className="size-4 rotate-[135deg]" name="phone" />
+          <span>Cúp máy</span>
         </button>
 
-        {/* Accept button */}
+        {/* Answer / Pick up button */}
         <button
-          aria-label="Trả lời cuộc gọi"
+          aria-label="Nhấc máy"
           className="flex items-center gap-2 rounded-xl bg-[#31a24c] px-4 py-2 text-xs font-semibold text-white shadow-lg transition-all hover:bg-[#288a3f] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
           onClick={acceptCall}
           type="button"
         >
           <Icon className="size-4" name={incomingCall.media === "video" ? "video" : "phone"} />
-          <span>Trả lời</span>
+          <span>Nhấc máy</span>
         </button>
       </div>
     </div>

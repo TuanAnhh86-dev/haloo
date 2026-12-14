@@ -6,6 +6,8 @@ import { OpenMojiText } from "@/components/chat/messages/openmoji-text";
 import { Icon } from "@/components/chat/shared/chat-icons";
 import { useAnimatedClose } from "@/hooks/use-animated-close";
 import type { ChatMessage, Conversation } from "@/types/chat";
+import { LocalizedText } from "@/components/common/localized-text";
+import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
 
 export function MessageForwardDialog({
   messages,
@@ -48,7 +50,7 @@ export function MessageForwardDialog({
       <section aria-labelledby="forward-dialog-title" aria-modal="true" className="flex max-h-[min(42rem,90dvh)] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] shadow-xl" data-motion-closing={isClosing || undefined} role="dialog">
         <header className="flex items-center justify-between border-b border-[var(--border-subtle)] px-5 py-4">
           <h2 className="text-base font-semibold text-[var(--foreground)]" id="forward-dialog-title">Chuyển tiếp tin nhắn</h2>
-          <button aria-label="Đóng" className="grid size-9 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-white/10" disabled={busy} onClick={closeWithAnimation} type="button">×</button>
+          <button aria-label={translateCurrentUiText("Đóng")} className="grid size-9 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-white/10" disabled={busy} onClick={closeWithAnimation} type="button"><LocalizedText text={"×"} /></button>
         </header>
         <div className="p-4">
           <div className="mb-3 max-h-28 space-y-1 overflow-y-auto rounded-lg bg-[var(--surface-elevated)] p-3 text-xs text-[var(--text-secondary)]">
@@ -69,12 +71,12 @@ export function MessageForwardDialog({
                 </p>
               );
             })}
-            {messages.length > 4 ? <p>và {messages.length - 4} tin nhắn khác</p> : null}
+            {messages.length > 4 ? <p><LocalizedText text={"và "} />{messages.length - 4} <LocalizedText text={"tin nhắn khác"} /></p> : null}
           </div>
-          <input aria-label="Tìm hội thoại nhận" className="h-10 w-full rounded-lg bg-[var(--surface-input)] px-3 text-sm text-[var(--foreground)] outline-none placeholder:text-[var(--text-secondary)] focus:ring-2 focus:ring-[var(--accent)]" onChange={(event) => setSearch(event.target.value)} placeholder="Tìm người hoặc hội thoại" value={search} />
+          <input aria-label={translateCurrentUiText("Tìm hội thoại nhận")} className="h-10 w-full rounded-lg bg-[var(--surface-input)] px-3 text-sm text-[var(--foreground)] outline-none placeholder:text-[var(--text-secondary)] focus:ring-2 focus:ring-[var(--accent)]" onChange={(event) => setSearch(event.target.value)} placeholder={translateCurrentUiText("Tìm người hoặc hội thoại")} value={search} />
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
-          {visibleConversations.length === 0 ? <p className="px-2 py-5 text-center text-sm text-[var(--text-secondary)]">Không tìm thấy hội thoại.</p> : null}
+          {visibleConversations.length === 0 ? <p className="px-2 py-5 text-center text-sm text-[var(--text-secondary)]"><LocalizedText text={"Không tìm thấy hội thoại."} /></p> : null}
           {visibleConversations.map((conversation) => {
             const checked = selected.includes(conversation.id);
             return (
@@ -95,10 +97,10 @@ export function MessageForwardDialog({
             );
           })}
         </div>
-        {error ? <p className="px-5 pb-2 text-xs text-[#ffb4ab]" role="alert">{error}</p> : null}
+        {error ? <p className="px-5 pb-2 text-xs text-[#ffb4ab]" role="alert"><LocalizedText text={error ?? ""} /></p> : null}
         <footer className="flex justify-end gap-2 border-t border-[var(--border-subtle)] p-4">
           <button className="min-h-10 rounded-lg px-4 text-sm text-[var(--text-secondary)] hover:bg-white/5" disabled={busy} onClick={closeWithAnimation} type="button">Hủy</button>
-          <button className="min-h-10 rounded-lg bg-[var(--accent-strong)] px-4 text-sm font-semibold text-white disabled:opacity-50" disabled={busy || selected.length === 0} onClick={() => onForward(selected)} type="button">{busy ? "Đang chuyển tiếp…" : `Chuyển tiếp${selected.length ? ` (${selected.length})` : ""}`}</button>
+          <button className="min-h-10 rounded-lg bg-[var(--accent-strong)] px-4 text-sm font-semibold text-white disabled:opacity-50" disabled={busy || selected.length === 0} onClick={() => onForward(selected)} type="button">{busy ? translateCurrentUiText("Đang chuyển tiếp…") : `Chuyển tiếp${selected.length ? ` (${selected.length})` : ""}`}</button>
         </footer>
       </section>
     </div>

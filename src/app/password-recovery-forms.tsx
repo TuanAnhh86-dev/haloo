@@ -7,6 +7,9 @@ import type { FormEvent, ReactNode } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { SUPABASE_CONFIG_ERROR } from "@/lib/supabase/config";
 import { BrandMark } from "@/components/brand/brand-mark";
+import { LocalizedText } from "@/components/common/localized-text";
+import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
+import { useAppSettings } from "@/hooks/use-app-settings";
 
 const inputClassName =
   "min-h-11 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-input)] px-4 font-normal text-[var(--foreground)] outline-none transition placeholder:text-[var(--text-muted)] focus:border-[var(--focus-ring)] focus:ring-2 focus:ring-[var(--focus-ring)]/20";
@@ -39,6 +42,7 @@ export function PasswordResetRequestForm({
 }: {
   initialError?: string | null;
 }) {
+  useAppSettings();
   const [email, setEmail] = useState("");
   const [error, setError] = useState<string | null>(initialError);
   const [notice, setNotice] = useState<string | null>(null);
@@ -77,8 +81,8 @@ export function PasswordResetRequestForm({
 
   return (
     <FormFrame
-      title="Quên mật khẩu"
-      description="Nhập email đã đăng ký để nhận liên kết đặt lại mật khẩu."
+      title={translateCurrentUiText("Quên mật khẩu")}
+      description={translateCurrentUiText("Nhập email đã đăng ký để nhận liên kết đặt lại mật khẩu.")}
     >
       <form className="mt-8 space-y-5" onSubmit={handleSubmit}>
         <label className="block space-y-2 text-sm font-medium text-[var(--foreground)]">
@@ -94,12 +98,12 @@ export function PasswordResetRequestForm({
         </label>
         {error ? (
           <p className="rounded-lg bg-[var(--status-error-surface)] px-4 py-3 text-sm text-[var(--status-error)]" role="alert">
-            {error}
+            <LocalizedText text={error ?? ""} />
           </p>
         ) : null}
         {notice ? (
           <p className="rounded-lg bg-[var(--status-success-surface)] px-4 py-3 text-sm text-[var(--status-success)]" role="status">
-            {notice}
+            <LocalizedText text={notice ?? ""} />
           </p>
         ) : null}
         <button
@@ -107,19 +111,19 @@ export function PasswordResetRequestForm({
           disabled={isSubmitting}
           type="submit"
         >
-          {isSubmitting ? "Đang gửi…" : "Gửi liên kết đặt lại"}
+          {isSubmitting ? translateCurrentUiText("Đang gửi…") : translateCurrentUiText("Gửi liên kết đặt lại")}
         </button>
       </form>
       <p className="mt-6 text-center text-sm text-[var(--text-secondary)]">
         <Link className="font-medium text-[var(--accent)] hover:underline" href="/login">
-          Quay lại đăng nhập
-        </Link>
+          <LocalizedText text={"Quay lại đăng nhập"} /></Link>
       </p>
     </FormFrame>
   );
 }
 
 export function NewPasswordForm() {
+  useAppSettings();
   const router = useRouter();
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -200,7 +204,7 @@ export function NewPasswordForm() {
 
   if (isCheckingSession) {
     return (
-      <FormFrame title="Đặt mật khẩu mới" description="Đang xác thực liên kết đặt lại mật khẩu…">
+      <FormFrame title={translateCurrentUiText("Đặt mật khẩu mới")} description={translateCurrentUiText("Đang xác thực liên kết đặt lại mật khẩu…")}>
       <div aria-hidden="true" className="mt-8 h-11 animate-pulse rounded-lg bg-[var(--surface-elevated)]" />
       </FormFrame>
     );
@@ -208,17 +212,17 @@ export function NewPasswordForm() {
 
   return (
     <FormFrame
-      title="Đặt mật khẩu mới"
-      description="Chọn mật khẩu mới cho tài khoản của bạn."
+      title={translateCurrentUiText("Đặt mật khẩu mới")}
+      description={translateCurrentUiText("Chọn mật khẩu mới cho tài khoản của bạn.")}
     >
       {error ? (
         <p className="mt-6 rounded-lg bg-[var(--status-error-surface)] px-4 py-3 text-sm text-[var(--status-error)]" role="alert">
-          {error}
+          <LocalizedText text={error ?? ""} />
         </p>
       ) : null}
       {notice ? (
         <p className="mt-6 rounded-lg bg-[var(--status-success-surface)] px-4 py-3 text-sm text-[var(--status-success)]" role="status">
-          {notice}
+          <LocalizedText text={notice ?? ""} />
         </p>
       ) : null}
       {hasSession && !notice ? (
@@ -252,7 +256,7 @@ export function NewPasswordForm() {
             disabled={isSubmitting}
             type="submit"
           >
-            {isSubmitting ? "Đang cập nhật…" : "Cập nhật mật khẩu"}
+            {isSubmitting ? translateCurrentUiText("Đang cập nhật…") : "Cập nhật mật khẩu"}
           </button>
         </form>
       ) : null}
@@ -271,8 +275,7 @@ export function NewPasswordForm() {
       {error && !notice ? (
         <p className="mt-6 text-sm text-[var(--text-secondary)]">
           <Link className="font-medium text-[var(--accent)] hover:underline" href="/forgot-password">
-            Yêu cầu liên kết mới
-          </Link>
+            <LocalizedText text={"Yêu cầu liên kết mới"} /></Link>
         </p>
       ) : null}
     </FormFrame>

@@ -7,6 +7,8 @@ import { ProfileAvatar } from "@/components/chat/shared/user-avatar";
 import { ReactionEmoji } from "@/components/chat/messages/reaction-emoji";
 import { useMessageReactions } from "@/lib/chat/message-reaction-store";
 import type { MessageReaction } from "@/lib/chat/message-action-service";
+import { LocalizedText } from "@/components/common/localized-text";
+import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
 
 export function MessageReactionList({
   messageId,
@@ -51,7 +53,7 @@ export function MessageReactionList({
 
   return (
     <div
-      aria-label="Cảm xúc của tin nhắn"
+      aria-label={translateCurrentUiText("Cảm xúc của tin nhắn")}
       className="absolute right-0 top-full z-[65] -translate-y-1/4"
       data-message-reaction-list="true"
       ref={listRef}
@@ -89,7 +91,7 @@ export function MessageReactionList({
               createPortal(
                 <div className="fixed inset-0 z-[1200] grid place-items-center p-4">
                   <button
-                    aria-label="Đóng danh sách cảm xúc"
+                    aria-label={translateCurrentUiText("Đóng danh sách cảm xúc")}
                     className="absolute inset-0 cursor-default bg-black/55"
                     onClick={() => setOpenEmoji(null)}
                     type="button"
@@ -103,10 +105,9 @@ export function MessageReactionList({
                     <header className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
                       <h2 className="flex items-center gap-2 text-sm font-semibold text-[var(--foreground)]" id={`reaction-dialog-title-${messageId}-${encodeURIComponent(emoji)}`}>
                         <ReactionEmoji emoji={emoji} size={20} />
-                        {items.length} lượt cảm xúc
-                      </h2>
+                        {items.length} <LocalizedText text={"lượt cảm xúc"} /></h2>
                       <button
-                        aria-label="Đóng"
+                        aria-label={translateCurrentUiText("Đóng")}
                         className="grid size-8 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-white/10 hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                         onClick={() => setOpenEmoji(null)}
                         type="button"
@@ -134,7 +135,7 @@ export function MessageReactionList({
                         }}
                         type="button"
                       >
-                        {mine ? "Gỡ cảm xúc của bạn" : "Thả cảm xúc này"}
+                        {mine ? translateCurrentUiText("Gỡ cảm xúc của bạn") : translateCurrentUiText("Thả cảm xúc này")}
                       </button>
                     </footer>
                   </section>
