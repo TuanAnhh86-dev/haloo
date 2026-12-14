@@ -13,8 +13,14 @@ import {
 } from "@/lib/call/call-types";
 import { fetchIceServers, getDefaultIceServers } from "@/lib/call/ice-config";
 import { buildCanonicalCallSummary, persistCallLog } from "@/lib/call/call-summary";
-import { startOutgoingRing } from "@/lib/call/call-audio";
-import { sendOneOffBroadcast, subscribeBroadcastChannel, setActiveTabCallLock, clearActiveTabCallLock } from "@/lib/call/realtime-helpers";
+import { startOutgoingRing, stopAllCallRingtones } from "@/lib/call/call-audio";
+import {
+  acquireCallSignalChannel,
+  clearActiveTabCallLock,
+  sendOneOffBroadcast,
+  setActiveTabCallLock,
+  type SharedCallChannelHandle,
+} from "@/lib/call/realtime-helpers";
 import type { IconName } from "@/components/chat/shared/chat-icons";
 import type { SupabaseBrowserClient } from "@/lib/supabase/client";
 
@@ -138,7 +144,7 @@ export function useWebRtcCall({
   const wasCameraOnBeforeShareRef = useRef(false);
   const facingModeRef = useRef<"user" | "environment">("user");
 
-  const chatChannelRef = useRef<ReturnType<SupabaseBrowserClient["channel"]> | null>(null);
+  const chatChannelHandleRef = useRef<SharedCallChannelHandle | null>(null);
   const stopRingRef = useRef<(() => void) | null>(null);
   const ringTimeoutRef = useRef<number | null>(null);
   const inviteRetryTimerRef = useRef<number | null>(null);
@@ -194,6 +200,7 @@ export function useWebRtcCall({
       stopRingRef.current();
       stopRingRef.current = null;
     }
+    stopAllCallRingtones();
   }, []);
 
   const clearAllTimers = useCallback(() => {
@@ -229,18 +236,14 @@ export function useWebRtcCall({
   const sendSignal = useCallback(
     async (payload: Omit<CallSignalPayload, "callId" | "conversationId" | "from">) => {
       const active = sessionRef.current;
-      const channel = chatChannelRef.current;
-      if (!active || !channel) return;
+      const channelHandle = chatChannelHandleRef.current;
+      if (!active || !channelHandle) return;
       try {
-        await channel.send({
-          type: "broadcast",
-          event: "call-signal",
-          payload: {
-            ...payload,
-            callId: active.callId,
-            conversationId: active.conversationId,
-            from: active.currentUserId,
-          },
+        await channelHandle.send({
+          ...payload,
+          callId: active.callId,
+          conversationId: active.conversationId,
+          from: active.currentUserId,
         });
       } catch {
         // Channel may already be torn down on hangup.
@@ -284,12 +287,10 @@ export function useWebRtcCall({
       clearActiveTabCallLock(active.currentUserId, active.callId);
     }
 
-    const channel = chatChannelRef.current;
-    chatChannelRef.current = null;
-    if (channel && supabase) {
-      void supabase.removeChannel(channel).catch(() => {});
-    }
-  }, [clearAllTimers, supabase]);
+    const channelHandle = chatChannelHandleRef.current;
+    chatChannelHandleRef.current = null;
+    channelHandle?.release();
+  }, [clearAllTimers]);
 
   const cleanupAllResources = useCallback(() => {
     teardownExternalResources();
@@ -299,18 +300,24 @@ export function useWebRtcCall({
   }, [teardownExternalResources]);
 
   const persistSummaryOnce = useCallback(
-    async (reason?: "missed" | "rejected" | "busy" | "ended" | "cancelled", keepalive = false) => {
+    async (
+      reason?: "missed" | "rejected" | "busy" | "ended" | "cancelled",
+      keepalive = false,
+      snapshot?: { wasConnected: boolean; elapsedSeconds: number },
+    ) => {
       const active = sessionRef.current;
       if (!active || logPersistedRef.current) return;
+      const connected = snapshot?.wasConnected ?? hasConnectedRef.current;
+      const duration = snapshot?.elapsedSeconds ?? elapsedSecondsRef.current;
       // Initiator records canonical summary (idempotent on clientMessageId = callId)
-      if (active.role !== "caller" && !hasConnectedRef.current) return;
+      if (active.role !== "caller" && !connected) return;
       if (active.role !== "caller") return;
 
       logPersistedRef.current = true;
       const summary = buildCanonicalCallSummary({
         media: active.media,
-        wasConnected: hasConnectedRef.current,
-        elapsedSeconds: elapsedSecondsRef.current,
+        wasConnected: connected,
+        elapsedSeconds: duration,
         reason,
       });
       await persistCallLog({
@@ -328,55 +335,101 @@ export function useWebRtcCall({
       reason: "missed" | "rejected" | "busy" | "ended" | "cancelled",
       options?: { notifyPeers?: boolean; statusMessage?: string },
     ) => {
+      stopRingtone();
       if (callEndedRef.current) return;
       callEndedRef.current = true;
 
       const active = sessionRef.current;
+      const wasConnected = hasConnectedRef.current;
+      const durationSnapshot = elapsedSecondsRef.current;
+      // Detach channel handle before synchronous cleanup so cancel/leave signals flush cleanly.
+      const detachedChannelHandle = chatChannelHandleRef.current;
+      chatChannelHandleRef.current = null;
+
       setLifecycleStatus("ended");
       if (options?.statusMessage) {
         setStatusNotice(options.statusMessage);
       }
 
-      if (options?.notifyPeers !== false && active && supabase) {
-        const signalType = !hasConnectedRef.current && active.role === "caller" ? "cancel" : "leave";
-        await sendSignal({ type: signalType, reason });
-
-        if (!hasConnectedRef.current && active.role === "caller") {
-          const recipients = active.participants.filter((p) => p.id !== active.currentUserId);
-          await Promise.allSettled(
-            recipients.map((recipient) =>
-              sendOneOffBroadcast(supabase, `user-call:${recipient.id}`, "call-signal", {
-                type: "cancel",
-                callId: active.callId,
-                conversationId: active.conversationId,
-                from: active.currentUserId,
-                to: recipient.id,
-              }),
-            ),
-          );
-        }
-      }
-
-      await persistSummaryOnce(reason, false);
+      // Silence ringtones, stop mic/cam hardware LEDs, and close WebRTC immediately.
       cleanupAllResources();
 
       if (active) {
-        window.setTimeout(() => {
-          onFinishedRef.current({
-            callId: active.callId,
-            statusMessage: options?.statusMessage,
-          });
-        }, options?.statusMessage ? 1200 : 180);
+        const shouldNotifyPeers = options?.notifyPeers !== false && Boolean(supabase);
+        const signalType = !wasConnected && active.role === "caller" ? "cancel" : "leave";
+        const recipients = active.participants.filter((p) => p.id !== active.currentUserId);
+
+        void (async () => {
+          try {
+            if (shouldNotifyPeers && supabase) {
+              const signalTasks: Array<Promise<unknown>> = [];
+              if (detachedChannelHandle) {
+                signalTasks.push(
+                  detachedChannelHandle.send({
+                    type: signalType,
+                    reason,
+                    callId: active.callId,
+                    conversationId: active.conversationId,
+                    from: active.currentUserId,
+                  }),
+                );
+              }
+              if (!wasConnected && active.role === "caller") {
+                for (const recipient of recipients) {
+                  signalTasks.push(
+                    sendOneOffBroadcast(supabase, `user-call:${recipient.id}`, "call-signal", {
+                      type: "cancel",
+                      callId: active.callId,
+                      conversationId: active.conversationId,
+                      from: active.currentUserId,
+                      to: recipient.id,
+                    }),
+                  );
+                }
+              }
+              await Promise.allSettled(signalTasks);
+            }
+          } finally {
+            detachedChannelHandle?.release();
+          }
+        })();
+
+        void persistSummaryOnce(reason, true, {
+          wasConnected,
+          elapsedSeconds: durationSnapshot,
+        });
+
+        if (options?.statusMessage) {
+          window.setTimeout(() => {
+            onFinishedRef.current({
+              callId: active.callId,
+              statusMessage: options.statusMessage,
+            });
+          }, 1100);
+        } else {
+          onFinishedRef.current({ callId: active.callId });
+        }
+      } else {
+        detachedChannelHandle?.release();
       }
     },
-    [cleanupAllResources, persistSummaryOnce, sendSignal, setLifecycleStatus, supabase],
+    [cleanupAllResources, persistSummaryOnce, setLifecycleStatus, stopRingtone, supabase],
   );
 
   const endCall = useCallback(() => {
+    stopRingtone();
+    if (callEndedRef.current) {
+      const active = sessionRef.current;
+      cleanupAllResources();
+      if (active) {
+        onFinishedRef.current({ callId: active.callId });
+      }
+      return;
+    }
     const reason =
       !hasConnectedRef.current && sessionRef.current?.role === "caller" ? "cancelled" : "ended";
     void endCallInternal(reason, { notifyPeers: true });
-  }, [endCallInternal]);
+  }, [cleanupAllResources, endCallInternal, stopRingtone]);
 
   const startDurationTimerIfNeeded = useCallback(() => {
     if (durationTimerRef.current !== null) return;
@@ -507,15 +560,24 @@ export function useWebRtcCall({
       };
 
       const activeStream = localStreamRef.current;
-      if (activeStream) {
+      if (activeStream && activeStream.getTracks().length > 0) {
         const audioTrack = activeStream.getAudioTracks()[0];
         if (audioTrack) {
           pc.addTrack(audioTrack, activeStream);
+        } else {
+          pc.addTransceiver("audio", { direction: "recvonly" });
         }
         const screenTrack = screenStreamRef.current?.getVideoTracks()[0];
         const videoTrack = screenTrack ?? activeStream.getVideoTracks()[0];
         if (videoTrack) {
           pc.addTrack(videoTrack, activeStream);
+        } else if (active.media === "video") {
+          pc.addTransceiver("video", { direction: "recvonly" });
+        }
+      } else {
+        pc.addTransceiver("audio", { direction: "recvonly" });
+        if (active.media === "video") {
+          pc.addTransceiver("video", { direction: "recvonly" });
         }
       }
 
@@ -864,14 +926,6 @@ export function useWebRtcCall({
       }, CALL_RING_TIMEOUT_MS);
     }
 
-    const channel = supabase.channel(`chat-call:${session.conversationId}`, {
-      config: {
-        broadcast: { self: false },
-        private: true,
-      },
-    });
-    chatChannelRef.current = channel;
-
     const handleSignal = async (incoming: CallSignalPayload) => {
       if (cancelled || callEndedRef.current) return;
       if (!incoming || incoming.callId !== session.callId) return;
@@ -1055,9 +1109,15 @@ export function useWebRtcCall({
       }
     };
 
-    channel.on("broadcast", { event: "call-signal" }, ({ payload }) => {
-      void handleSignal(payload as CallSignalPayload);
-    });
+    const channelHandle = acquireCallSignalChannel(
+      supabase,
+      `chat-call:${session.conversationId}`,
+      "call-signal",
+      (payload) => {
+        void handleSignal(payload as CallSignalPayload);
+      },
+    );
+    chatChannelHandleRef.current = channelHandle;
 
     const sendCalleeAccept = async () => {
       await sendSignal({
@@ -1089,12 +1149,17 @@ export function useWebRtcCall({
       setIsScreenSharing(false);
       setLifecycleStatus(session.role === "caller" ? "calling" : "negotiating");
 
-      pendingIceServersRef.current = await fetchIceServers();
-      if (cancelled || callEndedRef.current) return;
-
+      const icePromise = fetchIceServers(session.conversationId).then((servers) => {
+        pendingIceServersRef.current = servers;
+      });
       const mediaReadyPromise = ensureLocalMedia(session.media);
-      const subscribed = await subscribeBroadcastChannel(channel, 4000);
-      await mediaReadyPromise;
+      const subscribePromise = channelHandle.waitForReady(4000);
+
+      const [, , subscribed] = await Promise.all([
+        icePromise,
+        mediaReadyPromise,
+        subscribePromise,
+      ]);
 
       if (cancelled || callEndedRef.current) return;
       if (!subscribed) {
@@ -1105,9 +1170,9 @@ export function useWebRtcCall({
         const recipients = session.participants.filter((p) => p.id !== session.currentUserId);
         const dispatchInvites = async () => {
           if (cancelled || callEndedRef.current || statusRef.current === "connected") return;
-          await sendCallerInvite();
-          await Promise.allSettled(
-            recipients.map((recipient) =>
+          await Promise.allSettled([
+            sendCallerInvite(),
+            ...recipients.map((recipient) =>
               sendOneOffBroadcast(supabase, `user-call:${recipient.id}`, "call-signal", {
                 type: "invite",
                 callId: session.callId,
@@ -1123,16 +1188,16 @@ export function useWebRtcCall({
                 participants: session.participants,
               }),
             ),
-          );
+          ]);
         };
 
         await dispatchInvites();
-        // Repeat once early in case recipient device is waking up cleanly.
+        // Repeat invites briefly in case the recipient's browser/tab is waking up cleanly.
         let retryCount = 0;
         inviteRetryTimerRef.current = window.setInterval(() => {
           retryCount += 1;
           if (
-            retryCount > 2 ||
+            retryCount > 3 ||
             statusRef.current === "negotiating" ||
             statusRef.current === "connected" ||
             callEndedRef.current
@@ -1144,7 +1209,7 @@ export function useWebRtcCall({
             return;
           }
           void dispatchInvites();
-        }, 3000);
+        }, 2000);
       } else {
         await sendCalleeAccept();
         let retries = 0;

@@ -7,7 +7,7 @@ import { ActiveCallOverlay } from "@/components/call/active-call-overlay";
 import { LocalizedText } from "@/components/common/localized-text";
 import { useWebRtcCall } from "@/hooks/call/use-webrtc-call";
 import { useAppSettings } from "@/hooks/use-app-settings";
-import { startIncomingRing } from "@/lib/call/call-audio";
+import { startIncomingRing, stopAllCallRingtones } from "@/lib/call/call-audio";
 import {
   HalooCallContext,
   registerInAppCallLauncher,
@@ -22,6 +22,8 @@ import {
   type IncomingCallInvite,
 } from "@/lib/call/call-types";
 import {
+  acquireCallSignalChannel,
+  ensureRealtimeAuth,
   getCallTabId,
   isAnotherTabInActiveCall,
   publishCrossTabCallEvent,
@@ -117,6 +119,7 @@ export function HalooCallProvider({
       stopIncomingRingRef.current();
       stopIncomingRingRef.current = null;
     }
+    stopAllCallRingtones();
     if (incomingTimeoutRef.current !== null) {
       window.clearTimeout(incomingTimeoutRef.current);
       incomingTimeoutRef.current = null;
@@ -282,18 +285,9 @@ export function HalooCallProvider({
     });
   }, [clearIncomingState, currentUserId]);
 
-  // Single unified per-user signaling inbox for incoming call invites & early cancels
-  useEffect(() => {
-    if (!currentUserId || !supabase) return;
-
-    const userChannel = supabase.channel(`user-call:${currentUserId}`, {
-      config: {
-        broadcast: { self: false },
-        private: true,
-      },
-    });
-
-    userChannel.on("broadcast", { event: "call-signal" }, ({ payload }) => {
+  const handleIncomingSignal = useCallback(
+    (payload: unknown) => {
+      if (!currentUserId || !supabase) return;
       const signal = payload as CallSignalPayload | undefined;
       if (!signal || !signal.callId || !signal.conversationId || !signal.from) return;
       if (signal.from === currentUserId) return;
@@ -310,7 +304,7 @@ export function HalooCallProvider({
       if (signal.type !== "invite") return;
       if (dismissedCallIdsRef.current.has(signal.callId)) return;
 
-      // Deduplicate repeated invite retries from caller
+      // Deduplicate repeated invite retries from caller across both user-call and chat-call
       if (incomingInviteRef.current?.callId === signal.callId) return;
       if (activeSessionRef.current?.callId === signal.callId) return;
 
@@ -392,13 +386,15 @@ export function HalooCallProvider({
       setIncomingInvite(nextInvite);
 
       // Acknowledge ringing immediately so caller updates from "Đang gọi..." -> "Đang đổ chuông..."
-      void sendOneOffBroadcast(supabase, `chat-call:${signal.conversationId}`, "call-signal", {
+      const ringingPayload = {
         type: "ringing",
         callId: signal.callId,
         conversationId: signal.conversationId,
         from: currentUserId,
         to: signal.from,
-      });
+      };
+      void sendOneOffBroadcast(supabase, `chat-call:${signal.conversationId}`, "call-signal", ringingPayload);
+      void sendOneOffBroadcast(supabase, `user-call:${signal.from}`, "call-signal", ringingPayload);
 
       stopIncomingRingRef.current = startIncomingRing();
       incomingTimeoutRef.current = window.setTimeout(() => {
@@ -435,14 +431,93 @@ export function HalooCallProvider({
           // Ignore Notification errors on restricted platforms.
         }
       }
-    });
+    },
+    [clearIncomingState, currentUserId, supabase],
+  );
 
-    userChannel.subscribe();
+  // Unified per-user signaling inbox with explicit Realtime auth sync and error retry
+  useEffect(() => {
+    if (!currentUserId || !supabase) return;
+
+    let active = true;
+    let retryTimer: number | null = null;
+    let currentChannel: ReturnType<SupabaseBrowserClient["channel"]> | null = null;
+
+    const connectUserInbox = async () => {
+      if (!active) return;
+      await ensureRealtimeAuth(supabase);
+      if (!active) return;
+
+      const userChannel = supabase.channel(`user-call:${currentUserId}`, {
+        config: {
+          broadcast: { self: false },
+          private: true,
+        },
+      });
+      currentChannel = userChannel;
+
+      userChannel.on("broadcast", { event: "call-signal" }, ({ payload }) => {
+        if (!active) return;
+        handleIncomingSignal(payload);
+      });
+
+      userChannel.subscribe((status) => {
+        if (!active) return;
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          if (retryTimer !== null) window.clearTimeout(retryTimer);
+          retryTimer = window.setTimeout(() => {
+            if (!active) return;
+            if (currentChannel) {
+              void supabase.removeChannel(currentChannel).catch(() => {});
+              currentChannel = null;
+            }
+            void connectUserInbox();
+          }, 2500);
+        }
+      });
+    };
+
+    void connectUserInbox();
 
     return () => {
-      void supabase.removeChannel(userChannel).catch(() => {});
+      active = false;
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+      if (currentChannel) {
+        void supabase.removeChannel(currentChannel).catch(() => {});
+      }
     };
-  }, [clearIncomingState, currentUserId, supabase]);
+  }, [currentUserId, handleIncomingSignal, supabase]);
+
+  // Also listen on top active conversation WebSocket channels (`chat-call:<id>`)
+  // so incoming call invites arrive instantaneously over WebSocket without REST delay.
+  const backgroundCallConversationKey = useMemo(
+    () =>
+      conversations
+        .filter((conversation) => !conversation.dissolved_at)
+        .slice(0, 12)
+        .map((conversation) => conversation.id)
+        .sort()
+        .join(","),
+    [conversations],
+  );
+
+  useEffect(() => {
+    if (!currentUserId || !supabase || !backgroundCallConversationKey) return;
+    const conversationIds = backgroundCallConversationKey.split(",").filter(Boolean);
+    const handles = conversationIds.map((conversationId) =>
+      acquireCallSignalChannel(
+        supabase,
+        `chat-call:${conversationId}`,
+        "call-signal",
+        handleIncomingSignal,
+      ),
+    );
+    return () => {
+      for (const handle of handles) {
+        handle.release();
+      }
+    };
+  }, [backgroundCallConversationKey, currentUserId, handleIncomingSignal, supabase]);
 
   const declineIncomingCall = useCallback(async () => {
     const invite = incomingInviteRef.current;

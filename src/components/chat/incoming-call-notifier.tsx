@@ -6,10 +6,10 @@ import { Icon } from "@/components/chat/shared/chat-icons";
 import { ProfileAvatar } from "@/components/chat/shared/user-avatar";
 import { LocalizedText } from "@/components/common/localized-text";
 import { useAppSettings } from "@/hooks/use-app-settings";
-import { startIncomingRing } from "@/lib/call/call-audio";
+import { startIncomingRing, stopAllCallRingtones } from "@/lib/call/call-audio";
 import { useOptionalHalooCall } from "@/lib/call/call-context";
 import { CALL_RING_TIMEOUT_MS, type CallMedia, type CallSignalPayload } from "@/lib/call/call-types";
-import { isAnotherTabInActiveCall, sendOneOffBroadcast } from "@/lib/call/realtime-helpers";
+import { ensureRealtimeAuth, isAnotherTabInActiveCall, sendOneOffBroadcast } from "@/lib/call/realtime-helpers";
 import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
 import { createClient } from "@/lib/supabase/client";
 import type { Conversation } from "@/types/chat";
@@ -59,6 +59,7 @@ export function IncomingCallNotifier({
       stopRingRef.current();
       stopRingRef.current = null;
     }
+    stopAllCallRingtones();
   }, []);
 
   useEffect(() => {
@@ -145,8 +146,13 @@ export function IncomingCallNotifier({
       }, CALL_RING_TIMEOUT_MS + 2000);
     });
 
-    userChannel.subscribe();
+    let active = true;
+    void ensureRealtimeAuth(client).then(() => {
+      if (!active) return;
+      userChannel.subscribe();
+    });
     return () => {
+      active = false;
       stopRing();
       void client.removeChannel(userChannel).catch(() => {});
     };

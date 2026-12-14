@@ -48,17 +48,22 @@ function mergeIceServers(base: RTCIceServer[], extra: RTCIceServer[]): RTCIceSer
   return merged;
 }
 
-export async function fetchIceServers(): Promise<RTCIceServer[]> {
+export async function fetchIceServers(conversationId?: string): Promise<RTCIceServer[]> {
   const baseServers = getDefaultIceServers();
+  if (!conversationId) {
+    return baseServers;
+  }
   const controller = new AbortController();
   const timeoutId = window.setTimeout(() => controller.abort(), 2500);
 
   try {
     const response = await fetch("/api/calls/turn-credentials", {
-      method: "GET",
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
       cache: "no-store",
       credentials: "include",
       signal: controller.signal,
+      body: JSON.stringify({ conversationId }),
     });
     if (!response.ok) return baseServers;
     const payload = (await response.json()) as { iceServers?: RTCIceServer[] };

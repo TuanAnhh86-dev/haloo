@@ -1,16 +1,44 @@
 // Web Audio API Ringtone & Audio Tone Synthesizer
 // Clean, dependency-free audio generator that works across all modern browsers (Desktop & Mobile).
 
-export function startOutgoingRing(): () => void {
+const activeRingStops = new Set<() => void>();
+
+export function stopAllCallRingtones(): void {
+  for (const stop of [...activeRingStops]) {
+    try {
+      stop();
+    } catch {
+      // Ignore cleanup errors from already closed contexts.
+    }
+  }
+  activeRingStops.clear();
+}
+
+type ActiveToneNode = {
+  osc: OscillatorNode;
+  gain: GainNode;
+};
+
+function createTrackedRingController(
+  schedulePulse: (
+    ctx: AudioContext,
+    trackNode: (node: ActiveToneNode) => void,
+  ) => void,
+  intervalMs: number,
+): () => void {
   if (typeof window === "undefined") return () => {};
   const AudioContextClass =
     window.AudioContext ||
-    (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!AudioContextClass) return () => {};
+
+  // Guarantee no overlapping or orphaned outgoing/incoming rings can keep playing.
+  stopAllCallRingtones();
 
   let ctx: AudioContext | null = null;
   let timer: number | null = null;
   let isStopped = false;
+  const activeNodes = new Set<ActiveToneNode>();
 
   try {
     ctx = new AudioContextClass();
@@ -18,21 +46,110 @@ export function startOutgoingRing(): () => void {
     return () => {};
   }
 
-  // Mobile browser auto-resume on first user touch
+  const trackNode = (node: ActiveToneNode) => {
+    if (isStopped) {
+      try {
+        node.osc.stop();
+      } catch {
+        // ignore
+      }
+      try {
+        node.osc.disconnect();
+        node.gain.disconnect();
+      } catch {
+        // ignore
+      }
+      return;
+    }
+    activeNodes.add(node);
+    node.osc.onended = () => {
+      activeNodes.delete(node);
+      try {
+        node.osc.disconnect();
+        node.gain.disconnect();
+      } catch {
+        // ignore
+      }
+    };
+  };
+
   const unlock = () => {
-    if (ctx && ctx.state === "suspended") {
-      void ctx.resume();
+    if (isStopped || !ctx) return;
+    if (ctx.state === "suspended") {
+      void ctx.resume().catch(() => {});
     }
   };
   window.addEventListener("touchstart", unlock, { once: true, passive: true });
+  window.addEventListener("pointerdown", unlock, { once: true, passive: true });
   window.addEventListener("click", unlock, { once: true, passive: true });
 
-  const playPulse = () => {
+  const tick = () => {
     if (isStopped || !ctx) return;
     if (ctx.state === "suspended") {
-      void ctx.resume();
+      void ctx.resume().catch(() => {});
+    }
+    if (isStopped || !ctx) return;
+    schedulePulse(ctx, trackNode);
+  };
+
+  tick();
+  timer = window.setInterval(tick, intervalMs);
+
+  const stop = () => {
+    if (isStopped) return;
+    isStopped = true;
+    activeRingStops.delete(stop);
+
+    window.removeEventListener("touchstart", unlock);
+    window.removeEventListener("pointerdown", unlock);
+    window.removeEventListener("click", unlock);
+
+    if (timer !== null) {
+      window.clearInterval(timer);
+      timer = null;
     }
 
+    const currentCtx = ctx;
+    ctx = null;
+
+    if (currentCtx) {
+      const now = currentCtx.currentTime;
+      for (const node of [...activeNodes]) {
+        try {
+          node.gain.gain.cancelScheduledValues(now);
+          node.gain.gain.setValueAtTime(0, now);
+        } catch {
+          // ignore
+        }
+        try {
+          node.osc.stop(now);
+        } catch {
+          // ignore
+        }
+        try {
+          node.osc.disconnect();
+          node.gain.disconnect();
+        } catch {
+          // ignore
+        }
+      }
+      activeNodes.clear();
+
+      try {
+        void currentCtx.suspend().catch(() => {});
+        void currentCtx.close().catch(() => {});
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  activeRingStops.add(stop);
+  return stop;
+}
+
+export function startOutgoingRing(): () => void {
+  return createTrackedRingController((ctx, trackNode) => {
     try {
       const now = ctx.currentTime;
       const osc1 = ctx.createOscillator();
@@ -53,64 +170,22 @@ export function startOutgoingRing(): () => void {
       osc2.connect(gain);
       gain.connect(ctx.destination);
 
+      trackNode({ osc: osc1, gain });
+      trackNode({ osc: osc2, gain });
+
       osc1.start(now);
       osc2.start(now);
       osc1.stop(now + 1.5);
       osc2.stop(now + 1.5);
     } catch {
-      // Ignore audio synthesis errors
+      // Ignore audio synthesis errors.
     }
-  };
-
-  playPulse();
-  timer = window.setInterval(playPulse, 3500);
-
-  return () => {
-    isStopped = true;
-    window.removeEventListener("touchstart", unlock);
-    window.removeEventListener("click", unlock);
-    if (timer) window.clearInterval(timer);
-    if (ctx) {
-      void ctx.close().catch(() => {});
-      ctx = null;
-    }
-  };
+  }, 3500);
 }
 
 export function startIncomingRing(): () => void {
-  if (typeof window === "undefined") return () => {};
-  const AudioContextClass =
-    window.AudioContext ||
-    (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-  if (!AudioContextClass) return () => {};
-
-  let ctx: AudioContext | null = null;
-  let timer: number | null = null;
-  let isStopped = false;
-
-  try {
-    ctx = new AudioContextClass();
-  } catch {
-    return () => {};
-  }
-
-  // Mobile browser auto-resume on first user touch
-  const unlock = () => {
-    if (ctx && ctx.state === "suspended") {
-      void ctx.resume();
-    }
-  };
-  window.addEventListener("touchstart", unlock, { once: true, passive: true });
-  window.addEventListener("click", unlock, { once: true, passive: true });
-
-  const playChimes = () => {
-    if (isStopped || !ctx) return;
-    if (ctx.state === "suspended") {
-      void ctx.resume();
-    }
-
+  return createTrackedRingController((ctx, trackNode) => {
     try {
-      // Pleasant melodic chime sequence (Messenger style)
       const notes = [
         { freq: 659.25, time: 0.0, dur: 0.2 }, // E5
         { freq: 783.99, time: 0.18, dur: 0.2 }, // G5
@@ -119,8 +194,7 @@ export function startIncomingRing(): () => void {
       ];
 
       const now = ctx.currentTime;
-      notes.forEach(({ freq, time, dur }) => {
-        if (!ctx) return;
+      for (const { freq, time, dur } of notes) {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         osc.type = "sine";
@@ -133,25 +207,13 @@ export function startIncomingRing(): () => void {
         osc.connect(gain);
         gain.connect(ctx.destination);
 
+        trackNode({ osc, gain });
+
         osc.start(now + time);
         osc.stop(now + time + dur);
-      });
+      }
     } catch {
-      // Ignore audio synthesis errors
+      // Ignore audio synthesis errors.
     }
-  };
-
-  playChimes();
-  timer = window.setInterval(playChimes, 2600);
-
-  return () => {
-    isStopped = true;
-    window.removeEventListener("touchstart", unlock);
-    window.removeEventListener("click", unlock);
-    if (timer) window.clearInterval(timer);
-    if (ctx) {
-      void ctx.close().catch(() => {});
-      ctx = null;
-    }
-  };
+  }, 2600);
 }

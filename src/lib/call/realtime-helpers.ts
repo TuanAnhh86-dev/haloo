@@ -2,10 +2,25 @@ import type { SupabaseBrowserClient } from "@/lib/supabase/client";
 
 type RealtimeBroadcastChannel = ReturnType<SupabaseBrowserClient["channel"]>;
 
+export async function ensureRealtimeAuth(client: SupabaseBrowserClient): Promise<void> {
+  try {
+    const { data } = await client.auth.getSession();
+    const token = data.session?.access_token;
+    if (token) {
+      await client.realtime.setAuth(token);
+    }
+  } catch {
+    // Keep existing realtime auth state when session retrieval fails transiently.
+  }
+}
+
 export async function subscribeBroadcastChannel(
   channel: RealtimeBroadcastChannel,
   timeoutMs = 3000,
 ): Promise<boolean> {
+  if (channel.state === "joined") {
+    return true;
+  }
   return new Promise<boolean>((resolve) => {
     let settled = false;
     const finish = (ok: boolean) => {
@@ -26,6 +41,172 @@ export async function subscribeBroadcastChannel(
   });
 }
 
+type SignalListener = (payload: unknown) => void;
+
+type SharedBroadcastEntry = {
+  channel: RealtimeBroadcastChannel;
+  listeners: Set<SignalListener>;
+  subscribePromise: Promise<boolean> | null;
+};
+
+const sharedBroadcastPool = new WeakMap<
+  SupabaseBrowserClient,
+  Map<string, SharedBroadcastEntry>
+>();
+
+function getClientBroadcastPool(client: SupabaseBrowserClient) {
+  let pool = sharedBroadcastPool.get(client);
+  if (!pool) {
+    pool = new Map<string, SharedBroadcastEntry>();
+    sharedBroadcastPool.set(client, pool);
+  }
+  return pool;
+}
+
+export type SharedCallChannelHandle = {
+  waitForReady: (timeoutMs?: number) => Promise<boolean>;
+  send: (payload: Record<string, unknown>) => Promise<boolean>;
+  release: () => void;
+};
+
+/**
+ * Shares a single private broadcast subscription per topic on a Supabase client
+ * so background call listeners (`HalooCallProvider`) and active WebRTC sessions
+ * (`useWebRtcCall`) never collide or tear down each other's WebSocket channels.
+ */
+export function acquireCallSignalChannel(
+  client: SupabaseBrowserClient,
+  topic: string,
+  event: string,
+  listener: SignalListener,
+): SharedCallChannelHandle {
+  const pool = getClientBroadcastPool(client);
+  let entry = pool.get(topic);
+
+  if (entry && (entry.channel.state === "errored" || entry.channel.state === "closed")) {
+    pool.delete(topic);
+    void client.removeChannel(entry.channel).catch(() => {});
+    entry = undefined;
+  }
+
+  if (!entry) {
+    const channel = client.channel(topic, {
+      config: {
+        broadcast: { self: false },
+        private: true,
+      },
+    });
+    const listeners = new Set<SignalListener>();
+    const createdEntry: SharedBroadcastEntry = {
+      channel,
+      listeners,
+      subscribePromise: null,
+    };
+    channel.on("broadcast", { event }, ({ payload }) => {
+      for (const fn of [...createdEntry.listeners]) {
+        try {
+          fn(payload);
+        } catch {
+          // Isolate listener errors so other subscribers continue receiving signals.
+        }
+      }
+    });
+    pool.set(topic, createdEntry);
+    entry = createdEntry;
+  }
+
+  const targetEntry = entry;
+  targetEntry.listeners.add(listener);
+
+  const ensureSubscribed = (timeoutMs = 4000): Promise<boolean> => {
+    if (targetEntry.channel.state === "joined") {
+      return Promise.resolve(true);
+    }
+    if (!targetEntry.subscribePromise) {
+      targetEntry.subscribePromise = (async () => {
+        await ensureRealtimeAuth(client);
+        const ok = await subscribeBroadcastChannel(targetEntry.channel, timeoutMs);
+        if (!ok && targetEntry.channel.state !== "joined") {
+          targetEntry.subscribePromise = null;
+        }
+        return ok;
+      })();
+    }
+    return targetEntry.subscribePromise;
+  };
+
+  void ensureSubscribed();
+
+  let released = false;
+  return {
+    waitForReady: (timeoutMs = 4000) => ensureSubscribed(timeoutMs),
+    send: async (payload: Record<string, unknown>) => {
+      if (targetEntry.channel.state === "joined") {
+        try {
+          const status = await targetEntry.channel.send({
+            type: "broadcast",
+            event,
+            payload,
+          });
+          if (status === "ok") return true;
+        } catch {
+          // Fall through to REST delivery when WebSocket push fails transiently.
+        }
+      }
+      return sendViaRestBroadcast(client, targetEntry.channel, event, payload);
+    },
+    release: () => {
+      if (released) return;
+      released = true;
+      targetEntry.listeners.delete(listener);
+      if (targetEntry.listeners.size === 0) {
+        if (pool.get(topic) === targetEntry) {
+          pool.delete(topic);
+        }
+        void client.removeChannel(targetEntry.channel).catch(() => {});
+      }
+    },
+  };
+}
+
+async function sendViaRestBroadcast(
+  client: SupabaseBrowserClient,
+  channel: RealtimeBroadcastChannel,
+  event: string,
+  payload: Record<string, unknown>,
+  timeoutMs = 2500,
+): Promise<boolean> {
+  await ensureRealtimeAuth(client);
+  try {
+    await channel.httpSend(event, payload, { timeout: timeoutMs });
+    return true;
+  } catch {
+    try {
+      const status = await channel.send(
+        {
+          type: "broadcast",
+          event,
+          payload,
+        },
+        { timeout: timeoutMs },
+      );
+      return status === "ok";
+    } catch {
+      return false;
+    }
+  }
+}
+
+function findMatchingChannel(client: SupabaseBrowserClient, topic: string): RealtimeBroadcastChannel | undefined {
+  const expectedTopic = topic.startsWith("realtime:") ? topic : `realtime:${topic}`;
+  return client.getChannels().find((ch) => ch.topic === expectedTopic || ch.subTopic === topic);
+}
+
+/**
+ * Sends a single call signal without forcing `.subscribe()` on write-only channels
+ * such as `user-call:<targetUserId>` (whose RLS permits INSERT but forbids SELECT
+ * by other users), and never removes an active joined channel on the client.
+ */
 export async function sendOneOffBroadcast(
   client: SupabaseBrowserClient,
   topic: string,
@@ -33,6 +214,23 @@ export async function sendOneOffBroadcast(
   payload: Record<string, unknown>,
   timeoutMs = 2500,
 ): Promise<boolean> {
+  const existing = findMatchingChannel(client, topic);
+  if (existing) {
+    if (existing.state === "joined") {
+      try {
+        const status = await existing.send({
+          type: "broadcast",
+          event,
+          payload,
+        });
+        if (status === "ok") return true;
+      } catch {
+        // Fall back to REST broadcast without altering existing WebSocket state.
+      }
+    }
+    return sendViaRestBroadcast(client, existing, event, payload, timeoutMs);
+  }
+
   const channel = client.channel(topic, {
     config: {
       broadcast: { self: false },
@@ -41,16 +239,7 @@ export async function sendOneOffBroadcast(
   });
 
   try {
-    const subscribed = await subscribeBroadcastChannel(channel, timeoutMs);
-    if (!subscribed) return false;
-    const status = await channel.send({
-      type: "broadcast",
-      event,
-      payload,
-    });
-    return status === "ok";
-  } catch {
-    return false;
+    return await sendViaRestBroadcast(client, channel, event, payload, timeoutMs);
   } finally {
     await client.removeChannel(channel).catch(() => {});
   }
