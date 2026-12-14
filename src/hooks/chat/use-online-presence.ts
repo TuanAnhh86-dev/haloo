@@ -65,6 +65,17 @@ export function useOnlinePresence(
     const visibilityUpdatesSeen = new Set<string>();
     const sessionId = crypto.randomUUID();
 
+    if (!showOwnActivityStatus) {
+      queueMicrotask(() => {
+        setConnection({ userId: null, status: "idle", error: null });
+        setOnlineUsers({});
+        setLastSeenMap({});
+        setPresenceSyncedKey(observedUserIdsKey);
+        setLastSeenLoadedKey(observedUserIdsKey);
+      });
+      return;
+    }
+
     let active = true;
     let heartbeatTimer: number | null = null;
     let awayTimer: number | null = null;
@@ -90,13 +101,21 @@ export function useOnlinePresence(
       });
     }
 
-    function updateActivityVisibility(subjectUserId: string, isVisible: boolean) {
-      visibilityById.set(subjectUserId, isVisible);
+    function updateActivityVisibility(subjectUserId: string, isVisibleFlag: boolean) {
+      const previous = visibilityById.get(subjectUserId);
+      visibilityById.set(subjectUserId, isVisibleFlag);
       visibilityUpdatesSeen.add(subjectUserId);
-      setActivityStatusVisibility((current) => current[subjectUserId] === isVisible
+      setActivityStatusVisibility((current) => current[subjectUserId] === isVisibleFlag
         ? current
-        : { ...current, [subjectUserId]: isVisible });
-      if (!isVisible) clearCachedPresence(subjectUserId);
+        : { ...current, [subjectUserId]: isVisibleFlag });
+      if (!isVisibleFlag) {
+        clearCachedPresence(subjectUserId);
+        return;
+      }
+      if (previous === false && subjectUserId !== activeUserId) {
+        void subscribeSubjectPresence(subjectUserId);
+        void fetchDatabasePresenceForUser(subjectUserId);
+      }
     }
 
     function canShowActivity(subjectUserId: string) {
@@ -108,14 +127,6 @@ export function useOnlinePresence(
     async function trackCurrentPresence(status: "online" | "away") {
       const ownPresenceChannel = presenceChannels.get(activeUserId);
       if (!active || !ownPresenceChannel || ownPresenceChannel.state !== "joined") return;
-      if (!showOwnActivityStatus) {
-        try {
-          await ownPresenceChannel.untrack();
-        } catch {
-          // The next heartbeat retries after transient connection failures.
-        }
-        return;
-      }
       try {
         await ownPresenceChannel.track({
           user_id: activeUserId,
@@ -128,19 +139,25 @@ export function useOnlinePresence(
     }
 
     async function sendDatabaseHeartbeat() {
-      if (!active) return;
+      if (!active || !showOwnActivityStatus) return;
       try {
         await activeClient.rpc("heartbeat_presence", {
           p_session_id: sessionId,
           p_is_visible: isVisible,
-          p_is_active: showOwnActivityStatus && currentStatus === "online",
+          p_is_active: currentStatus === "online",
         });
       } catch {
         // Ignore transient heartbeat errors.
       }
     }
 
-    for (const subjectUserId of userIds) {
+    function subscribeSubjectPresence(subjectUserId: string) {
+      const existing = presenceChannels.get(subjectUserId);
+      if (existing) {
+        presenceChannels.delete(subjectUserId);
+        void activeClient.removeChannel(existing);
+      }
+
       const presenceChannel = activeClient.channel(`${PRESENCE_TOPIC_PREFIX}${subjectUserId}`, {
         config: { presence: { key: subjectUserId } },
       });
@@ -237,11 +254,15 @@ export function useOnlinePresence(
       });
     }
 
+    for (const subjectUserId of userIds) {
+      subscribeSubjectPresence(subjectUserId);
+    }
+
     const visibilityChannel = activeClient
       .channel(`presence-visibility:${activeUserId}`)
       .on(
         "postgres_changes",
-        { event: "UPDATE", schema: "public", table: "profiles", filter: `id=in.(${userIds.join(",")})` },
+        { event: "UPDATE", schema: "public", table: "profiles" },
         (payload) => {
           if (!active) return;
           const row = payload.new as Record<string, unknown>;
@@ -295,6 +316,23 @@ export function useOnlinePresence(
     };
 
     // 2. Fetch and listen to database user_presence table for accurate last_seen
+    const fetchDatabasePresenceForUser = async (targetUserId: string) => {
+      try {
+        const { data, error } = await activeClient
+          .from("user_presence")
+          .select("user_id, last_seen")
+          .eq("user_id", targetUserId)
+          .maybeSingle();
+
+        if (active && !error && data && typeof data.last_seen === "string") {
+          const rowLastSeen = data.last_seen;
+          setLastSeenMap((prev) => (prev[targetUserId] === rowLastSeen ? prev : { ...prev, [targetUserId]: rowLastSeen }));
+        }
+      } catch {
+        // Fallback to memory
+      }
+    };
+
     const fetchDatabasePresence = async () => {
       try {
         const { data, error } = await activeClient
@@ -305,7 +343,7 @@ export function useOnlinePresence(
         if (active && !error && data) {
           const map: Record<string, string> = {};
           for (const row of data as LastSeenRow[]) {
-            if (row.user_id && row.last_seen) {
+            if (row.user_id && row.last_seen && visibilityById.get(row.user_id) !== false) {
               map[row.user_id] = row.last_seen;
             }
           }
@@ -436,8 +474,11 @@ export function useOnlinePresence(
   );
   const presenceByUserId = useMemo(() => {
     const result: Record<string, UserPresence> = {};
+    if (!showOwnActivityStatus) {
+      return result;
+    }
 
-    // 1. Add all users from database last_seen
+    // 1. Add all users from database last_seen (only when both viewer & subject allow activity status)
     for (const [id, lastSeenAt] of Object.entries(lastSeenMap)) {
       if (!observedUserIdSet.has(id)) continue;
       if (id !== userId && activityStatusVisibility[id] !== true) continue;
@@ -457,16 +498,16 @@ export function useOnlinePresence(
       };
     }
 
-    // 3. Ensure active user is marked online if connected
+    // 3. Ensure active user is marked online if connected & sharing activity status
     if (userId && connection.userId === userId && connection.status === "connected") {
       result[userId] = {
         status: "online",
-        lastSeen: result[userId]?.lastSeen ?? new Date().toISOString(),
+        lastSeen: result[userId]?.lastSeen ?? null,
       };
     }
 
     return result;
-  }, [activityStatusVisibility, connection.status, connection.userId, lastSeenMap, observedUserIdSet, onlineUsers, userId]);
+  }, [activityStatusVisibility, connection.status, connection.userId, lastSeenMap, observedUserIdSet, onlineUsers, showOwnActivityStatus, userId]);
 
   return {
     presenceByUserId,

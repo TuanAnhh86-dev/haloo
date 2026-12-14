@@ -8,6 +8,7 @@ import {
   deleteGroupConversation,
   leaveGroupConversation,
   loadDirectConversations,
+  maxIsoTimestamp,
   updateConversationMute,
 } from "@/lib/chat/conversation-service";
 import {
@@ -52,6 +53,7 @@ import {
   fetchMessagesAfter,
   fetchOlderMessages,
   fetchRecentMessages,
+  markConversationLocalRead,
   markConversationRead,
   markMessagesDelivered,
 } from "@/lib/chat/message-service";
@@ -518,12 +520,39 @@ export function useChatController(options?: {
 
   useEffect(() => {
     if (!isThreadOpen || !activeId || !currentUserId) return;
-    if (!appSettings.showReadReceipts) return;
+    let active = true;
+    const targetConversationId = activeId;
+    queueMicrotask(() => {
+      if (!active) return;
+      setConversations((current) =>
+        current.map((conversation) =>
+          conversation.id === targetConversationId &&
+          (conversation.hasUnreadMessage || (conversation.unreadMessageCount ?? 0) > 0)
+            ? { ...conversation, hasUnreadMessage: false, unreadMessageCount: 0 }
+            : conversation,
+        ),
+      );
+    });
     const latestMessage = loadedMessagesRef.current?.at(-1);
-    if (!latestMessage) return;
+    if (!latestMessage) {
+      return () => {
+        active = false;
+      };
+    }
     const client = createClient();
-    if (!client) return;
-    void markConversationRead(client, activeId, currentUserId, latestMessage.created_at);
+    if (!client) {
+      return () => {
+        active = false;
+      };
+    }
+    if (appSettings.showReadReceipts) {
+      void markConversationRead(client, targetConversationId, currentUserId, latestMessage.created_at);
+    } else {
+      void markConversationLocalRead(client, targetConversationId, currentUserId, latestMessage.created_at);
+    }
+    return () => {
+      active = false;
+    };
   }, [activeId, appSettings.showReadReceipts, currentUserId, isThreadOpen]);
 
   useEffect(() => {
@@ -1113,29 +1142,50 @@ export function useChatController(options?: {
           }
           const revision = (unreadCountRevisionRef.current.get(conversationId) ?? 0) + 1;
           unreadCountRevisionRef.current.set(conversationId, revision);
-          void countUnreadMessages(
-            client,
-            conversationId,
-            userId,
+          const fallbackReadAt = maxIsoTimestamp(
             typeof row.last_read_at === "string" ? row.last_read_at : null,
-          ).then((result) => {
-            if (!isActive || unreadCountRevisionRef.current.get(conversationId) !== revision) return;
-            if (result.error) {
-              if (process.env.NODE_ENV === "development") {
-                console.error(`[chat] failed to refresh unread count: ${result.error}`);
+            typeof row.cleared_at === "string" ? row.cleared_at : null,
+          );
+          void (async () => {
+            let nextUnreadCount = 0;
+            const rpcResult = await client.rpc("get_unread_message_counts", {
+              p_conversation_ids: [conversationId],
+            });
+            if (!rpcResult.error && Array.isArray(rpcResult.data)) {
+              const matched = (
+                rpcResult.data as Array<{ conversation_id?: unknown; unread_count?: unknown }>
+              ).find((entry) => entry.conversation_id === conversationId);
+              const parsed = matched ? Number(matched.unread_count) : 0;
+              nextUnreadCount = Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+            } else {
+              const fallbackResult = await countUnreadMessages(
+                client,
+                conversationId,
+                userId,
+                fallbackReadAt,
+              );
+              if (fallbackResult.error) {
+                if (process.env.NODE_ENV === "development") {
+                  console.error(`[chat] failed to refresh unread count: ${fallbackResult.error}`);
+                }
+                return;
               }
-              return;
+              nextUnreadCount = fallbackResult.count;
             }
+            if (!isActive || unreadCountRevisionRef.current.get(conversationId) !== revision) return;
+            const isCurrentlyOpen =
+              isThreadOpenRef.current && activeIdRef.current === conversationId;
+            const resolvedCount = isCurrentlyOpen ? 0 : nextUnreadCount;
             setConversations((current) => current.map((conversation) =>
               conversation.id === conversationId
                 ? {
                     ...conversation,
-                    unreadMessageCount: result.count,
-                    hasUnreadMessage: result.count > 0,
+                    unreadMessageCount: resolvedCount,
+                    hasUnreadMessage: resolvedCount > 0,
                   }
                 : conversation,
             ));
-          });
+          })();
         },
       )
       .subscribe();
@@ -1333,13 +1383,22 @@ export function useChatController(options?: {
       }
       void markMessagesDelivered(client, visibleRecentMessages, conversationId, userId);
       const latestMessage = visibleRecentMessages[visibleRecentMessages.length - 1];
-      if (showReadReceiptsRef.current && isThreadOpenRef.current && latestMessage) {
-        void markConversationRead(
-          client,
-          conversationId,
-          userId,
-          latestMessage.created_at,
-        );
+      if (isThreadOpenRef.current && latestMessage) {
+        if (showReadReceiptsRef.current) {
+          void markConversationRead(
+            client,
+            conversationId,
+            userId,
+            latestMessage.created_at,
+          );
+        } else {
+          void markConversationLocalRead(
+            client,
+            conversationId,
+            userId,
+            latestMessage.created_at,
+          );
+        }
       }
 
       const [receiptResult, readStatesResult] = await Promise.all([
@@ -1424,13 +1483,22 @@ export function useChatController(options?: {
         );
         void markMessagesDelivered(client, newMessages, conversationId, userId);
         const latestMessage = visibleRecentMessages[visibleRecentMessages.length - 1];
-        if (showReadReceiptsRef.current && isThreadOpenRef.current && latestMessage) {
-          void markConversationRead(
-            client,
-            conversationId,
-            userId,
-            latestMessage.created_at,
-          );
+        if (isThreadOpenRef.current && latestMessage) {
+          if (showReadReceiptsRef.current) {
+            void markConversationRead(
+              client,
+              conversationId,
+              userId,
+              latestMessage.created_at,
+            );
+          } else {
+            void markConversationLocalRead(
+              client,
+              conversationId,
+              userId,
+              latestMessage.created_at,
+            );
+          }
         }
 
         const ownLoadedMessageIds = (loadedMessagesRef.current ?? [])
@@ -1575,9 +1643,16 @@ export function useChatController(options?: {
               ...current.filter((conversation) => conversation.id !== conversationId),
             ];
           });
-          if (incomingMessage.sender_id !== userId) {
-            if (showReadReceiptsRef.current && isThreadOpenRef.current) {
+          if (incomingMessage.sender_id !== userId && isThreadOpenRef.current) {
+            if (showReadReceiptsRef.current) {
               void markConversationRead(
+                client,
+                conversationId,
+                userId,
+                incomingMessage.created_at,
+              );
+            } else {
+              void markConversationLocalRead(
                 client,
                 conversationId,
                 userId,
@@ -1807,15 +1882,16 @@ export function useChatController(options?: {
             if (existing === readAt) return current;
             return { ...current, [readerUserId]: readAt };
           });
-          if (isGroup) {
-            if (readAt) {
-              setRecipientLastReadAt((current) => {
-                if (!current) return readAt;
-                return Date.parse(readAt) > Date.parse(current) ? readAt : current;
-              });
-            }
+          if (readAt || isGroup) {
+            void fetchConversationReadStates(client, conversationId, userId).then((res) => {
+              if (!isActive || res.error) return;
+              setMemberReadAtByUserId(res.readAtByUserId);
+              setRecipientLastReadAt(
+                resolveLatestReadAt(res.readAtByUserId, Boolean(isGroup), recipientId),
+              );
+            });
           } else if (readerUserId === recipientId) {
-            setRecipientLastReadAt(readAt);
+            setRecipientLastReadAt(null);
           }
         },
       )
@@ -1933,6 +2009,14 @@ export function useChatController(options?: {
   }, [activeId, isThreadOpen]);
 
   function openConversation(id: string) {
+    setConversations((current) =>
+      current.map((conversation) =>
+        conversation.id === id &&
+        (conversation.hasUnreadMessage || (conversation.unreadMessageCount ?? 0) > 0)
+          ? { ...conversation, hasUnreadMessage: false, unreadMessageCount: 0 }
+          : conversation,
+      ),
+    );
     if (activeId === id) {
       shouldScrollToLatestRef.current = true;
       pendingPrependScrollRestoreRef.current = null;

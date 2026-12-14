@@ -1,21 +1,27 @@
 import { getAppSettingsSnapshot } from "@/lib/chat/app-settings";
 
-export type PresenceStatus = "online" | "recent" | "offline" | "unknown";
+export type PresenceStatus = "online" | "recent" | "offline" | "hidden" | "unknown";
 
 export type UserPresence = {
   status: PresenceStatus;
   lastSeen: string | null;
 };
 
+export function isPresenceVisibleStatus(
+  presence: UserPresence | null | undefined,
+): presence is UserPresence {
+  return Boolean(presence && (presence.status === "online" || presence.status === "recent"));
+}
+
 export function getPresenceForUser(
   presenceByUserId: Record<string, UserPresence>,
-  isSynced: boolean,
+  _isSynced: boolean,
   userId: string,
 ): UserPresence {
   const presence = presenceByUserId[userId];
-  if (!presence) {
+  if (!presence || presence.status === "hidden" || presence.status === "unknown") {
     return {
-      status: isSynced ? "offline" : "unknown",
+      status: "hidden",
       lastSeen: null,
     };
   }
@@ -33,19 +39,19 @@ export function getPresenceForUser(
   }
 
   return {
-    status: isSynced ? "offline" : presence.status,
-    lastSeen: presence.lastSeen,
+    status: "hidden",
+    lastSeen: null,
   };
 }
 
 export function formatPresenceLabel(presence: UserPresence): string {
   const isEnglish = getAppSettingsSnapshot().language === "en";
   if (presence.status === "online") return isEnglish ? "Active now" : "Đang hoạt động";
-  if (presence.status === "unknown") return isEnglish ? "Checking status" : "Đang kiểm tra trạng thái";
+  if (presence.status === "hidden" || presence.status === "unknown") return "";
   if (presence.status === "offline") return isEnglish ? "Offline" : "Không hoạt động";
 
   const lastSeenTime = presence.lastSeen ? Date.parse(presence.lastSeen) : Number.NaN;
-  if (!Number.isFinite(lastSeenTime)) return isEnglish ? "Offline" : "Không hoạt động";
+  if (!Number.isFinite(lastSeenTime)) return "";
   const elapsedSeconds = Math.max(0, Math.floor((Date.now() - lastSeenTime) / 1000));
   if (elapsedSeconds < 60) return isEnglish ? "Active less than a minute ago" : "Hoạt động dưới 1 phút trước";
   if (elapsedSeconds < 60 * 60) {

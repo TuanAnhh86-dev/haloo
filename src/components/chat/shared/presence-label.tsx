@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { formatPresenceLabel, type UserPresence } from "@/lib/chat/presence";
+import { formatPresenceLabel, isPresenceVisibleStatus, type UserPresence } from "@/lib/chat/presence";
 
 export function PresenceLabel({
   presence,
@@ -24,7 +24,10 @@ export function PresenceLabel({
     return () => window.clearInterval(intervalId);
   }, [presence.status]);
 
+  if (!isPresenceVisibleStatus(presence)) return null;
+
   const label = formatPresenceLabel(presence);
+  if (!label) return null;
 
   return (
     <span className={className} role={role} title={showTitle ? label : undefined}>

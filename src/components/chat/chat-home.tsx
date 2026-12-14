@@ -3,7 +3,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useCallback } from "react";
 import type {
   CSSProperties,
@@ -36,7 +36,7 @@ import { AccountMenu } from "@/components/account/account-menu";
 import { useOnlinePresence } from "@/hooks/chat/use-online-presence";
 import { useAppSettings } from "@/hooks/use-app-settings";
 import { PresenceLabel } from "@/components/chat/shared/presence-label";
-import { formatPresenceLabel, getPresenceForUser } from "@/lib/chat/presence";
+import { formatPresenceLabel, getPresenceForUser, isPresenceVisibleStatus } from "@/lib/chat/presence";
 import type { ChatAttachment, ChatMessage, Conversation, ConversationPreferences, UserProfile } from "@/types/chat";
 import type { UserPresence } from "@/lib/chat/presence";
 import {
@@ -255,15 +255,13 @@ const ConversationListItem = memo(function ConversationListItem({
           members={conversation.members}
           profile={{ ...conversation.participant, display_name: displayName, avatar_url: avatarUrl }}
         />
-        {peerPresence && peerPresence.status !== "unknown" ? (
+        {isPresenceVisibleStatus(peerPresence) ? (
           <span
             aria-label={formatPresenceLabel(peerPresence)}
             className={`absolute bottom-0 right-0 size-[14.4px] rounded-full border-2 border-[var(--surface-panel)] ${
               peerPresence.status === "online"
                 ? "bg-[var(--presence-color)]"
-                : peerPresence.status === "recent"
-                  ? "bg-[var(--presence-away)]"
-                  : "bg-[var(--presence-offline)]"
+                : "bg-[var(--presence-away)]"
             }`}
             title={formatPresenceLabel(peerPresence)}
           />
@@ -665,6 +663,72 @@ export function ChatHome() {
       }
     }
   }, [activeId, currentUserId, isLoadingMessages, messages]);
+
+  const seenAvatarPositionsRef = useRef<{
+    conversationId: string | null;
+    rects: Map<string, { top: number; left: number }>;
+  }>({ conversationId: null, rects: new Map() });
+
+  useLayoutEffect(() => {
+    const container = messagesScrollRef.current;
+    if (!container || !activeId || isLoadingMessages) {
+      seenAvatarPositionsRef.current = { conversationId: null, rects: new Map() };
+      return;
+    }
+
+    const containerRect = container.getBoundingClientRect();
+    const elements = Array.from(
+      container.querySelectorAll<HTMLElement>("[data-seen-avatar-id]"),
+    );
+    const nextRects = new Map<string, { top: number; left: number }>();
+    for (const element of elements) {
+      const readerId = element.dataset.seenAvatarId;
+      if (!readerId) continue;
+      const rect = element.getBoundingClientRect();
+      nextRects.set(readerId, {
+        top: rect.top - containerRect.top + container.scrollTop,
+        left: rect.left - containerRect.left + container.scrollLeft,
+      });
+    }
+
+    const previous = seenAvatarPositionsRef.current;
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (previous.conversationId === activeId && !reduceMotion) {
+      for (const element of elements) {
+        if (typeof element.animate !== "function") continue;
+        const readerId = element.dataset.seenAvatarId;
+        if (!readerId) continue;
+        const nextRect = nextRects.get(readerId);
+        const prevRect = previous.rects.get(readerId);
+        if (!nextRect) continue;
+
+        if (!prevRect) {
+          element.animate(
+            [
+              { opacity: 0, transform: "scale(0.65) translateY(-4px)" },
+              { opacity: 1, transform: "scale(1) translateY(0)" },
+            ],
+            { duration: 220, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+          );
+          continue;
+        }
+
+        const dx = prevRect.left - nextRect.left;
+        const dy = prevRect.top - nextRect.top;
+        if (Math.abs(dy) > 2 && Math.abs(dy) < 900) {
+          element.animate(
+            [
+              { transform: `translate3d(${dx}px, ${dy}px, 0)` },
+              { transform: "translate3d(0, 0, 0)" },
+            ],
+            { duration: 300, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+          );
+        }
+      }
+    }
+
+    seenAvatarPositionsRef.current = { conversationId: activeId, rects: nextRects };
+  }, [activeId, isLoadingMessages, messages, messagesScrollRef, seenUserIdsByMessageId]);
   useEffect(() => {
     const pendingSearchTarget = pendingSearchTargetRef.current;
     if (!pendingSearchTarget || activeId !== pendingSearchTarget.conversationId || isLoadingMessages) return;
@@ -687,7 +751,11 @@ export function ChatHome() {
   const {
     presenceByUserId,
     presenceSynced,
-  } = useOnlinePresence(currentUserId, presenceUserIds, currentProfile?.show_activity_status ?? false);
+  } = useOnlinePresence(
+    currentUserId,
+    presenceUserIds,
+    currentProfile ? currentProfile.show_activity_status !== false : false,
+  );
   const currentUserPresence = currentUserId ? presenceByUserId[currentUserId] ?? null : null;
   const activePeerPresence = activePeerId
     ? getPresenceForUser(presenceByUserId, presenceSynced, activePeerId)
@@ -1767,11 +1835,16 @@ export function ChatHome() {
                 title={`${translateCurrentUiText("Đã đọc bởi")} ${seenReaders.map((reader) => reader.display_name).join(", ")}`}
               >
                 {seenReaders.slice(0, 5).map((reader) => (
-                  <ProfileAvatar
-                    className="size-[18px] text-[7px] ring-1 ring-[var(--chat-canvas)]"
+                  <span
+                    className="inline-flex shrink-0"
+                    data-seen-avatar-id={reader.id}
                     key={reader.id}
-                    profile={reader}
-                  />
+                  >
+                    <ProfileAvatar
+                      className="size-[18px] text-[7px] ring-1 ring-[var(--chat-canvas)]"
+                      profile={reader}
+                    />
+                  </span>
                 ))}
                 {seenReaders.length > 5 ? (
                   <span className="grid size-[18px] place-items-center rounded-full bg-[var(--surface-elevated)] text-[8px] font-semibold tabular-nums text-[var(--foreground)] ring-1 ring-[var(--chat-canvas)]">
@@ -2603,15 +2676,13 @@ export function ChatHome() {
                     members={activeConversationView!.members}
                     profile={activeConversationView!.participant}
                   />
-                  {activePeerPresence && activePeerPresence.status !== "unknown" ? (
+                  {activeConversationView?.kind !== "group" && isPresenceVisibleStatus(activePeerPresence) ? (
                     <span
                       aria-hidden="true"
                       className={`absolute bottom-0 right-0 size-[14.4px] rounded-full border-2 border-[var(--surface-panel)] ${
                         activePeerPresence.status === "online"
                           ? "bg-[var(--presence-color)]"
-                          : activePeerPresence.status === "recent"
-                            ? "bg-[var(--presence-away)]"
-                            : "bg-[var(--presence-offline)]"
+                          : "bg-[var(--presence-away)]"
                       }`}
                     />
                   ) : null}
@@ -2621,18 +2692,13 @@ export function ChatHome() {
                   <Icon className="size-5" name="chat" />
                 </span>
               )}
-              <span className="min-w-0">
-                <span className="block truncate text-base font-semibold text-[var(--foreground)] sm:text-lg">
+              <span className="flex min-w-0 flex-col justify-center">
+                <span className="block truncate text-base font-semibold leading-snug text-[var(--foreground)] sm:text-lg">
                   {activeConversationView?.participant.display_name ?? translateCurrentUiText("Cuộc trò chuyện")}
                 </span>
-                {activeConversationView?.kind !== "group" && activeConversationView?.participant.username ? (
-                  <span className="mt-0.5 block truncate text-xs text-[var(--text-secondary)]">
-                    @{activeConversationView.participant.username}
-                  </span>
-                ) : null}
-                {activePeerPresence ? (
+                {activeConversationView?.kind !== "group" && isPresenceVisibleStatus(activePeerPresence) ? (
                   <PresenceLabel
-                    className={`mt-1 block truncate text-[10px] ${
+                    className={`mt-0.5 block truncate text-[11px] leading-tight ${
                       activePeerPresence.status === "recent"
                         ? "text-[var(--presence-away-text)]"
                         : "text-[var(--text-secondary)]"

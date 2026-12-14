@@ -23,7 +23,7 @@ import {
 } from "@/lib/chat/mute-and-notification";
 import type { ConversationPin } from "@/lib/chat/message-action-service";
 import { PresenceLabel } from "@/components/chat/shared/presence-label";
-import { getPresenceForUser, type UserPresence } from "@/lib/chat/presence";
+import { getPresenceForUser, isPresenceVisibleStatus, type UserPresence } from "@/lib/chat/presence";
 import { createClient } from "@/lib/supabase/client";
 import type { BlockStatus, ChatAttachment, ChatMessage, Conversation, ConversationPreferences, UserProfile } from "@/types/chat";
 import { LocalizedText } from "@/components/common/localized-text";
@@ -954,13 +954,11 @@ export function ConversationDetailsPanel({
             <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
               {isGroupDissolved ? `Nhóm đã giải tán · ${resolvedMemberCount} thành viên` : `${resolvedMemberCount} thành viên`}
             </p>
-          ) : directPeerPresence && directPeerPresence.status !== "unknown" ? (
+          ) : isPresenceVisibleStatus(directPeerPresence) ? (
             <PresenceLabel
               className="mt-0.5 text-xs text-[var(--text-secondary)]"
               presence={directPeerPresence}
             />
-          ) : conversation.participant.username ? (
-            <p className="mt-0.5 text-xs text-[var(--text-secondary)]">@{conversation.participant.username}</p>
           ) : null}
 
           <div className="mt-5 mb-[10px] flex gap-5">
@@ -1328,17 +1326,21 @@ export function ConversationDetailsPanel({
                   return (
                     <div className="flex min-w-0 items-center gap-3 rounded-xl px-2.5 py-1.5" key={member.id}>
                       <ProfileAvatar className="size-9 text-xs" profile={member} />
-                      <span className="min-w-0 flex-1">
+                      <span className="flex min-w-0 flex-1 flex-col justify-center">
                         <span className="block truncate text-sm font-medium text-[var(--foreground)]">{member.display_name}</span>
-                        <span className="mt-0.5 block truncate text-xs text-[var(--text-secondary)]">
-                          {isCreatorMember
-                            ? translateCurrentUiText("Trưởng nhóm")
-                            : isAdminMember
-                              ? translateCurrentUiText("Quản trị viên")
-                              : presence.status !== "unknown"
-                                ? <PresenceLabel presence={presence} showTitle />
-                                : translateCurrentUiText("Thành viên")}
-                        </span>
+                        {isCreatorMember ? (
+                          <span className="mt-0.5 block truncate text-xs text-[var(--text-secondary)]">
+                            {translateCurrentUiText("Trưởng nhóm")}
+                          </span>
+                        ) : isAdminMember ? (
+                          <span className="mt-0.5 block truncate text-xs text-[var(--text-secondary)]">
+                            {translateCurrentUiText("Quản trị viên")}
+                          </span>
+                        ) : isPresenceVisibleStatus(presence) ? (
+                          <span className="mt-0.5 block truncate text-xs text-[var(--text-secondary)]">
+                            <PresenceLabel presence={presence} showTitle />
+                          </span>
+                        ) : null}
                       </span>
                       {member.id === currentUserId ? (
                         <span className="shrink-0 text-xs text-[var(--text-secondary)]"><LocalizedText text={"Bạn"} /></span>

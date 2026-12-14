@@ -95,6 +95,20 @@ export async function updateConversationMute(
   return { error: null };
 }
 
+export function maxIsoTimestamp(...values: Array<string | null | undefined>): string | null {
+  let latest: string | null = null;
+  let latestMs = Number.NEGATIVE_INFINITY;
+  for (const value of values) {
+    if (typeof value !== "string" || !value) continue;
+    const parsed = Date.parse(value);
+    if (Number.isFinite(parsed) && parsed > latestMs) {
+      latestMs = parsed;
+      latest = value;
+    }
+  }
+  return latest;
+}
+
 export async function clearConversationForMe(
   supabase: SupabaseBrowserClient,
   conversationId: string,
@@ -105,7 +119,6 @@ export async function clearConversationForMe(
     .from("conversation_members")
     .update({
       cleared_at: clearedAt,
-      last_read_at: clearedAt,
     })
     .eq("conversation_id", conversationId)
     .eq("user_id", userId);
@@ -126,10 +139,16 @@ export async function loadDirectConversations(
   supabase: SupabaseBrowserClient,
   currentUserId: string,
 ): Promise<{ conversations: Conversation[]; error: boolean }> {
-  const membershipsResult = await supabase
-    .from("conversation_members")
-    .select("conversation_id, last_read_at, muted_until, cleared_at")
-    .eq("user_id", currentUserId);
+  const [membershipsResult, localCursorsResult] = await Promise.all([
+    supabase
+      .from("conversation_members")
+      .select("conversation_id, last_read_at, muted_until, cleared_at")
+      .eq("user_id", currentUserId),
+    supabase
+      .from("user_conversation_read_cursors")
+      .select("conversation_id, local_read_at")
+      .eq("user_id", currentUserId),
+  ]);
 
   let memberships = membershipsResult.data as Array<{
     conversation_id: string;
@@ -163,12 +182,31 @@ export async function loadDirectConversations(
   const lastReadAtByConversation = new Map(
     (memberships ?? []).map((row) => [row.conversation_id, row.last_read_at as string | null]),
   );
+  const localReadAtByConversation = new Map<string, string | null>(
+    !localCursorsResult.error && Array.isArray(localCursorsResult.data)
+      ? localCursorsResult.data.map((row) => [
+          row.conversation_id as string,
+          (row.local_read_at as string | null) ?? null,
+        ])
+      : [],
+  );
   const mutedUntilByConversation = new Map(
     (memberships ?? []).map((row) => [row.conversation_id, (row.muted_until as string | null) ?? null]),
   );
   const clearedAtByConversation = new Map(
     (memberships ?? []).map((row) => [row.conversation_id, (row.cleared_at as string | null) ?? null]),
   );
+  const effectiveReadAtByConversation = new Map<string, string | null>();
+  for (const conversationId of conversationIds) {
+    effectiveReadAtByConversation.set(
+      conversationId,
+      maxIsoTimestamp(
+        lastReadAtByConversation.get(conversationId) ?? null,
+        localReadAtByConversation.get(conversationId) ?? null,
+        clearedAtByConversation.get(conversationId) ?? null,
+      ),
+    );
+  }
 
   const conversationResult = await supabase
     .from("conversations")
@@ -220,10 +258,10 @@ export async function loadDirectConversations(
     .filter((row) => {
       const latestMessage = row.messages?.[0];
       if (!latestMessage) return false;
-      const lastReadAt = lastReadAtByConversation.get(row.id) ?? null;
+      const effectiveReadAt = effectiveReadAtByConversation.get(row.id) ?? null;
       return !(
-        lastReadAt &&
-        Date.parse(lastReadAt) >= Date.parse(latestMessage.created_at)
+        effectiveReadAt &&
+        Date.parse(effectiveReadAt) >= Date.parse(latestMessage.created_at)
       );
     })
     .map((row) => row.id);
@@ -252,7 +290,7 @@ export async function loadDirectConversations(
           supabase,
           conversationId,
           currentUserId,
-          lastReadAtByConversation.get(conversationId) ?? null,
+          effectiveReadAtByConversation.get(conversationId) ?? null,
         );
         return [conversationId, result.error ? 0 : result.count] as const;
       }));

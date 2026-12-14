@@ -299,11 +299,53 @@ export async function fetchDeliveredMessageIds(
   };
 }
 
+async function getAuthenticatedReadMarkerUserId(
+  supabase: SupabaseBrowserClient,
+  expectedUserId: string,
+) {
+  const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+  let user = sessionData.session?.user ?? null;
+  if (!user && !sessionError) {
+    const { data: authData } = await supabase.auth.getUser();
+    user = authData.user ?? null;
+  }
+  if (!user) return null;
+  if (user.id !== expectedUserId && process.env.NODE_ENV === "development") {
+    console.warn("[chat] read marker used the current Supabase user instead of stale chat state");
+  }
+  return user.id;
+}
+
+function isMissingRpcError(error: { code?: string | null; message?: string | null } | null) {
+  if (!error) return false;
+  if (error.code === "42883" || error.code === "PGRST202") return true;
+  return (error.message ?? "").toLowerCase().includes("get_visible_read_markers");
+}
+
 export async function fetchConversationReadStates(
   supabase: SupabaseBrowserClient,
   conversationId: string,
   currentUserId: string,
 ) {
+  const rpcResult = await supabase.rpc("get_visible_read_markers", {
+    p_conversation_id: conversationId,
+  });
+
+  if (!rpcResult.error && Array.isArray(rpcResult.data)) {
+    const readAtByUserId: Record<string, string | null> = {};
+    for (const row of rpcResult.data as Array<{ user_id?: unknown; last_read_at?: unknown }>) {
+      if (typeof row.user_id === "string" && row.user_id !== currentUserId) {
+        readAtByUserId[row.user_id] =
+          typeof row.last_read_at === "string" ? row.last_read_at : null;
+      }
+    }
+    return { readAtByUserId, error: null };
+  }
+
+  if (rpcResult.error && !isMissingRpcError(rpcResult.error)) {
+    return { readAtByUserId: {} as Record<string, string | null>, error: rpcResult.error };
+  }
+
   const { data, error } = await supabase
     .from("conversation_members")
     .select("user_id, last_read_at")
@@ -332,17 +374,8 @@ export async function markConversationRead(
   readAt: string,
 ) {
   try {
-    const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
-    let user = sessionData.session?.user ?? null;
-    if (!user && !sessionError) {
-      const { data: authData } = await supabase.auth.getUser();
-      user = authData.user ?? null;
-    }
-    if (!user) return;
-    const authenticatedUserId = user.id;
-    if (authenticatedUserId !== userId && process.env.NODE_ENV === "development") {
-      console.warn("[chat] read marker used the current Supabase user instead of stale chat state");
-    }
+    const authenticatedUserId = await getAuthenticatedReadMarkerUserId(supabase, userId);
+    if (!authenticatedUserId) return;
     const { error } = await supabase
       .from("conversation_members")
       .update({ last_read_at: readAt })
@@ -355,6 +388,41 @@ export async function markConversationRead(
   } catch (error) {
     if (process.env.NODE_ENV === "development") {
       console.error(`[chat] failed to update read marker: ${describeSupabaseError(error)}`);
+    }
+  }
+}
+
+export async function markConversationLocalRead(
+  supabase: SupabaseBrowserClient,
+  conversationId: string,
+  userId: string,
+  readAt: string,
+) {
+  try {
+    const authenticatedUserId = await getAuthenticatedReadMarkerUserId(supabase, userId);
+    if (!authenticatedUserId) return;
+    const { error } = await supabase
+      .from("user_conversation_read_cursors")
+      .upsert(
+        {
+          user_id: authenticatedUserId,
+          conversation_id: conversationId,
+          local_read_at: readAt,
+        },
+        { onConflict: "user_id,conversation_id" },
+      );
+
+    if (
+      error &&
+      error.code !== "42P01" &&
+      error.code !== "PGRST205" &&
+      process.env.NODE_ENV === "development"
+    ) {
+      console.error(`[chat] failed to update local read cursor: ${describeSupabaseError(error)}`);
+    }
+  } catch (error) {
+    if (process.env.NODE_ENV === "development") {
+      console.error(`[chat] failed to update local read cursor: ${describeSupabaseError(error)}`);
     }
   }
 }

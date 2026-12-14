@@ -165,7 +165,7 @@ export function AccountMenu({
             <div className="mb-1 flex min-w-0 items-center gap-3 border-b border-[var(--border-subtle)] px-3 py-3">
               <span className="relative shrink-0">
                 {profile ? <ProfileAvatar className="size-11 text-sm" profile={profile} /> : <span aria-hidden="true" className="block size-11 rounded-full bg-[var(--surface-panel)]" />}
-                {presence?.status === "online" ? <span aria-label={translateCurrentUiText("Đang hoạt động")} className="absolute bottom-0 right-0 size-3.5 rounded-full border-2 border-[var(--surface-elevated)] bg-[var(--status-success)]" /> : null}
+                {profile?.show_activity_status !== false && presence?.status === "online" ? <span aria-label={translateCurrentUiText("Đang hoạt động")} className="absolute bottom-0 right-0 size-3.5 rounded-full border-2 border-[var(--surface-elevated)] bg-[var(--status-success)]" /> : null}
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm font-semibold text-[var(--foreground)]">{profile?.display_name ?? translateCurrentUiText("Tài khoản")}</span>
