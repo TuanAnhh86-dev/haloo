@@ -94,6 +94,18 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   return <ThemeContext.Provider value={{ theme, resolvedTheme, setTheme }}>{children}</ThemeContext.Provider>;
 }
 
+export function syncAppThemeFromRemote(nextTheme: AppTheme) {
+  if (typeof window === "undefined") return;
+  sessionTheme = nextTheme;
+  applyTheme(nextTheme);
+  try {
+    window.localStorage.setItem(THEME_STORAGE_KEY, nextTheme);
+  } catch {
+    // Ignore storage errors in private mode.
+  }
+  for (const subscriber of themeSubscribers) subscriber();
+}
+
 export function useAppTheme() {
   const context = useContext(ThemeContext);
   if (!context) throw new Error("useAppTheme must be used within ThemeProvider");

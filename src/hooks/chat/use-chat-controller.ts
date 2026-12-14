@@ -74,8 +74,9 @@ import { PROFILE_UPDATED_EVENT, type ProfileUpdate } from "@/lib/auth/profile-ev
 import { saveChatAttachments } from "@/lib/chat/save-chat-attachments";
 import { getMessageReactions, replaceConversationReactions, updateMessageReactions } from "@/lib/chat/message-reaction-store";
 import { useAppSettings } from "@/hooks/use-app-settings";
+import { syncAppThemeFromRemote } from "@/components/theme/theme-provider";
 import { updateAppSettings } from "@/lib/chat/app-settings";
-import { loadUserPrivacySettings } from "@/lib/chat/privacy-settings";
+import { loadUserPrivacySettings, normalizeUserPrivacySettings } from "@/lib/chat/privacy-settings";
 import type { BlockStatus, ChatAttachment, ChatMessage, Conversation, RealtimeStatus, UserProfile } from "@/types/chat";
 
 export type IncomingMessageNotification = {
@@ -623,11 +624,64 @@ export function useChatController(options?: {
     const client = createClient();
     if (!client) return;
     let active = true;
-    void loadUserPrivacySettings(client, currentUserId).then(({ settings, error }) => {
-      if (!active || error) return;
-      updateAppSettings({ showReadReceipts: settings.show_read_receipts });
-    });
-    return () => { active = false; };
+
+    const applyPrivacySnapshot = (
+      row: ReturnType<typeof normalizeUserPrivacySettings>,
+      hasExtendedPreferences: boolean,
+    ) => {
+      const canEnableBrowserNotifications =
+        typeof window !== "undefined" &&
+        "Notification" in window &&
+        Notification.permission === "granted";
+
+      if (hasExtendedPreferences) {
+        updateAppSettings({
+          showReadReceipts: row.show_read_receipts,
+          language: row.language,
+          messageSoundEnabled: row.message_sound_enabled,
+          browserNotificationsEnabled:
+            row.browser_notifications_enabled && canEnableBrowserNotifications,
+        });
+        syncAppThemeFromRemote(row.theme_preference);
+      } else {
+        updateAppSettings({ showReadReceipts: row.show_read_receipts });
+      }
+    };
+
+    void loadUserPrivacySettings(client, currentUserId).then(
+      ({ settings, hasExtendedPreferences, error }) => {
+        if (!active || error) return;
+        applyPrivacySnapshot(settings, hasExtendedPreferences);
+      },
+    );
+
+    const privacyChannel = client
+      .channel(`user-privacy-settings:${currentUserId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "user_privacy_settings",
+          filter: `user_id=eq.${currentUserId}`,
+        },
+        (payload) => {
+          if (!active || payload.eventType === "DELETE") return;
+          const row = payload.new as Partial<Record<string, unknown>> | null;
+          if (!row) return;
+          const hasExtended =
+            typeof row.language === "string" ||
+            typeof row.theme_preference === "string" ||
+            typeof row.message_sound_enabled === "boolean";
+          applyPrivacySnapshot(normalizeUserPrivacySettings(row), hasExtended);
+        },
+      )
+      .subscribe();
+
+    return () => {
+      active = false;
+      void client.removeChannel(privacyChannel);
+    };
   }, [currentUserId]);
 
   useEffect(() => {

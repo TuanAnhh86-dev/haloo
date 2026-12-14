@@ -303,7 +303,7 @@ export function MessageActionMenu({
                 menuPlacement === "above"
                   ? `bottom-full mb-1.5 ${isOwn ? "origin-bottom-right" : "origin-bottom-left"}`
                   : `top-full mt-1.5 ${isOwn ? "origin-top-right" : "origin-top-left"}`
-              } z-50 min-w-[168px] w-max max-w-[min(14rem,calc(100vw-2rem))] overflow-y-auto rounded-xl border border-white/10 bg-[var(--surface-elevated)] p-1 shadow-xl`}
+              } z-50 min-w-[168px] w-max max-w-[min(14rem,calc(100vw-2rem))] overflow-y-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-1 shadow-xl`}
               role="menu"
               style={{ maxHeight: "var(--message-menu-max-height, 22rem)" }}
             >
@@ -329,7 +329,7 @@ export function MessageActionMenu({
             aria-expanded={isQuickReactionPickerOpen}
             aria-controls={`message-reactions-${message.id}`}
             data-tooltip={translateCurrentUiText("Bày tỏ cảm xúc")}
-            className={`relative grid size-10 shrink-0 place-items-center rounded-full border border-[var(--border-subtle)] bg-[#303030] text-[var(--text-secondary)] shadow-md transition duration-150 hover:scale-105 hover:border-white/20 hover:bg-[var(--surface-hover)] hover:text-white aria-pressed:text-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${reveal} ${isOpen ? "pointer-events-auto opacity-100" : ""}`}
+            className={`relative grid size-10 shrink-0 place-items-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] shadow-md transition duration-150 hover:scale-105 hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] aria-pressed:text-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${reveal} ${isOpen ? "pointer-events-auto opacity-100" : ""}`}
             ref={quickReactionButtonRef}
             onPointerDown={(event) => {
               if (event.button !== 0) return;
@@ -375,7 +375,7 @@ export function MessageActionMenu({
               {quickReactions.map((emoji, index) => (
                 <button
                   aria-label={`Thả ${emoji}`}
-                  className="chat-reaction-picker-choice grid size-9 shrink-0 place-items-center rounded-full transition-all duration-150 hover:-translate-y-0.5 hover:scale-125 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                  className="chat-reaction-picker-choice grid size-9 shrink-0 place-items-center rounded-full transition-all duration-150 hover:-translate-y-0.5 hover:scale-125 hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                   key={emoji}
                   onClick={() => {
                     setIsQuickReactionPickerOpen(false);
@@ -390,7 +390,7 @@ export function MessageActionMenu({
               <button
                 aria-expanded={pickerOpen}
                 aria-label={translateCurrentUiText("Thêm biểu cảm")}
-                className="grid size-9 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                className="grid size-9 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                 onClick={toggleEmojiPicker}
                 type="button"
               >
@@ -458,7 +458,7 @@ function ActionButton({
     <button
       aria-label={label}
       aria-expanded={ariaExpanded}
-      className="relative grid size-10 shrink-0 place-items-center rounded-full border border-[var(--border-subtle)] bg-[#303030] text-[var(--text-secondary)] shadow-md transition duration-150 hover:scale-105 hover:border-white/20 hover:bg-[var(--surface-hover)] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+      className="relative grid size-10 shrink-0 place-items-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] shadow-md transition duration-150 hover:scale-105 hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
       data-tooltip={label}
       onClick={onClick}
       type="button"
@@ -469,5 +469,5 @@ function ActionButton({
 }
 
 function Action({ label, onClick, disabled = false }: { label: string; onClick: () => void; disabled?: boolean }) {
-  return <button className="flex min-h-7 w-full items-center rounded-lg px-3 py-1.5 text-left text-[13px] leading-4 text-[var(--foreground)] transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50" disabled={disabled} onClick={onClick} role="menuitem" type="button">{label}</button>;
+  return <button className="flex min-h-7 w-full items-center rounded-lg px-3 py-1.5 text-left text-[13px] leading-4 text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50" disabled={disabled} onClick={onClick} role="menuitem" type="button">{label}</button>;
 }

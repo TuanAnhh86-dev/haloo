@@ -28,8 +28,8 @@ import { SelectedImageAttachment } from "@/components/chat/messages/selected-ima
 import { MessageForwardDialog } from "@/components/chat/messages/message-forward-dialog";
 import { isEmojiOnlyText, OpenMojiComposerInput, OpenMojiText } from "@/components/chat/messages/openmoji-text";
 import { CreateGroupDialog } from "@/components/chat/create-group-dialog";
+import { HalooCallProvider } from "@/components/call/call-provider";
 import { ConversationCall } from "@/components/chat/conversation-call";
-import { IncomingCallNotifier } from "@/components/chat/incoming-call-notifier";
 import { ConversationDetailsPanel } from "@/components/chat/conversation-details-panel";
 import { BrandMark } from "@/components/brand/brand-mark";
 import { AccountMenu } from "@/components/account/account-menu";
@@ -448,10 +448,11 @@ export function ChatHome() {
 
   const handleIncomingMessageNotification = useCallback((notification: IncomingMessageNotification) => {
     if (appSettings.messageSoundEnabled) playMessageNotificationChime();
-    const preview = "Tin nhắn mới";
+    if (!appSettings.browserNotificationsEnabled) return;
+
+    const preview = translateCurrentUiText("Tin nhắn mới");
 
     if (
-      appSettings.browserNotificationsEnabled &&
       typeof document !== "undefined" &&
       document.hidden &&
       "Notification" in window &&
@@ -1225,10 +1226,12 @@ export function ChatHome() {
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="text-[15px] font-semibold leading-snug text-[var(--foreground)]">
-                    {callTitle}
+                    <LocalizedText text={callTitle} />
                   </p>
                   {callDetail && !isMissedCall ? (
-                    <p className="mt-0.5 text-xs tabular-nums text-[var(--text-secondary)]">{callDetail}</p>
+                    <p className="mt-0.5 text-xs tabular-nums text-[var(--text-secondary)]">
+                      <LocalizedText text={callDetail} />
+                    </p>
                   ) : null}
                 </div>
               </div>
@@ -1238,7 +1241,7 @@ export function ChatHome() {
                 onClick={() => stableUiActions.handleCallBack(isVideoCall ? "video" : "audio")}
                 type="button"
               >
-                Gọi lại
+                <LocalizedText text={"Gọi lại"} />
               </button>
             </div>
           ) : (
@@ -1428,22 +1431,26 @@ export function ChatHome() {
                   }}
                 >
                   {message.recalled_at ? (
-                    <p className="text-sm italic text-white/75"><LocalizedText text={"Tin nhắn đã được thu hồi"} /></p>
+                    <p className={`text-sm italic ${isOwnMessage ? "text-white/80" : "text-[var(--text-secondary)]"}`}><LocalizedText text={"Tin nhắn đã được thu hồi"} /></p>
                   ) : (
                   <>
-                  {message.forwarded_from_message_id ? <p className="mb-1 text-[10px] italic text-white/70"><LocalizedText text={"Đã chuyển tiếp"} /></p> : null}
+                  {message.forwarded_from_message_id ? <p className={`mb-1 text-[10px] italic ${isOwnMessage ? "text-white/75" : "text-[var(--text-secondary)]"}`}><LocalizedText text={"Đã chuyển tiếp"} /></p> : null}
                   {replyMessage && !replyMessage.recalled_at ? (
                     <button
-                      className="mb-2 block max-w-full rounded-xl bg-black/15 px-3 py-2 text-left text-xs text-white/80 transition-colors hover:bg-black/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+                      className={`mb-2 block max-w-full rounded-xl px-3 py-2 text-left text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 ${
+                        isOwnMessage
+                          ? "bg-black/15 text-white/90 hover:bg-black/25 focus-visible:ring-white/60"
+                          : "bg-black/[0.06] text-[var(--foreground)] hover:bg-black/[0.1] focus-visible:ring-[var(--focus-ring)]"
+                      }`}
                       onClick={() => stableUiActions.navigateToMessage(replyMessage.id)}
                       type="button"
                     >
-                      <span className="block font-semibold">Trả lời tin nhắn</span>
-                      <span className="block truncate text-white/70">
+                      <span className="block font-semibold"><LocalizedText text={"Trả lời tin nhắn"} /></span>
+                      <span className={`block truncate ${isOwnMessage ? "text-white/75" : "text-[var(--text-secondary)]"}`}>
                         <OpenMojiText text={getReplyPreviewText(replyMessage)} />
                       </span>
                     </button>
-                  ) : message.reply_to_message_id ? <p className="mb-2 text-xs italic text-white/70"><LocalizedText text={"Tin nhắn gốc không còn hiển thị"} /></p> : null}
+                  ) : message.reply_to_message_id ? <p className={`mb-2 text-xs italic ${isOwnMessage ? "text-white/75" : "text-[var(--text-secondary)]"}`}><LocalizedText text={"Tin nhắn gốc không còn hiển thị"} /></p> : null}
                   {!hasAudioAttachment ? messageBody : null}
                   {folders.map(([folderName, folderFiles]) => (
                     <FolderAttachmentView
@@ -1507,7 +1514,7 @@ export function ChatHome() {
                                   <button
                                     aria-expanded={isAttachmentMenuOpen}
                                     aria-label={`Tùy chọn ${attachment.file_name}`}
-                                    className="grid size-8 shrink-0 place-items-center rounded-full text-white/75 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white md:hidden"
+                                    className="grid size-8 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] md:hidden"
                                     onClick={(event) => {
                                       event.stopPropagation();
                                       stableUiActions.setActiveMessageActionsId((current) =>
@@ -1706,7 +1713,7 @@ export function ChatHome() {
                       <span role="status"><LocalizedText text={"Chưa gửi được"} /></span>
                       <button
                         aria-label="Gửi lại tin nhắn"
-                        className="min-h-8 rounded-md px-2 font-semibold underline underline-offset-2 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                        className="min-h-8 rounded-md px-2 font-semibold underline underline-offset-2 hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                         onClick={() => stableUiActions.enqueueMessage(message)}
                         type="button"
                       >
@@ -2304,6 +2311,11 @@ export function ChatHome() {
   }
 
   return (
+    <HalooCallProvider
+      conversations={conversations}
+      currentProfile={currentProfile}
+      currentUserId={currentUserId}
+    >
     <main ref={chatRootRef} className={`chat-ui-scale h-dvh overflow-hidden bg-[var(--background)] text-[var(--foreground)] ${isResizingSidebar ? "select-none" : ""}`} style={{ "--chat-message-font-size": appSettings.messageFontSize === "small" ? "0.875rem" : appSettings.messageFontSize === "large" ? "1.125rem" : "1rem" } as CSSProperties}>
       <div className="chat-mobile-stage relative flex h-full min-w-0 w-full">
         <aside className={`${isSidebarCollapsed ? "hidden md:flex" : "hidden"} relative w-14 shrink-0 flex-col items-center justify-between border-r border-[var(--border-subtle)] bg-[var(--surface-panel)] py-4`}>
@@ -2460,7 +2472,7 @@ export function ChatHome() {
                       <p><LocalizedText text={conversationListError ?? ""} /></p>
                       {currentUserId ? (
                         <button
-                          className="mt-2 min-h-10 rounded-md px-2 text-sm font-medium text-[var(--foreground)] underline underline-offset-4 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                          className="mt-2 min-h-10 rounded-md px-2 text-sm font-medium text-[var(--foreground)] underline underline-offset-4 hover:text-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                           onClick={retryConversationLoad}
                           type="button"
                         >
@@ -2754,7 +2766,7 @@ export function ChatHome() {
                   <p><LocalizedText text={messageError ?? ""} /></p>
                   {isMessageLoadError ? (
                     <button
-                      className="mt-2 min-h-10 rounded-md px-2 text-sm font-medium text-[var(--foreground)] underline underline-offset-4 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                      className="mt-2 min-h-10 rounded-md px-2 text-sm font-medium text-[var(--foreground)] underline underline-offset-4 hover:text-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                       onClick={retryMessageLoad}
                       type="button"
                     >
@@ -2869,7 +2881,7 @@ export function ChatHome() {
                     <LocalizedText text={"Bạn không thể nhắn tin vào nhóm này nữa."} /></p>
                 </div>
                 <button
-                  className="flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-xl bg-[var(--status-error)] px-4 text-sm font-semibold text-white transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-55"
+                  className="flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#c62828] px-4 text-sm font-semibold text-white transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-55"
                   disabled={isLeavingDissolvedGroup}
                   onClick={() => {
                     setDissolvedLeaveError(null);
@@ -2908,14 +2920,14 @@ export function ChatHome() {
             ) : (
               <>
             {replyTarget ? (
-              <div className="mb-2 flex shrink-0 items-center gap-3 rounded-lg bg-[#292929] px-3 py-2">
+              <div className="mb-2 flex shrink-0 items-center gap-3 rounded-lg bg-[var(--surface-elevated)] px-3 py-2">
                 <button className="min-w-0 flex-1 text-left" onClick={() => navigateToMessage(replyTarget.id)} type="button">
-                  <span className="block text-xs font-medium text-[#c2c2c2]"><LocalizedText text={"Đang trả lời"} /></span>
-                  <span className="block truncate text-sm text-[#999999]">
+                  <span className="block text-xs font-medium text-[var(--foreground)]"><LocalizedText text={"Đang trả lời"} /></span>
+                  <span className="block truncate text-sm text-[var(--text-secondary)]">
                     <OpenMojiText text={getReplyPreviewText(replyTarget)} />
                   </span>
                 </button>
-                <button aria-label="Bỏ trả lời" className="grid size-8 shrink-0 place-items-center rounded-full text-[var(--text-muted)] hover:bg-white/[0.06] hover:text-[var(--text-secondary)]" onClick={() => setReplyTarget(null)} type="button"><LocalizedText text={"×"} /></button>
+                <button aria-label="Bỏ trả lời" className="grid size-8 shrink-0 place-items-center rounded-full text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]" onClick={() => setReplyTarget(null)} type="button"><LocalizedText text={"×"} /></button>
               </div>
             ) : null}
             {draftUrls.length > 0 ? (
@@ -3193,7 +3205,7 @@ export function ChatHome() {
                     aria-expanded={isComposerMenuOpen}
                     aria-haspopup="menu"
                     aria-label={translateCurrentUiText("Mở lệnh công việc")}
-                    className="grid size-10 place-items-center rounded-[16px] border border-white/20 bg-transparent text-[var(--composer-accent)] transition-colors hover:border-[var(--composer-accent)]/60 hover:bg-transparent hover:text-[var(--composer-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-11"
+                    className="grid size-10 place-items-center rounded-[16px] border border-[var(--border-subtle)] bg-transparent text-[var(--composer-accent)] transition-colors hover:border-[var(--composer-accent)]/60 hover:bg-transparent hover:text-[var(--composer-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-11"
                     disabled={!activeConversation}
                     onClick={() => {
                       setIsComposerMenuOpen((open) => !open);
@@ -3213,7 +3225,7 @@ export function ChatHome() {
                     >
                       {WORK_COMMAND_SAMPLES.map((command) => (
                         <button
-                          className="flex min-h-12 w-full flex-col justify-center rounded-lg px-3 text-left hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                          className="flex min-h-12 w-full flex-col justify-center rounded-lg px-3 text-left hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                           key={command.label}
                           onClick={() => {
                             const separator = draft && !draft.endsWith("\n") ? "\n" : "";
@@ -3277,7 +3289,7 @@ export function ChatHome() {
                       role="menu"
                     >
                       <button
-                        className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm text-[var(--foreground)] transition-colors hover:bg-white/[0.08]"
+                        className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)]"
                         onClick={() => {
                           setIsAttachmentMenuOpen(false);
                           documentFileInputRef.current?.click();
@@ -3294,7 +3306,7 @@ export function ChatHome() {
                         </div>
                       </button>
                       <button
-                        className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm text-[var(--foreground)] transition-colors hover:bg-white/[0.08]"
+                        className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)]"
                         onClick={() => {
                           setIsAttachmentMenuOpen(false);
                           folderFileInputRef.current?.click();
@@ -3329,7 +3341,7 @@ export function ChatHome() {
                   ref={emojiPickerButtonRef}
                   aria-expanded={isEmojiPickerOpen}
                   aria-label={translateCurrentUiText("Chọn biểu tượng cảm xúc")}
-                  className="relative mb-0.5 order-2 grid size-9 shrink-0 place-items-center rounded-full text-[var(--composer-accent)] transition-colors hover:bg-white/10 hover:text-[var(--composer-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                  className="relative mb-0.5 order-2 grid size-9 shrink-0 place-items-center rounded-full text-[var(--composer-accent)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--composer-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                   data-tooltip={translateCurrentUiText("Chọn biểu tượng cảm xúc")}
                   disabled={!activeConversation}
                   onClick={() => {
@@ -3388,7 +3400,7 @@ export function ChatHome() {
                       </span>
                       <button
                         aria-label={`Bỏ thư mục ${folderName}`}
-                        className="min-h-8 rounded-md px-2 text-xs text-[var(--text-secondary)] hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                        className="min-h-8 rounded-md px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                         onClick={() => removeSelectedFolder(folderName)}
                         type="button"
                       >
@@ -3415,7 +3427,7 @@ export function ChatHome() {
                           {attachment.local_send_state === "failed" ? (
                             <button
                               aria-label={`Thử lại tải ${attachment.relative_path ?? attachment.file_name}`}
-                              className="shrink-0 rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-medium text-white hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                              className="shrink-0 rounded bg-[var(--surface-hover)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--foreground)] hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                               onClick={() => retryStagedAttachment(attachment.id)}
                               type="button"
                             >
@@ -3424,7 +3436,7 @@ export function ChatHome() {
                           ) : null}
                           <button
                             aria-label={`Bỏ ${attachment.relative_path ?? attachment.file_name}`}
-                            className="grid size-7 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                            className="grid size-7 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                             onClick={() => removeSelectedFile(attachment.id)}
                             type="button"
                           >
@@ -3514,7 +3526,7 @@ export function ChatHome() {
                     {attachment.local_send_state === "failed" ? (
                       <button
                         aria-label={`Thử lại tải ${attachment.file_name}`}
-                        className="shrink-0 rounded-md bg-white/10 px-2 py-1 text-[11px] font-medium text-[var(--foreground)] hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                        className="shrink-0 rounded-md bg-[var(--surface-hover)] px-2 py-1 text-[11px] font-medium text-[var(--foreground)] hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                         onClick={() => retryStagedAttachment(attachment.id)}
                         type="button"
                       >
@@ -3523,7 +3535,7 @@ export function ChatHome() {
                     ) : null}
                     <button
                       aria-label={`Bỏ ${attachment.file_name}`}
-                      className="grid size-8 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                      className="grid size-8 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                       onClick={() => removeSelectedFile(attachment.id)}
                       type="button"
                     >
@@ -3865,7 +3877,6 @@ export function ChatHome() {
           </section>
         </div>
       ) : null}
-      <IncomingCallNotifier conversations={conversations} currentUserId={currentUserId} />
       {incomingToast ? (
         <div
           aria-live="polite"
@@ -3909,5 +3920,6 @@ export function ChatHome() {
         </div>
       ) : null}
     </main>
+    </HalooCallProvider>
   );
 }

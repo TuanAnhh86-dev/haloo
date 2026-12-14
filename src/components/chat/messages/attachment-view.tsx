@@ -1234,7 +1234,7 @@ export function ChatAttachmentView({
             : "Tệp đã được thu hồi";
     if (compact) {
       return (
-        <div className="flex min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-xs italic text-white/60">
+        <div className="flex min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-xs italic text-[var(--text-secondary)]">
           <span className="truncate">{recalledLabel}</span>
         </div>
       );
@@ -1273,33 +1273,33 @@ export function ChatAttachmentView({
             {preview}
           </button>
         ) : (
-          <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-md bg-white/5">{preview}</span>
+          <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-md bg-[var(--surface-elevated)]">{preview}</span>
         )}
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-xs text-white/90" title={attachment.relative_path ?? attachment.file_name}>{attachment.relative_path ?? attachment.file_name}</span>
+          <span className="block truncate text-xs text-[var(--foreground)]" title={attachment.relative_path ?? attachment.file_name}>{attachment.relative_path ?? attachment.file_name}</span>
           <span
-            className={`block truncate text-[10px] ${attachment.local_send_state === "failed" ? "text-[var(--status-error)]" : "text-white/55"}`}
+            className={`block truncate text-[10px] ${attachment.local_send_state === "failed" ? "text-[var(--status-error)]" : "text-[var(--text-secondary)]"}`}
             title={attachment.local_error}
           >
             {isPending ? uploadStatus : formatFileSize(attachment.file_size)}
           </span>
           {showUploadProgressBar ? (
-            <span aria-hidden="true" className="mt-1 block h-1 overflow-hidden rounded-full bg-black/35">
-              <span className="block h-full rounded-full bg-white/85 transition-[width]" style={{ width: `${uploadProgress}%` }} />
+            <span aria-hidden="true" className="mt-1 block h-1 overflow-hidden rounded-full bg-black/25">
+              <span className="block h-full rounded-full bg-[var(--accent)] transition-[width]" style={{ width: `${uploadProgress}%` }} />
             </span>
           ) : null}
         </span>
         {canRetryFailedAttachment ? (
           <button
             aria-label={`Thử lại tải ${attachment.file_name}`}
-            className="shrink-0 rounded-full bg-white/15 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            className="shrink-0 rounded-full bg-[var(--surface-elevated)] px-2.5 py-1 text-[11px] font-medium text-[var(--foreground)] hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
             onClick={() => onRetryAttachment?.(attachment)}
             type="button"
           >
             Thử lại
           </button>
         ) : (
-          <button aria-label={`Tải xuống ${attachment.file_name}`} className="grid size-8 shrink-0 place-items-center rounded-full text-white/65 hover:bg-white/10 hover:text-white disabled:opacity-40" disabled={isDownloading || isPending || !attachment.storage_path} onClick={() => void downloadAttachment()} type="button">
+          <button aria-label={`Tải xuống ${attachment.file_name}`} className="grid size-8 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] disabled:opacity-40" disabled={isDownloading || isPending || !attachment.storage_path} onClick={() => void downloadAttachment()} type="button">
             {isDownloading ? "…" : <Icon className="size-4" name="download" />}
           </button>
         )}
@@ -1372,7 +1372,7 @@ export function ChatAttachmentView({
             </div>
           ) : null}
         </div>
-        <div className={`flex items-center justify-between gap-3 text-xs text-white/80 ${hideImageFileName ? "absolute bottom-1 right-1 rounded-full bg-black/65 p-0.5" : "px-2.5 py-1.5"}`}>
+        <div className={`flex items-center justify-between gap-3 text-xs ${hideImageFileName ? "absolute bottom-1 right-1 rounded-full bg-black/65 p-0.5 text-white/90" : "px-2.5 py-1.5 text-[var(--text-secondary)]"}`}>
           {!hideImageFileName ? <span className="min-w-0 truncate">{attachment.file_name}</span> : null}
           <span className="flex shrink-0 items-center gap-2">
             {downloadError ? <span className="text-[var(--status-error)]" role="alert">Lỗi tải</span> : null}
@@ -1384,7 +1384,7 @@ export function ChatAttachmentView({
             {!hideImageFileName && canRetryFailedAttachment ? (
               <button
                 aria-label={`Thử lại tải ${attachment.file_name}`}
-                className="rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-medium text-white hover:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                className="rounded-full bg-[var(--surface-elevated)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--foreground)] hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                 onClick={() => onRetryAttachment?.(attachment)}
                 type="button"
               >
@@ -1393,7 +1393,11 @@ export function ChatAttachmentView({
             ) : null}
             <button
               aria-label={`Tải xuống ${attachment.file_name}`}
-              className="grid size-8 place-items-center rounded-full text-white/80 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:opacity-50"
+              className={`grid size-8 place-items-center rounded-full transition-colors focus-visible:outline-none disabled:opacity-50 ${
+                hideImageFileName
+                  ? "text-white/90 hover:bg-white/15 hover:text-white focus-visible:ring-2 focus-visible:ring-white"
+                  : "text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+              }`}
               disabled={isDownloading || isPending || !attachment.storage_path}
               onClick={() => void downloadAttachment()}
               type="button"
@@ -1871,23 +1875,23 @@ export function ChatAttachmentView({
   }
 
   return (
-    <div className="flex w-[min(18rem,68vw)] min-w-0 items-center gap-3 rounded-xl border border-white/10 bg-black/10 px-3 py-2.5">
+    <div className="flex w-[min(18rem,68vw)] min-w-0 items-center gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 py-2.5 text-[var(--foreground)] shadow-sm">
       <AttachmentFileBadge
         className="size-10 rounded-lg text-[10px]"
         fileName={attachment.file_name}
         mimeType={attachment.mime_type}
       />
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm font-medium text-white">{attachment.file_name}</span>
+        <span className="block truncate text-sm font-medium text-[var(--foreground)]">{attachment.file_name}</span>
         <span
-          className={`mt-0.5 block text-xs ${attachment.local_send_state === "failed" ? "text-[var(--status-error)]" : "text-white/70"}`}
+          className={`mt-0.5 block text-xs ${attachment.local_send_state === "failed" ? "text-[var(--status-error)]" : "text-[var(--text-secondary)]"}`}
           title={attachment.local_error}
         >
           {isPending ? uploadStatus : formatFileSize(attachment.file_size)}
         </span>
         {showUploadProgressBar ? (
-          <span aria-hidden="true" className="mt-1.5 block h-1 overflow-hidden rounded-full bg-black/35">
-            <span className="block h-full rounded-full bg-white/85 transition-[width]" style={{ width: `${uploadProgress}%` }} />
+          <span aria-hidden="true" className="mt-1.5 block h-1 overflow-hidden rounded-full bg-black/25">
+            <span className="block h-full rounded-full bg-[var(--accent)] transition-[width]" style={{ width: `${uploadProgress}%` }} />
           </span>
         ) : null}
         {downloadError ? (
@@ -1898,7 +1902,7 @@ export function ChatAttachmentView({
         {canRetryFailedAttachment ? (
           <button
             aria-label={`Thử lại tải ${attachment.file_name}`}
-            className="rounded-lg bg-white/15 px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            className="rounded-lg bg-[var(--surface-elevated)] px-2.5 py-1 text-xs font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
             onClick={() => onRetryAttachment?.(attachment)}
             type="button"
           >
@@ -1907,7 +1911,7 @@ export function ChatAttachmentView({
         ) : (
           <button
             aria-label={`Tải xuống ${attachment.file_name}`}
-            className="grid size-9 shrink-0 place-items-center rounded-full text-white/80 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:opacity-60"
+            className="grid size-9 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
             disabled={isDownloading || isPending || !attachment.storage_path}
             onClick={() => void downloadAttachment()}
             type="button"
@@ -2013,7 +2017,7 @@ export function FolderAttachmentView({
   }
 
   return (
-    <section className="w-[min(24rem,72vw)] overflow-hidden rounded-xl border border-white/10 bg-black/10" aria-label={`Thư mục ${folderName}`}>
+    <section className="w-[min(24rem,72vw)] overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--foreground)] shadow-sm" aria-label={`Thư mục ${folderName}`}>
       <button
         aria-expanded={isExpanded}
         onDoubleClick={(event) => {
@@ -2023,7 +2027,7 @@ export function FolderAttachmentView({
           folderClickTimerRef.current = null;
           onDoubleClickFolder?.();
         }}
-        className="flex w-full items-center gap-3 p-3 text-left transition-colors hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+        className="flex w-full items-center gap-3 p-3 text-left transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
         onClick={() => {
           if (folderClickTimerRef.current !== null) window.clearTimeout(folderClickTimerRef.current);
           folderClickTimerRef.current = window.setTimeout(() => {
@@ -2033,19 +2037,19 @@ export function FolderAttachmentView({
         }}
         type="button"
       >
-        <span aria-hidden="true" className="attachment-folder-badge grid size-11 shrink-0 place-items-center rounded-xl ring-1 ring-white/10">
+        <span aria-hidden="true" className="attachment-folder-badge grid size-11 shrink-0 place-items-center rounded-xl ring-1 ring-[var(--border-subtle)]">
           <Icon className="size-5" name="folder" />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-semibold text-white">{folderName}</span>
-          <span className="block text-xs text-white/70">
+          <span className="block truncate text-sm font-semibold text-[var(--foreground)]">{folderName}</span>
+          <span className="block text-xs text-[var(--text-secondary)]">
             {attachments.length} tệp · {formatFileSize(totalSize)}
           </span>
         </span>
-        <span className="rounded-md bg-white/5 px-2.5 py-1.5 text-xs font-medium text-white/80">{isExpanded ? "Thu gọn" : "Xem tệp"}</span>
+        <span className="rounded-md bg-[var(--surface-elevated)] px-2.5 py-1.5 text-xs font-medium text-[var(--foreground)]">{isExpanded ? "Thu gọn" : "Xem tệp"}</span>
       </button>
       {!isExpanded ? (
-        <div className="space-y-1 border-t border-white/10 px-3 py-2" aria-label={translateCurrentUiText("Một số tệp trong thư mục")}>
+        <div className="space-y-1 border-t border-[var(--border-subtle)] px-3 py-2" aria-label={translateCurrentUiText("Một số tệp trong thư mục")}>
           {attachments.slice(0, 3).map((attachment) => (
             <div className="flex min-w-0 items-center gap-2 rounded-md px-1 py-1" key={attachment.id}>
               <AttachmentFileBadge
@@ -2053,31 +2057,31 @@ export function FolderAttachmentView({
                 fileName={attachment.file_name}
                 mimeType={attachment.mime_type}
               />
-              <span className="min-w-0 flex-1 truncate text-xs text-white/80" title={attachment.relative_path ?? attachment.file_name}>
+              <span className="min-w-0 flex-1 truncate text-xs text-[var(--foreground)]" title={attachment.relative_path ?? attachment.file_name}>
                 {attachment.relative_path ?? attachment.file_name}
               </span>
-              <span className="shrink-0 text-[10px] tabular-nums text-white/50">{formatFileSize(attachment.file_size)}</span>
+              <span className="shrink-0 text-[10px] tabular-nums text-[var(--text-secondary)]">{formatFileSize(attachment.file_size)}</span>
             </div>
           ))}
-          {attachments.length > 3 ? <p className="px-1 pt-0.5 text-[10px] text-white/50"><LocalizedText text={"Và "} />{attachments.length - 3} <LocalizedText text={"tệp khác"} /></p> : null}
+          {attachments.length > 3 ? <p className="px-1 pt-0.5 text-[10px] text-[var(--text-secondary)]"><LocalizedText text={"Và "} />{attachments.length - 3} <LocalizedText text={"tệp khác"} /></p> : null}
         </div>
       ) : null}
       {sendState === "sending" ? (
         <div className="px-3 pb-2" aria-live="polite" role="status">
-          <div className="mb-1 flex justify-between text-[10px] text-white/70">
+          <div className="mb-1 flex justify-between text-[10px] text-[var(--text-secondary)]">
             <span><LocalizedText text={"Đã tải "} />{uploadedCount}/{attachments.length} tệp</span>
             <span>{Math.floor((uploadedCount / Math.max(attachments.length, 1)) * 100)}%</span>
           </div>
-          <div className="h-1 overflow-hidden rounded-full bg-black/30">
+          <div className="h-1 overflow-hidden rounded-full bg-black/25">
             <div
-              className="h-full rounded-full bg-white/80 transition-[width]"
+              className="h-full rounded-full bg-[var(--accent)] transition-[width]"
               style={{ width: `${(uploadedCount / Math.max(attachments.length, 1)) * 100}%` }}
             />
           </div>
         </div>
       ) : null}
-      <div className="flex items-center justify-between gap-2 border-t border-white/10 px-3 py-2">
-        <span className="min-w-0 truncate text-[10px] text-white/60">
+      <div className="flex items-center justify-between gap-2 border-t border-[var(--border-subtle)] px-3 py-2">
+        <span className="min-w-0 truncate text-[10px] text-[var(--text-secondary)]">
           {sendState === "sending"
             ? `Đang gửi ${uploadedCount}/${attachments.length} tệp`
             : sendState === "failed"
@@ -2087,7 +2091,7 @@ export function FolderAttachmentView({
               : translateCurrentUiText("Thư mục đã gửi")}
         </span>
         <button
-          className="shrink-0 rounded-md px-2 py-1 text-xs font-medium text-white/85 hover:bg-white/10 disabled:opacity-50"
+          className="shrink-0 rounded-md px-2 py-1 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--surface-elevated)] disabled:opacity-50"
           disabled={isPending || isDownloadingZip}
           onClick={() => void downloadZip()}
           type="button"
@@ -2097,7 +2101,7 @@ export function FolderAttachmentView({
       </div>
       {downloadError ? <p className="px-3 pb-2 text-xs text-[var(--status-error)]" role="alert"><LocalizedText text={downloadError ?? ""} /></p> : null}
       {isExpanded ? (
-        <div className="max-h-72 space-y-2 overflow-y-auto border-t border-white/10 p-2" role="list" aria-label={`Tệp trong ${folderName}`}>
+        <div className="max-h-72 space-y-2 overflow-y-auto border-t border-[var(--border-subtle)] p-2" role="list" aria-label={`Tệp trong ${folderName}`}>
           {attachments.map((attachment) => (
             <div className="rounded-lg bg-black/10 p-1" key={attachment.id} role="listitem">
               <p className="truncate px-2 py-1 text-[10px] text-white/60" title={attachment.relative_path ?? attachment.file_name}>

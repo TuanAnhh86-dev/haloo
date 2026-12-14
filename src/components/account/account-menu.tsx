@@ -159,10 +159,10 @@ export function AccountMenu({
           <button aria-label={translateCurrentUiText("Đóng menu hồ sơ")} className="fixed inset-0 z-40 cursor-default" onClick={() => { setIsOpen(false); setIsSwitchListOpen(false); }} tabIndex={-1} type="button" />
           <div
             aria-label={translateCurrentUiText("Menu tài khoản")}
-            className="account-menu-popover absolute bottom-[calc(100%+0.5rem)] left-0 z-50 w-[min(23rem,calc(100vw-1rem))] rounded-2xl border border-white/10 bg-[var(--surface-elevated)] p-2 shadow-2xl"
+            className="account-menu-popover absolute bottom-[calc(100%+0.5rem)] left-0 z-50 w-[min(23rem,calc(100vw-1rem))] rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-2 shadow-2xl"
             role="menu"
           >
-            <div className="mb-1 flex min-w-0 items-center gap-3 border-b border-white/10 px-3 py-3">
+            <div className="mb-1 flex min-w-0 items-center gap-3 border-b border-[var(--border-subtle)] px-3 py-3">
               <span className="relative shrink-0">
                 {profile ? <ProfileAvatar className="size-11 text-sm" profile={profile} /> : <span aria-hidden="true" className="block size-11 rounded-full bg-[var(--surface-panel)]" />}
                 {presence?.status === "online" ? <span aria-label={translateCurrentUiText("Đang hoạt động")} className="absolute bottom-0 right-0 size-3.5 rounded-full border-2 border-[var(--surface-elevated)] bg-[var(--status-success)]" /> : null}
@@ -175,7 +175,7 @@ export function AccountMenu({
             <button
               aria-expanded={isSwitchListOpen}
               aria-controls="account-switcher-list"
-              className="flex min-h-16 w-full items-center gap-3 rounded-xl px-3 text-left text-sm text-[var(--foreground)] transition-colors hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+              className="flex min-h-16 w-full items-center gap-3 rounded-xl px-3 text-left text-sm text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
               onClick={() => {
                 const nextOpen = !isSwitchListOpen;
                 setIsSwitchListOpen(nextOpen);
@@ -257,7 +257,7 @@ export function AccountMenu({
             </div>
 
             <button
-              className="flex min-h-12 w-full items-center gap-3 rounded-lg px-3 text-left text-sm text-[var(--foreground)] transition-colors hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+              className="flex min-h-12 w-full items-center gap-3 rounded-lg px-3 text-left text-sm text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
               onClick={() => { setIsOpen(false); setIsProfileOpen(true); }}
               role="menuitem"
               type="button"
@@ -266,7 +266,7 @@ export function AccountMenu({
               <span><LocalizedText text={"Thông tin cá nhân"} /></span>
             </button>
             <button
-              className="flex min-h-12 w-full items-center gap-3 rounded-lg px-3 text-left text-sm text-[var(--foreground)] transition-colors hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+              className="flex min-h-12 w-full items-center gap-3 rounded-lg px-3 text-left text-sm text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
               onClick={() => { setIsOpen(false); setIsSettingsOpen(true); }}
               role="menuitem"
               type="button"

@@ -3,6 +3,7 @@
 import { useCallback, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { Icon } from "@/components/chat/shared/chat-icons";
+import { useOptionalHalooCall } from "@/lib/call/call-context";
 import { startHalooCall, type CallMedia } from "@/lib/chat/call-launcher";
 import { createClient } from "@/lib/supabase/client";
 import type { UserProfile } from "@/types/chat";
@@ -25,10 +26,23 @@ export function ConversationCall({
 }) {
   const router = useRouter();
   const client = useMemo(() => createClient(), []);
+  const callContext = useOptionalHalooCall();
 
   const startCall = useCallback(
-    (media: CallMedia) =>
-      startHalooCall({
+    (media: CallMedia) => {
+      if (callContext) {
+        return callContext.startCall({
+          client,
+          conversationId,
+          isGroup,
+          currentUserId,
+          currentUserProfile,
+          participant,
+          members,
+          media,
+        });
+      }
+      return startHalooCall({
         client,
         router,
         conversationId,
@@ -38,8 +52,10 @@ export function ConversationCall({
         participant,
         members,
         media,
-      }),
+      });
+    },
     [
+      callContext,
       client,
       conversationId,
       currentUserId,

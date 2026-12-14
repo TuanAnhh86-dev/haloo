@@ -9,6 +9,7 @@ import { useAnimatedClose } from "@/hooks/use-animated-close";
 import { loadBlockedUsers, unblockUserAccount, type BlockRecord } from "@/lib/chat/block-service";
 import { describeSupabaseError } from "@/lib/chat/chat-utils";
 import { updateAppSettings } from "@/lib/chat/app-settings";
+import { playMessageNotificationChime } from "@/lib/chat/mute-and-notification";
 import { publishProfileUpdate } from "@/lib/auth/profile-events";
 import {
   DEFAULT_USER_PRIVACY_SETTINGS,
@@ -55,6 +56,8 @@ const settingsTranslations = {
     allowCalls: "Cho phép gọi điện",
     whoCanCall: "Ai được gọi điện cho bạn",
     friendsAndContacted: "Bạn bè và người lạ từng liên hệ",
+    nobody: "Không ai",
+    blockedOnLabel: "Đã chặn ngày ",
     contactedDefinition: "Người lạ từng liên hệ là người bạn đã chủ động nhắn tin trước đó.",
     blockedMessages: "Chặn tin nhắn",
     blockedList: "Danh sách chặn",
@@ -82,7 +85,7 @@ const settingsTranslations = {
     on: "Bật",
     off: "Tắt",
     notificationUnsupported: "Trình duyệt không hỗ trợ thông báo.",
-    notificationDenied: "Quyền thông báo đã bị chặn trong trình duyệt.",
+    notificationDenied: "Quyền thông báo đang bị trình duyệt chặn. Hãy bấm biểu tượng ổ khóa cạnh thanh địa chỉ để cho phép thông báo cho trang này.",
     notificationEnabled: "Thông báo trình duyệt đang bật.",
     notificationPrompt: "Chọn Bật để cấp quyền thông báo cho Haloo.",
     soundTitle: "Âm thanh thông báo",
@@ -130,6 +133,8 @@ const settingsTranslations = {
     allowCalls: "Allow calls",
     whoCanCall: "Who can call you",
     friendsAndContacted: "Friends and people you have contacted",
+    nobody: "No one",
+    blockedOnLabel: "Blocked on ",
     contactedDefinition: "Previously contacted people are users you have messaged first.",
     blockedMessages: "Message blocking",
     blockedList: "Blocked list",
@@ -157,7 +162,7 @@ const settingsTranslations = {
     on: "On",
     off: "Off",
     notificationUnsupported: "This browser does not support notifications.",
-    notificationDenied: "Notifications are blocked in your browser settings.",
+    notificationDenied: "Notifications are blocked in your browser settings. Click the lock icon next to the address bar to allow notifications for this site.",
     notificationEnabled: "Browser notifications are on.",
     notificationPrompt: "Choose On to allow notifications from Haloo.",
     soundTitle: "Notification sound",
@@ -471,16 +476,29 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
     setIsSavingActivityStatus(false);
   }
 
+  async function syncExtendedPreference<K extends keyof UserPrivacySettings>(
+    key: K,
+    value: UserPrivacySettings[K],
+  ) {
+    setPrivacy((current) => ({ ...current, [key]: value }));
+    if (!currentUserId) return;
+    const client = createClient();
+    if (!client) return;
+    await saveUserPrivacySettings(client, currentUserId, { [key]: value });
+  }
+
   async function toggleBrowserNotifications(enabled: boolean) {
     setFeedback(null);
     if (!enabled) {
       updateAppSettings({ browserNotificationsEnabled: false });
+      void syncExtendedPreference("browser_notifications_enabled", false);
       return;
     }
     if (!("Notification" in window)) {
       setNotificationPermission("unsupported");
       setFeedback(t("notificationUnsupported"));
       updateAppSettings({ browserNotificationsEnabled: false });
+      void syncExtendedPreference("browser_notifications_enabled", false);
       return;
     }
     let permission: NotificationPermission;
@@ -490,16 +508,19 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         : Notification.permission;
     } catch {
       updateAppSettings({ browserNotificationsEnabled: false });
+      void syncExtendedPreference("browser_notifications_enabled", false);
       setFeedback(t("notificationDenied"));
       return;
     }
     setNotificationPermission(permission);
     if (permission !== "granted") {
       updateAppSettings({ browserNotificationsEnabled: false });
+      void syncExtendedPreference("browser_notifications_enabled", false);
       setFeedback(permission === "denied" ? t("notificationDenied") : t("notificationPrompt"));
       return;
     }
     updateAppSettings({ browserNotificationsEnabled: true });
+    void syncExtendedPreference("browser_notifications_enabled", true);
     setFeedback(t("notificationEnabled"));
   }
 
@@ -526,7 +547,11 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
           <SettingRow description={t("languageDescription")} title={t("changeLanguage")}>
             <SelectControl
               label={t("languageLabel")}
-              onChange={(value) => updateAppSettings({ language: value === "en" ? "en" : "vi" })}
+              onChange={(value) => {
+                const nextLang = value === "en" ? "en" : "vi";
+                updateAppSettings({ language: nextLang });
+                void syncExtendedPreference("language", nextLang);
+              }}
               options={[{ value: "vi", label: t("vietnamese") }, { value: "en", label: t("english") }]}
               value={settings.language}
             />
@@ -553,7 +578,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
           </SettingRow>
           <p className="border-t border-[var(--border-subtle)] pt-3 text-xs leading-5 text-[var(--text-secondary)]">{t("friendsDefinition")}</p>
           <SettingRow description={t("whoCanCall")} title={t("allowCalls")}>
-            <SelectControl disabled={isLoadingPrivacy || busySetting !== null} label={t("allowCalls")} onChange={(value) => void savePrivacy("call_policy", value as UserPrivacySettings["call_policy"])} options={[{ value: "everyone", label: t("everyone") }, { value: "friends", label: t("friends") }, { value: "known", label: t("friendsAndContacted") }]} value={privacy.call_policy} />
+            <SelectControl disabled={isLoadingPrivacy || busySetting !== null} label={t("allowCalls")} onChange={(value) => void savePrivacy("call_policy", value as UserPrivacySettings["call_policy"])} options={[{ value: "everyone", label: t("everyone") }, { value: "friends", label: t("friends") }, { value: "known", label: t("friendsAndContacted") }, { value: "nobody", label: t("nobody") }]} value={privacy.call_policy} />
           </SettingRow>
           <p className="border-t border-[var(--border-subtle)] pt-3 text-xs leading-5 text-[var(--text-secondary)]">{t("contactedDefinition")}</p>
         </SettingCard>
@@ -576,7 +601,16 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
                       {profile ? <ProfileAvatar className="size-9 shrink-0 text-xs" profile={profile} /> : <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)]"><Icon className="size-4" name="account" /></span>}
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-medium">{profile?.display_name ?? t("accountUnavailable")}</p>
-                        {profile?.username ? <p className="truncate text-xs text-[var(--text-secondary)]">@{profile.username}</p> : null}
+                        <p className="truncate text-xs text-[var(--text-secondary)]">
+                          {[
+                            profile?.username ? `@${profile.username}` : null,
+                            record.created_at
+                              ? `${t("blockedOnLabel")}${new Date(record.created_at).toLocaleDateString(settings.language === "en" ? "en-US" : "vi-VN")}`
+                              : null,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </p>
                       </div>
                       <button className="min-h-9 shrink-0 rounded-lg px-3 text-xs font-semibold text-[var(--accent)] transition-colors hover:bg-[var(--accent)]/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-50" disabled={unblockingId !== null} onClick={() => void unblock(profile, record)} type="button">{unblockingId === record.blocked_id ? t("unblocking") : t("unblock")}</button>
                     </div>
@@ -616,7 +650,17 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
                 ["light", t("light")], ["dark", t("dark")], ["system", t("system")],
               ] as [AppTheme, string][]).map(([value, label]) => (
                 <label className={`cursor-pointer rounded-2xl border p-2.5 transition-colors focus-within:ring-2 focus-within:ring-[var(--focus-ring)] ${theme === value ? "border-[var(--accent)] bg-[var(--accent)]/5" : "border-[var(--border-subtle)] hover:bg-[var(--surface-elevated)]"}`} key={value}>
-                  <input checked={theme === value} className="sr-only" name="app-theme" onChange={() => setTheme(value)} type="radio" value={value} />
+                  <input
+                    checked={theme === value}
+                    className="sr-only"
+                    name="app-theme"
+                    onChange={() => {
+                      setTheme(value);
+                      void syncExtendedPreference("theme_preference", value);
+                    }}
+                    type="radio"
+                    value={value}
+                  />
                   <ThemePreview theme={value} />
                   <span className="mt-3 flex items-center justify-center gap-2 text-sm font-medium">
                     <span aria-hidden="true" className={`grid size-[18px] place-items-center rounded-full border ${theme === value ? "border-[var(--accent)]" : "border-[var(--text-muted)]"}`}>{theme === value ? <span className="size-2.5 rounded-full bg-[var(--accent)]" /> : null}</span>
@@ -658,7 +702,15 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         <h4 className="mb-3 text-base font-semibold">{t("soundTitle")}</h4>
         <SettingCard>
           <SettingRow description={t("soundDescription")} title={t("soundLabel")}>
-            <SettingSwitch checked={settings.messageSoundEnabled} label={t("soundLabel")} onChange={(checked) => updateAppSettings({ messageSoundEnabled: checked })} />
+            <SettingSwitch
+              checked={settings.messageSoundEnabled}
+              label={t("soundLabel")}
+              onChange={(checked) => {
+                updateAppSettings({ messageSoundEnabled: checked });
+                void syncExtendedPreference("message_sound_enabled", checked);
+                if (checked) playMessageNotificationChime();
+              }}
+            />
           </SettingRow>
         </SettingCard>
       </div>
