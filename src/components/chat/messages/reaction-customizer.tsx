@@ -115,7 +115,7 @@ export function ReactionCustomizer({
         />
       </label>
 
-      <div aria-label="Kết quả emoji" className="mt-2 min-h-0 flex-1 overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-2" role="grid">
+      <div aria-label={translateCurrentUiText("Kết quả emoji")} className="mt-2 min-h-0 flex-1 overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-2" role="grid">
         {filteredEmojis.length ? (
           <div className="grid grid-cols-6 gap-1 sm:grid-cols-8">
             {filteredEmojis.map((entry) => {
@@ -140,7 +140,7 @@ export function ReactionCustomizer({
         )}
       </div>
       <p aria-live="polite" className="mt-2 min-h-4 text-[10px] text-[var(--text-secondary)]">
-        {error ?? (isSaving ? "Đang đồng bộ cài đặt…" : "Đã đồng bộ trên tài khoản của bạn.")}
+        {error ?? translateCurrentUiText(isSaving ? "Đang đồng bộ cài đặt…" : "Đã đồng bộ trên tài khoản của bạn.")}
       </p>
     </section>
   );

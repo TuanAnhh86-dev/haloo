@@ -14,8 +14,10 @@ import {
   type KeyboardEvent,
   type SyntheticEvent,
 } from "react";
+import { useAppSettings } from "@/hooks/use-app-settings";
 import { EMOJI_CATALOG } from "@/lib/chat/reaction-emoji-catalog";
 import { getOpenMojiCode, normalizeEmoji } from "@/lib/chat/openmoji";
+import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
 
 const catalogByEmoji = new Map(
   EMOJI_CATALOG.map((entry) => [normalizeEmoji(entry.emoji), entry]),
@@ -180,6 +182,7 @@ export const OpenMojiComposerInput = forwardRef<
   { draft, disabled, sendOnEnter = true, onDraftChange, onEscape, onPasteFiles, onDropFiles },
   forwardedRef,
 ) {
+  useAppSettings();
   const localRef = useRef<HTMLDivElement | null>(null);
   const isComposingRef = useRef(false);
 
@@ -290,12 +293,12 @@ export const OpenMojiComposerInput = forwardRef<
   return (
     <div
       ref={setElement}
-      aria-label="Soạn tin nhắn"
+      aria-label={translateCurrentUiText("Soạn tin nhắn")}
       aria-multiline="true"
-      aria-placeholder="Tin nhắn..."
+      aria-placeholder={translateCurrentUiText("Tin nhắn...")}
       className="max-h-32 min-h-10 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words bg-transparent px-2 py-2.5 text-base leading-5 text-[var(--foreground)] outline-none empty:before:content-[attr(data-placeholder)] empty:before:text-[var(--text-secondary)] sm:px-2.5"
       contentEditable={!disabled}
-      data-placeholder="Tin nhắn..."
+      data-placeholder={translateCurrentUiText("Tin nhắn...")}
       onCompositionEnd={handleCompositionEnd}
       onCompositionStart={() => {
         isComposingRef.current = true;

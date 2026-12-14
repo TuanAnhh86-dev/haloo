@@ -70,7 +70,7 @@ export function MessageReactionList({
           {
             id: item.user_id,
             username: null,
-            display_name: item.profile?.display_name ?? "Người dùng Haloo",
+            display_name: item.profile?.display_name ?? translateCurrentUiText("Người dùng Haloo"),
             avatar_url: item.profile?.avatar_url ?? null,
           },
         ])).values()];
@@ -124,7 +124,7 @@ export function MessageReactionList({
                           <ProfileAvatar className="size-8 text-xs" profile={person} />
                           <span className="min-w-0 flex-1 truncate text-sm text-[var(--foreground)]">{person.display_name}</span>
                           {person.id === currentUserId ? (
-                            <span className="text-xs text-[var(--text-muted)]">Bạn</span>
+                            <span className="text-xs text-[var(--text-muted)]"><LocalizedText text={"Bạn"} /></span>
                           ) : null}
                         </div>
                       ))}

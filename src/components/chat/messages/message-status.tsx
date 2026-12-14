@@ -1,3 +1,5 @@
+import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
+
 export function MessageDeliveryIcon({
   delivered,
   className = "text-white",
@@ -7,7 +9,7 @@ export function MessageDeliveryIcon({
 }) {
   return (
     <svg
-      aria-label={delivered ? "Đã nhận" : "Đã gửi"}
+      aria-label={translateCurrentUiText(delivered ? "Đã nhận" : "Đã gửi")}
       className={`size-[19px] shrink-0 ${className}`}
       fill="none"
       role="img"

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/chat/shared/chat-icons";
 import { isVideoAttachment, useAttachmentUrl } from "@/components/chat/messages/attachment-view";
+import { useAppSettings } from "@/hooks/use-app-settings";
 import { formatMediaDuration } from "@/lib/chat/chat-utils";
 import { getCloudinaryVideoUrls } from "@/lib/chat/cloudinary";
 import type { ChatAttachment } from "@/types/chat";
@@ -18,13 +19,27 @@ type MediaFilter = "all" | "image" | "video";
 
 const MEDIA_PAGE_SIZE = 18;
 
-function formatMonthGroupTitle(dateValue: string, currentYear: number): { key: string; title: string } {
+function formatMonthGroupTitle(
+  dateValue: string,
+  currentYear: number,
+  language: "vi" | "en",
+): { key: string; title: string } {
   const parsed = new Date(dateValue);
   if (Number.isNaN(parsed.getTime())) {
-    return { key: "unknown", title: "Gần đây" };
+    return { key: "unknown", title: language === "en" ? "Recent" : "Gần đây" };
   }
   const year = parsed.getFullYear();
   const month = parsed.getMonth() + 1;
+  if (language === "en") {
+    const label = new Intl.DateTimeFormat("en-US", {
+      month: "long",
+      ...(year !== currentYear ? { year: "numeric" } : {}),
+    }).format(parsed);
+    return {
+      key: `${year}-${String(month).padStart(2, "0")}`,
+      title: label,
+    };
+  }
   return {
     key: `${year}-${String(month).padStart(2, "0")}`,
     title: year === currentYear ? `Tháng ${month}` : `Tháng ${month} năm ${year}`,
@@ -48,7 +63,7 @@ function SharedMediaTile({
 
   return (
     <button
-      aria-label={isVideo ? `Xem video ${attachment.file_name}` : `Xem ảnh ${attachment.file_name}`}
+      aria-label={isVideo ? `${translateCurrentUiText("Xem video")} ${attachment.file_name}` : `${translateCurrentUiText("Xem ảnh")} ${attachment.file_name}`}
       className="group relative aspect-square w-full overflow-hidden rounded-lg bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
       onClick={() => onSelect(item)}
       title={attachment.file_name}
@@ -119,6 +134,7 @@ export function SharedMediaGallery({
     [items],
   );
 
+  const appSettings = useAppSettings();
   const [filter, setFilter] = useState<MediaFilter>(() =>
     imageCount === 0 && videoCount > 0 ? "video" : "image",
   );
@@ -177,7 +193,7 @@ export function SharedMediaGallery({
     const groupByKey = new Map<string, { key: string; title: string; items: SharedMediaItem[] }>();
     for (const item of visibleItems) {
       const timestamp = item.attachment.created_at ?? item.createdAt;
-      const { key, title } = formatMonthGroupTitle(timestamp, currentYear);
+      const { key, title } = formatMonthGroupTitle(timestamp, currentYear, appSettings.language);
       let group = groupByKey.get(key);
       if (!group) {
         group = { key, title, items: [] };
@@ -187,7 +203,7 @@ export function SharedMediaGallery({
       group.items.push(item);
     }
     return groups;
-  }, [visibleItems]);
+  }, [appSettings.language, visibleItems]);
 
   function toggleFilter(target: "image" | "video") {
     setVisibleCount(MEDIA_PAGE_SIZE);
@@ -208,7 +224,7 @@ export function SharedMediaGallery({
           onClick={() => toggleFilter("image")}
           type="button"
         >
-          Ảnh{imageCount > 0 ? ` (${imageCount})` : ""}
+          {translateCurrentUiText("Ảnh")}{imageCount > 0 ? ` (${imageCount})` : ""}
         </button>
         <button
           aria-pressed={filter === "video"}
@@ -220,7 +236,7 @@ export function SharedMediaGallery({
           onClick={() => toggleFilter("video")}
           type="button"
         >
-          Video{videoCount > 0 ? ` (${videoCount})` : ""}
+          {translateCurrentUiText("Video")}{videoCount > 0 ? ` (${videoCount})` : ""}
         </button>
       </div>
 
@@ -249,7 +265,7 @@ export function SharedMediaGallery({
           {hasMore ? (
             <div className="flex items-center justify-center py-2" ref={sentinelRef}>
               <span
-                aria-label={isLoadingMore ? "Đang tải thêm phương tiện" : "Cuộn để xem thêm"}
+                aria-label={translateCurrentUiText(isLoadingMore ? "Đang tải thêm phương tiện" : "Cuộn để xem thêm")}
                 className="inline-flex items-center gap-1.5 text-[var(--text-secondary)]"
                 role="status"
               >

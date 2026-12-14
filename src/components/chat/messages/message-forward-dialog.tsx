@@ -49,7 +49,7 @@ export function MessageForwardDialog({
     }}>
       <section aria-labelledby="forward-dialog-title" aria-modal="true" className="flex max-h-[min(42rem,90dvh)] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] shadow-xl" data-motion-closing={isClosing || undefined} role="dialog">
         <header className="flex items-center justify-between border-b border-[var(--border-subtle)] px-5 py-4">
-          <h2 className="text-base font-semibold text-[var(--foreground)]" id="forward-dialog-title">Chuyển tiếp tin nhắn</h2>
+          <h2 className="text-base font-semibold text-[var(--foreground)]" id="forward-dialog-title"><LocalizedText text={"Chuyển tiếp tin nhắn"} /></h2>
           <button aria-label={translateCurrentUiText("Đóng")} className="grid size-9 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)]" disabled={busy} onClick={closeWithAnimation} type="button"><LocalizedText text={"×"} /></button>
         </header>
         <div className="p-4">
@@ -61,9 +61,9 @@ export function MessageForwardDialog({
                   att.file_name.toLowerCase().startsWith("tin-nhan-thoai-"),
               );
               const preview = isVoice
-                ? "Tin nhắn thoại"
+                ? translateCurrentUiText("Tin nhắn thoại")
                 : message.attachments?.length
-                  ? `Tệp đính kèm · ${message.attachments.length} tệp`
+                  ? `${translateCurrentUiText("Tệp đính kèm")} · ${message.attachments.length} ${translateCurrentUiText("tệp")}`
                   : message.body;
               return (
                 <p className="truncate" key={message.id}>
@@ -99,8 +99,8 @@ export function MessageForwardDialog({
         </div>
         {error ? <p className="px-5 pb-2 text-xs text-[var(--status-error)]" role="alert"><LocalizedText text={error ?? ""} /></p> : null}
         <footer className="flex justify-end gap-2 border-t border-[var(--border-subtle)] p-4">
-          <button className="min-h-10 rounded-lg px-4 text-sm text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)]" disabled={busy} onClick={closeWithAnimation} type="button">Hủy</button>
-          <button className="min-h-10 rounded-lg bg-[var(--accent-strong)] px-4 text-sm font-semibold text-white disabled:opacity-50" disabled={busy || selected.length === 0} onClick={() => onForward(selected)} type="button">{busy ? translateCurrentUiText("Đang chuyển tiếp…") : `Chuyển tiếp${selected.length ? ` (${selected.length})` : ""}`}</button>
+          <button className="min-h-10 rounded-lg px-4 text-sm text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)]" disabled={busy} onClick={closeWithAnimation} type="button"><LocalizedText text={"Hủy"} /></button>
+          <button className="min-h-10 rounded-lg bg-[var(--accent-strong)] px-4 text-sm font-semibold text-white disabled:opacity-50" disabled={busy || selected.length === 0} onClick={() => onForward(selected)} type="button">{busy ? translateCurrentUiText("Đang chuyển tiếp…") : `${translateCurrentUiText("Chuyển tiếp")}${selected.length ? ` (${selected.length})` : ""}`}</button>
         </footer>
       </section>
     </div>

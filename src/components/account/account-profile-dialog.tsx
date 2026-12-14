@@ -359,13 +359,13 @@ export function AccountProfileDialog({
                 </label>
 
                 <div className="flex justify-end gap-2 border-t border-[var(--border-subtle)] pt-4">
-                  <button className="min-h-10 rounded-xl px-4 text-sm text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)]" onClick={() => setIsEditing(false)} type="button">Hủy</button>
+                  <button className="min-h-10 rounded-xl px-4 text-sm text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)]" onClick={() => setIsEditing(false)} type="button"><LocalizedText text={"Hủy"} /></button>
                   <button className="min-h-10 rounded-xl bg-[var(--accent)] px-5 text-sm font-semibold text-white shadow-sm transition hover:opacity-90 disabled:opacity-50" disabled={busy || detailsHaveErrors} type="submit">{busy ? translateCurrentUiText("Đang lưu…") : translateCurrentUiText("Lưu thay đổi")}</button>
                 </div>
               </form>
             ) : (
               <dl className="divide-y divide-[var(--border-subtle)]">
-                <Detail label="Tiểu sử" value={details.bio || loadingLabel} />
+                <Detail label={translateCurrentUiText("Tiểu sử")} value={details.bio || loadingLabel} />
                 <Detail label="Email" value={email || loadingLabel} />
                 <Detail label={translateCurrentUiText("Giới tính")} value={details.gender || loadingLabel} />
                 <Detail label={translateCurrentUiText("Ngày sinh")} value={dateLabel} />

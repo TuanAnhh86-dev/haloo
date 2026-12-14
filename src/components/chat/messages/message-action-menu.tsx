@@ -295,7 +295,7 @@ export function MessageActionMenu({
           </ActionButton>
           {isOpen ? (
             <div
-              aria-label={isAttachmentScope ? "Thao tác tệp đính kèm" : "Thao tác tin nhắn"}
+              aria-label={translateCurrentUiText(isAttachmentScope ? "Thao tác tệp đính kèm" : "Thao tác tin nhắn")}
               data-message-action-menu="true"
               className={`chat-action-menu-open absolute ${
                 isOwn ? "right-0" : "left-0"
@@ -324,7 +324,7 @@ export function MessageActionMenu({
           <button
             data-message-quick-reaction="true"
             data-message-hover-control="true"
-            aria-label={currentUserReaction ? `Cảm xúc của bạn: ${quickButtonEmoji}; nhấn giữ để đổi` : "Thả cảm xúc; nhấn giữ để chọn"}
+            aria-label={currentUserReaction ? `${translateCurrentUiText("Cảm xúc của bạn")}: ${quickButtonEmoji}; ${translateCurrentUiText("nhấn giữ để đổi")}` : translateCurrentUiText("Thả cảm xúc; nhấn giữ để chọn")}
             aria-pressed={Boolean(currentUserReaction)}
             aria-expanded={isQuickReactionPickerOpen}
             aria-controls={`message-reactions-${message.id}`}
@@ -454,12 +454,13 @@ function ActionButton({
   onClick: () => void;
   ariaExpanded?: boolean;
 }) {
+  const translatedLabel = translateCurrentUiText(label);
   return (
     <button
-      aria-label={label}
+      aria-label={translatedLabel}
       aria-expanded={ariaExpanded}
       className="relative grid size-10 shrink-0 place-items-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] shadow-md transition duration-150 hover:scale-105 hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-      data-tooltip={label}
+      data-tooltip={translatedLabel}
       onClick={onClick}
       type="button"
     >
@@ -469,5 +470,5 @@ function ActionButton({
 }
 
 function Action({ label, onClick, disabled = false }: { label: string; onClick: () => void; disabled?: boolean }) {
-  return <button className="flex min-h-7 w-full items-center rounded-lg px-3 py-1.5 text-left text-[13px] leading-4 text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50" disabled={disabled} onClick={onClick} role="menuitem" type="button">{label}</button>;
+  return <button className="flex min-h-7 w-full items-center rounded-lg px-3 py-1.5 text-left text-[13px] leading-4 text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50" disabled={disabled} onClick={onClick} role="menuitem" type="button">{translateCurrentUiText(label)}</button>;
 }

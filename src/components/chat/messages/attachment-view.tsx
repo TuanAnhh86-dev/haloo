@@ -950,7 +950,7 @@ export function VideoAttachmentPlayer({
           </div>
           <div className="flex shrink-0 items-center gap-1">
             <button
-              aria-label={isMuted || volume === 0 ? "Bật âm thanh" : "Tắt âm thanh"}
+              aria-label={translateCurrentUiText(isMuted || volume === 0 ? "Bật âm thanh" : "Tắt âm thanh")}
               className="grid size-7 shrink-0 place-items-center rounded-full hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
               data-static-button="true"
               onClick={toggleMute}
@@ -990,7 +990,7 @@ export function VideoAttachmentPlayer({
               </div>
             </div>
             <button
-              aria-label={isFullscreen ? "Thu nhỏ video" : "Phóng to toàn màn hình"}
+              aria-label={translateCurrentUiText(isFullscreen ? "Thu nhỏ video" : "Phóng to toàn màn hình")}
               className="grid size-7 shrink-0 place-items-center rounded-full hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
               data-static-button="true"
               onClick={toggleFullscreen}
@@ -1170,14 +1170,14 @@ export function ChatAttachmentView({
     attachment.local_send_state === "uploading"
       ? attachment.local_upload_phase === "preparing"
         ? attachment.file_kind === "image"
-          ? `Đang nén ảnh${uploadProgressSuffix}…`
-          : `Đang tối ưu video${uploadProgressSuffix}…`
-        : `Đang tải lên${uploadProgressSuffix}…`
+          ? `${translateCurrentUiText("Đang nén ảnh")}${uploadProgressSuffix}…`
+          : `${translateCurrentUiText("Đang tối ưu video")}${uploadProgressSuffix}…`
+        : `${translateCurrentUiText("Đang tải lên")}${uploadProgressSuffix}…`
       : attachment.local_send_state === "uploaded"
-        ? "Đã tải lên"
+        ? translateCurrentUiText("Đã tải lên")
         : attachment.local_send_state === "failed"
-          ? "Tải lên thất bại"
-          : "Đang chờ tải lên";
+          ? translateCurrentUiText("Tải lên thất bại")
+          : translateCurrentUiText("Đang chờ tải lên");
   const canRetryFailedAttachment =
     isPending && attachment.local_send_state === "failed" && Boolean(onRetryAttachment);
   const showUploadProgressBar =
@@ -1224,14 +1224,15 @@ export function ChatAttachmentView({
   }
 
   if (isRecalled) {
-    const recalledLabel =
+    const recalledLabel = translateCurrentUiText(
       attachment.file_kind === "image"
         ? "Ảnh đã được thu hồi"
         : isActuallyVideo
           ? "Video đã được thu hồi"
           : isAudio
             ? "Tin nhắn thoại đã được thu hồi"
-            : "Tệp đã được thu hồi";
+            : "Tệp đã được thu hồi",
+    );
     if (compact) {
       return (
         <div className="flex min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-xs italic text-[var(--text-secondary)]">
@@ -1703,7 +1704,7 @@ export function ChatAttachmentView({
               src={resolvedAudioSrc}
             />
             <button
-              aria-label={isAudioPlaying ? "Tạm dừng tin nhắn thoại" : "Phát tin nhắn thoại"}
+              aria-label={translateCurrentUiText(isAudioPlaying ? "Tạm dừng tin nhắn thoại" : "Phát tin nhắn thoại")}
               className="grid size-8 shrink-0 place-items-center rounded-full bg-transparent text-white transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
               data-static-button="true"
               onClick={() => {
@@ -1739,7 +1740,7 @@ export function ChatAttachmentView({
               aria-valuetext={
                 hasAudioMetadata
                   ? `${formatMediaDuration(audioCurrentTime)} / ${formatMediaDuration(audioDuration)}`
-                  : "Đang tải thời lượng"
+                  : translateCurrentUiText("Đang tải thời lượng")
               }
               className={`group/wave touch-none flex h-7 ${fillWidth ? "min-w-0 flex-1" : "min-w-[112px] sm:min-w-[136px]"} cursor-pointer items-center justify-between gap-[2px] rounded-full px-1 py-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/85`}
               onKeyDown={(event) => {
@@ -2046,7 +2047,7 @@ export function FolderAttachmentView({
             {attachments.length} tệp · {formatFileSize(totalSize)}
           </span>
         </span>
-        <span className="rounded-md bg-[var(--surface-elevated)] px-2.5 py-1.5 text-xs font-medium text-[var(--foreground)]">{isExpanded ? "Thu gọn" : "Xem tệp"}</span>
+        <span className="rounded-md bg-[var(--surface-elevated)] px-2.5 py-1.5 text-xs font-medium text-[var(--foreground)]">{translateCurrentUiText(isExpanded ? "Thu gọn" : "Xem tệp")}</span>
       </button>
       {!isExpanded ? (
         <div className="space-y-1 border-t border-[var(--border-subtle)] px-3 py-2" aria-label={translateCurrentUiText("Một số tệp trong thư mục")}>
@@ -2179,22 +2180,22 @@ export function SelectedVideoAttachment({
         <div className="absolute right-1.5 top-1.5 z-10 flex items-center gap-1">
           {onOpenPreview && url ? (
             <button
-              aria-label={`Mở rộng ${attachment.file_name}`}
+              aria-label={`${translateCurrentUiText("Mở rộng")} ${attachment.file_name}`}
               className="grid size-7 place-items-center rounded-full bg-black/75 text-white transition-colors hover:bg-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
               data-static-button="true"
               onClick={() => onOpenPreview(attachment)}
-              title="Xem chi tiết video"
+              title={translateCurrentUiText("Xem chi tiết video")}
               type="button"
             >
               <Icon className="size-3.5" name="maximize" />
             </button>
           ) : null}
           <button
-            aria-label={`Bỏ ${attachment.file_name}`}
+            aria-label={`${translateCurrentUiText("Bỏ")} ${attachment.file_name}`}
             className="grid size-7 place-items-center rounded-full bg-black/75 text-sm text-white transition-colors hover:bg-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
             data-static-button="true"
             onClick={onRemove}
-            title="Bỏ video"
+            title={translateCurrentUiText("Bỏ video")}
             type="button"
           >
             <LocalizedText text={"×"} /></button>
@@ -2871,7 +2872,7 @@ export function AttachmentLightbox({
               <Icon className="size-4" name="download" />
             </button>
             <button
-              aria-label="Hủy chỉnh sửa"
+              aria-label={translateCurrentUiText("Hủy chỉnh sửa")}
               className="h-8 rounded-full px-3 text-xs font-medium text-white/85 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
               onClick={() => {
                 cancelTextDraft();
@@ -2880,10 +2881,10 @@ export function AttachmentLightbox({
               }}
               type="button"
             >
-              Hủy
+              <LocalizedText text={"Hủy"} />
             </button>
             <button
-              aria-label={isSendingEditedImage ? "Đang gửi ảnh đã chỉnh sửa" : "Gửi ảnh đã chỉnh sửa"}
+              aria-label={translateCurrentUiText(isSendingEditedImage ? "Đang gửi ảnh đã chỉnh sửa" : "Gửi ảnh đã chỉnh sửa")}
               className="flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-[var(--accent)] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-wait disabled:opacity-50"
               disabled={!onSendEditedImage || isSendingEditedImage || !url}
               onClick={() => void resendEditedImage()}
@@ -2891,49 +2892,49 @@ export function AttachmentLightbox({
               type="button"
             >
               <Icon className="size-3.5" name="send" />
-              <span>{isSendingEditedImage ? translateCurrentUiText("Đang gửi…") : "Gửi"}</span>
+              <span>{translateCurrentUiText(isSendingEditedImage ? "Đang gửi…" : "Gửi")}</span>
             </button>
           </div>
         ) : (
           <div className="flex shrink-0 items-center gap-1 rounded-full border border-white/15 bg-[#202020] p-1">
             {!isCurrentVideo ? (
               <button
-                aria-label="Chỉnh sửa ảnh"
+                aria-label={translateCurrentUiText("Chỉnh sửa ảnh")}
                 className="grid size-9 place-items-center rounded-full text-white/80 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 disabled:cursor-not-allowed disabled:opacity-50"
-                data-tooltip="Chỉnh sửa"
+                data-tooltip={translateCurrentUiText("Chỉnh sửa")}
                 disabled={!url}
                 onClick={() => {
                   setIsEditing(true);
                   setPendingConfirmAction(null);
                   setEditError(null);
                 }}
-                title="Chỉnh sửa"
+                title={translateCurrentUiText("Chỉnh sửa")}
                 type="button"
               >
                 <Icon className="size-4" name="compose" />
               </button>
             ) : null}
             <button
-              aria-label={isCurrentVideo ? "Tải xuống video" : "Tải xuống ảnh"}
+              aria-label={translateCurrentUiText(isCurrentVideo ? "Tải xuống video" : "Tải xuống ảnh")}
               className="grid size-9 place-items-center rounded-full text-white/80 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 disabled:cursor-not-allowed disabled:opacity-50"
-              data-tooltip="Tải xuống"
+              data-tooltip={translateCurrentUiText("Tải xuống")}
               disabled={!url}
               onClick={handleDownloadCurrent}
-              title="Tải xuống"
+              title={translateCurrentUiText("Tải xuống")}
               type="button"
             >
               <Icon className="size-4" name="download" />
             </button>
             {onForward ? (
               <button
-                aria-label={isCurrentVideo ? "Chuyển tiếp video" : "Chuyển tiếp ảnh"}
+                aria-label={translateCurrentUiText(isCurrentVideo ? "Chuyển tiếp video" : "Chuyển tiếp ảnh")}
                 className="grid size-9 place-items-center rounded-full text-white/80 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 disabled:opacity-50"
-                data-tooltip="Chuyển tiếp"
+                data-tooltip={translateCurrentUiText("Chuyển tiếp")}
                 onClick={() => {
                   onForward(current);
                   closeWithAnimation();
                 }}
-                title="Chuyển tiếp"
+                title={translateCurrentUiText("Chuyển tiếp")}
                 type="button"
               >
                 <Icon className="size-4" name="forward" />
@@ -2941,16 +2942,16 @@ export function AttachmentLightbox({
             ) : null}
             {canRecallCurrent ? (
               <button
-                aria-label="Thu hồi ảnh"
+                aria-label={translateCurrentUiText("Thu hồi ảnh")}
                 className="flex h-9 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-white/85 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 disabled:opacity-50"
-                data-tooltip="Thu hồi"
+                data-tooltip={translateCurrentUiText("Thu hồi")}
                 disabled={isBusyAttachmentAction}
                 onClick={() => setPendingConfirmAction("recall")}
                 title={translateCurrentUiText("Thu hồi với mọi người")}
                 type="button"
               >
                 <Icon className="size-4" name="replay" />
-                <span className="hidden sm:inline">Thu hồi</span>
+                <span className="hidden sm:inline"><LocalizedText text={"Thu hồi"} /></span>
               </button>
             ) : null}
             {canHideCurrent ? (
@@ -2987,9 +2988,15 @@ export function AttachmentLightbox({
           role="alertdialog"
         >
           <span>
-            {pendingConfirmAction === "recall"
-              ? `Thu hồi ${isCurrentVideo ? "video" : "ảnh"} này với tất cả thành viên?`
-              : `Thu hồi ${isCurrentVideo ? "video" : "ảnh"} này ở phía bạn?`}
+            {translateCurrentUiText(
+              pendingConfirmAction === "recall"
+                ? isCurrentVideo
+                  ? "Thu hồi video này với tất cả thành viên?"
+                  : "Thu hồi ảnh này với tất cả thành viên?"
+                : isCurrentVideo
+                  ? "Thu hồi video này ở phía bạn?"
+                  : "Thu hồi ảnh này ở phía bạn?",
+            )}
           </span>
           <div className="flex items-center gap-2">
             <button
@@ -2998,7 +3005,7 @@ export function AttachmentLightbox({
               onClick={() => setPendingConfirmAction(null)}
               type="button"
             >
-              Hủy
+              <LocalizedText text={"Hủy"} />
             </button>
             <button
               className="rounded-lg bg-[#e5484d] px-3 py-1.5 font-semibold text-white transition-colors hover:bg-[#cc3b40] disabled:opacity-60"
@@ -3009,7 +3016,7 @@ export function AttachmentLightbox({
               {isBusyAttachmentAction
                 ? translateCurrentUiText("Đang xử lý…")
                 : pendingConfirmAction === "recall"
-                  ? "Thu hồi"
+                  ? translateCurrentUiText("Thu hồi")
                   : translateCurrentUiText("Thu hồi ở phía bạn")}
             </button>
           </div>
@@ -3032,7 +3039,7 @@ export function AttachmentLightbox({
               <Icon className="size-5" name="back" />
             </button>
             <button
-              aria-label="Ảnh tiếp"
+              aria-label={translateCurrentUiText("Ảnh tiếp")}
               className="absolute right-2 top-1/2 z-10 grid size-10 -translate-y-1/2 place-items-center rounded-full border border-white/15 bg-[#202020] text-white/90 hover:bg-[#2a2a2a] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
               data-static-button="true"
               onClick={() => moveGallery(1)}
@@ -3283,12 +3290,12 @@ export function AttachmentLightbox({
 
             <div aria-label={translateCurrentUiText("Xoay, lật và thu phóng")} className="flex items-center gap-1 rounded-xl border border-white/10 bg-[#292929] p-1" role="group">
               <EditorIconButton icon="rotate-left" label={translateCurrentUiText("Xoay trái 90°")} onClick={() => rotateBy(-90)} />
-              <EditorIconButton icon="rotate-right" label="Xoay phải 90°" onClick={() => rotateBy(90)} />
-              <EditorIconButton active={isFlippedH} icon="flip-h" label="Lật ngang" onClick={() => setIsFlippedH((flipped) => !flipped)} />
+              <EditorIconButton icon="rotate-right" label={translateCurrentUiText("Xoay phải 90°")} onClick={() => rotateBy(90)} />
+              <EditorIconButton active={isFlippedH} icon="flip-h" label={translateCurrentUiText("Lật ngang")} onClick={() => setIsFlippedH((flipped) => !flipped)} />
               <EditorIconButton
                 disabled={zoom <= 0.5}
                 icon="zoom-out"
-                label="Thu nhỏ"
+                label={translateCurrentUiText("Thu nhỏ")}
                 onClick={() => setZoom((value) => Math.max(0.5, Math.round((value - 0.25) * 100) / 100))}
               />
               <button

@@ -60,8 +60,9 @@ export function sortMessages(messages: ChatMessage[]) {
   );
 }
 
-export function formatMessageTime(value: string) {
-  const locale = getAppSettingsSnapshot().language === "en" ? "en-US" : "vi-VN";
+export function formatMessageTime(value: string, language?: "vi" | "en") {
+  const effectiveLang = language ?? getAppSettingsSnapshot().language;
+  const locale = effectiveLang === "en" ? "en-US" : "vi-VN";
   return new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }).format(new Date(value));
 }
 
@@ -95,7 +96,7 @@ export function shouldKeepConversationPreview(conversation: Conversation, messag
 }
 
 export function getMessagePreview(message: ChatMessage) {
-  return message.body.trim() || (getAppSettingsSnapshot().language === "en" ? "Attachment" : "Tệp đính kèm");
+  return message.body.trim() || "Tệp đính kèm";
 }
 
 export const GROUP_DISSOLVED_MESSAGE_BODY = "🚫 Nhóm đã bị giải tán";
@@ -106,20 +107,21 @@ export function isGroupDissolvedMessage(
   return !message.recalled_at && message.body === GROUP_DISSOLVED_MESSAGE_BODY;
 }
 
-export function formatMessageDate(value: string) {
+export function formatMessageDate(value: string, language?: "vi" | "en") {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
-  const locale = getAppSettingsSnapshot().language === "en" ? "en-US" : "vi-VN";
+  const isEnglish = (language ?? getAppSettingsSnapshot().language) === "en";
+  const locale = isEnglish ? "en-US" : "vi-VN";
   const parts = new Intl.DateTimeFormat(locale, {
     day: "numeric",
-    month: "long",
+    month: isEnglish ? "short" : "long",
     year: "numeric",
   }).formatToParts(date);
   const day = parts.find((part) => part.type === "day")?.value;
   const month = parts.find((part) => part.type === "month")?.value;
   const year = parts.find((part) => part.type === "year")?.value;
   if (!day || !month || !year) return "";
-  if (locale === "en-US") return `${month} ${day}, ${year}`;
+  if (isEnglish) return `${month} ${day}, ${year}`;
   const capitalizedMonth = `${month.slice(0, 1).toLocaleUpperCase("vi-VN")}${month.slice(1)}`;
   return `${day} ${capitalizedMonth}, ${year}`;
 }
@@ -392,12 +394,23 @@ export function areMessagesInSameGroup(first: ChatMessage, second: ChatMessage) 
   );
 }
 
-export function getMessageTimelineMarker(messages: ChatMessage[], index: number): string | null {
+export function getMessageTimelineMarker(
+  messages: ChatMessage[],
+  index: number,
+  language?: "vi" | "en",
+): string | null {
   if (!messages[index]) return null;
+  const effectiveLang = language ?? getAppSettingsSnapshot().language;
+  const isEnglish = effectiveLang === "en";
   const message = messages[index];
   const timestamp = Date.parse(message.created_at);
   if (!Number.isFinite(timestamp)) return null;
-  if (index === 0) return `${formatMessageTime(message.created_at)} ${formatMessageDate(message.created_at)}`;
+  const formatDateAndTime = () =>
+    isEnglish
+      ? `${formatMessageDate(message.created_at, effectiveLang)}, ${formatMessageTime(message.created_at, effectiveLang)}`
+      : `${formatMessageTime(message.created_at, effectiveLang)} ${formatMessageDate(message.created_at, effectiveLang)}`;
+
+  if (index === 0) return formatDateAndTime();
 
   const previousMessage = messages[index - 1];
   if (!previousMessage) return null;
@@ -405,10 +418,8 @@ export function getMessageTimelineMarker(messages: ChatMessage[], index: number)
   if (!Number.isFinite(previousTimestamp) || timestamp <= previousTimestamp) return null;
 
   const crossesDate = getLocalDateKey(previousMessage.created_at) !== getLocalDateKey(message.created_at);
-  if (crossesDate) {
-    return `${formatMessageTime(message.created_at)} ${formatMessageDate(message.created_at)}`;
-  }
-  if (timestamp - previousTimestamp > 30 * 60 * 1000) return formatMessageTime(message.created_at);
+  if (crossesDate) return formatDateAndTime();
+  if (timestamp - previousTimestamp > 30 * 60 * 1000) return formatMessageTime(message.created_at, effectiveLang);
   return null;
 }
 

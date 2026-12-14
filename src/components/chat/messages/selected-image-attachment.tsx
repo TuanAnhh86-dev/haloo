@@ -4,6 +4,7 @@ import { useEffect, useRef } from "react";
 import type { ChatAttachment } from "@/types/chat";
 import { formatFileSize } from "@/lib/chat/chat-utils";
 import { LocalizedText } from "@/components/common/localized-text";
+import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
 
 export function SelectedImageAttachment({
   attachment,
@@ -34,15 +35,15 @@ export function SelectedImageAttachment({
   const statusLabel =
     attachment.local_send_state === "uploading"
       ? attachment.local_upload_phase === "preparing"
-        ? "Đang nén ảnh…"
+        ? translateCurrentUiText("Đang nén ảnh…")
         : progress > 0
-          ? `Đang tải lên ${progress}%…`
-          : "Đang tải lên…"
+          ? `${translateCurrentUiText("Đang tải lên")} ${progress}%…`
+          : translateCurrentUiText("Đang tải lên…")
       : attachment.local_send_state === "failed"
-        ? "Tải lên thất bại"
+        ? translateCurrentUiText("Tải lên thất bại")
         : attachment.local_send_state === "uploaded"
-          ? `Đã tải lên · ${formatFileSize(attachment.file_size)}`
-          : "Đang chờ tải lên";
+          ? `${translateCurrentUiText("Đã tải lên")} · ${formatFileSize(attachment.file_size)}`
+          : translateCurrentUiText("Đang chờ tải lên");
 
   return (
     <div className="group relative min-w-0 overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)]" role="listitem">
@@ -51,17 +52,17 @@ export function SelectedImageAttachment({
           // eslint-disable-next-line @next/next/no-img-element
           <img alt="" className="h-full w-full object-cover" ref={imageRef} />
         ) : (
-          <span aria-hidden="true" className="grid h-full place-items-center text-xs text-[var(--text-muted)]">Ảnh</span>
+          <span aria-hidden="true" className="grid h-full place-items-center text-xs text-[var(--text-muted)]"><LocalizedText text={"Ảnh"} /></span>
         )}
         {attachment.local_send_state === "failed" && onRetry ? (
           <div className="absolute inset-0 grid place-items-center bg-black/60 p-1.5">
             <button
-              aria-label={`Thử lại tải ${attachment.file_name}`}
+              aria-label={`${translateCurrentUiText("Thử lại tải")} ${attachment.file_name}`}
               className="rounded-full bg-white px-2.5 py-1 text-[11px] font-semibold text-neutral-900 shadow hover:bg-neutral-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
               onClick={onRetry}
               type="button"
             >
-              Thử lại
+              <LocalizedText text={"Thử lại"} />
             </button>
           </div>
         ) : null}

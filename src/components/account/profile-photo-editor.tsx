@@ -120,7 +120,7 @@ export function ProfilePhotoEditor({
       </div>
       {selectedFile ? (
         <div className="flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-1 shadow-lg">
-          <button className="min-h-8 rounded-full px-3 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-50" disabled={isUploading} onClick={() => { setSelectedFile(null); setPreviewUrl(null); onFeedback({}); }} type="button">Hủy</button>
+          <button className="min-h-8 rounded-full px-3 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-50" disabled={isUploading} onClick={() => { setSelectedFile(null); setPreviewUrl(null); onFeedback({}); }} type="button">{translateCurrentUiText("Hủy")}</button>
           <button className="inline-flex min-h-8 items-center gap-1.5 rounded-full bg-[var(--accent)] px-3 text-xs font-semibold text-white hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-50" disabled={isUploading} onClick={() => void saveAvatar()} type="button">
             {isUploading ? <span className="size-3 animate-spin rounded-full border-2 border-current border-t-transparent" /> : null}
             {isUploading ? translateCurrentUiText("Đang lưu…") : translateCurrentUiText("Lưu ảnh")}

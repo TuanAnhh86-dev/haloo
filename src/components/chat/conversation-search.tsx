@@ -285,9 +285,9 @@ export function ConversationSearch({
   const showMessages = tab === "all" || tab === "messages";
   const showFiles = tab === "all" || tab === "files";
   const senderName = (senderId: string | null) => {
-    if (!senderId) return "Người dùng Haloo";
-    if (senderId === currentUserId) return "Bạn";
-    return senderProfiles[senderId]?.display_name ?? "Người dùng Haloo";
+    if (!senderId) return translateCurrentUiText("Người dùng Haloo");
+    if (senderId === currentUserId) return translateCurrentUiText("Bạn");
+    return senderProfiles[senderId]?.display_name ?? translateCurrentUiText("Người dùng Haloo");
   };
 
   return (
@@ -343,7 +343,7 @@ export function ConversationSearch({
                 <span className="block truncate text-sm font-semibold text-[var(--foreground)]">{profile.display_name}</span>
                 <span className="mt-0.5 block truncate text-xs text-[var(--text-secondary)]">{profile.username ? `@${profile.username}` : translateCurrentUiText("Người dùng Haloo")}</span>
               </span>
-              <span className="shrink-0 text-[11px] text-[var(--text-secondary)]">{openingUserId === profile.id ? translateCurrentUiText("Đang mở…") : "Nhắn tin"}</span>
+              <span className="shrink-0 text-[11px] text-[var(--text-secondary)]">{openingUserId === profile.id ? translateCurrentUiText("Đang mở…") : translateCurrentUiText("Nhắn tin")}</span>
             </ResultButton>
           ))}
           {!contactsLoading && !contactsError && contacts.length === 0 && (tab === "contacts" || !contentError && !matchingGroups.length && !messages.length && !files.length) ? (
@@ -372,12 +372,12 @@ export function ConversationSearch({
       ) : null}
 
       {showMessages ? (
-        <SearchSection force={tab === "messages"} title="Tin nhắn" count={messages.length} onViewAll={tab === "all" && messages.length > 3 ? () => setTab("messages") : undefined}>
+        <SearchSection force={tab === "messages"} title={translateCurrentUiText("Tin nhắn")} count={messages.length} onViewAll={tab === "all" && messages.length > 3 ? () => setTab("messages") : undefined}>
           {visibleMessages.map((message) => {
             const conversation = conversationById.get(message.conversation_id);
             const conversationName = conversation?.kind === "group"
               ? conversation.title ?? conversation.participant.display_name
-              : conversation?.participant.display_name ?? "Cuộc trò chuyện";
+              : conversation?.participant.display_name ?? translateCurrentUiText("Cuộc trò chuyện");
             return (
               <ResultButton key={message.id} label={`Mở tin nhắn trong ${conversationName}`} onClick={() => onOpenMessage(message.conversation_id, message.id)}>
                 {conversation?.kind === "group" ? (
@@ -400,12 +400,12 @@ export function ConversationSearch({
       ) : null}
 
       {showFiles ? (
-        <SearchSection force={tab === "files"} title="Tệp" count={files.length} onViewAll={tab === "all" && files.length > 3 ? () => setTab("files") : undefined}>
+        <SearchSection force={tab === "files"} title={translateCurrentUiText("Tệp")} count={files.length} onViewAll={tab === "all" && files.length > 3 ? () => setTab("files") : undefined}>
           {visibleFiles.map((file) => {
             const conversation = conversationById.get(file.conversation_id);
             const conversationName = conversation?.kind === "group"
               ? conversation.title ?? conversation.participant.display_name
-              : conversation?.participant.display_name ?? "Cuộc trò chuyện";
+              : conversation?.participant.display_name ?? translateCurrentUiText("Cuộc trò chuyện");
             return (
               <ResultButton key={file.id} label={`Mở tệp ${file.file_name} trong ${conversationName}`} onClick={() => onOpenMessage(file.conversation_id, file.message_id)}>
                 <AttachmentFileBadge

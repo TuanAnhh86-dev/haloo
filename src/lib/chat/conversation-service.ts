@@ -392,9 +392,9 @@ export async function loadDirectConversations(
         : undefined;
     const lastMessage = latestMessage
       ? latestMessage.recalled_at
-        ? isEnglish ? "Message recalled" : "Tin nhắn đã thu hồi"
-        : latestMessage.body.trim() || (isEnglish ? "Attachment" : "Tệp đính kèm")
-      : isEnglish ? "Start chatting" : "Nhấn để chat";
+        ? "Tin nhắn đã thu hồi"
+        : latestMessage.body.trim() || "Tệp đính kèm"
+      : "Nhấn để chat";
     const lastMessageAt = latestMessage?.created_at ?? row.last_message_at ?? (row.kind === "group" ? row.created_at : null);
     const unreadMessageCount = unreadCountByConversation.get(row.id) ?? 0;
     const hasUnreadMessage = unreadMessageCount > 0;

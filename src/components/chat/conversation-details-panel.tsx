@@ -1058,7 +1058,7 @@ export function ConversationDetailsPanel({
             {searchError ? (
               <div className="mt-3 rounded-xl bg-[var(--surface-elevated)] p-3 text-sm text-[var(--status-error)]" role="alert">
                 <p><LocalizedText text={searchError ?? ""} /></p>
-                <button className="mt-2 font-semibold underline underline-offset-2" onClick={() => setSearchRetry((value) => value + 1)} type="button">Thử lại</button>
+                <button className="mt-2 font-semibold underline underline-offset-2" onClick={() => setSearchRetry((value) => value + 1)} type="button"><LocalizedText text={"Thử lại"} /></button>
               </div>
             ) : normalizedSearch && !isSearchingMessages && searchResults.length === 0 ? (
               <p className="mt-6 text-center text-sm text-[var(--text-secondary)]"><LocalizedText text={"Không tìm thấy tin nhắn phù hợp."} /></p>
@@ -1073,7 +1073,7 @@ export function ConversationDetailsPanel({
                 >
                   {sender ? <ProfileAvatar className="size-10 shrink-0 text-xs" profile={sender} /> : <span className="grid size-10 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)]"><Icon className="size-4" name="account" /></span>}
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-semibold text-[var(--foreground)]">{message.sender_id === currentUserId ? "Bạn" : sender?.display_name ?? translateCurrentUiText("Thành viên")}</span>
+                    <span className="block truncate text-sm font-semibold text-[var(--foreground)]">{message.sender_id === currentUserId ? translateCurrentUiText("Bạn") : sender?.display_name ?? translateCurrentUiText("Thành viên")}</span>
                     <span className="block truncate text-xs text-[var(--text-secondary)]"><HighlightedMessageText query={normalizedSearch} text={message.body} /></span>
                   </span>
                   <time className="shrink-0 text-[11px] text-[var(--text-secondary)]" dateTime={message.created_at}>{formatMessageTime(message.created_at)}</time>
@@ -1103,20 +1103,20 @@ export function ConversationDetailsPanel({
               const sender = senderId ? searchProfiles.get(senderId) ?? null : null;
               const folderName = message?.attachments?.find((attachment) => attachment.folder_name)?.folder_name;
               const preview = folderName
-                ? `Thư mục: ${folderName}`
-                : message?.body?.trim() || message?.attachments?.[0]?.file_name || "Tệp đính kèm";
+                ? `${translateCurrentUiText("Thư mục")}: ${folderName}`
+                : message?.body?.trim() || message?.attachments?.[0]?.file_name || translateCurrentUiText("Tệp đính kèm");
               return (
                 <div className="flex min-w-0 items-center gap-2 rounded-xl px-2 py-2 transition-colors hover:bg-[var(--surface-elevated)]" key={pin.message_id}>
                   <button className="flex min-w-0 flex-1 items-center gap-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => onNavigateToMessage(pin.message_id)} type="button">
                     {sender ? <ProfileAvatar className="size-10 shrink-0 text-xs" profile={sender} /> : <span className="grid size-10 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)]"><Icon className="size-4" name="account" /></span>}
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-xs font-semibold text-[var(--foreground)]">{message?.sender_id === currentUserId ? "Bạn" : sender?.display_name ?? translateCurrentUiText("Thành viên")}</span>
+                      <span className="block truncate text-xs font-semibold text-[var(--foreground)]">{message?.sender_id === currentUserId ? translateCurrentUiText("Bạn") : sender?.display_name ?? translateCurrentUiText("Thành viên")}</span>
                       <span className="mt-0.5 block truncate text-sm text-[var(--foreground)]"><OpenMojiText text={preview} /></span>
                       <time className="mt-0.5 block text-[11px] text-[var(--text-secondary)]" dateTime={pin.created_at}>{formatMessageTime(pin.created_at)}</time>
                     </span>
                   </button>
                   {onUnpinMessage ? (
-                    <button aria-label="Bỏ ghim tin nhắn" className="grid size-9 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--status-error)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => onUnpinMessage(pin.message_id)} title="Bỏ ghim" type="button">
+                    <button aria-label={translateCurrentUiText("Bỏ ghim tin nhắn")} className="grid size-9 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--status-error)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => onUnpinMessage(pin.message_id)} title={translateCurrentUiText("Bỏ ghim")} type="button">
                       <Icon className="size-4" name="pin" />
                     </button>
                   ) : null}
@@ -1253,7 +1253,7 @@ export function ConversationDetailsPanel({
                       Aa
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block">Chỉnh sửa biệt danh</span>
+                      <span className="block"><LocalizedText text={"Chỉnh sửa biệt danh"} /></span>
                       {preferences.nickname ? (
                         <span className="block truncate text-xs font-normal text-[var(--text-secondary)]">
                           {preferences.nickname}
@@ -1290,7 +1290,7 @@ export function ConversationDetailsPanel({
                             onClick={() => void clearDirectNickname()}
                             type="button"
                           >
-                            Gỡ biệt danh
+                            <LocalizedText text={"Gỡ biệt danh"} />
                           </button>
                         ) : null}
                         <button
@@ -1299,7 +1299,7 @@ export function ConversationDetailsPanel({
                           onClick={() => setIsEditingName(false)}
                           type="button"
                         >
-                          Hủy
+                          <LocalizedText text={"Hủy"} />
                         </button>
                         <button
                           className="rounded-lg bg-[var(--accent-strong)] px-3 py-1.5 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50"
@@ -1341,7 +1341,7 @@ export function ConversationDetailsPanel({
                         </span>
                       </span>
                       {member.id === currentUserId ? (
-                        <span className="shrink-0 text-xs text-[var(--text-secondary)]">Bạn</span>
+                        <span className="shrink-0 text-xs text-[var(--text-secondary)]"><LocalizedText text={"Bạn"} /></span>
                       ) : null}
                     </div>
                   );
@@ -1352,7 +1352,7 @@ export function ConversationDetailsPanel({
 
           {rightPanelView === "media" ? (
             <section aria-label={translateCurrentUiText("File phương tiện, file và liên kết")} className="right-panel-view flex flex-col gap-3 pb-4">
-              <div aria-label="Loại nội dung chia sẻ" className="grid grid-cols-3 gap-1 rounded-xl bg-[var(--surface-elevated)] p-1" role="tablist">
+              <div aria-label={translateCurrentUiText("Loại nội dung chia sẻ")} className="grid grid-cols-3 gap-1 rounded-xl bg-[var(--surface-elevated)] p-1" role="tablist">
                 {([
                   ["media", "File phương tiện", "image"],
                   ["files", "File", "file"],
@@ -1366,7 +1366,7 @@ export function ConversationDetailsPanel({
                     role="tab"
                     type="button"
                   >
-                    <span className="flex items-center gap-1"><Icon className="size-3.5" name={icon} />{label}</span>
+                    <span className="flex items-center gap-1"><Icon className="size-3.5" name={icon} />{translateCurrentUiText(label)}</span>
                     <span className="text-[9px] tabular-nums opacity-75">{tab === "media" ? mediaItems.length : tab === "files" ? fileItems.length : sharedLinks.length}</span>
                   </button>
                 ))}
@@ -1379,7 +1379,7 @@ export function ConversationDetailsPanel({
                   <div className="space-y-1">
                     {[...fileItems].sort((first, second) => Date.parse(second.createdAt) - Date.parse(first.createdAt)).map(({ attachment, messageId, createdAt }) => {
                       const sender = attachment.sender_id ? searchProfiles.get(attachment.sender_id) ?? null : null;
-                      const senderName = attachment.sender_id === currentUserId ? "Bạn" : sender?.display_name ?? "Thành viên";
+                      const senderName = attachment.sender_id === currentUserId ? translateCurrentUiText("Bạn") : sender?.display_name ?? translateCurrentUiText("Thành viên");
                       return (
                         <SharedFileRow
                           attachment={attachment}
@@ -1402,7 +1402,7 @@ export function ConversationDetailsPanel({
                     let domain = item.url;
                     try { domain = new URL(href).hostname; } catch { /* Keep the original link label. */ }
                     const sender = item.senderId ? searchProfiles.get(item.senderId) ?? null : null;
-                    const senderName = item.senderId === currentUserId ? "Bạn" : sender?.display_name ?? "Thành viên";
+                    const senderName = item.senderId === currentUserId ? translateCurrentUiText("Bạn") : sender?.display_name ?? translateCurrentUiText("Thành viên");
                     return (
                       <div className="flex min-w-0 items-center gap-2 rounded-xl px-2 py-2 hover:bg-[var(--surface-elevated)]" key={`${item.messageId}:${item.url}:${index}`}>
                         <a className="flex min-w-0 flex-1 items-center gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" href={href} rel="noopener noreferrer" target="_blank" title={item.url}>
