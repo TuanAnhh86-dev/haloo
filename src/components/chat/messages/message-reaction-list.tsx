@@ -60,7 +60,7 @@ export function MessageReactionList({
       role="group"
     >
       <div
-        className="reaction-pill-pop inline-flex max-w-[min(100vw,20rem)] items-center gap-1 rounded-full bg-[var(--surface-elevated)] px-1.5 py-0.5 ring-2 ring-[var(--chat-canvas)] shadow-sm transition-transform duration-150 hover:scale-110"
+        className="reaction-pill-pop inline-flex max-w-[min(100vw,22rem)] items-center gap-1.5 rounded-full bg-[var(--surface-elevated)] px-2 py-1 ring-2 ring-[var(--chat-canvas)] shadow-sm transition-transform duration-150 hover:scale-110"
         key={reactions.length}
       >
         {topReactions.map(([emoji, items], index) => {
@@ -76,8 +76,8 @@ export function MessageReactionList({
         ])).values()];
         return (
           <span
-            className={`relative inline-flex size-4 shrink-0 items-center justify-center transition-transform hover:z-10 ${
-              index > 0 ? "-ml-0.5" : ""
+            className={`relative inline-flex size-[21px] shrink-0 items-center justify-center transition-transform hover:z-10 ${
+              index > 0 ? "-ml-1" : ""
             }`}
             key={emoji}
           >
@@ -88,7 +88,7 @@ export function MessageReactionList({
               onClick={() => setOpenEmoji((current) => current === emoji ? null : emoji)}
               type="button"
             >
-              <ReactionEmoji emoji={emoji} size={13} />
+              <ReactionEmoji emoji={emoji} size={17} />
             </button>
             {openEmoji === emoji ? (
               createPortal(
@@ -153,7 +153,7 @@ export function MessageReactionList({
           <button
             aria-label={`Xem người đã thả cảm xúc; tổng cộng ${Math.min(reactions.length, 999)} lượt`}
             aria-expanded={Boolean(openEmoji)}
-            className="rounded-full text-center text-[11px] font-medium leading-none tabular-nums text-[var(--text-secondary)] transition-colors hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+            className="rounded-full text-center text-[13px] font-medium leading-none tabular-nums text-[var(--text-secondary)] transition-colors hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
             onClick={() => setOpenEmoji((current) => current === topReactions[0]?.[0] ? null : topReactions[0]?.[0] ?? null)}
             type="button"
           >

@@ -730,7 +730,7 @@ button.motion-card {
 }
 
 [data-message-interaction][data-has-reactions="true"] {
-  padding-bottom: 1.35rem;
+  padding-bottom: 1.65rem;
 }
 
 [data-tooltip]::after {
