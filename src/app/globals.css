@@ -730,7 +730,7 @@ button.motion-card {
 }
 
 [data-message-interaction][data-has-reactions="true"] {
-  padding-bottom: 2rem;
+  padding-bottom: 1.35rem;
 }
 
 [data-tooltip]::after {
@@ -914,6 +914,40 @@ button.motion-card {
   margin-bottom: 0;
 }
 
+.chat-action-menu-open {
+  animation: action-menu-pop 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes action-menu-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.reaction-pill-pop {
+  animation: reaction-pill-pop 240ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes reaction-pill-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
 .chat-reaction-picker-open {
   animation: reaction-picker-pop 180ms var(--motion-ease-emphasized) both;
   transform-origin: center bottom;
@@ -1011,6 +1045,8 @@ button.motion-card {
 
 @media (prefers-reduced-motion: reduce) {
   [data-tooltip]::after { transition-duration: 1ms; }
+  .chat-action-menu-open,
+  .reaction-pill-pop,
   .chat-reaction-picker-open,
   .chat-reaction-picker-choice { animation-duration: 1ms; }
   .reaction-firework { animation-duration: 1ms; }

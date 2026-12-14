@@ -54,12 +54,15 @@ export function MessageReactionList({
   return (
     <div
       aria-label={translateCurrentUiText("Cảm xúc của tin nhắn")}
-      className="absolute right-0 top-full z-[65] -translate-y-1/4"
+      className="absolute right-0 top-full z-[65] -translate-y-[35%]"
       data-message-reaction-list="true"
       ref={listRef}
       role="group"
     >
-      <div className="flex h-8 max-w-[min(100vw,22rem)] items-center rounded-full border border-[var(--border-subtle)] bg-[#2b2b2b] px-1.5 shadow-sm">
+      <div
+        className="reaction-pill-pop inline-flex max-w-[min(100vw,20rem)] items-center gap-1 rounded-full bg-[var(--surface-elevated)] px-1.5 py-0.5 ring-2 ring-[var(--chat-canvas)] shadow-sm transition-transform duration-150 hover:scale-110"
+        key={reactions.length}
+      >
         {topReactions.map(([emoji, items], index) => {
         const mine = items.some((item) => item.user_id === currentUserId);
         const people = [...new Map(items.map((item) => [
@@ -73,8 +76,8 @@ export function MessageReactionList({
         ])).values()];
         return (
           <span
-            className={`relative inline-flex size-7 shrink-0 items-center justify-center transition-transform hover:z-10 hover:scale-110 ${
-              index > 0 ? "-ml-1" : ""
+            className={`relative inline-flex size-4 shrink-0 items-center justify-center transition-transform hover:z-10 ${
+              index > 0 ? "-ml-0.5" : ""
             }`}
             key={emoji}
           >
@@ -85,7 +88,7 @@ export function MessageReactionList({
               onClick={() => setOpenEmoji((current) => current === emoji ? null : emoji)}
               type="button"
             >
-              <ReactionEmoji emoji={emoji} size={21} />
+              <ReactionEmoji emoji={emoji} size={13} />
             </button>
             {openEmoji === emoji ? (
               createPortal(
@@ -146,11 +149,11 @@ export function MessageReactionList({
           </span>
         );
       })}
-        {isGroupConversation ? (
+        {isGroupConversation || reactions.length > 1 ? (
           <button
             aria-label={`Xem người đã thả cảm xúc; tổng cộng ${Math.min(reactions.length, 999)} lượt`}
             aria-expanded={Boolean(openEmoji)}
-            className="ml-0.5 min-w-5 rounded-full px-1 text-center text-[11px] font-medium tabular-nums text-white/65 transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+            className="rounded-full text-center text-[11px] font-medium leading-none tabular-nums text-[var(--text-secondary)] transition-colors hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
             onClick={() => setOpenEmoji((current) => current === topReactions[0]?.[0] ? null : topReactions[0]?.[0] ?? null)}
             type="button"
           >

@@ -196,12 +196,14 @@ export function MessageActionMenu({
     );
     const scroll = region?.closest<HTMLElement>("[data-message-scroll]");
     const anchor = menuAnchorRef.current?.querySelector("button");
-    if (region && scroll && anchor) {
-      const viewport = scroll.getBoundingClientRect();
+    if (region && anchor) {
+      const viewport = scroll
+        ? scroll.getBoundingClientRect()
+        : { top: 0, bottom: window.innerHeight };
       const rect = anchor.getBoundingClientRect();
       const spaceAbove = Math.max(0, rect.top - viewport.top - 8);
       const spaceBelow = Math.max(0, viewport.bottom - rect.bottom - 8);
-      const placement = spaceBelow >= 280 || spaceBelow >= spaceAbove ? "below" : "above";
+      const placement = spaceBelow >= 220 || spaceBelow >= spaceAbove ? "below" : "above";
       const availableSpace = placement === "below" ? spaceBelow : spaceAbove;
       setMenuPlacement(placement);
       region.dataset.menuPlacement = placement;
@@ -295,13 +297,13 @@ export function MessageActionMenu({
             <div
               aria-label={isAttachmentScope ? "Thao tác tệp đính kèm" : "Thao tác tin nhắn"}
               data-message-action-menu="true"
-              className={`absolute ${
-                isOwn
-                  ? "right-0 md:right-auto md:left-0"
-                  : "left-0 md:left-auto md:right-0"
+              className={`chat-action-menu-open absolute ${
+                isOwn ? "right-0" : "left-0"
               } ${
-                menuPlacement === "above" ? "bottom-full mb-1.5" : "top-full mt-1.5"
-              } z-50 w-[min(13rem,calc(100vw-2rem))] overflow-y-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-1 shadow-2xl`}
+                menuPlacement === "above"
+                  ? `bottom-full mb-1.5 ${isOwn ? "origin-bottom-right" : "origin-bottom-left"}`
+                  : `top-full mt-1.5 ${isOwn ? "origin-top-right" : "origin-top-left"}`
+              } z-50 min-w-[168px] w-max max-w-[min(14rem,calc(100vw-2rem))] overflow-y-auto rounded-xl border border-white/10 bg-[var(--surface-elevated)] p-1 shadow-xl`}
               role="menu"
               style={{ maxHeight: "var(--message-menu-max-height, 22rem)" }}
             >
@@ -373,7 +375,7 @@ export function MessageActionMenu({
               {quickReactions.map((emoji, index) => (
                 <button
                   aria-label={`Thả ${emoji}`}
-                  className="chat-reaction-picker-choice grid size-9 shrink-0 place-items-center rounded-full transition-transform duration-150 hover:scale-110 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                  className="chat-reaction-picker-choice grid size-9 shrink-0 place-items-center rounded-full transition-all duration-150 hover:-translate-y-0.5 hover:scale-125 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                   key={emoji}
                   onClick={() => {
                     setIsQuickReactionPickerOpen(false);
@@ -467,5 +469,5 @@ function ActionButton({
 }
 
 function Action({ label, onClick, disabled = false }: { label: string; onClick: () => void; disabled?: boolean }) {
-  return <button className="flex min-h-8 w-full items-center rounded-md px-2.5 text-left text-xs text-[var(--foreground)] hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50" disabled={disabled} onClick={onClick} role="menuitem" type="button">{label}</button>;
+  return <button className="flex min-h-7 w-full items-center rounded-lg px-3 py-1.5 text-left text-[13px] leading-4 text-[var(--foreground)] transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50" disabled={disabled} onClick={onClick} role="menuitem" type="button">{label}</button>;
 }
