@@ -2,13 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Icon } from "@/components/chat/shared/chat-icons";
-import { ProfileAvatar } from "@/components/chat/shared/user-avatar";
-import { LocalizedText } from "@/components/common/localized-text";
+import { IncomingCallBanner } from "@/components/call/incoming-call-banner";
 import { useAppSettings } from "@/hooks/use-app-settings";
 import { startIncomingRing, stopAllCallRingtones } from "@/lib/call/call-audio";
 import { useOptionalHalooCall } from "@/lib/call/call-context";
-import { CALL_RING_TIMEOUT_MS, type CallMedia, type CallSignalPayload } from "@/lib/call/call-types";
+import { CALL_RING_TIMEOUT_MS, type CallSignalPayload, type CallType } from "@/lib/call/call-types";
 import { ensureRealtimeAuth, isAnotherTabInActiveCall, sendOneOffBroadcast } from "@/lib/call/realtime-helpers";
 import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
 import { createClient } from "@/lib/supabase/client";
@@ -20,7 +18,7 @@ type IncomingBannerState = {
   fromUserId: string;
   callerName: string;
   callerAvatar: string | null;
-  media: CallMedia;
+  callType: CallType;
 };
 
 /**
@@ -107,6 +105,8 @@ export function IncomingCallNotifier({
         signal.callerName?.trim() || conv?.participant.display_name || "Người dùng Haloo";
       const callerAvatar = signal.callerAvatar ?? conv?.participant.avatar_url ?? null;
 
+      const resolvedType: CallType =
+        signal.callType === "video" || signal.media === "video" ? "video" : "audio";
       stopRing();
       stopRingRef.current = startIncomingRing();
       setIncoming({
@@ -115,7 +115,7 @@ export function IncomingCallNotifier({
         fromUserId: signal.from,
         callerName,
         callerAvatar,
-        media: signal.media === "video" ? "video" : "audio",
+        callType: resolvedType,
       });
 
       if (
@@ -179,79 +179,45 @@ export function IncomingCallNotifier({
     ]);
   }, [client, currentUserId, stopRing]);
 
-  const answerCall = useCallback(() => {
-    const active = incomingRef.current;
-    if (!active || !currentUserId) return;
-    dismissedRef.current.add(active.callId);
-    stopRing();
-    setIncoming(null);
+  const answerCall = useCallback(
+    (options?: { audioOnly?: boolean }) => {
+      const active = incomingRef.current;
+      if (!active || !currentUserId) return;
+      dismissedRef.current.add(active.callId);
+      stopRing();
+      setIncoming(null);
 
-    const params = new URLSearchParams({
-      conversationId: active.conversationId,
-      callId: active.callId,
-      role: "callee",
-      media: active.media,
-      callerId: active.fromUserId,
-      callerName: active.callerName,
-      recipientId: currentUserId,
-    });
-    if (active.callerAvatar) params.set("callerAvatar", active.callerAvatar);
-    router.push(`/call?${params.toString()}`);
-  }, [currentUserId, router, stopRing]);
+      const params = new URLSearchParams({
+        conversationId: active.conversationId,
+        callId: active.callId,
+        role: "callee",
+        callType: active.callType,
+        media: active.callType,
+        callerId: active.fromUserId,
+        callerName: active.callerName,
+        recipientId: currentUserId,
+      });
+      if (options?.audioOnly) params.set("cameraOff", "1");
+      if (active.callerAvatar) params.set("callerAvatar", active.callerAvatar);
+      router.push(`/call?${params.toString()}`);
+    },
+    [currentUserId, router, stopRing],
+  );
 
   if (providerContext || !incoming) return null;
 
   return (
-    <div
-      aria-live="assertive"
-      className="fixed right-4 top-4 z-[120] w-[min(22rem,calc(100vw-2rem))] rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-4 text-[var(--foreground)] shadow-2xl"
-      role="dialog"
-    >
-      <div className="flex items-center gap-3">
-        <ProfileAvatar
-          className="size-12 text-base"
-          profile={{
-            id: incoming.fromUserId,
-            username: null,
-            display_name: incoming.callerName,
-            avatar_url: incoming.callerAvatar,
-          }}
-        />
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-[15px] font-semibold text-[var(--foreground)]">
-            {incoming.callerName}
-          </p>
-          <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-            <LocalizedText
-              text={
-                incoming.media === "video"
-                  ? "Cuộc gọi video đến..."
-                  : "Cuộc gọi thoại đến..."
-              }
-            />
-          </p>
-        </div>
-      </div>
-      <div className="mt-4 flex gap-2">
-        <button
-          aria-label={translateCurrentUiText("Từ chối cuộc gọi")}
-          className="flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#e53935] text-sm font-semibold text-white hover:bg-[#d32f2f]"
-          onClick={() => void declineCall()}
-          type="button"
-        >
-          <Icon className="size-4 rotate-[135deg]" name="phone" />
-          <span><LocalizedText text={"Từ chối"} /></span>
-        </button>
-        <button
-          aria-label={translateCurrentUiText("Trả lời cuộc gọi")}
-          className="flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 text-sm font-semibold text-white hover:bg-emerald-500"
-          onClick={answerCall}
-          type="button"
-        >
-          <Icon className="size-4" name={incoming.media === "video" ? "video" : "phone"} />
-          <span><LocalizedText text={"Chấp nhận"} /></span>
-        </button>
-      </div>
-    </div>
+    <IncomingCallBanner
+      callType={incoming.callType}
+      callerAvatar={incoming.callerAvatar}
+      callerId={incoming.fromUserId}
+      callerName={incoming.callerName}
+      onAccept={() => answerCall()}
+      onAcceptAudioOnly={
+        incoming.callType === "video" ? () => answerCall({ audioOnly: true }) : undefined
+      }
+      onDecline={() => void declineCall()}
+      title={incoming.callerName}
+    />
   );
 }

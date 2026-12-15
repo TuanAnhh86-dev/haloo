@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Icon } from "@/components/chat/shared/chat-icons";
-import { ProfileAvatar } from "@/components/chat/shared/user-avatar";
 import { ActiveCallOverlay } from "@/components/call/active-call-overlay";
+import { IncomingCallBanner } from "@/components/call/incoming-call-banner";
 import { LocalizedText } from "@/components/common/localized-text";
 import { useWebRtcCall } from "@/hooks/call/use-webrtc-call";
 import { useAppSettings } from "@/hooks/use-app-settings";
@@ -151,8 +151,10 @@ export function HalooCallProvider({
       currentUserProfile,
       participant,
       members = [],
+      callType,
       media,
     }: StartInAppCallInput) => {
+      const resolvedCallType = callType ?? media ?? "audio";
       const client = providedClient ?? supabase;
       if (!client) {
         showAlertBanner("Chưa kết nối được dịch vụ cuộc gọi.");
@@ -252,7 +254,8 @@ export function HalooCallProvider({
         callId: createCallId(),
         conversationId,
         role: "caller",
-        media,
+        callType: resolvedCallType,
+        media: resolvedCallType,
         isGroup,
         title,
         currentUserId: callerUserId,
@@ -368,6 +371,8 @@ export function HalooCallProvider({
               }),
             ];
 
+      const resolvedType =
+        signal.callType === "video" || signal.media === "video" ? "video" : "audio";
       const nextInvite: IncomingCallInvite = {
         callId: signal.callId,
         conversationId: signal.conversationId,
@@ -376,7 +381,8 @@ export function HalooCallProvider({
         callerAvatar: resolvedCallerAvatar,
         title,
         isGroup,
-        media: signal.media === "video" ? "video" : "audio",
+        callType: resolvedType,
+        media: resolvedType,
         participantIds: signal.participantIds ?? participantsList.map((p) => p.id),
         participants: participantsList,
         receivedAt: Date.now(),
@@ -547,57 +553,62 @@ export function HalooCallProvider({
     ]);
   }, [clearIncomingState, currentUserId, supabase]);
 
-  const acceptIncomingCall = useCallback(() => {
-    const invite = incomingInviteRef.current;
-    if (!invite || !currentUserId) return;
+  const acceptIncomingCall = useCallback(
+    (options?: { audioOnly?: boolean }) => {
+      const invite = incomingInviteRef.current;
+      if (!invite || !currentUserId) return;
 
-    dismissedCallIdsRef.current.add(invite.callId);
-    clearIncomingState();
-    publishCrossTabCallEvent({
-      type: "call-dismiss-ring",
-      userId: currentUserId,
-      callId: invite.callId,
-      tabId: getCallTabId(),
-    });
-
-    const selfName =
-      currentProfile?.display_name?.trim() ||
-      currentProfile?.username?.trim() ||
-      "Bạn";
-    const selfAvatar = currentProfile?.avatar_url ?? null;
-
-    const participantMap = new Map<string, CallParticipantInfo>();
-    participantMap.set(currentUserId, {
-      id: currentUserId,
-      displayName: selfName,
-      avatarUrl: selfAvatar,
-    });
-    for (const p of invite.participants) {
-      if (!participantMap.has(p.id)) participantMap.set(p.id, p);
-    }
-    if (!participantMap.has(invite.fromUserId)) {
-      participantMap.set(invite.fromUserId, {
-        id: invite.fromUserId,
-        displayName: invite.callerName,
-        avatarUrl: invite.callerAvatar,
+      dismissedCallIdsRef.current.add(invite.callId);
+      clearIncomingState();
+      publishCrossTabCallEvent({
+        type: "call-dismiss-ring",
+        userId: currentUserId,
+        callId: invite.callId,
+        tabId: getCallTabId(),
       });
-    }
 
-    setIsMinimized(false);
-    setActiveSession({
-      callId: invite.callId,
-      conversationId: invite.conversationId,
-      role: "callee",
-      media: invite.media,
-      isGroup: invite.isGroup,
-      title: invite.title,
-      currentUserId,
-      currentUserName: selfName,
-      currentUserAvatar: selfAvatar,
-      participants: Array.from(participantMap.values()),
-      targetUserId: !invite.isGroup ? invite.fromUserId : undefined,
-    });
-  }, [clearIncomingState, currentProfile, currentUserId]);
+      const selfName =
+        currentProfile?.display_name?.trim() ||
+        currentProfile?.username?.trim() ||
+        "Bạn";
+      const selfAvatar = currentProfile?.avatar_url ?? null;
+
+      const participantMap = new Map<string, CallParticipantInfo>();
+      participantMap.set(currentUserId, {
+        id: currentUserId,
+        displayName: selfName,
+        avatarUrl: selfAvatar,
+      });
+      for (const p of invite.participants) {
+        if (!participantMap.has(p.id)) participantMap.set(p.id, p);
+      }
+      if (!participantMap.has(invite.fromUserId)) {
+        participantMap.set(invite.fromUserId, {
+          id: invite.fromUserId,
+          displayName: invite.callerName,
+          avatarUrl: invite.callerAvatar,
+        });
+      }
+
+      setIsMinimized(false);
+      setActiveSession({
+        callId: invite.callId,
+        conversationId: invite.conversationId,
+        role: "callee",
+        callType: invite.callType,
+        media: invite.media,
+        initialCameraOff: Boolean(options?.audioOnly),
+        isGroup: invite.isGroup,
+        title: invite.title,
+        currentUserId,
+        currentUserName: selfName,
+        currentUserAvatar: selfAvatar,
+        participants: Array.from(participantMap.values()),
+        targetUserId: !invite.isGroup ? invite.fromUserId : undefined,
+      });
+    },
+    [clearIncomingState, currentProfile, currentUserId],
+  );
 
   const handleCallFinished = useCallback(
     ({ statusMessage }: { callId: string; statusMessage?: string }) => {
@@ -653,90 +664,51 @@ export function HalooCallProvider({
 
       {/* Single Incoming Call Popup Banner */}
       {incomingInvite ? (
-        <div
-          aria-live="assertive"
-          aria-label={translateCurrentUiText("Cuộc gọi đến")}
-          className="fixed right-4 top-4 z-[120] w-[min(22rem,calc(100vw-2rem))] rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-4 text-[var(--foreground)] shadow-2xl"
-          role="dialog"
-        >
-          <div className="flex items-center gap-3.5">
-            <div className="relative shrink-0">
-              <span className="pointer-events-none absolute -inset-1.5 animate-ping rounded-full bg-emerald-500/25 motion-reduce:animate-none" />
-              <ProfileAvatar
-                className="relative size-12 text-base"
-                profile={{
-                  id: incomingInvite.fromUserId,
-                  username: null,
-                  display_name: incomingInvite.callerName,
-                  avatar_url: incomingInvite.callerAvatar,
-                }}
-              />
-            </div>
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-[15px] font-semibold text-[var(--foreground)]">
-                {incomingInvite.title}
-              </p>
-              <p className="mt-0.5 flex items-center gap-1.5 text-xs text-[var(--text-secondary)]">
-                <Icon
-                  className="size-3.5 text-emerald-500"
-                  name={incomingInvite.media === "video" ? "video" : "phone"}
-                />
-                <span>
-                  <LocalizedText
-                    text={
-                      incomingInvite.media === "video"
-                        ? "Cuộc gọi video đến..."
-                        : "Cuộc gọi thoại đến..."
-                    }
-                  />
-                </span>
-              </p>
-            </div>
-          </div>
-
-          <div className="mt-4 flex items-center gap-2.5">
-            <button
-              aria-label={translateCurrentUiText("Từ chối cuộc gọi")}
-              className="flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#e53935] px-3 text-sm font-semibold text-white transition-colors hover:bg-[#d32f2f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-              onClick={() => void declineIncomingCall()}
-              type="button"
-            >
-              <Icon className="size-4 rotate-[135deg]" name="phone" />
-              <span><LocalizedText text={"Từ chối"} /></span>
-            </button>
-            <button
-              aria-label={translateCurrentUiText("Trả lời cuộc gọi")}
-              className="flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-sm font-semibold text-white transition-colors hover:bg-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-              onClick={acceptIncomingCall}
-              type="button"
-            >
-              <Icon
-                className="size-4"
-                name={incomingInvite.media === "video" ? "video" : "phone"}
-              />
-              <span><LocalizedText text={"Chấp nhận"} /></span>
-            </button>
-          </div>
-        </div>
+        <IncomingCallBanner
+          callType={incomingInvite.callType}
+          callerAvatar={incomingInvite.callerAvatar}
+          callerId={incomingInvite.fromUserId}
+          callerName={incomingInvite.callerName}
+          onAccept={() => acceptIncomingCall()}
+          onAcceptAudioOnly={
+            incomingInvite.callType === "video"
+              ? () => acceptIncomingCall({ audioOnly: true })
+              : undefined
+          }
+          onDecline={() => void declineIncomingCall()}
+          title={incomingInvite.title}
+        />
       ) : null}
 
       {/* Active Call Modal / Minimized In-App PiP */}
       {activeSession ? (
         <ActiveCallOverlay
+          audioInputDevices={webrtc.audioInputDevices}
+          audioLevels={webrtc.audioLevels}
+          audioOutputDevices={webrtc.audioOutputDevices}
+          effectiveCallType={webrtc.effectiveCallType}
           elapsedSeconds={webrtc.elapsedSeconds}
           facingMode={webrtc.facingMode}
           isCameraOff={webrtc.isCameraOff}
           isMicMuted={webrtc.isMicMuted}
           isMinimized={isMinimized}
           isScreenSharing={webrtc.isScreenSharing}
+          isSinkIdSupported={webrtc.isSinkIdSupported}
           localStream={webrtc.localStream}
+          networkMetrics={webrtc.networkMetrics}
+          networkQuality={webrtc.networkQuality}
           onEndCall={webrtc.endCall}
+          onSelectMicrophone={webrtc.selectMicrophone}
+          onSelectSpeaker={webrtc.selectSpeaker}
           onSwitchCamera={webrtc.switchCamera}
           onToggleCamera={webrtc.toggleCamera}
           onToggleMic={webrtc.toggleMic}
           onToggleMinimize={() => setIsMinimized((prev) => !prev)}
           onToggleScreenShare={webrtc.toggleScreenShare}
+          onUpgradeToVideoCall={webrtc.upgradeToVideoCall}
           remotePeers={webrtc.remotePeers}
+          selectedMicId={webrtc.selectedMicId}
+          selectedSpeakerId={webrtc.selectedSpeakerId}
           session={activeSession}
           status={webrtc.status}
           statusNotice={webrtc.statusNotice}

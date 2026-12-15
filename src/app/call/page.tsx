@@ -17,7 +17,9 @@ function StandaloneCallContent() {
   const callId = searchParams.get("callId") ?? "";
   const role: "caller" | "callee" =
     searchParams.get("role") === "callee" ? "callee" : "caller";
-  const initialMedia: CallMedia = searchParams.get("media") === "video" ? "video" : "audio";
+  const rawCallType = searchParams.get("callType") ?? searchParams.get("media");
+  const initialMedia: CallMedia = rawCallType === "video" ? "video" : "audio";
+  const initialCameraOff = searchParams.get("cameraOff") === "1";
   const recipientId = searchParams.get("recipientId") ?? "";
   const callerId = searchParams.get("callerId") ?? "";
   const callerName = searchParams.get("callerName") ?? "";
@@ -123,7 +125,9 @@ function StandaloneCallContent() {
         callId,
         conversationId,
         role,
+        callType: initialMedia,
         media: initialMedia,
+        initialCameraOff,
         isGroup,
         title: peerTitle,
         currentUserId: user.id,
@@ -143,6 +147,7 @@ function StandaloneCallContent() {
     callerId,
     callerName,
     conversationId,
+    initialCameraOff,
     initialMedia,
     isGroup,
     recipientAvatar,
@@ -216,27 +221,34 @@ function StandaloneCallContent() {
 
   return (
     <ActiveCallOverlay
+      audioInputDevices={webrtc.audioInputDevices}
+      audioLevels={webrtc.audioLevels}
+      audioOutputDevices={webrtc.audioOutputDevices}
+      effectiveCallType={webrtc.effectiveCallType}
       elapsedSeconds={webrtc.elapsedSeconds}
       facingMode={webrtc.facingMode}
       isCameraOff={webrtc.isCameraOff}
       isMicMuted={webrtc.isMicMuted}
       isMinimized={isMinimized}
       isScreenSharing={webrtc.isScreenSharing}
+      isSinkIdSupported={webrtc.isSinkIdSupported}
       localStream={webrtc.localStream}
+      networkMetrics={webrtc.networkMetrics}
+      networkQuality={webrtc.networkQuality}
       onEndCall={webrtc.endCall}
+      onSelectMicrophone={webrtc.selectMicrophone}
+      onSelectSpeaker={webrtc.selectSpeaker}
       onSwitchCamera={webrtc.switchCamera}
       onToggleCamera={webrtc.toggleCamera}
       onToggleMic={webrtc.toggleMic}
       onToggleMinimize={() => {
-        if (isMinimized) {
-          setIsMinimized(false);
-        } else {
-          // On standalone route, inform user in-app PiP keeps chat visible on main route.
-          setIsMinimized(true);
-        }
+        setIsMinimized((prev) => !prev);
       }}
       onToggleScreenShare={webrtc.toggleScreenShare}
+      onUpgradeToVideoCall={webrtc.upgradeToVideoCall}
       remotePeers={webrtc.remotePeers}
+      selectedMicId={webrtc.selectedMicId}
+      selectedSpeakerId={webrtc.selectedSpeakerId}
       session={session}
       status={webrtc.status}
       statusNotice={webrtc.statusNotice}

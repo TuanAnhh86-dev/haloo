@@ -1,17 +1,29 @@
 export type CallMedia = "audio" | "video";
 
+export type CallType = CallMedia;
+
 export type CallLifecycleStatus =
   | "idle"
   | "calling"
   | "ringing"
-  | "negotiating"
+  | "connecting"
   | "connected"
+  | "reconnecting"
   | "ended";
+
+export type NetworkQualityLevel = "good" | "fair" | "poor";
 
 export type PeerMediaState = {
   audioEnabled: boolean;
   videoEnabled: boolean;
   screenSharing: boolean;
+  callType?: CallType;
+};
+
+export type AudioDeviceOption = {
+  deviceId: string;
+  label: string;
+  kind: "audioinput" | "audiooutput";
 };
 
 export type CallParticipantInfo = {
@@ -24,17 +36,19 @@ export type CallSignalType =
   | "invite"
   | "ringing"
   | "accept"
-  | "join"
   | "reject"
   | "cancel"
   | "busy"
-  | "end"
   | "leave"
   | "offer"
   | "answer"
   | "ice-candidate"
-  | "ice"
-  | "media-state";
+  | "media-state"
+  | "ice-restart"
+  // Legacy aliases retained briefly for mixed-version tabs
+  | "end"
+  | "join"
+  | "ice";
 
 export type CallSignalPayload = {
   type: CallSignalType;
@@ -42,6 +56,7 @@ export type CallSignalPayload = {
   conversationId: string;
   from: string;
   to?: string;
+  callType?: CallType;
   media?: CallMedia;
   isGroup?: boolean;
   title?: string;
@@ -64,6 +79,7 @@ export type IncomingCallInvite = {
   callerAvatar: string | null;
   title: string;
   isGroup: boolean;
+  callType: CallType;
   media: CallMedia;
   participantIds: string[];
   participants: CallParticipantInfo[];
@@ -74,7 +90,9 @@ export type ActiveCallSession = {
   callId: string;
   conversationId: string;
   role: "caller" | "callee";
+  callType: CallType;
   media: CallMedia;
+  initialCameraOff?: boolean;
   isGroup: boolean;
   title: string;
   currentUserId: string;
@@ -85,4 +103,4 @@ export type ActiveCallSession = {
 };
 
 export const MAX_GROUP_CALL_PARTICIPANTS = 6;
-export const CALL_RING_TIMEOUT_MS = 45_000;
+export const CALL_RING_TIMEOUT_MS = 35_000;

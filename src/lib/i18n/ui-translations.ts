@@ -687,6 +687,22 @@ const englishUiText: Record<string, string> = {
   "Xem ảnh": "View photo",
   "Xem video": "View video",
   "Tệp": "Files",
+  "Đang kết nối lại...": "Reconnecting...",
+  "Cuộc gọi thoại đến": "Incoming voice call",
+  "Cuộc gọi video đến": "Incoming video call",
+  "Chấp nhận video": "Accept video",
+  "Chỉ nghe thoại": "Audio only",
+  "Chuyển sang gọi video": "Switch to video call",
+  "Thiết bị âm thanh": "Audio devices",
+  "Micro": "Microphone",
+  "Loa": "Speaker",
+  "Mặc định hệ thống": "System default",
+  "Trình duyệt dùng loa mặc định hệ thống": "Browser uses system default speaker",
+  "Chạm để bật âm thanh cuộc gọi": "Tap to enable call audio",
+  "Chất lượng kết nối tốt": "Good connection quality",
+  "Kết nối trung bình": "Fair connection quality",
+  "Kết nối yếu": "Poor connection quality",
+  "Không nhận được âm thanh? Chạm vào đây": "No audio? Tap to unmute playback",
 };
 
 export function translateUiText(text: string, language: UiLanguage) {

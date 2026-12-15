@@ -29,7 +29,7 @@ export function ConversationCall({
   const callContext = useOptionalHalooCall();
 
   const startCall = useCallback(
-    (media: CallMedia) => {
+    (callType: CallMedia) => {
       if (callContext) {
         return callContext.startCall({
           client,
@@ -39,7 +39,8 @@ export function ConversationCall({
           currentUserProfile,
           participant,
           members,
-          media,
+          callType,
+          media: callType,
         });
       }
       return startHalooCall({
@@ -51,7 +52,8 @@ export function ConversationCall({
         currentUserProfile,
         participant,
         members,
-        media,
+        callType,
+        media: callType,
       });
     },
     [

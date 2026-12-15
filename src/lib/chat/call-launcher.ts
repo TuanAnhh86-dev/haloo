@@ -20,6 +20,7 @@ export async function startHalooCall({
   currentUserProfile,
   participant,
   members = [],
+  callType,
   media,
 }: {
   client: SupabaseBrowserClient | null;
@@ -30,8 +31,10 @@ export async function startHalooCall({
   currentUserProfile?: UserProfile | null;
   participant: UserProfile;
   members?: UserProfile[];
-  media: CallMedia;
+  callType?: CallMedia;
+  media?: CallMedia;
 }) {
+  const resolvedType: CallMedia = callType ?? media ?? "audio";
   const inAppLauncher = getInAppCallLauncher();
   if (inAppLauncher) {
     await inAppLauncher({
@@ -42,7 +45,8 @@ export async function startHalooCall({
       currentUserProfile,
       participant,
       members,
-      media,
+      callType: resolvedType,
+      media: resolvedType,
     });
     return;
   }
@@ -91,7 +95,8 @@ export async function startHalooCall({
         conversationId,
         from: currentUserId,
         to: recipient.id,
-        media,
+        callType: resolvedType,
+        media: resolvedType,
         isGroup,
         callerName,
         callerAvatar: callerAvatar || null,
@@ -103,7 +108,8 @@ export async function startHalooCall({
     conversationId,
     callId,
     role: "caller",
-    media,
+    callType: resolvedType,
+    media: resolvedType,
     callerId: currentUserId,
     callerName,
     recipientId: participant.id,

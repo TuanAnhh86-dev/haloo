@@ -11,7 +11,8 @@ export type StartInAppCallInput = {
   currentUserProfile?: UserProfile | null;
   participant: UserProfile;
   members?: UserProfile[];
-  media: CallMedia;
+  callType: CallMedia;
+  media?: CallMedia;
 };
 
 type CallContextValue = {
