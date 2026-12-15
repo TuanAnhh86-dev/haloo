@@ -69,6 +69,8 @@ type PeerRuntime = {
   iceRestartAttempts: number;
   mediaState: PeerMediaState;
   connectionState: string;
+  localCandidates: RTCIceCandidateInit[];
+  replayedLocalCandidates: boolean;
   statsSnapshot?: PeerStatsSnapshot;
   quality: NetworkQualityLevel;
 };
@@ -166,6 +168,11 @@ export function useWebRtcCall({
   const facingModeRef = useRef<"user" | "environment">("user");
 
   const chatChannelHandleRef = useRef<SharedCallChannelHandle | null>(null);
+  const callSessionWatchRef = useRef<ReturnType<SupabaseBrowserClient["channel"]> | null>(null);
+  const supabaseRef = useRef(supabase);
+  useEffect(() => {
+    supabaseRef.current = supabase;
+  }, [supabase]);
   const audioLevelMonitorRef = useRef<CallAudioLevelMonitor | null>(null);
   const stopRingRef = useRef<(() => void) | null>(null);
   const ringTimeoutRef = useRef<number | null>(null);
@@ -384,6 +391,12 @@ export function useWebRtcCall({
     const channelHandle = chatChannelHandleRef.current;
     chatChannelHandleRef.current = null;
     channelHandle?.release();
+
+    const watchChannel = callSessionWatchRef.current;
+    callSessionWatchRef.current = null;
+    if (watchChannel && supabaseRef.current) {
+      void supabaseRef.current.removeChannel(watchChannel);
+    }
   }, [clearAllTimers]);
 
   const cleanupAllResources = useCallback(() => {
@@ -496,6 +509,20 @@ export function useWebRtcCall({
           elapsedSeconds: durationSnapshot,
           callType: callTypeSnapshot,
         });
+
+        if (reason === "cancelled" || reason === "missed" || reason === "ended") {
+          const respondAction =
+            !wasConnected && reason === "missed" ? "missed" : "ended";
+          void fetch("/api/calls/respond", {
+            method: "POST",
+            keepalive: true,
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              callId: active.callId,
+              action: respondAction,
+            }),
+          }).catch(() => {});
+        }
 
         if (options?.statusMessage) {
           window.setTimeout(() => {
@@ -697,6 +724,8 @@ export function useWebRtcCall({
           callType: active.callType,
         },
         connectionState: "connecting",
+        localCandidates: [],
+        replayedLocalCandidates: false,
         quality: "good",
       };
 
@@ -740,15 +769,19 @@ export function useWebRtcCall({
 
       pc.onicecandidate = (event) => {
         if (!event.candidate) return;
+        const json = event.candidate.toJSON();
+        if (entry.localCandidates.length < 32) {
+          entry.localCandidates.push(json);
+        }
         void sendSignal({
           type: "ice-candidate",
           to: peerId,
-          candidate: event.candidate.toJSON(),
+          candidate: json,
         });
       };
 
       pc.onnegotiationneeded = async () => {
-        if (callEndedRef.current) return;
+        if (callEndedRef.current || entry.makingOffer || pc.signalingState !== "stable") return;
         try {
           entry.makingOffer = true;
           const offer = await createAndSetOptimizedLocalDescription(pc, "offer");
@@ -1253,6 +1286,44 @@ export function useWebRtcCall({
       })();
     }, STATS_POLL_INTERVAL_MS);
 
+    const applyRemoteAnswerOnce = async (peerId: string, answerSdp: string) => {
+      const entry = peersRef.current.get(peerId);
+      if (!entry || callEndedRef.current || entry.pc.signalingState === "closed") return;
+      if (entry.pc.signalingState !== "have-local-offer") return;
+
+      const optimizedSdp = answerSdp ? optimizeOpusSdp(answerSdp) : answerSdp;
+      try {
+        entry.isSettingRemoteAnswerPending = true;
+        try {
+          await entry.pc.setRemoteDescription(
+            new RTCSessionDescription({ type: "answer", sdp: optimizedSdp }),
+          );
+        } catch {
+          await entry.pc.setRemoteDescription(
+            new RTCSessionDescription({ type: "answer", sdp: answerSdp }),
+          );
+        }
+        await flushQueuedCandidates(entry);
+      } catch {
+        // Safe guard against duplicate or stale answer.
+      } finally {
+        entry.isSettingRemoteAnswerPending = false;
+      }
+    };
+
+    const replayLocalCandidatesOnce = (peerId: string) => {
+      const entry = peersRef.current.get(peerId);
+      if (!entry || entry.replayedLocalCandidates) return;
+      entry.replayedLocalCandidates = true;
+      for (const candidate of entry.localCandidates) {
+        void sendSignal({
+          type: "ice-candidate",
+          to: peerId,
+          candidate,
+        });
+      }
+    };
+
     const handleSignal = async (incoming: CallSignalPayload) => {
       if (cancelled || callEndedRef.current) return;
       if (!incoming || incoming.callId !== session.callId) return;
@@ -1360,14 +1431,36 @@ export function useWebRtcCall({
         await ensureLocalMedia(initialType, initialCamOff);
         if (cancelled || callEndedRef.current) return;
 
-        // Caller (or lower ID in group mesh) creates PeerConnection; addTrack/addTransceiver
-        // automatically triggers `onnegotiationneeded` cleanly once under Perfect Negotiation.
-        const shouldInitiate = session.role === "caller" || (session.isGroup && session.currentUserId < peerId);
-        if (shouldInitiate) {
-          const entry = getOrCreatePeerConnection(peerId);
-          if (entry && incoming.mediaState) {
-            entry.mediaState = { ...incoming.mediaState };
+        const existingEntry = peersRef.current.get(peerId);
+        if (existingEntry) {
+          if (incoming.mediaState) {
+            existingEntry.mediaState = { ...incoming.mediaState };
             syncRemotePeersState();
+          }
+          replayLocalCandidatesOnce(peerId);
+          if (incoming.answerSdp) {
+            await applyRemoteAnswerOnce(peerId, incoming.answerSdp);
+          } else if (
+            existingEntry.pc.signalingState === "have-local-offer" &&
+            existingEntry.pc.localDescription?.sdp
+          ) {
+            await sendSignal({
+              type: "offer",
+              to: peerId,
+              description: existingEntry.pc.localDescription.toJSON(),
+            });
+          }
+        } else {
+          // Caller (or lower ID in group mesh) creates PeerConnection; addTrack/addTransceiver
+          // automatically triggers `onnegotiationneeded` cleanly once under Perfect Negotiation.
+          const shouldInitiate =
+            session.role === "caller" || (session.isGroup && session.currentUserId < peerId);
+          if (shouldInitiate) {
+            const entry = getOrCreatePeerConnection(peerId);
+            if (entry && incoming.mediaState) {
+              entry.mediaState = { ...incoming.mediaState };
+              syncRemotePeersState();
+            }
           }
         }
         broadcastMediaState();
@@ -1385,6 +1478,21 @@ export function useWebRtcCall({
         const entry = getOrCreatePeerConnection(peerId);
         if (!entry) return;
 
+        const incomingSdp = incoming.description.sdp
+          ? optimizeOpusSdp(incoming.description.sdp)
+          : incoming.description.sdp;
+
+        // Skip duplicate upfront offer retry if this exact remote offer was already applied.
+        if (
+          entry.pc.remoteDescription?.type === "offer" &&
+          incoming.description.sdp &&
+          (entry.pc.remoteDescription.sdp === incoming.description.sdp ||
+            entry.pc.remoteDescription.sdp === incomingSdp)
+        ) {
+          replayLocalCandidatesOnce(peerId);
+          return;
+        }
+
         const isPolite = session.currentUserId < peerId;
         const readyForOffer =
           !entry.makingOffer &&
@@ -1392,10 +1500,6 @@ export function useWebRtcCall({
         const offerCollision = !readyForOffer;
         entry.ignoreOffer = !isPolite && offerCollision;
         if (entry.ignoreOffer) return;
-
-        const incomingSdp = incoming.description.sdp
-          ? optimizeOpusSdp(incoming.description.sdp)
-          : incoming.description.sdp;
 
         try {
           if (offerCollision && entry.pc.signalingState !== "stable") {
@@ -1426,29 +1530,17 @@ export function useWebRtcCall({
       }
 
       if (incoming.type === "answer" && incoming.description) {
-        const entry = peersRef.current.get(peerId);
-        if (!entry) return;
-
-        const incomingSdp = incoming.description.sdp
-          ? optimizeOpusSdp(incoming.description.sdp)
-          : incoming.description.sdp;
-
-        try {
-          if (entry.pc.signalingState === "have-local-offer") {
-            entry.isSettingRemoteAnswerPending = true;
-            try {
-              await entry.pc.setRemoteDescription(
-                new RTCSessionDescription({ type: incoming.description.type, sdp: incomingSdp }),
-              );
-            } catch {
-              await entry.pc.setRemoteDescription(new RTCSessionDescription(incoming.description));
-            } finally {
-              entry.isSettingRemoteAnswerPending = false;
-            }
-            await flushQueuedCandidates(entry);
-          }
-        } catch {
-          // Safe guard against duplicate answer.
+        stopRingtone();
+        if (inviteRetryTimerRef.current !== null) {
+          window.clearInterval(inviteRetryTimerRef.current);
+          inviteRetryTimerRef.current = null;
+        }
+        if (statusRef.current === "calling" || statusRef.current === "ringing") {
+          setLifecycleStatus("connecting");
+        }
+        replayLocalCandidatesOnce(peerId);
+        if (incoming.description.sdp) {
+          await applyRemoteAnswerOnce(peerId, incoming.description.sdp);
         }
         return;
       }
@@ -1482,16 +1574,17 @@ export function useWebRtcCall({
     );
     chatChannelHandleRef.current = channelHandle;
 
-    const sendCalleeAccept = async () => {
+    const sendCalleeAccept = async (answerSdp?: string) => {
       await sendSignal({
         type: "accept",
         callType: initialType,
         media: initialType,
+        answerSdp,
         mediaState: { ...localMediaStateRef.current },
       });
     };
 
-    const sendCallerInvite = async () => {
+    const sendCallerInvite = async (offerSdp?: string) => {
       await sendSignal({
         type: "invite",
         callType: initialType,
@@ -1501,6 +1594,7 @@ export function useWebRtcCall({
         callerName: session.currentUserName,
         callerAvatar: session.currentUserAvatar,
         participantIds: session.participants.map((item) => item.id),
+        offerSdp,
       });
     };
 
@@ -1524,11 +1618,24 @@ export function useWebRtcCall({
       });
       const mediaReadyPromise = ensureLocalMedia(initialType, initialCamOff);
       const subscribePromise = channelHandle.waitForReady(4000);
+      const calleeOfferLookupPromise =
+        session.role === "callee" && !session.isGroup && !session.offerSdp
+          ? Promise.resolve(
+              supabase
+                .from("call_sessions")
+                .select("offer_sdp, status")
+                .eq("id", session.callId)
+                .maybeSingle(),
+            )
+              .then(({ data }) => data)
+              .catch(() => null)
+          : Promise.resolve(null);
 
-      const [, , subscribed] = await Promise.all([
+      const [, , subscribed, calleeSessionLookup] = await Promise.all([
         icePromise,
         mediaReadyPromise,
         subscribePromise,
+        calleeOfferLookupPromise,
       ]);
 
       if (cancelled || callEndedRef.current) return;
@@ -1538,10 +1645,98 @@ export function useWebRtcCall({
 
       if (session.role === "caller") {
         const recipients = session.participants.filter((p) => p.id !== session.currentUserId);
-        const dispatchInvites = async () => {
+        const directPeerId = !session.isGroup
+          ? (session.targetUserId ?? recipients[0]?.id ?? null)
+          : null;
+
+        let upfrontOfferSdp: string | undefined = session.offerSdp;
+        if (directPeerId && !upfrontOfferSdp) {
+          const entry = getOrCreatePeerConnection(directPeerId);
+          if (entry && entry.pc.signalingState === "stable") {
+            entry.makingOffer = true;
+            try {
+              const offer = await createAndSetOptimizedLocalDescription(entry.pc, "offer");
+              if (offer?.sdp) {
+                upfrontOfferSdp = offer.sdp;
+              }
+            } catch {
+              // Fall back cleanly to accept-triggered offer negotiation.
+            } finally {
+              entry.makingOffer = false;
+            }
+          }
+        }
+
+        if (cancelled || callEndedRef.current) return;
+
+        // Watch call_sessions DB row for answer_sdp / declined status (Dual-Channel signaling).
+        const sessionWatchChannel = supabase
+          .channel(`call-session-watch:${session.callId}`)
+          .on(
+            "postgres_changes",
+            {
+              event: "UPDATE",
+              schema: "public",
+              table: "call_sessions",
+              filter: `id=eq.${session.callId}`,
+            },
+            (payload) => {
+              if (cancelled || callEndedRef.current) return;
+              const row = payload.new as {
+                status?: string;
+                answer_sdp?: string | null;
+              } | null;
+              if (!row) return;
+
+              if (row.status === "declined" && !hasConnectedRef.current && !session.isGroup) {
+                void endCallInternal("rejected", {
+                  notifyPeers: false,
+                  statusMessage: "Cuộc gọi bị từ chối.",
+                });
+                return;
+              }
+
+              if (row.status === "accepted") {
+                stopRingtone();
+                if (inviteRetryTimerRef.current !== null) {
+                  window.clearInterval(inviteRetryTimerRef.current);
+                  inviteRetryTimerRef.current = null;
+                }
+                if (statusRef.current === "calling" || statusRef.current === "ringing") {
+                  setLifecycleStatus("connecting");
+                }
+                if (directPeerId && row.answer_sdp) {
+                  replayLocalCandidatesOnce(directPeerId);
+                  void applyRemoteAnswerOnce(directPeerId, row.answer_sdp);
+                }
+              }
+            },
+          )
+          .subscribe();
+        callSessionWatchRef.current = sessionWatchChannel;
+
+        const { error: sessionInsertError } = await supabase.from("call_sessions").upsert(
+          {
+            id: session.callId,
+            conversation_id: session.conversationId,
+            caller_id: session.currentUserId,
+            callee_id: directPeerId,
+            call_type: initialType,
+            status: "ringing",
+            offer_sdp: upfrontOfferSdp ?? null,
+          },
+          { onConflict: "id", ignoreDuplicates: true },
+        );
+        if (sessionInsertError) {
+          console.warn("[haloo:call] call_sessions upsert failed:", sessionInsertError.message);
+        }
+
+        if (cancelled || callEndedRef.current) return;
+
+        const dispatchInvites = async (includePush: boolean) => {
           if (cancelled || callEndedRef.current || statusRef.current === "connected") return;
-          await Promise.allSettled([
-            sendCallerInvite(),
+          const tasks: Array<Promise<unknown>> = [
+            sendCallerInvite(upfrontOfferSdp),
             ...recipients.map((recipient) =>
               sendOneOffBroadcast(supabase, `user-call:${recipient.id}`, "call-signal", {
                 type: "invite",
@@ -1557,12 +1752,29 @@ export function useWebRtcCall({
                 callerAvatar: session.currentUserAvatar,
                 participantIds: session.participants.map((item) => item.id),
                 participants: session.participants,
+                offerSdp: upfrontOfferSdp,
               }),
             ),
-          ]);
+          ];
+          if (includePush) {
+            tasks.push(
+              fetch("/api/push/send", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  type: "call-invite",
+                  callId: session.callId,
+                  conversationId: session.conversationId,
+                  callType: initialType,
+                  targetUserId: directPeerId ?? undefined,
+                }),
+              }).catch(() => null),
+            );
+          }
+          await Promise.allSettled(tasks);
         };
 
-        await dispatchInvites();
+        await dispatchInvites(true);
         let retryCount = 0;
         inviteRetryTimerRef.current = window.setInterval(() => {
           retryCount += 1;
@@ -1579,17 +1791,89 @@ export function useWebRtcCall({
             }
             return;
           }
-          void dispatchInvites();
+          void dispatchInvites(false);
         }, 2000);
       } else {
-        await sendCalleeAccept();
+        if (
+          calleeSessionLookup &&
+          (calleeSessionLookup.status === "declined" ||
+            calleeSessionLookup.status === "missed" ||
+            calleeSessionLookup.status === "ended")
+        ) {
+          await endCallInternal("ended", {
+            notifyPeers: false,
+            statusMessage: "Cuộc gọi đã kết thúc.",
+          });
+          return;
+        }
+
+        const effectiveOfferSdp =
+          session.offerSdp ?? calleeSessionLookup?.offer_sdp ?? undefined;
+        const callerPeerId = !session.isGroup
+          ? (session.targetUserId ??
+            session.participants.find((p) => p.id !== session.currentUserId)?.id ??
+            null)
+          : null;
+
+        let createdAnswerSdp: string | undefined;
+        if (callerPeerId && effectiveOfferSdp) {
+          const entry = getOrCreatePeerConnection(callerPeerId);
+          if (entry && !entry.pc.remoteDescription) {
+            const optimizedOffer = optimizeOpusSdp(effectiveOfferSdp);
+            try {
+              try {
+                await entry.pc.setRemoteDescription(
+                  new RTCSessionDescription({ type: "offer", sdp: optimizedOffer }),
+                );
+              } catch {
+                await entry.pc.setRemoteDescription(
+                  new RTCSessionDescription({ type: "offer", sdp: effectiveOfferSdp }),
+                );
+              }
+              await flushQueuedCandidates(entry);
+              const answer = await createAndSetOptimizedLocalDescription(entry.pc, "answer");
+              if (answer?.sdp) {
+                createdAnswerSdp = answer.sdp;
+                await Promise.allSettled([
+                  sendSignal({
+                    type: "answer",
+                    to: callerPeerId,
+                    description: answer,
+                  }),
+                  fetch("/api/calls/respond", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      callId: session.callId,
+                      action: "accept",
+                      answerSdp: answer.sdp,
+                    }),
+                  }),
+                ]);
+                broadcastMediaState();
+              }
+            } catch {
+              // Fall back cleanly if upfront SDP fails.
+            }
+          }
+        }
+
+        if (!createdAnswerSdp) {
+          void fetch("/api/calls/respond", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ callId: session.callId, action: "accept" }),
+          }).catch(() => {});
+        }
+
+        await sendCalleeAccept(createdAnswerSdp);
         let retries = 0;
         acceptRetryTimerRef.current = window.setInterval(() => {
           retries += 1;
           if (
             retries > 2 ||
             statusRef.current === "connected" ||
-            peersRef.current.size > 0 ||
+            (!createdAnswerSdp && peersRef.current.size > 0) ||
             callEndedRef.current
           ) {
             if (acceptRetryTimerRef.current !== null) {
@@ -1598,7 +1882,7 @@ export function useWebRtcCall({
             }
             return;
           }
-          void sendCalleeAccept();
+          void sendCalleeAccept(createdAnswerSdp);
         }, 1200);
       }
     })();
@@ -1621,6 +1905,15 @@ export function useWebRtcCall({
           });
         }
       }
+      void fetch("/api/calls/respond", {
+        method: "POST",
+        keepalive: true,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          callId: session.callId,
+          action: "ended",
+        }),
+      }).catch(() => {});
       void persistSummaryOnce(reason, true, {
         wasConnected: hasConnectedRef.current,
         elapsedSeconds: elapsedSecondsRef.current,

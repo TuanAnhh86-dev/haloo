@@ -28,7 +28,7 @@ import { SelectedImageAttachment } from "@/components/chat/messages/selected-ima
 import { MessageForwardDialog } from "@/components/chat/messages/message-forward-dialog";
 import { isEmojiOnlyText, OpenMojiComposerInput, OpenMojiText } from "@/components/chat/messages/openmoji-text";
 import { CreateGroupDialog } from "@/components/chat/create-group-dialog";
-import { HalooCallProvider } from "@/components/call/call-provider";
+import { useOptionalHalooCall } from "@/lib/call/call-context";
 import { ConversationCall } from "@/components/chat/conversation-call";
 import { ConversationDetailsPanel } from "@/components/chat/conversation-details-panel";
 import { BrandMark } from "@/components/brand/brand-mark";
@@ -560,6 +560,12 @@ export function ChatHome() {
     deleteGroup, leaveGroup,
     activeBlockStatus, setConversationMute, clearConversation, blockUser, unblockUser,
   } = useChatController({ onIncomingMessageNotification: handleIncomingMessageNotification });
+
+  const callContext = useOptionalHalooCall();
+  const syncChatCallState = callContext?.syncChatCallState;
+  useEffect(() => {
+    syncChatCallState?.({ currentUserId, currentProfile, conversations });
+  }, [conversations, currentProfile, currentUserId, syncChatCallState]);
 
   useEffect(() => {
     openConversationFromNotifRef.current = openConversation;
@@ -2416,11 +2422,6 @@ export function ChatHome() {
   }
 
   return (
-    <HalooCallProvider
-      conversations={conversations}
-      currentProfile={currentProfile}
-      currentUserId={currentUserId}
-    >
     <main ref={chatRootRef} className={`chat-ui-scale h-dvh overflow-hidden bg-[var(--background)] text-[var(--foreground)] ${isResizingSidebar ? "select-none" : ""}`} style={{ "--chat-message-font-size": appSettings.messageFontSize === "small" ? "0.875rem" : appSettings.messageFontSize === "large" ? "1.125rem" : "1rem" } as CSSProperties}>
       <div className="chat-mobile-stage relative flex h-full min-w-0 w-full">
         <aside className={`${isSidebarCollapsed ? "hidden md:flex" : "hidden"} relative w-14 shrink-0 flex-col items-center justify-between border-r border-[var(--border-subtle)] bg-[var(--surface-panel)] py-4`}>
@@ -4012,6 +4013,5 @@ export function ChatHome() {
         </div>
       ) : null}
     </main>
-    </HalooCallProvider>
   );
 }

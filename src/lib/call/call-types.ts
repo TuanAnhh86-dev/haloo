@@ -66,6 +66,8 @@ export type CallSignalPayload = {
   participants?: CallParticipantInfo[];
   mediaState?: PeerMediaState;
   description?: RTCSessionDescriptionInit;
+  offerSdp?: string;
+  answerSdp?: string;
   candidate?: RTCIceCandidateInit;
   reason?: "missed" | "rejected" | "busy" | "ended" | "cancelled";
   sentAt?: string;
@@ -83,6 +85,7 @@ export type IncomingCallInvite = {
   media: CallMedia;
   participantIds: string[];
   participants: CallParticipantInfo[];
+  offerSdp?: string;
   receivedAt: number;
 };
 
@@ -93,6 +96,8 @@ export type ActiveCallSession = {
   callType: CallType;
   media: CallMedia;
   initialCameraOff?: boolean;
+  offerSdp?: string;
+  callAcceptedImmediately?: boolean;
   isGroup: boolean;
   title: string;
   currentUserId: string;

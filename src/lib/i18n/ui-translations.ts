@@ -703,6 +703,13 @@ const englishUiText: Record<string, string> = {
   "Kết nối trung bình": "Fair connection quality",
   "Kết nối yếu": "Poor connection quality",
   "Không nhận được âm thanh? Chạm vào đây": "No audio? Tap to unmute playback",
+  "Nghe máy": "Answer",
+  "Thoát toàn màn hình": "Exit fullscreen",
+  "Toàn khung": "Fit frame",
+  "Tràn viền": "Fill frame",
+  "Cuộc gọi nhỡ": "Missed call",
+  "Thu gọn khung hình": "Minimize preview",
+  "Hiện khung hình": "Show preview",
 };
 
 export function translateUiText(text: string, language: UiLanguage) {

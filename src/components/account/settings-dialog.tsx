@@ -17,6 +17,10 @@ import {
   saveUserPrivacySettings,
   type UserPrivacySettings,
 } from "@/lib/chat/privacy-settings";
+import {
+  syncBrowserPushSubscription,
+  unsubscribeBrowserPushSubscription,
+} from "@/lib/push/push-client";
 import { createClient } from "@/lib/supabase/client";
 import type { UserProfile } from "@/types/chat";
 import { LocalizedText } from "@/components/common/localized-text";
@@ -492,6 +496,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
     if (!enabled) {
       updateAppSettings({ browserNotificationsEnabled: false });
       void syncExtendedPreference("browser_notifications_enabled", false);
+      void unsubscribeBrowserPushSubscription();
       return;
     }
     if (!("Notification" in window)) {
@@ -521,6 +526,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
     }
     updateAppSettings({ browserNotificationsEnabled: true });
     void syncExtendedPreference("browser_notifications_enabled", true);
+    void syncBrowserPushSubscription();
     setFeedback(t("notificationEnabled"));
   }
 

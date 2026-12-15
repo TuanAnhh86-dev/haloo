@@ -3,6 +3,31 @@
 
 const activeRingStops = new Set<() => void>();
 
+export function unlockCallAudioPlayback(): void {
+  if (typeof window === "undefined") return;
+  const AudioContextClass =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioContextClass) return;
+
+  try {
+    const ctx = new AudioContextClass();
+    if (ctx.state === "suspended") {
+      void ctx.resume().catch(() => {});
+    }
+    const buffer = ctx.createBuffer(1, 1, 22050);
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(ctx.destination);
+    source.start(0);
+    window.setTimeout(() => {
+      void ctx.close().catch(() => {});
+    }, 150);
+  } catch {
+    // Ignore audio unlock errors on restricted browsers.
+  }
+}
+
 export function stopAllCallRingtones(): void {
   for (const stop of [...activeRingStops]) {
     try {

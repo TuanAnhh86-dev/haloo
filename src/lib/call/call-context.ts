@@ -1,6 +1,6 @@
 import { createContext, useContext } from "react";
 import type { CallMedia } from "@/lib/call/call-types";
-import type { UserProfile } from "@/types/chat";
+import type { Conversation, UserProfile } from "@/types/chat";
 import type { SupabaseBrowserClient } from "@/lib/supabase/client";
 
 export type StartInAppCallInput = {
@@ -15,10 +15,17 @@ export type StartInAppCallInput = {
   media?: CallMedia;
 };
 
+export type SyncedCallChatState = {
+  currentUserId: string | null;
+  currentProfile: UserProfile | null;
+  conversations: Conversation[];
+};
+
 type CallContextValue = {
   startCall: (input: StartInAppCallInput) => Promise<void>;
   isInCall: boolean;
   activeCallConversationId: string | null;
+  syncChatCallState: (state: SyncedCallChatState) => void;
 };
 
 const HalooCallContext = createContext<CallContextValue | null>(null);

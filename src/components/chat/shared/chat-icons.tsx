@@ -74,6 +74,8 @@ export type IconName =
   | "headphones"
   | "maximize"
   | "minimize"
+  | "fit-contain"
+  | "fit-cover"
   | "logout";
 
 const icons: Record<IconName, ReactNode> = {
@@ -173,6 +175,8 @@ const icons: Record<IconName, ReactNode> = {
   headphones: <><path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3" /></>,
   maximize: <><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" /></>,
   minimize: <><path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3" /></>,
+  "fit-contain": <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M9 9H6v6h3M15 9h3v6h-3" /></>,
+  "fit-cover": <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M7 10V8h2M17 10V8h-2M7 14v2h2M17 14v2h-2" /></>,
   link: <><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.8 1.7" /><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.8-1.7" /></>,
   logout: <><path d="M10 4H5v16h5M14 8l4 4-4 4M8 12h10" /></>,
 };

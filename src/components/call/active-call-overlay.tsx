@@ -94,7 +94,7 @@ function StreamVideoPlayer({
       autoPlay
       muted={muted}
       playsInline
-      className={`${objectContain ? "object-contain bg-black" : "object-cover"} ${
+      className={`${objectContain ? "object-contain bg-[#131314]" : "object-cover"} ${
         mirrored ? "scale-x-[-1]" : ""
       } ${className}`}
     />
@@ -136,10 +136,10 @@ function NetworkSignalBadge({
   const activeBars = quality === "good" ? 3 : quality === "fair" ? 2 : 1;
   const barColor =
     quality === "good"
-      ? "bg-emerald-400"
+      ? "bg-[#81c995]"
       : quality === "fair"
-        ? "bg-amber-400"
-        : "bg-rose-400";
+        ? "bg-[#fdd663]"
+        : "bg-[#ea4335]";
   const qualityText = translateCurrentUiText(
     quality === "good"
       ? "Chất lượng kết nối tốt"
@@ -157,13 +157,13 @@ function NetworkSignalBadge({
   return (
     <span
       aria-label={title}
-      className="inline-flex h-6 items-end gap-[2.5px] rounded-full bg-white/10 px-2 py-1.5"
+      className="inline-flex h-5 items-end gap-[2px] rounded-full bg-[#202124]/85 px-2 py-1 backdrop-blur-md"
       title={title}
     >
-      {[6, 9, 12].map((heightPx, idx) => (
+      {[5, 8, 11].map((heightPx, idx) => (
         <span
           key={heightPx}
-          className={`w-[3px] rounded-full transition-colors ${
+          className={`w-[2.5px] rounded-full transition-colors ${
             idx < activeBars ? barColor : "bg-white/25"
           }`}
           style={{ height: `${heightPx}px` }}
@@ -182,20 +182,20 @@ function VoiceWaveRing({
   isRinging: boolean;
   children: React.ReactNode;
 }) {
-  const scale = level > 0.04 ? 1 + Math.min(0.28, level * 0.28) : 1;
-  const glowOpacity = level > 0.04 ? Math.min(0.7, 0.2 + level * 0.6) : 0;
+  const scale = level > 0.04 ? 1 + Math.min(0.32, level * 0.32) : 1;
+  const glowOpacity = level > 0.04 ? Math.min(0.75, 0.22 + level * 0.65) : 0;
 
   return (
     <div className="relative flex items-center justify-center">
       {isRinging ? (
         <>
-          <span className="pointer-events-none absolute -inset-4 animate-ping rounded-full bg-[var(--accent)]/20 motion-reduce:animate-none" />
-          <span className="pointer-events-none absolute -inset-2 rounded-full bg-[var(--accent)]/25" />
+          <span className="pointer-events-none absolute -inset-4 animate-ping rounded-full bg-[#8ab4f8]/20 motion-reduce:animate-none" />
+          <span className="pointer-events-none absolute -inset-2 rounded-full bg-[#8ab4f8]/25" />
         </>
       ) : (
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute -inset-3 rounded-full bg-emerald-400/25 transition-transform duration-150 motion-reduce:transition-none"
+          className="pointer-events-none absolute -inset-3 rounded-full bg-[#8ab4f8]/30 transition-transform duration-150 motion-reduce:transition-none"
           style={{
             transform: `scale(${scale})`,
             opacity: glowOpacity,
@@ -270,13 +270,20 @@ export function ActiveCallOverlay({
   onToggleScreenShare: () => Promise<void> | void;
   onEndCall: () => void;
 }) {
+  const stageRootRef = useRef<HTMLDivElement>(null);
   const [showParticipantsDrawer, setShowParticipantsDrawer] = useState(false);
   const [showDeviceMenu, setShowDeviceMenu] = useState(false);
   const [isControlsVisible, setIsControlsVisible] = useState(true);
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const [playbackNonce, setPlaybackNonce] = useState(0);
 
-  // Draggable corner state for local preview inside video call stage
+  // Two-layer fullscreen state: Native Fullscreen API + Viewport Fullscreen fallback (iOS Safari)
+  const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
+  const [isViewportFullscreen, setIsViewportFullscreen] = useState(false);
+  const [preferContainFit, setPreferContainFit] = useState(false);
+  const [isLocalPipCollapsed, setIsLocalPipCollapsed] = useState(false);
+
+  // Draggable snap-to-corner state for local PiP preview
   const [localCorner, setLocalCorner] = useState<Corner>("bottom-right");
   const [localDragDelta, setLocalDragDelta] = useState<{ x: number; y: number } | null>(null);
   const localDragStartRef = useRef<{ pointerId: number; startX: number; startY: number } | null>(null);
@@ -295,6 +302,69 @@ export function ActiveCallOverlay({
   const hideControlsTimerRef = useRef<number | null>(null);
 
   const isVideoMode = effectiveCallType === "video";
+  const isFullscreen = isNativeFullscreen || isViewportFullscreen;
+
+  const toggleFullscreen = useCallback(async () => {
+    if (isNativeFullscreen) {
+      try {
+        const doc = document as Document & {
+          webkitExitFullscreen?: () => Promise<void>;
+        };
+        if (document.exitFullscreen) {
+          await document.exitFullscreen();
+        } else if (doc.webkitExitFullscreen) {
+          await doc.webkitExitFullscreen();
+        }
+      } catch {
+        // Ignore fullscreen exit errors.
+      }
+      setIsNativeFullscreen(false);
+      setIsViewportFullscreen(false);
+      return;
+    }
+
+    if (isViewportFullscreen) {
+      setIsViewportFullscreen(false);
+      return;
+    }
+
+    const container = stageRootRef.current as (HTMLDivElement & {
+      webkitRequestFullscreen?: () => Promise<void>;
+    }) | null;
+
+    if (container) {
+      try {
+        if (typeof container.requestFullscreen === "function") {
+          await container.requestFullscreen();
+          setIsNativeFullscreen(true);
+          return;
+        }
+        if (typeof container.webkitRequestFullscreen === "function") {
+          await container.webkitRequestFullscreen();
+          setIsNativeFullscreen(true);
+          return;
+        }
+      } catch {
+        // Fall through cleanly to viewport fullscreen (e.g. iOS Safari or permission restriction).
+      }
+    }
+
+    setIsViewportFullscreen(true);
+  }, [isNativeFullscreen, isViewportFullscreen]);
+
+  useEffect(() => {
+    const handleFullscreenChange = () => {
+      const doc = document as Document & { webkitFullscreenElement?: Element | null };
+      const activeEl = document.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
+      setIsNativeFullscreen(Boolean(activeEl));
+    };
+    document.addEventListener("fullscreenchange", handleFullscreenChange);
+    document.addEventListener("webkitfullscreenchange", handleFullscreenChange);
+    return () => {
+      document.removeEventListener("fullscreenchange", handleFullscreenChange);
+      document.removeEventListener("webkitfullscreenchange", handleFullscreenChange);
+    };
+  }, []);
 
   const bumpControlsVisibility = useCallback(() => {
     setIsControlsVisible(true);
@@ -302,10 +372,11 @@ export function ActiveCallOverlay({
       window.clearTimeout(hideControlsTimerRef.current);
       hideControlsTimerRef.current = null;
     }
+    // Auto-hide controls after 3.5s only when connected in Video mode without open menus.
     if (isVideoMode && status === "connected" && !showDeviceMenu && !showParticipantsDrawer) {
       hideControlsTimerRef.current = window.setTimeout(() => {
         setIsControlsVisible(false);
-      }, 4200);
+      }, 3500);
     }
   }, [isVideoMode, showDeviceMenu, showParticipantsDrawer, status]);
 
@@ -322,7 +393,7 @@ export function ActiveCallOverlay({
     };
   }, [bumpControlsVisibility]);
 
-  // Keep minimized PiP card inside viewport bounds
+  // Keep minimized In-App PiP card safely clamped inside viewport
   useEffect(() => {
     if (!isMinimized) return;
     const clampPip = () => {
@@ -398,6 +469,7 @@ export function ActiveCallOverlay({
   };
 
   function handleLocalPipPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    if ((event.target as HTMLElement).closest("button")) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     localDragStartRef.current = {
       pointerId: event.pointerId,
@@ -479,6 +551,9 @@ export function ActiveCallOverlay({
         ? "grid-cols-1 sm:grid-cols-2"
         : "grid-cols-2 lg:grid-cols-3";
   const isRingingOrCalling = status === "calling" || status === "ringing";
+  const showChrome = !isVideoMode || isControlsVisible;
+  const shouldContainVideo =
+    preferContainFit || primaryRemoteMeta.mediaState.screenSharing;
 
   return (
     <>
@@ -497,7 +572,7 @@ export function ActiveCallOverlay({
         <div
           ref={pipCardRef}
           aria-label={translateCurrentUiText("Cuộc gọi đang thu nhỏ")}
-          className="fixed z-[115] w-48 overflow-hidden rounded-2xl border border-white/15 bg-[#191c22] text-white shadow-2xl touch-none select-none sm:w-56"
+          className="fixed z-[9995] w-48 overflow-hidden rounded-2xl bg-[#202124]/95 text-white shadow-2xl backdrop-blur-md touch-none select-none sm:w-56"
           onPointerDown={handlePipCardPointerDown}
           onPointerMove={handlePipCardPointerMove}
           onPointerUp={handlePipCardPointerUp}
@@ -508,7 +583,7 @@ export function ActiveCallOverlay({
             bottom: pipCoords ? undefined : "92px",
           }}
         >
-          <div className="relative flex h-44 w-full cursor-pointer flex-col items-center justify-center bg-gradient-to-b from-[#232732] to-[#16181e]">
+          <div className="relative flex h-44 w-full cursor-pointer flex-col items-center justify-center bg-[#131314]">
             {isVideoMode &&
             hasLiveVideo(
               primaryRemoteMeta.stream,
@@ -517,7 +592,7 @@ export function ActiveCallOverlay({
             ) ? (
               <StreamVideoPlayer
                 muted
-                objectContain={primaryRemoteMeta.mediaState.screenSharing}
+                objectContain={shouldContainVideo}
                 stream={primaryRemoteMeta.stream}
                 className="h-full w-full"
               />
@@ -525,7 +600,7 @@ export function ActiveCallOverlay({
               <div className="flex flex-col items-center gap-2 px-3 text-center">
                 <VoiceWaveRing isRinging={isRingingOrCalling} level={activeSpeakerLevel}>
                   <ProfileAvatar
-                    className="relative size-16 text-lg ring-2 ring-white/15"
+                    className="relative size-16 text-lg"
                     profile={{
                       id: primaryRemoteMeta.peerId,
                       username: null,
@@ -537,22 +612,17 @@ export function ActiveCallOverlay({
                 <p className="w-full truncate text-xs font-semibold text-white">
                   {session.isGroup ? session.title : primaryRemoteMeta.displayName}
                 </p>
-                {isVideoMode && status === "connected" && !primaryRemoteMeta.mediaState.videoEnabled ? (
-                  <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] text-white/80">
-                    <LocalizedText text={"Camera đang tắt"} />
-                  </span>
-                ) : null}
               </div>
             )}
 
             <div className="pointer-events-none absolute left-2 right-2 top-2 flex items-center justify-between gap-1.5">
-              <span className="truncate rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-medium tabular-nums text-white backdrop-blur-sm">
+              <span className="truncate rounded-full bg-[#202124]/85 px-2 py-0.5 text-[11px] font-medium tabular-nums text-white backdrop-blur-md">
                 {status === "connected" ? formatCallTimer(elapsedSeconds) : statusText}
               </span>
               {remotePeers.length > 0 && !primaryRemoteMeta.mediaState.audioEnabled ? (
                 <span
                   aria-label={translateCurrentUiText("Đối phương đang tắt micro")}
-                  className="grid size-6 shrink-0 place-items-center rounded-full bg-black/65 text-[#ff8a80]"
+                  className="grid size-6 shrink-0 place-items-center rounded-full bg-[#ea4335] text-white"
                 >
                   <Icon className="size-3.5" name="mic-off" />
                 </span>
@@ -560,11 +630,11 @@ export function ActiveCallOverlay({
             </div>
           </div>
 
-          <div className="flex items-center justify-around border-t border-white/10 bg-[#14161b] px-2 py-2">
+          <div className="flex items-center justify-around bg-[#202124] px-2 py-2">
             <button
               aria-label={translateCurrentUiText(isMicMuted ? "Bật micro" : "Tắt micro")}
-              className={`grid size-9 place-items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
-                isMicMuted ? "bg-[#e53935]/25 text-[#ff8a80]" : "bg-white/10 text-white hover:bg-white/20"
+              className={`grid size-9 place-items-center transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
+                isMicMuted ? "rounded-xl bg-[#ea4335] text-white" : "rounded-full bg-[#3c4043] text-white hover:bg-[#4b5054]"
               }`}
               onClick={onToggleMic}
               type="button"
@@ -573,7 +643,7 @@ export function ActiveCallOverlay({
             </button>
             <button
               aria-label={translateCurrentUiText("Phóng to cuộc gọi")}
-              className="grid size-9 place-items-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+              className="grid size-9 place-items-center rounded-full bg-[#3c4043] text-white transition-colors hover:bg-[#4b5054] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
               onClick={onToggleMinimize}
               type="button"
             >
@@ -581,7 +651,7 @@ export function ActiveCallOverlay({
             </button>
             <button
               aria-label={translateCurrentUiText("Kết thúc cuộc gọi")}
-              className="grid size-9 place-items-center rounded-full bg-[#e53935] text-white transition-colors hover:bg-[#d32f2f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              className="grid size-9 place-items-center rounded-full bg-[#ea4335] text-white transition-colors hover:bg-[#d93025] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
               onClick={onEndCall}
               type="button"
             >
@@ -591,103 +661,119 @@ export function ActiveCallOverlay({
         </div>
       ) : (
         <div
+          ref={stageRootRef}
           aria-modal="true"
           aria-label={session.title}
-          className="fixed inset-0 z-[115] flex flex-col overflow-hidden bg-[#101319] text-white"
-          onMouseMove={bumpControlsVisibility}
-          onTouchStart={bumpControlsVisibility}
+          className="fixed inset-0 z-[9999] flex h-[100dvh] w-[100dvw] flex-col overflow-hidden bg-[#131314] text-white select-none"
+          onClick={() => bumpControlsVisibility()}
+          onMouseMove={() => bumpControlsVisibility()}
+          onTouchStart={() => bumpControlsVisibility()}
           role="dialog"
         >
-          {/* Top Bar */}
+          {/* Floating Minimal Top Bar (Auto-hides alongside bottom pill during connected video call) */}
           <header
-            className={`relative z-20 flex shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-black/35 px-4 py-3 backdrop-blur-md transition-opacity duration-300 sm:px-6 ${
-              isVideoMode && !isControlsVisible ? "opacity-0 pointer-events-none" : "opacity-100"
+            className={`pointer-events-none absolute inset-x-0 top-0 z-30 flex items-center justify-between gap-3 transition-opacity duration-300 ${
+              showChrome ? "opacity-100" : "opacity-0"
             }`}
+            style={{
+              paddingTop: "max(14px, env(safe-area-inset-top))",
+              paddingLeft: "max(16px, env(safe-area-inset-left))",
+              paddingRight: "max(16px, env(safe-area-inset-right))",
+            }}
           >
-            <div className="flex min-w-0 items-center gap-3">
+            {/* Top-left: Name + Timer + Network badge + Minimize to chat PiP */}
+            <div className="pointer-events-auto flex min-w-0 items-center gap-2 rounded-full bg-[#202124]/85 py-1.5 pl-2 pr-3 shadow-lg backdrop-blur-md">
               <button
                 aria-label={translateCurrentUiText("Thu nhỏ cuộc gọi")}
-                className="relative grid size-10 shrink-0 place-items-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-                data-tooltip={translateCurrentUiText("Thu nhỏ để vừa nhắn tin")}
-                data-tooltip-pos="bottom"
-                onClick={onToggleMinimize}
+                className="grid size-8 shrink-0 place-items-center rounded-full text-white/85 transition-colors hover:bg-[#3c4043] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleMinimize();
+                }}
                 type="button"
               >
-                <Icon className="size-5" name="minimize" />
+                <Icon className="size-4" name="minimize" />
               </button>
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <h2 className="truncate text-base font-semibold leading-tight text-white">
-                    {session.title}
-                  </h2>
-                  {status === "connected" || status === "reconnecting" ? (
-                    <NetworkSignalBadge metrics={networkMetrics} quality={networkQuality} />
-                  ) : null}
-                </div>
-                <p className="mt-0.5 flex items-center gap-2 text-xs text-white/75 tabular-nums">
-                  <span
-                    className={`inline-block size-2 rounded-full ${
-                      status === "connected"
-                        ? "bg-emerald-400"
-                        : status === "ended"
-                          ? "bg-rose-400"
-                          : "bg-amber-400 animate-pulse"
-                    }`}
-                  />
-                  <span>{statusText}</span>
-                </p>
-              </div>
+              <span className="max-w-[10rem] truncate text-sm font-medium text-white sm:max-w-[16rem]">
+                {session.title}
+              </span>
+              {statusText ? (
+                <span className="shrink-0 text-xs font-medium tabular-nums text-white/75">
+                  {statusText}
+                </span>
+              ) : null}
+              {status === "connected" || status === "reconnecting" ? (
+                <NetworkSignalBadge metrics={networkMetrics} quality={networkQuality} />
+              ) : null}
             </div>
 
-            <div className="flex shrink-0 items-center gap-2">
-              {isVideoMode ? (
-                <>
-                  <button
-                    aria-expanded={showDeviceMenu}
-                    aria-label={translateCurrentUiText("Thiết bị âm thanh")}
-                    className={`relative grid size-10 place-items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
-                      showDeviceMenu
-                        ? "bg-[var(--accent)] text-white"
-                        : "bg-white/10 text-white hover:bg-white/20"
-                    }`}
-                    data-tooltip={translateCurrentUiText("Thiết bị âm thanh")}
-                    data-tooltip-pos="bottom"
-                    onClick={() => setShowDeviceMenu((prev) => !prev)}
-                    type="button"
-                  >
-                    <Icon className="size-5" name="volume" />
-                  </button>
-                  <button
-                    aria-label={translateCurrentUiText(
-                      isScreenSharing ? "Dừng chia sẻ màn hình" : "Chia sẻ màn hình",
-                    )}
-                    className={`relative grid size-10 place-items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
-                      isScreenSharing
-                        ? "bg-[var(--accent)] text-white hover:brightness-110"
-                        : "bg-white/10 text-white hover:bg-white/20"
-                    }`}
-                    data-tooltip={translateCurrentUiText(
-                      isScreenSharing ? "Dừng chia sẻ màn hình" : "Chia sẻ màn hình",
-                    )}
-                    data-tooltip-pos="bottom"
-                    onClick={() => void onToggleScreenShare()}
-                    type="button"
-                  >
-                    <Icon className="size-5" name="screen-share" />
-                  </button>
-                </>
+            {/* Top-right: Fit toggle (when video) + Switch Camera + Fullscreen + Group participants */}
+            <div className="pointer-events-auto flex shrink-0 items-center gap-2">
+              {isVideoMode && anyRemoteHasVideo ? (
+                <button
+                  aria-label={translateCurrentUiText(preferContainFit ? "Tràn viền" : "Toàn khung")}
+                  className="grid size-10 place-items-center rounded-full bg-[#202124]/85 text-white shadow-lg backdrop-blur-md transition-colors hover:bg-[#3c4043] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                  data-tooltip={translateCurrentUiText(preferContainFit ? "Tràn viền" : "Toàn khung")}
+                  data-tooltip-pos="bottom"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setPreferContainFit((prev) => !prev);
+                  }}
+                  type="button"
+                >
+                  <Icon className="size-5" name={preferContainFit ? "fit-cover" : "fit-contain"} />
+                </button>
               ) : null}
+
+              {isVideoMode && localHasActiveCamera && !isScreenSharing ? (
+                <button
+                  aria-label={translateCurrentUiText("Đổi camera trước/sau")}
+                  className="grid size-10 place-items-center rounded-full bg-[#202124]/85 text-white shadow-lg backdrop-blur-md transition-colors hover:bg-[#3c4043] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                  data-tooltip={translateCurrentUiText("Đổi camera")}
+                  data-tooltip-pos="bottom"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void onSwitchCamera();
+                  }}
+                  type="button"
+                >
+                  <Icon className="size-5" name="camera-switch" />
+                </button>
+              ) : null}
+
+              <button
+                aria-label={translateCurrentUiText(isFullscreen ? "Thoát toàn màn hình" : "Toàn màn hình")}
+                className={`grid size-10 place-items-center rounded-full shadow-lg backdrop-blur-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
+                  isFullscreen
+                    ? "bg-[#8ab4f8] text-[#131314]"
+                    : "bg-[#202124]/85 text-white hover:bg-[#3c4043]"
+                }`}
+                data-tooltip={translateCurrentUiText(
+                  isFullscreen ? "Thoát toàn màn hình" : "Toàn màn hình",
+                )}
+                data-tooltip-pos="bottom"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void toggleFullscreen();
+                }}
+                type="button"
+              >
+                <Icon className="size-5" name={isFullscreen ? "minimize" : "maximize"} />
+              </button>
 
               {session.isGroup ? (
                 <button
                   aria-expanded={showParticipantsDrawer}
                   aria-label={translateCurrentUiText("Người tham gia cuộc gọi")}
-                  className={`relative flex h-10 items-center gap-1.5 rounded-full px-3 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
+                  className={`flex h-10 items-center gap-1.5 rounded-full px-3 text-xs font-semibold shadow-lg backdrop-blur-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
                     showParticipantsDrawer
-                      ? "bg-[var(--accent)] text-white"
-                      : "bg-white/10 text-white hover:bg-white/20"
+                      ? "bg-[#8ab4f8] text-[#131314]"
+                      : "bg-[#202124]/85 text-white hover:bg-[#3c4043]"
                   }`}
-                  onClick={() => setShowParticipantsDrawer((prev) => !prev)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setShowParticipantsDrawer((prev) => !prev);
+                  }}
                   type="button"
                 >
                   <Icon className="size-4" name="users" />
@@ -697,14 +783,27 @@ export function ActiveCallOverlay({
             </div>
           </header>
 
-          {/* Main Voice or Video Stage */}
-          <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-gradient-to-b from-[#171b24] via-[#12151c] to-[#0c0e13]">
-            {/* Toasts + Autoplay Blocked Recovery */}
-            <div className="pointer-events-none absolute left-1/2 top-4 z-30 flex -translate-x-1/2 flex-col items-center gap-2">
+          {/* Main Dark Stage (#131314) */}
+          <div
+            className={`relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-[#131314] ${
+              isFullscreen ? "p-0" : isVideoMode && anyRemoteHasVideo ? "sm:p-3" : ""
+            }`}
+            onDoubleClick={() => {
+              if (isVideoMode && anyRemoteHasVideo) {
+                void toggleFullscreen();
+              }
+            }}
+          >
+            {/* Toasts & Autoplay blocked prompt */}
+            <div
+              className="pointer-events-none absolute left-1/2 z-40 flex -translate-x-1/2 flex-col items-center gap-2"
+              style={{ top: "max(64px, calc(env(safe-area-inset-top) + 52px))" }}
+            >
               {autoplayBlocked ? (
                 <button
-                  className="pointer-events-auto flex items-center gap-2 rounded-full border border-emerald-400/40 bg-emerald-950/90 px-4 py-2 text-xs font-semibold text-emerald-100 shadow-lg backdrop-blur-md hover:bg-emerald-900"
-                  onClick={() => {
+                  className="pointer-events-auto flex items-center gap-2 rounded-full bg-[#34a853] px-4 py-2 text-xs font-semibold text-white shadow-xl hover:bg-[#2d9247]"
+                  onClick={(e) => {
+                    e.stopPropagation();
                     setAutoplayBlocked(false);
                     setPlaybackNonce((n) => n + 1);
                   }}
@@ -717,10 +816,10 @@ export function ActiveCallOverlay({
               {toasts.map((toast) => (
                 <div
                   key={toast.id}
-                  className={`flex items-center gap-2 rounded-full border px-3.5 py-2 text-xs font-medium shadow-lg backdrop-blur-md ${
+                  className={`flex items-center gap-2 rounded-full px-3.5 py-2 text-xs font-medium shadow-lg backdrop-blur-md ${
                     toast.isError
-                      ? "border-rose-400/35 bg-rose-950/85 text-rose-100"
-                      : "border-white/15 bg-black/75 text-white"
+                      ? "bg-[#ea4335]/90 text-white"
+                      : "bg-[#202124]/90 text-white"
                   }`}
                   role="status"
                 >
@@ -730,12 +829,12 @@ export function ActiveCallOverlay({
               ))}
             </div>
 
-            {/* Stage Content: Audio Call mode OR waiting / peer camera off */}
+            {/* Audio Call Stage OR Remote Camera Off / Connecting */}
             {!isVideoMode || remotePeers.length === 0 || (!session.isGroup && !anyRemoteHasVideo) ? (
               <div className="flex flex-col items-center px-6 text-center">
                 <VoiceWaveRing isRinging={isRingingOrCalling} level={activeSpeakerLevel}>
                   <ProfileAvatar
-                    className="relative size-28 text-3xl ring-4 ring-white/15 sm:size-32"
+                    className="relative size-28 text-3xl shadow-2xl sm:size-36"
                     profile={{
                       id: primaryRemoteMeta.peerId,
                       username: null,
@@ -744,17 +843,17 @@ export function ActiveCallOverlay({
                     }}
                   />
                 </VoiceWaveRing>
-                <h3 className="mt-6 text-xl font-bold text-white sm:text-2xl">
+                <h3 className="mt-7 text-2xl font-semibold text-white sm:text-3xl">
                   {session.isGroup ? session.title : primaryRemoteMeta.displayName}
                 </h3>
-                <p className="mt-1.5 text-sm font-medium text-white/75 tabular-nums">
+                <p className="mt-2 text-sm font-medium text-white/70 tabular-nums">
                   {statusText}
                 </p>
 
                 {remotePeers.length > 0 ? (
                   <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
                     {!primaryRemoteMeta.mediaState.audioEnabled ? (
-                      <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-500/20 px-3 py-1 text-xs font-medium text-rose-200 ring-1 ring-rose-400/30">
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ea4335]/20 px-3 py-1 text-xs font-medium text-[#f28b82]">
                         <Icon className="size-3.5" name="mic-off" />
                         <LocalizedText text={"Đối phương đang tắt micro"} />
                       </span>
@@ -763,7 +862,7 @@ export function ActiveCallOverlay({
                     status === "connected" &&
                     !primaryRemoteMeta.mediaState.videoEnabled &&
                     !primaryRemoteMeta.mediaState.screenSharing ? (
-                      <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-xs font-medium text-white/80">
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-[#202124]/85 px-3 py-1 text-xs font-medium text-white/80 backdrop-blur-md">
                         <Icon className="size-3.5" name="video-off" />
                         <LocalizedText text={"Camera đang tắt"} />
                       </span>
@@ -772,24 +871,34 @@ export function ActiveCallOverlay({
                 ) : null}
               </div>
             ) : !session.isGroup ? (
-              /* 1-1 Full Remote Video */
-              <div className="relative h-full w-full">
+              /* 1-1 Full Remote Video Stage */
+              <div
+                className={`relative h-full w-full overflow-hidden bg-black ${
+                  isFullscreen ? "rounded-none" : "sm:rounded-2xl"
+                }`}
+              >
                 <StreamVideoPlayer
                   muted
-                  objectContain={primaryRemoteMeta.mediaState.screenSharing}
+                  objectContain={shouldContainVideo}
                   stream={primaryRemoteMeta.stream}
                   className="h-full w-full"
                 />
                 {!primaryRemoteMeta.mediaState.audioEnabled ? (
-                  <span className="absolute bottom-28 left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-black/70 px-3.5 py-1.5 text-xs font-medium text-rose-200 backdrop-blur-md">
+                  <span
+                    className="absolute left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-[#202124]/85 px-3.5 py-1.5 text-xs font-medium text-[#f28b82] backdrop-blur-md"
+                    style={{ bottom: "max(92px, calc(env(safe-area-inset-bottom) + 84px))" }}
+                  >
                     <Icon className="size-3.5" name="mic-off" />
                     <LocalizedText text={"Đối phương đang tắt micro"} />
                   </span>
                 ) : null}
               </div>
             ) : (
-              /* Small Group WebRTC Mesh Grid */
-              <div className={`grid h-full w-full gap-3 p-4 pb-24 sm:p-6 sm:pb-28 ${gridClass}`}>
+              /* Group WebRTC Mesh Grid */
+              <div
+                className={`grid h-full w-full gap-3 p-3 pb-24 sm:p-4 sm:pb-28 ${gridClass}`}
+                style={{ paddingTop: "max(64px, calc(env(safe-area-inset-top) + 54px))" }}
+              >
                 {remotePeers.map((peer) => {
                   const showVideo = hasLiveVideo(
                     peer.stream,
@@ -800,12 +909,14 @@ export function ActiveCallOverlay({
                   return (
                     <div
                       key={peer.peerId}
-                      className="relative flex min-h-48 items-center justify-center overflow-hidden rounded-2xl border border-white/10 bg-[#1e222b]"
+                      className={`relative flex min-h-48 items-center justify-center overflow-hidden bg-[#202124] ${
+                        isFullscreen ? "rounded-none" : "rounded-2xl"
+                      }`}
                     >
                       {showVideo ? (
                         <StreamVideoPlayer
                           muted
-                          objectContain={peer.mediaState.screenSharing}
+                          objectContain={preferContainFit || peer.mediaState.screenSharing}
                           stream={peer.stream}
                           className="h-full w-full"
                         />
@@ -823,7 +934,7 @@ export function ActiveCallOverlay({
                             />
                           </VoiceWaveRing>
                           {!peer.mediaState.videoEnabled ? (
-                            <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] text-white/75">
+                            <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-black/35 px-2.5 py-0.5 text-[11px] text-white/75">
                               <Icon className="size-3" name="video-off" />
                               <LocalizedText text={"Camera đang tắt"} />
                             </span>
@@ -831,11 +942,11 @@ export function ActiveCallOverlay({
                         </div>
                       )}
                       <div className="absolute bottom-2.5 left-2.5 right-2.5 flex items-center justify-between gap-2">
-                        <span className="truncate rounded-full bg-black/65 px-2.5 py-1 text-xs font-medium text-white backdrop-blur-sm">
+                        <span className="truncate rounded-full bg-black/60 px-2.5 py-1 text-xs font-medium text-white backdrop-blur-sm">
                           {peer.displayName}
                         </span>
                         {!peer.mediaState.audioEnabled ? (
-                          <span className="grid size-7 shrink-0 place-items-center rounded-full bg-rose-600/85 text-white">
+                          <span className="grid size-7 shrink-0 place-items-center rounded-full bg-[#ea4335] text-white">
                             <Icon className="size-3.5" name="mic-off" />
                           </span>
                         ) : null}
@@ -846,48 +957,79 @@ export function ActiveCallOverlay({
               </div>
             )}
 
-            {/* Draggable Local Video / Screen Preview (Video Mode only) */}
+            {/* Draggable Snap-to-Corner Self Preview (PiP) */}
             {isVideoMode && !isMinimized && (localHasActiveCamera || isScreenSharing) ? (
-              <div
-                aria-label={translateCurrentUiText("Khung hình của bạn")}
-                className={`absolute z-20 h-36 w-28 cursor-grab overflow-hidden rounded-2xl border border-white/20 bg-[#1b1e25] shadow-2xl touch-none active:cursor-grabbing sm:h-44 sm:w-32 ${cornerPositionClass[localCorner]}`}
-                onPointerDown={handleLocalPipPointerDown}
-                onPointerMove={handleLocalPipPointerMove}
-                onPointerUp={handleLocalPipPointerUp}
-                style={
-                  localDragDelta
-                    ? { transform: `translate3d(${localDragDelta.x}px, ${localDragDelta.y}px, 0)` }
-                    : undefined
-                }
-              >
-                {localHasActiveCamera ? (
-                  <StreamVideoPlayer
-                    mirrored={facingMode === "user" && !isScreenSharing}
-                    muted
-                    stream={localStream}
-                    className="h-full w-full"
-                  />
-                ) : (
-                  <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 bg-[#1e222a] p-2 text-center">
-                    <Icon className="size-5 text-[var(--accent)]" name="screen-share" />
-                    <span className="text-[11px] font-medium text-white/85">
-                      <LocalizedText text={"Đang chia sẻ"} />
-                    </span>
-                  </div>
-                )}
-              </div>
+              isLocalPipCollapsed ? (
+                <button
+                  aria-label={translateCurrentUiText("Hiện khung hình")}
+                  className={`absolute z-20 flex items-center gap-1.5 rounded-full bg-[#202124]/90 px-3 py-1.5 text-xs font-medium text-white shadow-xl backdrop-blur-md transition-colors hover:bg-[#3c4043] ${cornerPositionClass[localCorner]}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setIsLocalPipCollapsed(false);
+                  }}
+                  type="button"
+                >
+                  <Icon className="size-3.5 text-[#8ab4f8]" name="video" />
+                  <span><LocalizedText text={"Bạn"} /></span>
+                </button>
+              ) : (
+                <div
+                  aria-label={translateCurrentUiText("Khung hình của bạn")}
+                  className={`group absolute z-20 h-36 w-28 cursor-grab overflow-hidden rounded-[16px] bg-[#202124] shadow-2xl touch-none active:cursor-grabbing sm:h-44 sm:w-32 ${cornerPositionClass[localCorner]}`}
+                  onClick={(e) => e.stopPropagation()}
+                  onPointerDown={handleLocalPipPointerDown}
+                  onPointerMove={handleLocalPipPointerMove}
+                  onPointerUp={handleLocalPipPointerUp}
+                  style={
+                    localDragDelta
+                      ? { transform: `translate3d(${localDragDelta.x}px, ${localDragDelta.y}px, 0)` }
+                      : undefined
+                  }
+                >
+                  <button
+                    aria-label={translateCurrentUiText("Thu gọn khung hình")}
+                    className="absolute right-1.5 top-1.5 z-10 grid size-6 place-items-center rounded-full bg-black/55 text-white/90 opacity-100 transition-opacity hover:bg-black/80 sm:opacity-0 sm:group-hover:opacity-100"
+                    onClick={() => setIsLocalPipCollapsed(true)}
+                    type="button"
+                  >
+                    <Icon className="size-3.5" name="minimize" />
+                  </button>
+                  {localHasActiveCamera ? (
+                    <StreamVideoPlayer
+                      mirrored={facingMode === "user" && !isScreenSharing}
+                      muted
+                      stream={localStream}
+                      className="h-full w-full"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 p-2 text-center">
+                      <Icon className="size-5 text-[#8ab4f8]" name="screen-share" />
+                      <span className="text-[11px] font-medium text-white/85">
+                        <LocalizedText text={"Đang chia sẻ"} />
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )
             ) : null}
 
-            {/* Participants Drawer */}
+            {/* Group Participants Drawer */}
             {showParticipantsDrawer && session.isGroup ? (
-              <aside className="absolute bottom-24 right-4 top-4 z-30 flex w-64 flex-col rounded-2xl border border-white/15 bg-[#1a1d24]/95 p-3 shadow-2xl backdrop-blur-md">
-                <div className="mb-2 flex items-center justify-between border-b border-white/10 pb-2">
+              <aside
+                className="absolute right-4 z-30 flex w-64 flex-col rounded-2xl bg-[#202124]/95 p-3 shadow-2xl backdrop-blur-md"
+                onClick={(e) => e.stopPropagation()}
+                style={{
+                  top: "max(64px, calc(env(safe-area-inset-top) + 52px))",
+                  bottom: "max(96px, calc(env(safe-area-inset-bottom) + 84px))",
+                }}
+              >
+                <div className="mb-2 flex items-center justify-between pb-2">
                   <p className="text-sm font-semibold text-white">
                     <LocalizedText text={"Thành viên trong cuộc gọi"} />
                   </p>
                   <button
                     aria-label={translateCurrentUiText("Đóng")}
-                    className="grid size-7 place-items-center rounded-full text-white/75 hover:bg-white/10 hover:text-white"
+                    className="grid size-7 place-items-center rounded-full text-white/75 hover:bg-[#3c4043] hover:text-white"
                     onClick={() => setShowParticipantsDrawer(false)}
                     type="button"
                   >
@@ -909,12 +1051,15 @@ export function ActiveCallOverlay({
                       {session.currentUserName} ({translateCurrentUiText("Bạn")})
                     </span>
                     <Icon
-                      className={`size-3.5 ${isMicMuted ? "text-rose-400" : "text-emerald-400"}`}
+                      className={`size-3.5 ${isMicMuted ? "text-[#ea4335]" : "text-[#81c995]"}`}
                       name={isMicMuted ? "mic-off" : "mic"}
                     />
                   </li>
                   {remotePeers.map((peer) => (
-                    <li key={peer.peerId} className="flex items-center gap-2.5 rounded-xl px-2.5 py-2 hover:bg-white/[0.04]">
+                    <li
+                      key={peer.peerId}
+                      className="flex items-center gap-2.5 rounded-xl px-2.5 py-2 hover:bg-white/[0.05]"
+                    >
                       <ProfileAvatar
                         className="size-8 text-xs"
                         profile={{
@@ -928,11 +1073,11 @@ export function ActiveCallOverlay({
                         {peer.displayName}
                       </span>
                       <Icon
-                        className={`size-3.5 ${peer.mediaState.audioEnabled ? "text-emerald-400" : "text-rose-400"}`}
+                        className={`size-3.5 ${peer.mediaState.audioEnabled ? "text-[#81c995]" : "text-[#ea4335]"}`}
                         name={peer.mediaState.audioEnabled ? "mic" : "mic-off"}
                       />
                       <Icon
-                        className={`size-3.5 ${peer.mediaState.videoEnabled ? "text-emerald-400" : "text-white/45"}`}
+                        className={`size-3.5 ${peer.mediaState.videoEnabled ? "text-[#81c995]" : "text-white/45"}`}
                         name={peer.mediaState.videoEnabled ? "video" : "video-off"}
                       />
                     </li>
@@ -941,28 +1086,33 @@ export function ActiveCallOverlay({
               </aside>
             ) : null}
 
-            {/* Audio Device Selection Popover (Mic & Speaker) */}
+            {/* Audio Devices & Screen Share Popover */}
             {showDeviceMenu ? (
               <>
                 <button
                   aria-label={translateCurrentUiText("Đóng")}
                   className="fixed inset-0 z-30 cursor-default"
-                  onClick={() => setShowDeviceMenu(false)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setShowDeviceMenu(false);
+                  }}
                   tabIndex={-1}
                   type="button"
                 />
                 <div
                   aria-label={translateCurrentUiText("Thiết bị âm thanh")}
-                  className="absolute bottom-24 left-1/2 z-40 w-[min(20rem,calc(100vw-2rem))] -translate-x-1/2 rounded-2xl border border-white/15 bg-[#1b1f27]/95 p-3.5 text-white shadow-2xl backdrop-blur-md"
+                  className="absolute left-1/2 z-40 w-[min(20rem,calc(100vw-2rem))] -translate-x-1/2 rounded-2xl bg-[#202124]/95 p-4 text-white shadow-2xl backdrop-blur-md"
+                  onClick={(e) => e.stopPropagation()}
+                  style={{ bottom: "max(92px, calc(env(safe-area-inset-bottom) + 84px))" }}
                   role="dialog"
                 >
-                  <div className="mb-2.5 flex items-center justify-between border-b border-white/10 pb-2">
+                  <div className="mb-3 flex items-center justify-between">
                     <span className="text-xs font-semibold uppercase tracking-wide text-white/80">
                       <LocalizedText text={"Thiết bị âm thanh"} />
                     </span>
                     <button
                       aria-label={translateCurrentUiText("Đóng")}
-                      className="grid size-6 place-items-center rounded-full text-white/70 hover:bg-white/10 hover:text-white"
+                      className="grid size-6 place-items-center rounded-full text-white/70 hover:bg-[#3c4043] hover:text-white"
                       onClick={() => setShowDeviceMenu(false)}
                       type="button"
                     >
@@ -977,7 +1127,7 @@ export function ActiveCallOverlay({
                       </label>
                       <select
                         id="call-mic-select"
-                        className="w-full rounded-xl border border-white/15 bg-black/40 px-2.5 py-2 text-xs text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                        className="w-full rounded-xl bg-[#3c4043] px-2.5 py-2 text-xs text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8ab4f8]"
                         onChange={(e) => void onSelectMicrophone(e.target.value)}
                         value={selectedMicId}
                       >
@@ -985,7 +1135,7 @@ export function ActiveCallOverlay({
                           <option value="">{translateCurrentUiText("Mặc định hệ thống")}</option>
                         ) : (
                           audioInputDevices.map((dev) => (
-                            <option key={dev.deviceId} value={dev.deviceId} className="bg-[#1b1f27] text-white">
+                            <option key={dev.deviceId} value={dev.deviceId} className="bg-[#202124] text-white">
                               {dev.label}
                             </option>
                           ))
@@ -1000,42 +1150,66 @@ export function ActiveCallOverlay({
                       {isSinkIdSupported && audioOutputDevices.length > 0 ? (
                         <select
                           id="call-speaker-select"
-                          className="w-full rounded-xl border border-white/15 bg-black/40 px-2.5 py-2 text-xs text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                          className="w-full rounded-xl bg-[#3c4043] px-2.5 py-2 text-xs text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8ab4f8]"
                           onChange={(e) => onSelectSpeaker(e.target.value)}
                           value={selectedSpeakerId}
                         >
                           {audioOutputDevices.map((dev) => (
-                            <option key={dev.deviceId} value={dev.deviceId} className="bg-[#1b1f27] text-white">
+                            <option key={dev.deviceId} value={dev.deviceId} className="bg-[#202124] text-white">
                               {dev.label}
                             </option>
                           ))}
                         </select>
                       ) : (
-                        <p className="rounded-xl border border-white/10 bg-black/25 px-2.5 py-2 text-[11px] text-white/65">
+                        <p className="rounded-xl bg-[#3c4043]/60 px-2.5 py-2 text-[11px] text-white/70">
                           <LocalizedText text={"Trình duyệt dùng loa mặc định hệ thống"} />
                         </p>
                       )}
                     </div>
+
+                    <button
+                      className={`flex w-full items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-medium transition-colors ${
+                        isScreenSharing
+                          ? "bg-[#8ab4f8] text-[#131314]"
+                          : "bg-[#3c4043] text-white hover:bg-[#4b5054]"
+                      }`}
+                      onClick={() => {
+                        setShowDeviceMenu(false);
+                        void onToggleScreenShare();
+                      }}
+                      type="button"
+                    >
+                      <Icon className="size-4" name="screen-share" />
+                      <span>
+                        <LocalizedText
+                          text={isScreenSharing ? "Dừng chia sẻ màn hình" : "Chia sẻ màn hình"}
+                        />
+                      </span>
+                    </button>
                   </div>
                 </div>
               </>
             ) : null}
           </div>
 
-          {/* Floating Control Pill: Distinct controls for Audio Call vs Video Call */}
+          {/* Floating Bottom Pill Control Bar (Material You / Google Meet style) */}
           <div
-            className={`pointer-events-none absolute inset-x-0 bottom-5 z-20 flex justify-center px-4 transition-all duration-300 ${
-              isVideoMode && !isControlsVisible ? "translate-y-4 opacity-0" : "translate-y-0 opacity-100"
+            className={`pointer-events-none absolute inset-x-0 z-30 flex justify-center px-4 transition-all duration-300 ${
+              showChrome ? "translate-y-0 opacity-100" : "translate-y-6 opacity-0"
             }`}
+            style={{ bottom: "max(20px, env(safe-area-inset-bottom))" }}
           >
-            <div className="pointer-events-auto flex items-center gap-2.5 rounded-full border border-white/15 bg-[#1e222b]/90 px-3.5 py-2.5 shadow-2xl backdrop-blur-md sm:gap-3 sm:px-4">
-              {/* Mic toggle */}
+            <div
+              className="pointer-events-auto flex items-center gap-2.5 rounded-full bg-[#202124]/85 px-3.5 py-2.5 shadow-2xl backdrop-blur-md sm:gap-3 sm:px-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* 1. Mic (round when ON, rounded-2xl red when OFF) */}
               <button
                 aria-label={translateCurrentUiText(isMicMuted ? "Bật micro" : "Tắt micro")}
-                className={`relative grid size-12 place-items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
+                className={`relative grid size-12 place-items-center text-white transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8ab4f8] ${
                   isMicMuted
-                    ? "bg-[#e53935]/25 text-[#ff8a80] hover:bg-[#e53935]/35"
-                    : "bg-white/12 text-white hover:bg-white/20"
+                    ? "rounded-2xl bg-[#ea4335] hover:bg-[#d93025]"
+                    : "rounded-full bg-[#3c4043] hover:bg-[#4b5054]"
                 }`}
                 data-tooltip={translateCurrentUiText(isMicMuted ? "Bật micro" : "Tắt micro")}
                 data-tooltip-pos="top"
@@ -1045,73 +1219,84 @@ export function ActiveCallOverlay({
                 <Icon className="size-5" name={isMicMuted ? "mic-off" : "mic"} />
               </button>
 
-              {!isVideoMode ? (
-                /* Audio Call Controls: [Mic] [Speaker/Mic Device] [Upgrade to Video] [End] */
-                <>
-                  <button
-                    aria-expanded={showDeviceMenu}
-                    aria-label={translateCurrentUiText("Thiết bị âm thanh")}
-                    className={`relative grid size-12 place-items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
-                      showDeviceMenu
-                        ? "bg-[var(--accent)] text-white"
-                        : "bg-white/12 text-white hover:bg-white/20"
-                    }`}
-                    data-tooltip={translateCurrentUiText("Thiết bị âm thanh")}
-                    data-tooltip-pos="top"
-                    onClick={() => setShowDeviceMenu((prev) => !prev)}
-                    type="button"
-                  >
-                    <Icon className="size-5" name="volume" />
-                  </button>
+              {/* 2. Camera (round when ON, rounded-2xl red when OFF in video; or switch to video in audio mode) */}
+              <button
+                aria-label={translateCurrentUiText(
+                  !isVideoMode
+                    ? "Chuyển sang gọi video"
+                    : isCameraOff
+                      ? "Bật camera"
+                      : "Tắt camera",
+                )}
+                className={`relative grid size-12 place-items-center text-white transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8ab4f8] ${
+                  !isVideoMode
+                    ? "rounded-full bg-[#3c4043] hover:bg-[#4b5054]"
+                    : isCameraOff
+                      ? "rounded-2xl bg-[#ea4335] hover:bg-[#d93025]"
+                      : "rounded-full bg-[#3c4043] hover:bg-[#4b5054]"
+                }`}
+                data-tooltip={translateCurrentUiText(
+                  !isVideoMode
+                    ? "Chuyển sang gọi video"
+                    : isCameraOff
+                      ? "Bật camera"
+                      : "Tắt camera",
+                )}
+                data-tooltip-pos="top"
+                onClick={() => {
+                  if (!isVideoMode) {
+                    void onUpgradeToVideoCall();
+                  } else {
+                    void onToggleCamera();
+                  }
+                }}
+                type="button"
+              >
+                <Icon
+                  className="size-5"
+                  name={!isVideoMode ? "video" : isCameraOff ? "video-off" : "video"}
+                />
+              </button>
 
-                  <button
-                    aria-label={translateCurrentUiText("Chuyển sang gọi video")}
-                    className="relative grid size-12 place-items-center rounded-full bg-white/12 text-white transition-colors hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-                    data-tooltip={translateCurrentUiText("Chuyển sang gọi video")}
-                    data-tooltip-pos="top"
-                    onClick={() => void onUpgradeToVideoCall()}
-                    type="button"
-                  >
-                    <Icon className="size-5" name="video" />
-                  </button>
-                </>
-              ) : (
-                /* Video Call Controls: [Mic] [Camera] [Switch Camera] [End] */
-                <>
-                  <button
-                    aria-label={translateCurrentUiText(isCameraOff ? "Bật camera" : "Tắt camera")}
-                    className={`relative grid size-12 place-items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
-                      !isCameraOff
-                        ? "bg-white text-[#14161a] hover:bg-white/90"
-                        : "bg-white/12 text-white hover:bg-white/20"
-                    }`}
-                    data-tooltip={translateCurrentUiText(isCameraOff ? "Bật camera" : "Tắt camera")}
-                    data-tooltip-pos="top"
-                    onClick={() => void onToggleCamera()}
-                    type="button"
-                  >
-                    <Icon className="size-5" name={isCameraOff ? "video-off" : "video"} />
-                  </button>
+              {/* 3. Audio Devices / Speaker */}
+              <button
+                aria-expanded={showDeviceMenu}
+                aria-label={translateCurrentUiText("Thiết bị âm thanh")}
+                className={`relative grid size-12 place-items-center transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8ab4f8] ${
+                  showDeviceMenu
+                    ? "rounded-2xl bg-[#8ab4f8] text-[#131314]"
+                    : "rounded-full bg-[#3c4043] text-white hover:bg-[#4b5054]"
+                }`}
+                data-tooltip={translateCurrentUiText("Thiết bị âm thanh")}
+                data-tooltip-pos="top"
+                onClick={() => setShowDeviceMenu((prev) => !prev)}
+                type="button"
+              >
+                <Icon className="size-5" name="volume" />
+              </button>
 
-                  {localHasActiveCamera && !isScreenSharing ? (
-                    <button
-                      aria-label={translateCurrentUiText("Đổi camera trước/sau")}
-                      className="relative grid size-12 place-items-center rounded-full bg-white/12 text-white transition-colors hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-                      data-tooltip={translateCurrentUiText("Đổi camera")}
-                      data-tooltip-pos="top"
-                      onClick={() => void onSwitchCamera()}
-                      type="button"
-                    >
-                      <Icon className="size-5" name="camera-switch" />
-                    </button>
-                  ) : null}
-                </>
-              )}
+              {/* 4. Fullscreen toggle (Native API + iOS Viewport fallback) */}
+              <button
+                aria-label={translateCurrentUiText(isFullscreen ? "Thoát toàn màn hình" : "Toàn màn hình")}
+                className={`relative grid size-12 place-items-center transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8ab4f8] ${
+                  isFullscreen
+                    ? "rounded-2xl bg-[#8ab4f8] text-[#131314]"
+                    : "rounded-full bg-[#3c4043] text-white hover:bg-[#4b5054]"
+                }`}
+                data-tooltip={translateCurrentUiText(
+                  isFullscreen ? "Thoát toàn màn hình" : "Toàn màn hình",
+                )}
+                data-tooltip-pos="top"
+                onClick={() => void toggleFullscreen()}
+                type="button"
+              >
+                <Icon className="size-5" name={isFullscreen ? "minimize" : "maximize"} />
+              </button>
 
-              {/* End call */}
+              {/* 5. Hangup pill button */}
               <button
                 aria-label={translateCurrentUiText("Kết thúc cuộc gọi")}
-                className="relative grid size-12 place-items-center rounded-full bg-[#e53935] text-white shadow-lg transition-colors hover:bg-[#d32f2f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white sm:w-16"
+                className="relative grid h-12 w-16 place-items-center rounded-full bg-[#ea4335] text-white shadow-lg transition-colors hover:bg-[#d93025] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
                 data-tooltip={translateCurrentUiText("Kết thúc cuộc gọi")}
                 data-tooltip-pos="top"
                 onClick={onEndCall}

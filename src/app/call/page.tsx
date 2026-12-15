@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { ActiveCallOverlay } from "@/components/call/active-call-overlay";
 import { LocalizedText } from "@/components/common/localized-text";
 import { useWebRtcCall } from "@/hooks/call/use-webrtc-call";
+import { unlockCallAudioPlayback } from "@/lib/call/call-audio";
 import type { ActiveCallSession, CallMedia, CallParticipantInfo } from "@/lib/call/call-types";
 import { createClient } from "@/lib/supabase/client";
 
@@ -20,6 +21,7 @@ function StandaloneCallContent() {
   const rawCallType = searchParams.get("callType") ?? searchParams.get("media");
   const initialMedia: CallMedia = rawCallType === "video" ? "video" : "audio";
   const initialCameraOff = searchParams.get("cameraOff") === "1";
+  const autoAnswer = searchParams.get("autoAnswer") === "1";
   const recipientId = searchParams.get("recipientId") ?? "";
   const callerId = searchParams.get("callerId") ?? "";
   const callerName = searchParams.get("callerName") ?? "";
@@ -38,6 +40,9 @@ function StandaloneCallContent() {
     }
 
     let active = true;
+    if (autoAnswer) {
+      unlockCallAudioPlayback();
+    }
     void (async () => {
       const { data: userData } = await supabase.auth.getUser();
       const user = userData.user;
@@ -128,6 +133,7 @@ function StandaloneCallContent() {
         callType: initialMedia,
         media: initialMedia,
         initialCameraOff,
+        callAcceptedImmediately: autoAnswer,
         isGroup,
         title: peerTitle,
         currentUserId: user.id,
@@ -142,6 +148,7 @@ function StandaloneCallContent() {
       active = false;
     };
   }, [
+    autoAnswer,
     callId,
     callerAvatar,
     callerId,

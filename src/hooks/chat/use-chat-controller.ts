@@ -2480,6 +2480,17 @@ export function useChatController(options?: {
           ...current.filter((conversation) => conversation.id !== message.conversation_id),
         ];
       });
+      void fetch("/api/push/send", {
+        method: "POST",
+        credentials: "include",
+        keepalive: true,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: "message",
+          conversationId: confirmedMessage.conversation_id,
+          preview: getMessagePreview(confirmedMessage),
+        }),
+      }).catch(() => {});
 
       if (process.env.NODE_ENV === "development") {
         console.info("[chat] attachment message confirmed", {
@@ -2797,6 +2808,17 @@ export function useChatController(options?: {
         ...current.filter((conversation) => conversation.id !== message.conversation_id),
       ];
     });
+    void fetch("/api/push/send", {
+      method: "POST",
+      credentials: "include",
+      keepalive: true,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "message",
+        conversationId: confirmedMessage.conversation_id,
+        preview: getMessagePreview(confirmedMessage),
+      }),
+    }).catch(() => {});
 
     if (process.env.NODE_ENV === "development") {
       console.info("[chat] message confirmed", {
