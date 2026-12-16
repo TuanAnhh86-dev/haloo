@@ -97,7 +97,7 @@ export function MessageReactionList({
                 <div className="fixed inset-0 z-[1200] grid place-items-center p-4">
                   <button
                     aria-label={translateCurrentUiText("Đóng danh sách cảm xúc")}
-                    className="absolute inset-0 cursor-default bg-black/55"
+                    className="absolute inset-0 cursor-default bg-[var(--overlay-backdrop)]"
                     onClick={() => setOpenEmoji(null)}
                     type="button"
                   />
@@ -113,7 +113,7 @@ export function MessageReactionList({
                         {items.length} <LocalizedText text={"lượt cảm xúc"} /></h2>
                       <button
                         aria-label={translateCurrentUiText("Đóng")}
-                        className="grid size-8 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-white/10 hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                        className="grid size-8 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                         onClick={() => setOpenEmoji(null)}
                         type="button"
                       >
@@ -133,7 +133,7 @@ export function MessageReactionList({
                     </div>
                     <footer className="border-t border-[var(--border-subtle)] p-2">
                       <button
-                        className="min-h-9 w-full rounded-lg px-3 text-sm font-medium text-[var(--accent)] hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                        className="min-h-9 w-full rounded-lg px-3 text-sm font-medium text-[var(--accent)] hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                         onClick={() => {
                           setOpenEmoji(null);
                           onSelect(emoji);

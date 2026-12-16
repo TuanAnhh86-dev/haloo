@@ -84,7 +84,6 @@ export type ChatMessage = {
 };
 
 export type MessageCursor = Pick<ChatMessage, "created_at" | "id">;
-export type RealtimeStatus = "idle" | "connecting" | "connected" | "error";
 export type BlockStatus = "none" | "blocked_by_me" | "blocked_by_other";
 
 export type FriendshipStatus = "pending" | "accepted" | "declined" | "cancelled";

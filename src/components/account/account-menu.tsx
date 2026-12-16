@@ -10,6 +10,7 @@ import {
   ACCOUNT_VAULT_UPDATED_EVENT,
   forgetAuthAccount,
   getStoredAuthAccounts,
+  getVaultRefreshToken,
   rememberAuthSession,
   type StoredAuthAccount,
 } from "@/lib/auth/account-vault";
@@ -73,7 +74,7 @@ export function AccountMenu({
     const client = createClient();
     if (!client) return;
     const { data } = await client.auth.getSession();
-    if (data.session) rememberAuthSession(data.session);
+    if (data.session) await rememberAuthSession(data.session);
     setAccounts(getStoredAuthAccounts());
   }
 
@@ -86,15 +87,18 @@ export function AccountMenu({
     setBusyUserId(account.userId);
     setError(null);
     try {
+      const refreshToken = await getVaultRefreshToken(account.userId);
+      if (!refreshToken) {
+        throw new Error("Phiên của tài khoản này không còn khả dụng. Hãy đăng nhập lại tài khoản đó.");
+      }
       const { data: current } = await client.auth.getSession();
-      if (current.session) rememberAuthSession(current.session);
+      if (current.session) await rememberAuthSession(current.session);
       await Promise.race([
         unsubscribeBrowserPushSubscription().catch(() => {}),
         new Promise((resolve) => window.setTimeout(resolve, 1000)),
       ]);
-      const { error: switchError } = await client.auth.setSession({
-        access_token: account.accessToken,
-        refresh_token: account.refreshToken,
+      const { error: switchError } = await client.auth.refreshSession({
+        refresh_token: refreshToken,
       });
       if (switchError) throw switchError;
       const { data: confirmed, error: confirmError } = await client.auth.getUser();
@@ -102,7 +106,7 @@ export function AccountMenu({
         throw confirmError ?? new Error("Không xác nhận được tài khoản đã chọn.");
       }
       const { data: activeSession } = await client.auth.getSession();
-      if (activeSession.session) rememberAuthSession(activeSession.session);
+      if (activeSession.session) await rememberAuthSession(activeSession.session);
       window.location.reload();
     } catch {
       setError("Phiên của tài khoản này đã hết hạn. Hãy đăng nhập lại tài khoản đó.");
@@ -244,7 +248,7 @@ export function AccountMenu({
                             </span>
                           ) : isCurrent ? (
                             <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2 py-1 text-[10px] font-medium text-[var(--text-secondary)]">
-                              <Icon className="size-3" name="check" />Hiện tại
+                              <Icon className="size-3" name="check" /><LocalizedText text={"Hiện tại"} />
                             </span>
                           ) : null}
                         </button>

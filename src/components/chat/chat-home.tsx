@@ -178,8 +178,8 @@ function BulkActionButton({
     <button
       className={`flex min-h-10 shrink-0 items-center gap-2 rounded-full px-3 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
         danger
-          ? "bg-[#a81818]/55 text-white/85 hover:bg-[#a81818] hover:text-white"
-          : "bg-white/[0.035] text-[var(--text-secondary)] hover:bg-white/[0.08] hover:text-[var(--foreground)]"
+          ? "bg-[var(--status-error-surface)] text-[var(--status-error)] hover:bg-[var(--status-error)] hover:text-white"
+          : "bg-[var(--surface-elevated)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
       }`}
       onClick={onClick}
       type="button"
@@ -287,7 +287,7 @@ function MessageTimelineMarker({ label }: { label: string }) {
             >
               <OpenMojiText text={previewText} />
             </span>
-            {hasDraft ? <span className="shrink-0 text-[11px] font-medium text-red-400"><LocalizedText text={"Chưa gửi"} /></span> : null}
+            {hasDraft ? <span className="shrink-0 text-[11px] font-medium text-[var(--status-error)]"><LocalizedText text={"Chưa gửi"} /></span> : null}
             {!hasDraft && statusTag ? (
               <span className="shrink-0 rounded-full bg-[var(--surface-elevated)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
                 <LocalizedText text={statusTag} />
@@ -303,7 +303,7 @@ function MessageTimelineMarker({ label }: { label: string }) {
             {hasUnreadMessage ? (
               <span
                 aria-label={`${unreadMessageCount} ${translateCurrentUiText("tin nhắn mới")}`}
-                className="size-2 rounded-full bg-blue-500"
+                className="size-2 rounded-full bg-[var(--accent)]"
                 title={`${unreadMessageCount} ${translateCurrentUiText("tin nhắn mới")}`}
               />
             ) : null}
@@ -487,7 +487,7 @@ function VoiceRecordingWaveform({ stream }: { stream: MediaStream | null }) {
         return (
           <span
             className={`shrink-0 rounded-full transition-all duration-75 ${
-              isDot ? "size-1 sm:size-1.5 bg-white/40" : "w-1 bg-white"
+              isDot ? "size-1 sm:size-1.5 bg-[var(--text-muted)]/45" : "w-1 bg-[var(--accent)]"
             }`}
             key={index}
             style={{
@@ -790,7 +790,7 @@ export function ChatHome() {
       <div
         role="region"
         aria-label={translateCurrentUiText("Nhấn để quay lại cuộc gọi")}
-        className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 bg-[#167a42] px-3 py-2 text-white md:px-5"
+        className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 bg-[var(--status-success-solid)] px-3 py-2 text-[var(--status-success-solid-fg)] md:px-5"
       >
         <button
           type="button"
@@ -798,21 +798,21 @@ export function ChatHome() {
           className="flex min-w-0 flex-1 items-center gap-2 text-left transition hover:opacity-95 focus-visible:outline-2 focus-visible:outline-white"
           title={translateCurrentUiText("Nhấn để quay lại cuộc gọi")}
         >
-          <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[#7cf2a7]" aria-hidden="true" />
+          <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[var(--status-success-solid-fg)]/90" aria-hidden="true" />
           <Icon
             name={activeCallBanner.callType === "video" ? "video" : "phone"}
-            className="h-4 w-4 shrink-0 text-white"
+            className="h-4 w-4 shrink-0 text-[var(--status-success-solid-fg)]"
           />
           <span className="min-w-0 flex-1 truncate text-[13px] font-semibold leading-tight">
             {activeCallBanner.title}
           </span>
-          <span className="shrink-0 text-[12px] font-medium text-white/90 tabular-nums">
+          <span className="shrink-0 text-[12px] font-medium opacity-90 tabular-nums">
             {statusLabel ? <LocalizedText text={statusLabel} /> : formatCallTimer(activeCallBanner.elapsedSeconds)}
           </span>
-          <span className="hidden shrink-0 rounded-full bg-white/15 px-2 py-0.5 text-[11px] font-medium text-white sm:inline-block">
+          <span className="hidden shrink-0 rounded-full bg-white/15 px-2 py-0.5 text-[11px] font-medium sm:inline-block">
             <LocalizedText text={"Nhấn để quay lại"} />
           </span>
-          <span className="shrink-0 rounded-full bg-white/15 px-2 py-0.5 text-[11px] font-medium text-white sm:hidden">
+          <span className="shrink-0 rounded-full bg-white/15 px-2 py-0.5 text-[11px] font-medium sm:hidden">
             <LocalizedText text={"Quay lại"} />
           </span>
         </button>
@@ -822,7 +822,7 @@ export function ChatHome() {
             onClick={() => endOrDeclineCurrentCall()}
             aria-label={translateCurrentUiText(isIncoming ? "Từ chối" : "Kết thúc cuộc gọi")}
             title={translateCurrentUiText(isIncoming ? "Từ chối" : "Kết thúc cuộc gọi")}
-            className="shrink-0 rounded-full bg-[#dc2626] px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-[#ef4444] focus-visible:outline-2 focus-visible:outline-white"
+            className="shrink-0 rounded-full bg-[var(--status-error-solid)] px-2.5 py-1 text-[11px] font-semibold text-[var(--status-error-solid-fg)] transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-white"
           >
             <LocalizedText text={endLabel} />
           </button>
@@ -1774,7 +1774,7 @@ export function ChatHome() {
       EMOJI_CATALOG.map(({ emoji, name }) => (
         <button
           aria-label={`Chèn ${name}`}
-          className="grid size-9 place-items-center rounded-lg transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] sm:size-10"
+          className="grid size-9 place-items-center rounded-lg transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] sm:size-10"
           key={emoji}
           onClick={() => stableUiActions.insertDraftEmoji(emoji)}
           type="button"
@@ -1992,7 +1992,7 @@ export function ChatHome() {
           isCallLog ? (
             <div className="w-[min(14.5rem,68vw)] rounded-xl border border-[var(--border-subtle)] bg-[var(--call-card-bg)] p-2.5 text-[var(--foreground)] md:w-[min(17.5rem,72vw)] md:rounded-2xl md:p-3.5">
               <div className="flex items-center gap-2.5 md:gap-3">
-                <div className="grid size-8 shrink-0 place-items-center rounded-full bg-[var(--call-card-icon-bg)] text-white md:size-10">
+                <div className="grid size-8 shrink-0 place-items-center rounded-full bg-[var(--call-card-icon-bg)] text-[var(--bubble-sent-text)] md:size-10">
                   <Icon
                     className={`size-4 md:size-5 ${!isMissedCall ? "fill-current" : ""}`}
                     name={
@@ -2038,7 +2038,7 @@ export function ChatHome() {
               </p>
               {isOwnMessage && !hasAudioAttachment && !hasNonAudioAttachment && !message.local_send_state ? (
                 <MessageDeliveryIcon
-                  className={isEmojiOnlyMessage ? "text-[var(--text-secondary)]" : "text-white"}
+                  className={isEmojiOnlyMessage ? "text-[var(--text-secondary)]" : "text-[var(--bubble-sent-text)]"}
                   delivered={wasDelivered}
                 />
               ) : null}
@@ -2184,17 +2184,15 @@ export function ChatHome() {
                 <div className="relative w-fit min-w-0 max-w-full">
                 <div
                   data-message-bubble="true"
-                  className={`${isAttachmentOnly || isCallLog ? "bg-transparent p-0" : isEmojiOnlyMessage ? `bg-transparent py-1.5 text-[var(--foreground)] md:py-2.5 ${isOwnMessage ? "pl-3 pr-0 md:pl-4" : "px-3 md:px-4"}` : "px-3 py-1.5 text-[var(--foreground)] md:px-4 md:py-2.5"} ${
+                  className={`${isAttachmentOnly || isCallLog ? "bg-transparent p-0" : isEmojiOnlyMessage ? `bg-transparent py-1.5 text-[var(--foreground)] md:py-2.5 ${isOwnMessage ? "pl-3 pr-0 md:pl-4" : "px-3 md:px-4"}` : "px-3.5 py-2 text-[var(--foreground)] md:px-4 md:py-2.5"} ${
                     isAttachmentOnly || isEmojiOnlyMessage || isCallLog ? "" :
                     isOwnMessage
-                      ? `rounded-[18px] bg-[var(--message-outgoing)] text-white ${
+                      ? `rounded-[18px] bg-[var(--message-outgoing)] text-[var(--bubble-sent-text)] ${
                           !startsNewGroup ? "rounded-tr-[5px]" : ""
                         } ${
-                          endsGroup
-                            ? "relative rounded-br-[5px] after:absolute after:-right-2 after:bottom-0 after:size-3 after:bg-[var(--message-outgoing)] after:content-[''] after:[clip-path:polygon(0_0,100%_100%,0_100%)]"
-                            : "rounded-br-[18px]"
+                          endsGroup ? "rounded-br-[5px]" : "rounded-br-[18px]"
                         }`
-                      : `rounded-[18px] bg-[var(--message-incoming)] text-[var(--foreground)] ${
+                      : `rounded-[18px] border border-[var(--border-subtle)] bg-[var(--message-incoming)] text-[var(--foreground)] shadow-[0_1px_2px_rgb(var(--pattern-color)/0.04)] ${
                           !startsNewGroup ? "rounded-tl-[5px]" : ""
                         } ${endsGroup ? "rounded-bl-[5px]" : "rounded-bl-[18px]"}`
                   } ${
@@ -2213,26 +2211,26 @@ export function ChatHome() {
                   }}
                 >
                   {message.recalled_at ? (
-                    <p className={`text-sm italic ${isOwnMessage ? "text-white/80" : "text-[var(--text-secondary)]"}`}><LocalizedText text={"Tin nhắn đã được thu hồi"} /></p>
+                    <p className={`text-sm italic ${isOwnMessage ? "text-[var(--bubble-sent-text)]/80" : "text-[var(--text-secondary)]"}`}><LocalizedText text={"Tin nhắn đã được thu hồi"} /></p>
                   ) : (
                   <>
-                  {message.forwarded_from_message_id ? <p className={`mb-1 text-[10px] italic ${isOwnMessage ? "text-white/75" : "text-[var(--text-secondary)]"}`}><LocalizedText text={"Đã chuyển tiếp"} /></p> : null}
+                  {message.forwarded_from_message_id ? <p className={`mb-1 text-[10px] italic ${isOwnMessage ? "text-[var(--bubble-sent-text)]/75" : "text-[var(--text-secondary)]"}`}><LocalizedText text={"Đã chuyển tiếp"} /></p> : null}
                   {replyMessage && !replyMessage.recalled_at ? (
                     <button
                       className={`mb-2 block max-w-full rounded-xl px-3 py-2 text-left text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 ${
                         isOwnMessage
-                          ? "bg-black/15 text-white/90 hover:bg-black/25 focus-visible:ring-white/60"
-                          : "bg-black/[0.06] text-[var(--foreground)] hover:bg-black/[0.1] focus-visible:ring-[var(--focus-ring)]"
+                          ? "bg-black/15 text-[var(--bubble-sent-text)] hover:bg-black/25 focus-visible:ring-[var(--bubble-sent-text)]/60"
+                          : "bg-[var(--surface-elevated)]/75 text-[var(--foreground)] hover:bg-[var(--surface-elevated)] focus-visible:ring-[var(--focus-ring)]"
                       }`}
                       onClick={() => stableUiActions.navigateToMessage(replyMessage.id)}
                       type="button"
                     >
                       <span className="block font-semibold"><LocalizedText text={"Trả lời tin nhắn"} /></span>
-                      <span className={`block truncate ${isOwnMessage ? "text-white/75" : "text-[var(--text-secondary)]"}`}>
+                      <span className={`block truncate ${isOwnMessage ? "text-[var(--bubble-sent-text)]/80" : "text-[var(--text-secondary)]"}`}>
                         <OpenMojiText text={getReplyPreviewText(replyMessage)} />
                       </span>
                     </button>
-                  ) : message.reply_to_message_id ? <p className={`mb-2 text-xs italic ${isOwnMessage ? "text-white/75" : "text-[var(--text-secondary)]"}`}><LocalizedText text={"Tin nhắn gốc không còn hiển thị"} /></p> : null}
+                  ) : message.reply_to_message_id ? <p className={`mb-2 text-xs italic ${isOwnMessage ? "text-[var(--bubble-sent-text)]/75" : "text-[var(--text-secondary)]"}`}><LocalizedText text={"Tin nhắn gốc không còn hiển thị"} /></p> : null}
                   {!hasAudioAttachment ? messageBody : null}
                   {folders.map(([folderName, folderFiles]) => (
                     <FolderAttachmentView
@@ -2398,7 +2396,7 @@ export function ChatHome() {
                   {showOwnNonAudioAttachmentDeliveryTick ? (
                     <div className="mt-1 flex w-full justify-end">
                       <MessageDeliveryIcon
-                        className={isAttachmentOnly ? "text-[var(--text-secondary)]" : "text-white"}
+                        className={isAttachmentOnly ? "text-[var(--text-secondary)]" : "text-[var(--bubble-sent-text)]"}
                         delivered={wasDelivered}
                       />
                     </div>
@@ -3118,7 +3116,7 @@ export function ChatHome() {
             >
               <Icon className="size-[21px]" name="chat" />
               {unreadChatCount > 0 ? (
-                <span className="absolute -right-1 -top-1 min-w-4 rounded-full bg-[var(--accent)] px-1 text-center text-[10px] font-bold leading-4 text-white">
+                <span className="absolute -right-1 -top-1 min-w-4 rounded-full bg-[var(--accent)] px-1 text-center text-[10px] font-bold leading-4 text-[var(--accent-foreground)]">
                   {unreadChatCount > 99 ? "99+" : unreadChatCount}
                 </span>
               ) : null}
@@ -3144,7 +3142,7 @@ export function ChatHome() {
                 <span
                   className={`absolute -right-1 -top-1 min-w-4 rounded-full px-1 text-center text-[10px] font-bold leading-4 ${
                     unreadRequestCount > 0
-                      ? "bg-[var(--accent)] text-white"
+                      ? "bg-[var(--accent)] text-[var(--accent-foreground)]"
                       : "bg-[var(--surface-elevated)] text-[var(--foreground)]"
                   }`}
                 >
@@ -3193,7 +3191,7 @@ export function ChatHome() {
             >
               <Icon className="size-[20px]" name="users" />
               {incomingFriendRequestCount > 0 ? (
-                <span className="absolute -right-1 -top-1 min-w-4 rounded-full bg-[var(--accent)] px-1 text-center text-[10px] font-bold leading-4 text-white">
+                <span className="absolute -right-1 -top-1 min-w-4 rounded-full bg-[var(--accent)] px-1 text-center text-[10px] font-bold leading-4 text-[var(--accent-foreground)]">
                   {incomingFriendRequestCount > 99 ? "99+" : incomingFriendRequestCount}
                 </span>
               ) : null}
@@ -3314,7 +3312,7 @@ export function ChatHome() {
                   {tabItem.badge > 0 ? (
                     <span
                       className={`rounded-full px-1.5 text-[10px] font-bold leading-4 ${
-                        tabItem.highlight ? "bg-[var(--accent)] text-white" : "bg-[var(--surface-panel)] text-[var(--text-secondary)]"
+                        tabItem.highlight ? "bg-[var(--accent)] text-[var(--accent-foreground)]" : "bg-[var(--surface-panel)] text-[var(--text-secondary)]"
                       }`}
                     >
                       {tabItem.badge > 99 ? "99+" : tabItem.badge}
@@ -3497,10 +3495,10 @@ export function ChatHome() {
                     <div aria-label={translateCurrentUiText("Đang tải đoạn chat")} className="space-y-0.5" role="status">
                       {Array.from({ length: 6 }, (_, index) => (
                         <div aria-hidden="true" className="flex items-center gap-3 px-3 py-3" key={index}>
-                          <span className="size-11 shrink-0 animate-pulse rounded-full bg-white/[0.07] motion-reduce:animate-none" />
+                          <span className="size-11 shrink-0 animate-pulse rounded-full bg-[var(--surface-elevated)] motion-reduce:animate-none" />
                           <span className="min-w-0 flex-1 space-y-2">
-                            <span className="block h-3.5 w-2/5 animate-pulse rounded bg-white/[0.08] motion-reduce:animate-none" />
-                            <span className="block h-3 w-4/5 animate-pulse rounded bg-white/[0.055] motion-reduce:animate-none" />
+                            <span className="block h-3.5 w-2/5 animate-pulse rounded bg-[var(--surface-elevated)] motion-reduce:animate-none" />
+                            <span className="block h-3 w-4/5 animate-pulse rounded bg-[var(--surface-elevated)]/70 motion-reduce:animate-none" />
                           </span>
                         </div>
                       ))}
@@ -3865,7 +3863,7 @@ export function ChatHome() {
               ) : activeConversationView?.kind === "direct" && activeBlockStatus === "none" ? (
                 activeFriendRelationship.state === "incoming_pending" && activeFriendRelationship.record ? (
                   <button
-                    className="mr-1 inline-flex min-h-8 items-center gap-1.5 rounded-full bg-[var(--accent)] px-3 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
+                    className="mr-1 inline-flex min-h-8 items-center gap-1.5 rounded-full bg-[var(--accent)] px-3 text-xs font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
                     disabled={isBusyFriendHeaderAction}
                     onClick={() => {
                       const requestId = activeFriendRelationship.record?.id;
@@ -3991,7 +3989,7 @@ export function ChatHome() {
             <section aria-label={translateCurrentUiText("Tin nhắn đã ghim")} className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)]">
               <button
                 aria-expanded={isPinnedPanelOpen}
-                className="flex min-h-14 w-full min-w-0 items-center gap-3 px-3 py-2 text-left hover:bg-white/[0.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)] sm:px-5"
+                className="flex min-h-14 w-full min-w-0 items-center gap-3 px-3 py-2 text-left hover:bg-[var(--surface-hover)]/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)] sm:px-5"
                 onClick={() => setExpandedPinnedConversationId(isPinnedPanelOpen ? null : activeId)}
                 type="button"
               >
@@ -4031,7 +4029,7 @@ export function ChatHome() {
                         recalled_at: pinMessage?.recalled_at ?? null,
                       };
                       return (
-                        <div className="flex min-w-0 items-center gap-2 rounded-lg px-2 hover:bg-white/[0.04]" key={pin.message_id}>
+                        <div className="flex min-w-0 items-center gap-2 rounded-lg px-2 hover:bg-[var(--surface-hover)]" key={pin.message_id}>
                           <button
                             className="min-w-0 flex-1 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                             onClick={() => { setExpandedPinnedConversationId(null); void navigateToMessage(pin.message_id); }}
@@ -4044,7 +4042,7 @@ export function ChatHome() {
                           {pin.pinned_by === currentUserId ? (
                             <button
                               aria-label={`${translateCurrentUiText("Bỏ ghim")}: ${preview}`}
-                              className="shrink-0 rounded-md px-2 py-1.5 text-[10px] text-[var(--text-secondary)] hover:bg-white/10 hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                              className="shrink-0 rounded-md px-2 py-1.5 text-[10px] text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                               onClick={() => void togglePin(messageForUnpin)}
                               type="button"
                             ><LocalizedText text={"Bỏ ghim"} /></button>
@@ -4063,8 +4061,9 @@ export function ChatHome() {
               ref={messagesScrollRef}
               aria-busy={isLoadingMessages}
               aria-label={translateCurrentUiText("Lịch sử tin nhắn")}
+              data-chat-canvas="true"
               data-message-scroll="true"
-              className="chat-scrollbar flex h-full min-h-0 flex-col overflow-y-auto bg-[var(--chat-canvas)] px-2.5 py-2.5 md:px-6 md:py-6"
+              className="chat-scrollbar chat-canvas-surface flex h-full min-h-0 flex-col overflow-y-auto px-2.5 py-2.5 md:px-6 md:py-6"
               onPointerMove={handleMessagePointerMove}
               onPointerLeave={clearHoveredMessageInteraction}
               onScroll={(event) => {
@@ -4086,7 +4085,7 @@ export function ChatHome() {
               }}
               role="region"
             >
-            <div className="mx-0 flex w-full flex-1 flex-col justify-end gap-0.5 md:gap-1">
+            <div className="mx-0 flex w-full flex-1 flex-col justify-end gap-[3px] md:gap-1">
               {hasOlderMessages || isLoadingOlderMessages || olderMessagesError ? (
                 <div className="flex min-h-10 items-center justify-center gap-3 py-2">
                   {hasOlderMessages || olderMessagesError ? (
@@ -4121,13 +4120,13 @@ export function ChatHome() {
                 <div aria-label={translateCurrentUiText("Đang tải lịch sử tin nhắn")} className="my-auto mx-auto w-full max-w-3xl space-y-4 px-1" role="status">
                   <span className="sr-only"><LocalizedText text={"Đang tải lịch sử tin nhắn…"} /></span>
                   <div aria-hidden="true" className="flex items-end gap-2">
-                    <span className="size-8 shrink-0 animate-pulse rounded-full bg-white/[0.07] motion-reduce:animate-none" />
-                    <span className="h-12 w-[min(19rem,62%)] animate-pulse rounded-2xl bg-white/[0.07] motion-reduce:animate-none" />
+                    <span className="size-8 shrink-0 animate-pulse rounded-full bg-[var(--surface-elevated)] motion-reduce:animate-none" />
+                    <span className="h-12 w-[min(19rem,62%)] animate-pulse rounded-2xl bg-[var(--surface-elevated)] motion-reduce:animate-none" />
                   </div>
                   <div aria-hidden="true" className="ml-auto h-10 w-[min(15rem,54%)] animate-pulse rounded-2xl bg-[var(--accent)]/25 motion-reduce:animate-none" />
                   <div aria-hidden="true" className="flex items-end gap-2">
-                    <span className="size-8 shrink-0 animate-pulse rounded-full bg-white/[0.07] motion-reduce:animate-none" />
-                    <span className="h-16 w-[min(23rem,72%)] animate-pulse rounded-2xl bg-white/[0.07] motion-reduce:animate-none" />
+                    <span className="size-8 shrink-0 animate-pulse rounded-full bg-[var(--surface-elevated)] motion-reduce:animate-none" />
+                    <span className="h-16 w-[min(23rem,72%)] animate-pulse rounded-2xl bg-[var(--surface-elevated)] motion-reduce:animate-none" />
                   </div>
                   <div aria-hidden="true" className="ml-auto h-12 w-[min(18rem,62%)] animate-pulse rounded-2xl bg-[var(--accent)]/25 motion-reduce:animate-none" />
                 </div>
@@ -4142,7 +4141,7 @@ export function ChatHome() {
                     src="/meomeo.webp"
                     width={72}
                   />
-                  <p className="mt-4 text-base font-semibold text-[var(--foreground)]">
+                  <p className="font-editorial mt-4 text-xl font-medium tracking-tight text-[var(--foreground)]">
                     {activeConversation ? translateCurrentUiText("Chưa có tin nhắn") : translateCurrentUiText("Chọn người để bắt đầu")}
                   </p>
                   <p className="mt-2 max-w-sm text-sm leading-5 text-[var(--text-secondary)]">
@@ -4185,7 +4184,7 @@ export function ChatHome() {
                 </p>
                 <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                   <button
-                    className="min-h-8 rounded-lg bg-[var(--accent)] px-3 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
+                    className="min-h-8 rounded-lg bg-[var(--accent)] px-3 text-xs font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
                     disabled={isBusyRequestBannerAction}
                     onClick={() => {
                       if (isBusyRequestBannerAction) return;
@@ -4273,15 +4272,15 @@ export function ChatHome() {
             {selectedForwardMessages.length > 0 ? (
               <div
                 aria-label={translateCurrentUiText("Thao tác với tin nhắn đã chọn")}
-                className="mb-2 flex min-h-11 shrink-0 items-center gap-3 overflow-x-auto border-b border-white/[0.04] pb-2"
+                className="mb-2 flex min-h-11 shrink-0 items-center gap-3 overflow-x-auto border-b border-[var(--border-subtle)] pb-2"
                 role="toolbar"
               >
                 <span className="flex shrink-0 items-center gap-2.5 text-sm font-medium text-[var(--text-secondary)]">
-                  <span className="grid size-7 place-items-center rounded-md bg-[var(--accent-strong)]/45 text-white/85">
+                  <span className="grid size-7 place-items-center rounded-md bg-[var(--accent)]/20 text-[var(--accent-strong)] font-semibold">
                     {selectedForwardMessages.length}
                   </span>
                   <LocalizedText text={"Đã chọn"} /></span>
-                <span aria-hidden="true" className="h-6 w-px shrink-0 bg-white/[0.06]" />
+                <span aria-hidden="true" className="h-6 w-px shrink-0 bg-[var(--border-subtle)]" />
                 <span className="ml-auto flex shrink-0 items-center gap-1.5">
                   {selectionIsTextOnly ? (
                     <BulkActionButton icon="copy" label={translateCurrentUiText("Sao chép")} onClick={() => void copySelectedMessages()} />
@@ -4295,7 +4294,7 @@ export function ChatHome() {
                   ) : null}
                   <BulkActionButton danger icon="trash" label={translateCurrentUiText("Xóa")} onClick={() => void deleteSelectedMessages()} />
                   <button
-                    className="min-h-9 shrink-0 rounded-lg px-3 text-sm font-medium text-[var(--text-muted)] hover:bg-white/[0.04] hover:text-[var(--text-secondary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                    className="min-h-9 shrink-0 rounded-lg px-3 text-sm font-medium text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                     onClick={clearSelectedMessages}
                     type="button"
                   >
@@ -4314,7 +4313,7 @@ export function ChatHome() {
                     <LocalizedText text={"Bạn không thể nhắn tin vào nhóm này nữa."} /></p>
                 </div>
                 <button
-                  className="flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#c62828] px-4 text-sm font-semibold text-white transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-55"
+                  className="flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-xl bg-[var(--status-error-solid)] px-4 text-sm font-semibold text-[var(--status-error-solid-fg)] transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-55"
                   disabled={isLeavingDissolvedGroup}
                   onClick={() => {
                     setDissolvedLeaveError(null);
@@ -4330,12 +4329,12 @@ export function ChatHome() {
               <div className="flex flex-col items-center justify-between gap-3 py-2.5 text-center sm:flex-row sm:text-left">
                 <p className="min-w-0 text-sm text-[var(--text-secondary)]">
                   {activeBlockStatus === "blocked_by_me"
-                    ? `Bạn đã chặn ${activeConversationView?.participant.display_name ?? activeConversation.participant.display_name}. Bạn không thể nhắn tin hoặc gọi điện cho người này.`
+                    ? translateCurrentUiText(`Bạn đã chặn ${activeConversationView?.participant.display_name ?? activeConversation.participant.display_name}. Bạn không thể nhắn tin hoặc gọi điện cho người này.`)
                     : translateCurrentUiText("Bạn không thể nhắn tin cho cuộc trò chuyện này.")}
                 </p>
                 {activeBlockStatus === "blocked_by_me" ? (
                   <button
-                    className="min-h-10 shrink-0 rounded-xl bg-[var(--accent-strong)] px-4 text-sm font-semibold text-white transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-55"
+                    className="min-h-10 shrink-0 rounded-xl bg-[var(--accent-strong)] px-4 text-sm font-semibold text-[var(--accent-foreground)] transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-55"
                     disabled={isUnblockingActivePeer}
                     onClick={() => {
                       if (isUnblockingActivePeer) return;
@@ -4357,7 +4356,7 @@ export function ChatHome() {
                 </p>
                 {activeFriendRelationship.state === "incoming_pending" && activeFriendRelationship.record ? (
                   <button
-                    className="min-h-9 shrink-0 rounded-xl bg-[var(--accent)] px-4 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
+                    className="min-h-9 shrink-0 rounded-xl bg-[var(--accent)] px-4 text-xs font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
                     disabled={isBusyFriendHeaderAction}
                     onClick={() => {
                       const requestId = activeFriendRelationship.record?.id;
@@ -4377,7 +4376,7 @@ export function ChatHome() {
                   </span>
                 ) : (
                   <button
-                    className="min-h-9 shrink-0 rounded-xl bg-[var(--accent)] px-4 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
+                    className="min-h-9 shrink-0 rounded-xl bg-[var(--accent)] px-4 text-xs font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
                     disabled={isBusyFriendHeaderAction}
                     onClick={() => {
                       if (isBusyFriendHeaderAction) return;
@@ -4511,7 +4510,7 @@ export function ChatHome() {
 
                   <button
                     aria-label={translateCurrentUiText("Dừng ghi âm để nghe lại")}
-                    className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--accent)] text-white transition-colors hover:bg-[var(--accent-strong)] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-10"
+                    className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--composer-accent)] text-[var(--bubble-sent-text)] transition-colors hover:bg-[var(--composer-accent-hover)] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-10"
                     data-tooltip={translateCurrentUiText("Dừng và nghe lại")}
                     onClick={() => void toggleVoiceRecording()}
                     title={translateCurrentUiText("Dừng và nghe lại")}
@@ -4664,13 +4663,13 @@ export function ChatHome() {
 
                   <button
                     aria-label={translateCurrentUiText("Gửi tin nhắn thoại")}
-                    className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--accent)] text-white transition-colors hover:bg-[var(--accent-strong)] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-10"
+                    className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--composer-accent)] text-[var(--bubble-sent-text)] transition-colors hover:bg-[var(--composer-accent-hover)] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-10"
                     disabled={!activeConversation}
                     onClick={sendVoicePreview}
                     title={translateCurrentUiText("Gửi tin nhắn thoại")}
                     type="button"
                   >
-                    <svg className="size-4.5 sm:size-5 fill-current text-white -rotate-12 translate-x-0.5" viewBox="0 0 24 24">
+                    <svg className="size-4.5 sm:size-5 fill-current -rotate-12 translate-x-0.5" viewBox="0 0 24 24">
                       <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" />
                     </svg>
                   </button>
@@ -4806,7 +4805,7 @@ export function ChatHome() {
                 {draft.trim() || selectedAttachments.length > 0 ? (
                   <button
                     aria-label={translateCurrentUiText("Gửi tin nhắn")}
-                    className="relative order-3 grid size-8 shrink-0 place-items-center rounded-full bg-[var(--accent-strong)] text-white transition-colors hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-not-allowed disabled:bg-[var(--surface-elevated)] disabled:text-[var(--text-muted)] md:mb-0.5 md:size-10"
+                    className="relative order-3 grid size-8 shrink-0 place-items-center rounded-full bg-[var(--composer-accent)] text-[var(--bubble-sent-text)] transition-colors hover:bg-[var(--composer-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-not-allowed disabled:bg-[var(--surface-elevated)] disabled:text-[var(--text-muted)] md:mb-0.5 md:size-10"
                     data-tooltip={translateCurrentUiText("Gửi tin nhắn")}
                     disabled={!activeConversation}
                     onMouseDown={(event) => event.preventDefault()}
@@ -4956,9 +4955,9 @@ export function ChatHome() {
                       {attachment.local_send_state === "uploading" &&
                       typeof attachment.local_upload_progress === "number" &&
                       attachment.local_upload_progress > 0 ? (
-                        <span aria-hidden="true" className="mt-1 block h-1 w-32 overflow-hidden rounded-full bg-black/35">
+                        <span aria-hidden="true" className="mt-1 block h-1 w-32 overflow-hidden rounded-full bg-[var(--surface-input)]">
                           <span
-                            className="block h-full rounded-full bg-white/85 transition-[width]"
+                            className="block h-full rounded-full bg-[var(--accent)] transition-[width]"
                             style={{ width: `${attachment.local_upload_progress}%` }}
                           />
                         </span>
@@ -5001,7 +5000,7 @@ export function ChatHome() {
             >
               {[
                 copyStatus,
-                pendingSendCount > 0 ? `Đang gửi ${pendingSendCount} tin nhắn…` : null,
+                pendingSendCount > 0 ? translateCurrentUiText(`Đang gửi ${pendingSendCount} tin nhắn…`) : null,
               ]
                 .filter(Boolean)
                 .join(" · ")}
@@ -5013,7 +5012,7 @@ export function ChatHome() {
           {isDraggingOver && activeConversation && !activeConversation.dissolved_at ? (
             <div
               aria-label={translateCurrentUiText("Khu vực thả tệp")}
-              className="absolute inset-0 z-50 flex flex-col gap-3 p-3 sm:gap-4 sm:p-5 bg-[#141517]/85 backdrop-blur-md select-none"
+              className="absolute inset-0 z-50 flex flex-col gap-3 p-3 sm:gap-4 sm:p-5 bg-[var(--overlay-backdrop)] backdrop-blur-md select-none"
               onDragOver={(event) => {
                 event.preventDefault();
                 event.dataTransfer.dropEffect = "copy";
@@ -5030,8 +5029,8 @@ export function ChatHome() {
                 aria-label={translateCurrentUiText("Gửi tệp đính kèm")}
                 className={`relative flex flex-[7] cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed transition-all duration-200 ease-out select-none ${
                   dragTargetZone === "direct"
-                    ? "-translate-y-1 border-[var(--accent)] bg-[var(--accent)]/15 text-white shadow-lg shadow-black/40"
-                    : "border-white/20 bg-white/[0.03] text-white/80"
+                    ? "-translate-y-1 border-[var(--accent)] bg-[var(--surface-panel)] text-[var(--foreground)] shadow-lg"
+                    : "border-[var(--border-strong)] bg-[var(--surface-panel)]/90 text-[var(--foreground)]"
                 }`}
                 onDragEnter={(event) => {
                   event.preventDefault();
@@ -5058,13 +5057,13 @@ export function ChatHome() {
                   <span
                     className={`grid size-12 place-items-center rounded-xl transition-all duration-200 sm:size-14 ${
                       dragTargetZone === "direct"
-                        ? "bg-[var(--accent)] text-white shadow-md shadow-[var(--accent)]/30"
-                        : "bg-white/10 text-white/80"
+                        ? "bg-[var(--accent)] text-[var(--accent-foreground)] shadow-md"
+                        : "bg-[var(--surface-elevated)] text-[var(--text-secondary)]"
                     }`}
                   >
                     <Icon className="size-6 sm:size-7" name="send" />
                   </span>
-                  <span className="text-lg font-bold text-white sm:text-xl">
+                  <span className="text-lg font-bold text-[var(--foreground)] sm:text-xl">
                     <LocalizedText text={"Gửi tệp đính kèm"} /></span>
                 </div>
               </div>
@@ -5074,8 +5073,8 @@ export function ChatHome() {
                 aria-label={translateCurrentUiText("Gửi kèm tin nhắn")}
                 className={`relative flex flex-[3] cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed transition-all duration-200 ease-out select-none ${
                   dragTargetZone === "composer"
-                    ? "-translate-y-1 border-emerald-500 bg-emerald-500/15 text-white shadow-lg shadow-black/40"
-                    : "border-white/20 bg-white/[0.03] text-white/80"
+                    ? "-translate-y-1 border-[var(--status-success-solid)] bg-[var(--surface-panel)] text-[var(--foreground)] shadow-lg"
+                    : "border-[var(--border-strong)] bg-[var(--surface-panel)]/90 text-[var(--foreground)]"
                 }`}
                 onDragEnter={(event) => {
                   event.preventDefault();
@@ -5103,13 +5102,13 @@ export function ChatHome() {
                   <span
                     className={`grid size-12 place-items-center rounded-xl transition-all duration-200 sm:size-14 ${
                       dragTargetZone === "composer"
-                        ? "bg-emerald-500 text-white shadow-md shadow-emerald-500/30"
-                        : "bg-white/10 text-white/80"
+                        ? "bg-[var(--status-success-solid)] text-[var(--status-success-solid-fg)] shadow-md"
+                        : "bg-[var(--surface-elevated)] text-[var(--text-secondary)]"
                     }`}
                   >
                     <Icon className="size-6 sm:size-7" name="paperclip-bold" />
                   </span>
-                  <span className="text-lg font-bold text-white sm:text-xl">
+                  <span className="text-lg font-bold text-[var(--foreground)] sm:text-xl">
                     <LocalizedText text={"Gửi kèm tin nhắn"} /></span>
                 </div>
               </div>
@@ -5551,7 +5550,7 @@ export function ChatHome() {
       ) : null}
       {isLeaveDissolvedConfirmOpen && activeConversation?.kind === "group" && activeConversation.dissolved_at ? (
         <div
-          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/65 p-4"
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-[var(--overlay-backdrop)] backdrop-blur-sm p-4"
           onMouseDown={(event) => {
             if (event.target === event.currentTarget && !isLeavingDissolvedGroup) {
               setIsLeaveDissolvedConfirmOpen(false);
@@ -5593,10 +5592,10 @@ export function ChatHome() {
                 }}
                 type="button"
               >
-                Hủy
+                <LocalizedText text={"Hủy"} />
               </button>
               <button
-                className="min-h-10 rounded-xl bg-[var(--status-error)] px-4 text-sm font-semibold text-white transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-55"
+                className="min-h-10 rounded-xl bg-[var(--status-error-solid)] px-4 text-sm font-semibold text-[var(--status-error-solid-fg)] transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-55"
                 disabled={isLeavingDissolvedGroup}
                 onClick={() => {
                   if (isLeavingDissolvedGroup) return;

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
+import { createPortal } from "react-dom";
 import { Icon } from "@/components/chat/shared/chat-icons";
 import type { IconName } from "@/components/chat/shared/chat-icons";
 import {
@@ -208,7 +209,7 @@ function EditorIconButton({
       aria-pressed={active}
       className={`relative grid size-8 shrink-0 place-items-center rounded-lg transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-not-allowed disabled:opacity-30 ${
         active
-          ? "bg-[var(--accent)] text-white shadow-sm ring-1 ring-white/20"
+          ? "bg-[var(--accent)] text-[var(--accent-foreground)] shadow-sm ring-1 ring-white/20"
           : "text-white/70 hover:bg-white/10 hover:text-white"
       }`}
       disabled={disabled}
@@ -628,12 +629,14 @@ export function VideoAttachmentPlayer({
         }}
         onError={(event) => {
           const mediaError = event.currentTarget.error;
-          console.error("[Haloo][VideoPlayer] Lỗi phát video:", {
-            playUrl: mediaSrc,
-            errorCode: mediaError?.code ?? null,
-            errorMessage: mediaError?.message ?? null,
-            retryAttempt: cloudinaryRetryCount,
-          });
+          if (process.env.NODE_ENV === "development") {
+            console.error("[Haloo][VideoPlayer] Lỗi phát video:", {
+              playUrl: mediaSrc,
+              errorCode: mediaError?.code ?? null,
+              errorMessage: mediaError?.message ?? null,
+              retryAttempt: cloudinaryRetryCount,
+            });
+          }
           if (!usePlainSrc && mediaSrc !== effectivePlayUrl && !cloudinaryMedia.isCloudinary) {
             setUsePlainSrc(true);
             return;
@@ -1270,7 +1273,7 @@ export function ChatAttachmentView({
         {attachment.file_kind === "image" || isActuallyVideo ? (
           <button
             aria-label={isActuallyVideo ? `Mở video ${attachment.file_name}` : `Mở ảnh ${attachment.file_name}`}
-            className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-md bg-black/20 hover:ring-1 hover:ring-white/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-md bg-[var(--surface-input)] hover:ring-1 hover:ring-[var(--border-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
             onClick={() => onOpenImage(attachment)}
             type="button"
           >
@@ -1288,7 +1291,7 @@ export function ChatAttachmentView({
             {isPending ? uploadStatus : formatFileSize(attachment.file_size)}
           </span>
           {showUploadProgressBar ? (
-            <span aria-hidden="true" className="mt-1 block h-1 overflow-hidden rounded-full bg-black/25">
+            <span aria-hidden="true" className="mt-1 block h-1 overflow-hidden rounded-full bg-[var(--surface-input)]">
               <span className="block h-full rounded-full bg-[var(--accent)] transition-[width]" style={{ width: `${uploadProgress}%` }} />
             </span>
           ) : null}
@@ -1313,7 +1316,7 @@ export function ChatAttachmentView({
 
   if (attachment.file_kind === "image") {
     return (
-      <div className={`${hideImageFileName ? imageFrame ? "relative h-full w-full" : "relative w-fit max-w-[min(20rem,72vw)]" : "max-w-[min(18rem,68vw)]"} overflow-hidden rounded-xl bg-black/15`} ref={previewRef}>
+      <div className={`${hideImageFileName ? imageFrame ? "relative h-full w-full" : "relative w-fit max-w-[min(20rem,72vw)]" : "max-w-[min(18rem,68vw)]"} overflow-hidden rounded-xl bg-[var(--surface-elevated)]`} ref={previewRef}>
         <div className="relative">
           {url ? (
             <button
@@ -1416,7 +1419,7 @@ export function ChatAttachmentView({
 
   if (isActuallyVideo) {
     return (
-      <div className="w-[min(20rem,calc(100vw-4.5rem))] max-w-full overflow-hidden rounded-2xl bg-black/30 shadow-md" ref={previewRef}>
+      <div className="w-[min(20rem,calc(100vw-4.5rem))] max-w-full overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] shadow-sm" ref={previewRef}>
         {url ? (
           <VideoAttachmentPlayer
             fileName={attachment.file_name}
@@ -1437,12 +1440,12 @@ export function ChatAttachmentView({
           </div>
         )}
         {showUploadProgressBar ? (
-          <div aria-hidden="true" className="h-1 bg-black/40">
-            <div className="h-full bg-white/90 transition-[width]" style={{ width: `${uploadProgress}%` }} />
+          <div aria-hidden="true" className="h-1 bg-[var(--surface-input)]">
+            <div className="h-full bg-[var(--accent)] transition-[width]" style={{ width: `${uploadProgress}%` }} />
           </div>
         ) : null}
-        <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs text-white/80">
-          <span className="min-w-0 truncate">{attachment.file_name}</span>
+        <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs text-[var(--text-secondary)]">
+          <span className="min-w-0 truncate text-[var(--foreground)]">{attachment.file_name}</span>
           <span className="flex shrink-0 items-center gap-1.5">
             <span
               className={`mr-0.5 ${attachment.local_send_state === "failed" ? "text-[var(--status-error)]" : ""}`}
@@ -1452,18 +1455,18 @@ export function ChatAttachmentView({
             </span>
             {canRetryFailedAttachment ? (
               <button
-                aria-label={`Thử lại tải ${attachment.file_name}`}
-                className="rounded-md bg-white/15 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                aria-label={translateCurrentUiText(`Thử lại tải ${attachment.file_name}`)}
+                className="rounded-md bg-[var(--surface-elevated)] px-2 py-0.5 text-[11px] font-medium text-[var(--foreground)] hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                 onClick={() => onRetryAttachment?.(attachment)}
                 type="button"
               >
-                Thử lại
+                <LocalizedText text={"Thử lại"} />
               </button>
             ) : null}
-            {downloadError ? <span className="text-[var(--status-error)]" role="alert">Lỗi tải</span> : null}
+            {downloadError ? <span className="text-[var(--status-error)]" role="alert"><LocalizedText text={"Lỗi tải"} /></span> : null}
             <button
-              aria-label={`Tải xuống ${attachment.file_name}`}
-              className="grid size-8 place-items-center rounded-full text-white/80 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:opacity-50"
+              aria-label={translateCurrentUiText(`Tải xuống ${attachment.file_name}`)}
+              className="grid size-8 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-50"
               disabled={isDownloading || isPending || !attachment.storage_path}
               onClick={() => void downloadAttachment()}
               type="button"
@@ -1511,7 +1514,7 @@ export function ChatAttachmentView({
     return (
       <div
         aria-label={`Tin nhắn thoại: ${attachment.file_name}`}
-        className={`group/voice relative flex ${fillWidth ? "w-full" : "w-fit"} max-w-full items-center gap-2 sm:gap-2.5 rounded-full bg-[var(--voice-message)] py-1.5 pl-2.5 pr-3.5 text-white shadow-sm ring-1 ring-black/10 select-none transition-colors`}
+        className={`group/voice relative flex ${fillWidth ? "w-full" : "w-fit"} max-w-full items-center gap-2 sm:gap-2.5 rounded-full bg-[var(--voice-message)] py-1.5 pl-2.5 pr-3.5 text-[var(--bubble-sent-text)] shadow-sm ring-1 ring-black/10 select-none transition-colors`}
         ref={previewRef}
       >
         {resolvedAudioSrc ? (
@@ -1708,7 +1711,7 @@ export function ChatAttachmentView({
             />
             <button
               aria-label={translateCurrentUiText(isAudioPlaying ? "Tạm dừng tin nhắn thoại" : "Phát tin nhắn thoại")}
-              className="grid size-8 shrink-0 place-items-center rounded-full bg-transparent text-white transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              className="grid size-8 shrink-0 place-items-center rounded-full bg-transparent text-[var(--bubble-sent-text)] transition-colors hover:bg-black/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--bubble-sent-text)]"
               data-static-button="true"
               onClick={() => {
                 const audio = audioRef.current;
@@ -1813,11 +1816,11 @@ export function ChatAttachmentView({
                     className={`w-[2.5px] sm:w-[3px] shrink-0 rounded-full transition-[background-color,transform] duration-100 ${
                       isActiveHead
                         ? isScrubbingAudio
-                          ? "bg-white scale-y-125"
-                          : "bg-white scale-y-110"
+                          ? "bg-[var(--bubble-sent-text)] scale-y-125"
+                          : "bg-[var(--bubble-sent-text)] scale-y-110"
                         : isPlayed
-                          ? "bg-white"
-                          : "bg-white/35 group-hover/wave:bg-white/45"
+                          ? "bg-[var(--bubble-sent-text)]"
+                          : "bg-[var(--bubble-sent-text)]/35 group-hover/wave:bg-[var(--bubble-sent-text)]/50"
                     }`}
                     key={index}
                     style={{ height: `${height}px` }}
@@ -1828,7 +1831,7 @@ export function ChatAttachmentView({
             <span
               aria-label={hasAudioMetadata ? undefined : "Đang tải thời lượng"}
               aria-live={audioPlaybackError || !hasAudioMetadata ? "polite" : "off"}
-              className={`min-w-[2.45rem] shrink-0 text-right font-sans text-[13px] font-semibold tabular-nums tracking-tight text-white ${audioPlaybackError ? "text-red-200" : ""}`}
+              className={`min-w-[2.45rem] shrink-0 text-right font-sans text-[13px] font-semibold tabular-nums tracking-tight text-[var(--bubble-sent-text)] ${audioPlaybackError ? "text-red-200" : ""}`}
               role={
                 audioPlaybackError
                   ? "alert"
@@ -1846,14 +1849,14 @@ export function ChatAttachmentView({
                     : "0:00"}
             </span>
             {deliveryStatus ? (
-              <span className="ml-0.5 flex shrink-0 items-center text-white/95">
+              <span className="ml-0.5 flex shrink-0 items-center text-[var(--bubble-sent-text)]/95">
                 {deliveryStatus}
               </span>
             ) : null}
           </>
         ) : (
           <>
-            <span className="flex min-w-0 flex-1 items-center gap-2 text-xs text-white/80" role={loadError || audioPlaybackError ? "alert" : "status"}>
+            <span className="flex min-w-0 flex-1 items-center gap-2 text-xs text-[var(--bubble-sent-text)]/85" role={loadError || audioPlaybackError ? "alert" : "status"}>
               <Icon className="size-4 shrink-0" name="mic" />
               <span className="truncate">
                 {attachment.local_send_state === "failed"
@@ -1868,7 +1871,7 @@ export function ChatAttachmentView({
               </span>
             </span>
             {deliveryStatus ? (
-              <span className="shrink-0 flex items-center -ml-0.5 text-white">
+              <span className="shrink-0 flex items-center -ml-0.5 text-[var(--bubble-sent-text)]">
                 {deliveryStatus}
               </span>
             ) : null}
@@ -1894,7 +1897,7 @@ export function ChatAttachmentView({
           {isPending ? uploadStatus : formatFileSize(attachment.file_size)}
         </span>
         {showUploadProgressBar ? (
-          <span aria-hidden="true" className="mt-1.5 block h-1 overflow-hidden rounded-full bg-black/25">
+          <span aria-hidden="true" className="mt-1.5 block h-1 overflow-hidden rounded-full bg-[var(--surface-input)]">
             <span className="block h-full rounded-full bg-[var(--accent)] transition-[width]" style={{ width: `${uploadProgress}%` }} />
           </span>
         ) : null}
@@ -1954,7 +1957,7 @@ export function ImageGrid({
   return (
     <div aria-label={`${attachments.length} ảnh`} className={`grid ${columns} ${albumLayout} ${shown.length > 1 ? "w-full" : ""} max-w-[min(20rem,72vw)] gap-1.5 overflow-hidden rounded-xl`}>
       {shown.map((attachment, index) => (
-        <div className={`relative min-h-0 min-w-0 overflow-hidden rounded-lg bg-black/20 ${shown.length === 3 && index === 0 ? "row-span-2" : ""}`} key={attachment.id}>
+        <div className={`relative min-h-0 min-w-0 overflow-hidden rounded-lg bg-[var(--surface-elevated)] ${shown.length === 3 && index === 0 ? "row-span-2" : ""}`} key={attachment.id}>
           <ChatAttachmentView attachment={attachment} hideImageFileName imageFit="contain" imageFrame={shown.length > 1} isPending={isPending} onOpenImage={onOpenImage} onDoubleClickImage={onDoubleClickImage} onRetryAttachment={onRetryAttachment} />
           {index === 3 && remainingActiveCount > 0 && overflowTarget ? (
             <button aria-label={`Mở ảnh, còn ${remainingActiveCount} ảnh khác`} className="absolute inset-0 grid place-items-center bg-black/60 text-xl font-semibold text-white" onClick={() => onOpenImage(overflowTarget)} type="button">+{remainingActiveCount}</button>
@@ -2077,7 +2080,7 @@ export function FolderAttachmentView({
             <span><LocalizedText text={"Đã tải "} />{uploadedCount}/{attachments.length} tệp</span>
             <span>{Math.floor((uploadedCount / Math.max(attachments.length, 1)) * 100)}%</span>
           </div>
-          <div className="h-1 overflow-hidden rounded-full bg-black/25">
+          <div className="h-1 overflow-hidden rounded-full bg-[var(--surface-input)]">
             <div
               className="h-full rounded-full bg-[var(--accent)] transition-[width]"
               style={{ width: `${(uploadedCount / Math.max(attachments.length, 1)) * 100}%` }}
@@ -2108,8 +2111,8 @@ export function FolderAttachmentView({
       {isExpanded ? (
         <div className="max-h-72 space-y-2 overflow-y-auto border-t border-[var(--border-subtle)] p-2" role="list" aria-label={`Tệp trong ${folderName}`}>
           {attachments.map((attachment) => (
-            <div className="rounded-lg bg-black/10 p-1" key={attachment.id} role="listitem">
-              <p className="truncate px-2 py-1 text-[10px] text-white/60" title={attachment.relative_path ?? attachment.file_name}>
+            <div className="rounded-lg bg-[var(--surface-elevated)]/65 p-1" key={attachment.id} role="listitem">
+              <p className="truncate px-2 py-1 text-[10px] text-[var(--text-secondary)]" title={attachment.relative_path ?? attachment.file_name}>
                 {attachment.relative_path ?? attachment.file_name}
               </p>
               <ChatAttachmentView
@@ -2224,7 +2227,7 @@ export function SelectedVideoAttachment({
           {attachment.local_send_state === "failed" && onRetry ? (
             <button
               aria-label={`Thử lại tải ${attachment.file_name}`}
-              className="shrink-0 rounded-md bg-white/10 px-2 py-0.5 text-[10px] font-medium text-[var(--foreground)] hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              className="shrink-0 rounded-md bg-[var(--surface-elevated)] px-2 py-0.5 text-[10px] font-medium text-[var(--foreground)] hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
               onClick={onRetry}
               type="button"
             >
@@ -2840,11 +2843,11 @@ export function AttachmentLightbox({
         ? "cursor-text"
         : "cursor-crosshair";
 
-  return (
+  const lightboxMarkup = (
     <div
-      aria-label={`Trình xem ${isCurrentVideo ? "video" : "ảnh"}: ${current.file_name}`}
+      aria-label={translateCurrentUiText(`Trình xem ${isCurrentVideo ? "video" : "ảnh"}: ${current.file_name}`)}
       aria-modal="true"
-      className="motion-overlay fixed inset-0 z-50 flex flex-col bg-black/95 p-3 sm:p-5"
+      className="motion-overlay fixed inset-0 z-[120] flex flex-col bg-black/95 p-3 sm:p-5"
       data-motion-closing={isClosing || undefined}
       onClick={(event) => {
         if (!isEditing && event.target === event.currentTarget) closeWithAnimation();
@@ -2890,7 +2893,7 @@ export function AttachmentLightbox({
             </button>
             <button
               aria-label={translateCurrentUiText(isSendingEditedImage ? "Đang gửi ảnh đã chỉnh sửa" : "Gửi ảnh đã chỉnh sửa")}
-              className="flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-[var(--accent)] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-wait disabled:opacity-50"
+              className="flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-[var(--accent)] px-3.5 text-xs font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-wait disabled:opacity-50"
               disabled={!onSendEditedImage || isSendingEditedImage || !url}
               onClick={() => void resendEditedImage()}
               title={translateCurrentUiText("Gửi ảnh đã chỉnh sửa")}
@@ -3150,7 +3153,7 @@ export function AttachmentLightbox({
               value={textDraft.value}
             />
             <button
-              className="h-9 shrink-0 rounded-xl bg-[var(--accent)] px-3 text-xs font-semibold text-white hover:bg-[var(--accent-strong)]"
+              className="h-9 shrink-0 rounded-xl bg-[var(--accent)] px-3 text-xs font-semibold text-[var(--accent-foreground)] hover:bg-[var(--accent-strong)]"
               onClick={commitTextDraft}
               type="button"
             >
@@ -3327,4 +3330,7 @@ export function AttachmentLightbox({
       ) : null}
     </div>
   );
+  return typeof document !== "undefined"
+    ? createPortal(lightboxMarkup, document.body)
+    : lightboxMarkup;
 }

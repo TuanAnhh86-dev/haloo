@@ -113,7 +113,10 @@ export async function isBlockedBetweenUsers(
     )
     .limit(1);
 
-  if (error) return false;
+  if (error) {
+    if (isMissingBlockedUsersTable(error)) return false;
+    throw error;
+  }
   return (data ?? []).length > 0;
 }
 

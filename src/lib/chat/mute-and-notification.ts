@@ -1,6 +1,6 @@
 import { getAppSettingsSnapshot } from "@/lib/chat/app-settings";
 
-export const FOREVER_MUTE_ISO = "9999-12-31T23:59:59.000Z";
+const FOREVER_MUTE_ISO = "9999-12-31T23:59:59.000Z";
 
 export type MuteDurationOptionId = "15m" | "1h" | "8h" | "24h" | "forever";
 

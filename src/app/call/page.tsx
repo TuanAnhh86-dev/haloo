@@ -194,13 +194,13 @@ function StandaloneCallContent() {
 
   if (!conversationId || !callId) {
     return (
-      <main className="grid min-h-dvh place-items-center bg-[#121419] p-6 text-center text-white">
+      <main className="grid min-h-dvh place-items-center bg-[var(--call-stage-bg)] p-6 text-center text-[var(--call-stage-text)]">
         <div className="space-y-4">
-          <p className="text-sm text-white/80">
+          <p className="text-sm text-[var(--call-stage-muted)]">
             <LocalizedText text={"Thiếu thông tin cuộc gọi hợp lệ."} />
           </p>
           <button
-            className="rounded-xl bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-white"
+            className="rounded-xl bg-[var(--call-stage-accent)] px-4 py-2 text-sm font-semibold text-[var(--call-stage-accent-fg)]"
             onClick={() => router.replace("/")}
             type="button"
           >
@@ -213,13 +213,13 @@ function StandaloneCallContent() {
 
   if (loadError) {
     return (
-      <main className="grid min-h-dvh place-items-center bg-[#121419] p-6 text-center text-white">
+      <main className="grid min-h-dvh place-items-center bg-[var(--call-stage-bg)] p-6 text-center text-[var(--call-stage-text)]">
         <div className="space-y-4">
-          <p className="text-sm text-rose-300">
+          <p className="text-sm text-[var(--status-error)]">
             <LocalizedText text={loadError} />
           </p>
           <button
-            className="rounded-xl bg-white/15 px-4 py-2 text-sm font-semibold text-white hover:bg-white/25"
+            className="rounded-xl bg-[var(--call-stage-control)] px-4 py-2 text-sm font-semibold text-[var(--call-stage-text)] hover:bg-[var(--call-stage-control-hover)]"
             onClick={() => router.replace("/")}
             type="button"
           >
@@ -232,8 +232,8 @@ function StandaloneCallContent() {
 
   if (!session) {
     return (
-      <main className="grid min-h-dvh place-items-center bg-[#121419] p-6 text-center text-white">
-        <p className="text-sm text-white/75" role="status">
+      <main className="grid min-h-dvh place-items-center bg-[var(--call-stage-bg)] p-6 text-center text-[var(--call-stage-text)]">
+        <p className="text-sm text-[var(--call-stage-muted)]" role="status">
           <LocalizedText text={"Đang khởi tạo cuộc gọi..."} />
         </p>
       </main>
@@ -289,8 +289,8 @@ export default function CallPage() {
   return (
     <Suspense
       fallback={
-        <main className="grid min-h-dvh place-items-center bg-[#121419] p-6 text-center text-white">
-          <p className="text-sm text-white/75" role="status">
+        <main className="grid min-h-dvh place-items-center bg-[var(--call-stage-bg)] p-6 text-center text-[var(--call-stage-text)]">
+          <p className="text-sm text-[var(--call-stage-muted)]" role="status">
             <LocalizedText text={"Đang khởi tạo cuộc gọi..."} />
           </p>
         </main>

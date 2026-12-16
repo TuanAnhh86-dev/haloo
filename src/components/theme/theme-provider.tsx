@@ -1,62 +1,100 @@
 "use client";
 
-import { createContext, useCallback, useContext, useLayoutEffect, useSyncExternalStore } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useLayoutEffect,
+  useSyncExternalStore,
+} from "react";
+import {
+  DEFAULT_APP_THEME,
+  DEFAULT_CHAT_PATTERN,
+  PATTERN_STORAGE_KEY,
+  THEME_STORAGE_KEY,
+  getThemeColorScheme,
+  getThemeOption,
+  normalizeAppTheme,
+  normalizeChatPattern,
+  type AppThemeId,
+  type ChatPatternId,
+  type ThemeColorScheme,
+} from "@/lib/theme/themes";
 
-export type AppTheme = "dark" | "light" | "system";
+type ThemeContextValue = {
+  theme: AppThemeId;
+  colorScheme: ThemeColorScheme;
+  resolvedTheme: ThemeColorScheme;
+  pattern: ChatPatternId;
+  setTheme: (theme: AppThemeId) => void;
+  setPattern: (pattern: ChatPatternId) => void;
+};
 
-const ThemeContext = createContext<{ theme: AppTheme; resolvedTheme: "dark" | "light"; setTheme: (theme: AppTheme) => void } | null>(null);
-const THEME_STORAGE_KEY = "haloo-theme";
-const SERVER_THEME_SNAPSHOT = "pending:dark";
+const ThemeContext = createContext<ThemeContextValue | null>(null);
+const SERVER_SNAPSHOT = `pending:${DEFAULT_APP_THEME}:${DEFAULT_CHAT_PATTERN}:light`;
 const themeSubscribers = new Set<() => void>();
-let sessionTheme: AppTheme | null = null;
+let sessionTheme: AppThemeId | null = null;
+let sessionPattern: ChatPatternId | null = null;
 
-function readTheme(value: string | null): AppTheme {
-  return value === "light" || value === "dark" || value === "system" ? value : "system";
+function prefersDarkMode(): boolean {
+  if (typeof window === "undefined") return false;
+  return window.matchMedia("(prefers-color-scheme: dark)").matches;
 }
 
-function getStoredTheme() {
+function getStoredTheme(): AppThemeId {
+  if (sessionTheme) return sessionTheme;
   try {
-    return sessionTheme ?? readTheme(window.localStorage.getItem(THEME_STORAGE_KEY));
+    const raw = window.localStorage.getItem(THEME_STORAGE_KEY);
+    return normalizeAppTheme(raw, prefersDarkMode());
   } catch {
-    return sessionTheme ?? "system";
+    return DEFAULT_APP_THEME;
   }
 }
 
-function resolveTheme(theme: AppTheme): "dark" | "light" {
-  if (theme !== "system") return theme;
-  return window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+function getStoredPattern(): ChatPatternId {
+  if (sessionPattern) return sessionPattern;
+  try {
+    const raw = window.localStorage.getItem(PATTERN_STORAGE_KEY);
+    return normalizeChatPattern(raw);
+  } catch {
+    return DEFAULT_CHAT_PATTERN;
+  }
 }
 
-function applyTheme(theme: AppTheme) {
-  const resolvedTheme = resolveTheme(theme);
-  document.documentElement.dataset.theme = resolvedTheme;
-  document.documentElement.dataset.themePreference = theme;
-  document.documentElement.style.colorScheme = resolvedTheme;
+function applyThemeAndPattern(theme: AppThemeId, pattern: ChatPatternId) {
+  const colorScheme = getThemeColorScheme(theme);
+  const root = document.documentElement;
+  root.dataset.theme = theme;
+  root.dataset.colorScheme = colorScheme;
+  root.dataset.pattern = pattern;
+  root.style.colorScheme = colorScheme;
+
+  const metaThemeColor = document.querySelector('meta[name="theme-color"]');
+  if (metaThemeColor) {
+    metaThemeColor.setAttribute("content", getThemeOption(theme).preview.sidebar);
+  }
 }
 
 function getThemeSnapshot() {
-  const storedTheme = getStoredTheme();
-  return `ready:${storedTheme}:${resolveTheme(storedTheme)}`;
+  const theme = getStoredTheme();
+  const pattern = getStoredPattern();
+  const scheme = getThemeColorScheme(theme);
+  return `ready:${theme}:${pattern}:${scheme}`;
 }
 
 function subscribeToTheme(listener: () => void) {
   themeSubscribers.add(listener);
   const handleStorage = (event: StorageEvent) => {
-    if (event.key === THEME_STORAGE_KEY || event.key === null) {
+    if (event.key === THEME_STORAGE_KEY || event.key === PATTERN_STORAGE_KEY || event.key === null) {
       sessionTheme = null;
+      sessionPattern = null;
       listener();
     }
   };
   window.addEventListener("storage", handleStorage);
-  const media = window.matchMedia("(prefers-color-scheme: light)");
-  const handleSystemTheme = () => {
-    if (getStoredTheme() === "system") listener();
-  };
-  media.addEventListener("change", handleSystemTheme);
   return () => {
     themeSubscribers.delete(listener);
     window.removeEventListener("storage", handleStorage);
-    media.removeEventListener("change", handleSystemTheme);
   };
 }
 
@@ -65,45 +103,92 @@ function notifyThemeSubscribers() {
 }
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const themeSnapshot = useSyncExternalStore(
+  const snapshot = useSyncExternalStore(
     subscribeToTheme,
     getThemeSnapshot,
-    () => SERVER_THEME_SNAPSHOT,
+    () => SERVER_SNAPSHOT,
   );
-  const isInitialized = themeSnapshot.startsWith("ready:");
-  const [, storedTheme, resolvedValue] = themeSnapshot.split(":");
-  const theme = isInitialized ? readTheme(storedTheme) : "system";
-  const resolvedTheme: "dark" | "light" = resolvedValue === "light" ? "light" : "dark";
+  const isInitialized = snapshot.startsWith("ready:");
+  const [, storedTheme, storedPattern, storedScheme] = snapshot.split(":");
+  const theme: AppThemeId = isInitialized ? normalizeAppTheme(storedTheme) : DEFAULT_APP_THEME;
+  const pattern: ChatPatternId = isInitialized
+    ? normalizeChatPattern(storedPattern)
+    : DEFAULT_CHAT_PATTERN;
+  const colorScheme: ThemeColorScheme = storedScheme === "dark" ? "dark" : "light";
 
   useLayoutEffect(() => {
     if (!isInitialized) return;
-    applyTheme(theme);
-  }, [isInitialized, resolvedTheme, theme]);
+    applyThemeAndPattern(theme, pattern);
+  }, [isInitialized, pattern, theme]);
 
-  const setTheme = useCallback((nextTheme: AppTheme) => {
-    sessionTheme = nextTheme;
-    applyTheme(nextTheme);
+  const setTheme = useCallback((nextTheme: AppThemeId) => {
+    const normalized = normalizeAppTheme(nextTheme);
+    sessionTheme = normalized;
+    applyThemeAndPattern(normalized, getStoredPattern());
     try {
-      window.localStorage.setItem(THEME_STORAGE_KEY, nextTheme);
+      window.localStorage.setItem(THEME_STORAGE_KEY, normalized);
     } catch {
-      // Keep the selected theme for this session when storage is unavailable.
+      // Keep active in session when storage is unavailable.
     }
     notifyThemeSubscribers();
   }, []);
 
-  return <ThemeContext.Provider value={{ theme, resolvedTheme, setTheme }}>{children}</ThemeContext.Provider>;
+  const setPattern = useCallback((nextPattern: ChatPatternId) => {
+    const normalized = normalizeChatPattern(nextPattern);
+    sessionPattern = normalized;
+    applyThemeAndPattern(getStoredTheme(), normalized);
+    try {
+      window.localStorage.setItem(PATTERN_STORAGE_KEY, normalized);
+    } catch {
+      // Keep active in session when storage is unavailable.
+    }
+    notifyThemeSubscribers();
+  }, []);
+
+  return (
+    <ThemeContext.Provider
+      value={{
+        theme,
+        colorScheme,
+        resolvedTheme: colorScheme,
+        pattern,
+        setTheme,
+        setPattern,
+      }}
+    >
+      {children}
+    </ThemeContext.Provider>
+  );
 }
 
-export function syncAppThemeFromRemote(nextTheme: AppTheme) {
+export function syncAppThemeFromRemote(remotePreference: "dark" | "light" | "system" | AppThemeId) {
   if (typeof window === "undefined") return;
-  sessionTheme = nextTheme;
-  applyTheme(nextTheme);
+  const current = getStoredTheme();
+  const currentScheme = getThemeColorScheme(current);
+  let targetTheme: AppThemeId = current;
+
+  if (remotePreference === "dark") {
+    targetTheme = currentScheme === "dark" ? current : "cozy-espresso";
+  } else if (remotePreference === "light") {
+    targetTheme = currentScheme === "light" ? current : "warm-paper";
+  } else if (remotePreference === "system") {
+    const rawStored = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (!rawStored) {
+      targetTheme = prefersDarkMode() ? "cozy-espresso" : "warm-paper";
+    }
+  } else {
+    targetTheme = normalizeAppTheme(remotePreference);
+  }
+
+  if (targetTheme === current && sessionTheme === targetTheme) return;
+  sessionTheme = targetTheme;
+  applyThemeAndPattern(targetTheme, getStoredPattern());
   try {
-    window.localStorage.setItem(THEME_STORAGE_KEY, nextTheme);
+    window.localStorage.setItem(THEME_STORAGE_KEY, targetTheme);
   } catch {
     // Ignore storage errors in private mode.
   }
-  for (const subscriber of themeSubscribers) subscriber();
+  notifyThemeSubscribers();
 }
 
 export function useAppTheme() {

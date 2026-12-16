@@ -94,7 +94,7 @@ export function ConversationAvatar({
       ))}
       {showRemainder ? (
         <span
-          className={`group-avatar-tile ${cornerClasses[3]} grid place-items-center overflow-hidden rounded-full bg-black font-semibold leading-none tabular-nums text-white`}
+          className={`group-avatar-tile ${cornerClasses[3]} grid place-items-center overflow-hidden rounded-full bg-[var(--avatar-fallback)] font-semibold leading-none tabular-nums text-white`}
         >
           <span className={remainingCount > 9 ? "text-[0.62em]" : "text-[0.72em]"}>
             {remainingCount > 99 ? "99+" : remainingCount}

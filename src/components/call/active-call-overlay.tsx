@@ -106,7 +106,7 @@ function StreamVideoPlayer({
       autoPlay
       muted={muted}
       playsInline
-      className={`${objectContain ? "object-contain bg-[#131314]" : "object-cover"} ${
+      className={`${objectContain ? "object-contain bg-[var(--media-backdrop)]" : "object-cover"} ${
         mirrored ? "scale-x-[-1]" : ""
       } ${className}`}
     />
@@ -148,9 +148,9 @@ function NetworkSignalBadge({
   const activeBars = quality === "good" ? 3 : quality === "fair" ? 2 : 1;
   const barColor =
     quality === "good"
-      ? "bg-[#81c995]"
+      ? "bg-[var(--presence-color)]"
       : quality === "fair"
-        ? "bg-[#fdd663]"
+        ? "bg-[var(--presence-away)]"
         : "bg-[#ea4335]";
   const qualityText = translateCurrentUiText(
     quality === "good"
@@ -169,14 +169,14 @@ function NetworkSignalBadge({
   return (
     <span
       aria-label={title}
-      className="inline-flex h-5 items-end gap-[2px] rounded-full bg-[#202124]/85 px-2 py-1 backdrop-blur-md"
+      className="inline-flex h-5 items-end gap-[2px] rounded-full bg-[var(--call-stage-control)] px-2 py-1"
       title={title}
     >
       {[5, 8, 11].map((heightPx, idx) => (
         <span
           key={heightPx}
           className={`w-[2.5px] rounded-full transition-colors ${
-            idx < activeBars ? barColor : "bg-white/25"
+            idx < activeBars ? barColor : "bg-[var(--call-stage-muted)]/35"
           }`}
           style={{ height: `${heightPx}px` }}
         />
@@ -201,13 +201,13 @@ function VoiceWaveRing({
     <div className="relative flex items-center justify-center">
       {isRinging ? (
         <>
-          <span className="pointer-events-none absolute -inset-4 animate-ping rounded-full bg-[#8ab4f8]/20 motion-reduce:animate-none" />
-          <span className="pointer-events-none absolute -inset-2 rounded-full bg-[#8ab4f8]/25" />
+          <span className="pointer-events-none absolute -inset-4 animate-ping rounded-full bg-[var(--call-stage-accent)]/20 motion-reduce:animate-none" />
+          <span className="pointer-events-none absolute -inset-2 rounded-full bg-[var(--call-stage-accent)]/25" />
         </>
       ) : (
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute -inset-3 rounded-full bg-[#8ab4f8]/30 transition-transform duration-150 motion-reduce:transition-none"
+          className="pointer-events-none absolute -inset-3 rounded-full bg-[var(--call-stage-accent)]/30 transition-transform duration-150 motion-reduce:transition-none"
           style={{
             transform: `scale(${scale})`,
             opacity: glowOpacity,
@@ -774,7 +774,7 @@ export function ActiveCallOverlay({
             <div
               ref={pipCardRef}
               aria-label={translateCurrentUiText("Cuộc gọi đang thu nhỏ")}
-              className={`fixed z-[9995] w-48 overflow-hidden rounded-2xl bg-[#202124]/95 text-white shadow-2xl backdrop-blur-md transition-[transform,opacity] duration-150 touch-none select-none sm:w-56 ${
+              className={`fixed z-[9995] w-48 overflow-hidden rounded-2xl border border-[var(--call-stage-border)] bg-[var(--call-stage-surface)] text-[var(--call-stage-text)] shadow-2xl backdrop-blur-md transition-[transform,opacity] duration-150 touch-none select-none sm:w-56 ${
                 isOverPipDismiss ? "scale-90 opacity-85 ring-2 ring-[#ea4335]" : ""
               }`}
               onPointerDown={handlePipCardPointerDown}
@@ -785,7 +785,7 @@ export function ActiveCallOverlay({
                 bottom: pipCoords ? undefined : "104px",
               }}
             >
-          <div className="pointer-events-none touch-none relative flex h-44 w-full cursor-pointer flex-col items-center justify-center bg-[#131314]">
+          <div className="pointer-events-none touch-none relative flex h-44 w-full cursor-pointer flex-col items-center justify-center bg-[var(--call-stage-bg)]">
             {isVideoMode &&
             hasLiveVideo(
               primaryRemoteMeta.stream,
@@ -811,14 +811,14 @@ export function ActiveCallOverlay({
                     }}
                   />
                 </VoiceWaveRing>
-                <p className="w-full truncate text-xs font-semibold text-white">
+                <p className="w-full truncate text-xs font-semibold text-[var(--call-stage-text)]">
                   {session.isGroup ? session.title : primaryRemoteMeta.displayName}
                 </p>
               </div>
             )}
 
             <div className="pointer-events-none absolute left-2 right-2 top-2 flex items-center justify-between gap-1.5">
-              <span className="truncate rounded-full bg-[#202124]/85 px-2 py-0.5 text-[11px] font-medium tabular-nums text-white backdrop-blur-md">
+              <span className="truncate rounded-full border border-[var(--call-stage-border)] bg-[var(--call-stage-surface)] px-2 py-0.5 text-[11px] font-medium tabular-nums text-[var(--call-stage-text)] backdrop-blur-md">
                 {status === "connected" ? formatCallTimer(elapsedSeconds) : statusText}
               </span>
               {remotePeers.length > 0 && !primaryRemoteMeta.mediaState.audioEnabled ? (
@@ -832,11 +832,11 @@ export function ActiveCallOverlay({
             </div>
           </div>
 
-          <div className="touch-none flex items-center justify-around bg-[#202124] px-2 py-2">
+          <div className="touch-none flex items-center justify-around border-t border-[var(--call-stage-border)] bg-[var(--call-stage-surface)] px-2 py-2">
             <button
               aria-label={translateCurrentUiText(isMicMuted ? "Bật micro" : "Tắt micro")}
               className={`grid size-9 place-items-center transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
-                isMicMuted ? "rounded-xl bg-[#ea4335] text-white" : "rounded-full bg-[#3c4043] text-white hover:bg-[#4b5054]"
+                isMicMuted ? "rounded-xl bg-[#ea4335] text-white" : "rounded-full bg-[var(--call-stage-control)] text-[var(--call-stage-text)] hover:bg-[var(--call-stage-control-hover)]"
               }`}
               onClick={onToggleMic}
               type="button"
@@ -845,7 +845,7 @@ export function ActiveCallOverlay({
             </button>
             <button
               aria-label={translateCurrentUiText("Phóng to cuộc gọi")}
-              className="grid size-9 place-items-center rounded-full bg-[#3c4043] text-white transition-colors hover:bg-[#4b5054] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+              className="grid size-9 place-items-center rounded-full bg-[var(--call-stage-control)] text-[var(--call-stage-text)] transition-colors hover:bg-[var(--call-stage-control-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
               onClick={() => {
                 setLocalMiniDismissed(false);
                 onToggleMinimize();
@@ -856,7 +856,7 @@ export function ActiveCallOverlay({
             </button>
             <button
               aria-label={translateCurrentUiText("Kết thúc cuộc gọi")}
-              className="grid size-9 place-items-center rounded-full bg-[#ea4335] text-white transition-colors hover:bg-[#d93025] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              className="grid size-9 place-items-center rounded-full bg-[#ea4335] text-white transition-colors hover:bg-[#d93025] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
               onClick={onEndCall}
               type="button"
             >
@@ -877,7 +877,7 @@ export function ActiveCallOverlay({
                 className={`whitespace-nowrap rounded-full px-3 py-1 text-[11px] font-medium shadow-lg backdrop-blur-md transition-colors ${
                   isOverPipDismiss
                     ? "bg-[#ea4335] text-white"
-                    : "bg-[#202124]/90 text-white/90"
+                    : "border border-[var(--call-stage-border)] bg-[var(--call-stage-surface)] text-[var(--call-stage-text)]"
                 }`}
               >
                 <LocalizedText
@@ -893,7 +893,7 @@ export function ActiveCallOverlay({
                 className={`grid size-14 place-items-center rounded-full border shadow-2xl backdrop-blur-md transition-all duration-150 ${
                   isOverPipDismiss
                     ? "scale-110 border-white/60 bg-[#ea4335] text-white shadow-[#ea4335]/40"
-                    : "border-white/25 bg-[#202124]/95 text-white"
+                    : "border-[var(--call-stage-border)] bg-[var(--call-stage-surface)] text-[var(--call-stage-text)]"
                 }`}
               >
                 <Icon className="size-6" name="close" />
@@ -906,7 +906,7 @@ export function ActiveCallOverlay({
           ref={stageRootRef}
           aria-modal="true"
           aria-label={session.title}
-          className="fixed inset-0 z-[9999] flex h-[100dvh] w-[100dvw] flex-col overflow-hidden bg-[#131314] text-white select-none"
+          className="fixed inset-0 z-[9999] flex h-[100dvh] w-[100dvw] flex-col overflow-hidden bg-[var(--call-stage-bg)] text-[var(--call-stage-text)] select-none"
           onClick={() => bumpControlsVisibility()}
           onMouseMove={() => bumpControlsVisibility()}
           onTouchStart={() => bumpControlsVisibility()}
@@ -926,10 +926,10 @@ export function ActiveCallOverlay({
             }}
           >
             {/* Top-left: Name + Timer + Network badge + Minimize to chat PiP */}
-            <div className="pointer-events-auto flex min-w-0 items-center gap-2 rounded-full bg-[#202124]/85 py-1.5 pl-2 pr-3 shadow-lg backdrop-blur-md">
+            <div className="pointer-events-auto flex min-w-0 items-center gap-2 rounded-full border border-[var(--call-stage-border)] bg-[var(--call-stage-surface)] py-1.5 pl-2 pr-3 shadow-lg backdrop-blur-md">
               <button
                 aria-label={translateCurrentUiText("Thu nhỏ cuộc gọi")}
-                className="grid size-8 shrink-0 place-items-center rounded-full text-white/85 transition-colors hover:bg-[#3c4043] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                className="grid size-8 shrink-0 place-items-center rounded-full text-[var(--call-stage-muted)] transition-colors hover:bg-[var(--call-stage-control)] hover:text-[var(--call-stage-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                 onClick={(e) => {
                   e.stopPropagation();
                   void handleMinimizeFromStage();
@@ -938,11 +938,11 @@ export function ActiveCallOverlay({
               >
                 <Icon className="size-4" name="minimize" />
               </button>
-              <span className="max-w-[10rem] truncate text-sm font-medium text-white sm:max-w-[16rem]">
+              <span className="max-w-[10rem] truncate text-sm font-medium text-[var(--call-stage-text)] sm:max-w-[16rem]">
                 {session.title}
               </span>
               {statusText ? (
-                <span className="shrink-0 text-xs font-medium tabular-nums text-white/75">
+                <span className="shrink-0 text-xs font-medium tabular-nums text-[var(--call-stage-muted)]">
                   {statusText}
                 </span>
               ) : null}
@@ -956,7 +956,7 @@ export function ActiveCallOverlay({
               {isVideoMode && localHasActiveCamera && !isScreenSharing && canSwitchCamera ? (
                 <button
                   aria-label={translateCurrentUiText("Đổi camera trước/sau")}
-                  className="grid size-10 place-items-center rounded-full bg-[#202124]/85 text-white shadow-lg backdrop-blur-md transition-colors hover:bg-[#3c4043] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                  className="grid size-10 place-items-center rounded-full border border-[var(--call-stage-border)] bg-[var(--call-stage-surface)] text-[var(--call-stage-text)] shadow-lg backdrop-blur-md transition-colors hover:bg-[var(--call-stage-control)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                   data-tooltip={translateCurrentUiText("Đổi camera")}
                   data-tooltip-pos="bottom"
                   onClick={(e) => {
@@ -973,10 +973,10 @@ export function ActiveCallOverlay({
                 <button
                   aria-expanded={showParticipantsDrawer}
                   aria-label={translateCurrentUiText("Người tham gia cuộc gọi")}
-                  className={`flex h-10 items-center gap-1.5 rounded-full px-3 text-xs font-semibold shadow-lg backdrop-blur-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
+                  className={`flex h-10 items-center gap-1.5 rounded-full border border-[var(--call-stage-border)] px-3 text-xs font-semibold shadow-lg backdrop-blur-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
                     showParticipantsDrawer
-                      ? "bg-[#8ab4f8] text-[#131314]"
-                      : "bg-[#202124]/85 text-white hover:bg-[#3c4043]"
+                      ? "bg-[var(--call-stage-accent)] text-[var(--call-stage-accent-fg)]"
+                      : "bg-[var(--call-stage-surface)] text-[var(--call-stage-text)] hover:bg-[var(--call-stage-control)]"
                   }`}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -996,10 +996,10 @@ export function ActiveCallOverlay({
                   aria-expanded={showOptionsMenu}
                   aria-haspopup="menu"
                   aria-label={translateCurrentUiText("Tùy chọn cuộc gọi")}
-                  className={`grid size-10 place-items-center rounded-full shadow-lg backdrop-blur-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
+                  className={`grid size-10 place-items-center rounded-full border border-[var(--call-stage-border)] shadow-lg backdrop-blur-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
                     showOptionsMenu
-                      ? "bg-[#8ab4f8] text-[#131314]"
-                      : "bg-[#202124]/85 text-white hover:bg-[#3c4043]"
+                      ? "bg-[var(--call-stage-accent)] text-[var(--call-stage-accent-fg)]"
+                      : "bg-[var(--call-stage-surface)] text-[var(--call-stage-text)] hover:bg-[var(--call-stage-control)]"
                   }`}
                   data-tooltip={translateCurrentUiText("Tùy chọn cuộc gọi")}
                   data-tooltip-align="right"
@@ -1028,12 +1028,12 @@ export function ActiveCallOverlay({
                     />
                     <div
                       aria-label={translateCurrentUiText("Tùy chọn cuộc gọi")}
-                      className="pointer-events-auto absolute right-0 top-[calc(100%+0.5rem)] z-50 w-[min(19.5rem,calc(100vw-2rem))] origin-top-right overflow-hidden rounded-2xl bg-[#202124]/95 p-2 text-white shadow-2xl backdrop-blur-md"
+                      className="pointer-events-auto absolute right-0 top-[calc(100%+0.5rem)] z-50 w-[min(19.5rem,calc(100vw-2rem))] origin-top-right overflow-hidden rounded-2xl border border-[var(--call-stage-border)] bg-[var(--call-stage-surface)] p-2 text-[var(--call-stage-text)] shadow-2xl backdrop-blur-md"
                       onClick={(e) => e.stopPropagation()}
                       role="menu"
                     >
                       <button
-                        className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-white transition-colors hover:bg-[#3c4043]"
+                        className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--call-stage-text)] transition-colors hover:bg-[var(--call-stage-control)]"
                         onClick={() => {
                           setShowOptionsMenu(false);
                           void toggleFullscreen();
@@ -1041,7 +1041,7 @@ export function ActiveCallOverlay({
                         role="menuitem"
                         type="button"
                       >
-                        <span className="grid size-8 shrink-0 place-items-center rounded-full bg-white/10 text-white">
+                        <span className="grid size-8 shrink-0 place-items-center rounded-full bg-[var(--call-stage-control)] text-[var(--call-stage-text)]">
                           <Icon className="size-4" name={isFullscreen ? "minimize" : "maximize"} />
                         </span>
                         <span className="flex-1 truncate">
@@ -1053,7 +1053,7 @@ export function ActiveCallOverlay({
 
                       {isVideoMode && anyRemoteHasVideo ? (
                         <button
-                          className="mt-0.5 flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-white transition-colors hover:bg-[#3c4043]"
+                          className="mt-0.5 flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--call-stage-text)] transition-colors hover:bg-[var(--call-stage-control)]"
                           onClick={() => {
                             setShowOptionsMenu(false);
                             setPreferContainFit((prev) => !prev);
@@ -1061,7 +1061,7 @@ export function ActiveCallOverlay({
                           role="menuitem"
                           type="button"
                         >
-                          <span className="grid size-8 shrink-0 place-items-center rounded-full bg-white/10 text-white">
+                          <span className="grid size-8 shrink-0 place-items-center rounded-full bg-[var(--call-stage-control)] text-[var(--call-stage-text)]">
                             <Icon className="size-4" name={preferContainFit ? "fit-cover" : "fit-contain"} />
                           </span>
                           <span className="flex-1 truncate">
@@ -1070,7 +1070,7 @@ export function ActiveCallOverlay({
                         </button>
                       ) : null}
 
-                      <div className="my-1 h-px bg-white/10" role="separator" />
+                      <div className="my-1 h-px bg-[var(--call-stage-border)]" role="separator" />
 
                       <div className="space-y-2 rounded-xl px-3 py-2">
                         <div className="flex items-center gap-2.5">
@@ -1079,7 +1079,7 @@ export function ActiveCallOverlay({
                             className={`grid size-8 shrink-0 place-items-center rounded-full transition-colors ${
                               isSpeakerMuted || speakerVolume === 0
                                 ? "bg-[#ea4335] text-white"
-                                : "bg-white/10 text-white hover:bg-[#3c4043]"
+                                : "bg-[var(--call-stage-control)] text-[var(--call-stage-text)] hover:bg-[var(--call-stage-control-hover)]"
                             }`}
                             onClick={() => setIsSpeakerMuted((prev) => !prev)}
                             type="button"
@@ -1090,17 +1090,17 @@ export function ActiveCallOverlay({
                             />
                           </button>
                           <div className="flex min-w-0 flex-1 flex-col gap-1">
-                            <div className="flex items-center justify-between text-xs text-white/80">
+                            <div className="flex items-center justify-between text-xs text-[var(--call-stage-text)]">
                               <label className="font-medium" htmlFor="call-options-volume">
                                 <LocalizedText text={"Âm lượng cuộc gọi"} />
                               </label>
-                              <span className="tabular-nums text-[11px] text-white/60">
+                              <span className="tabular-nums text-[11px] text-[var(--call-stage-muted)]">
                                 {isSpeakerMuted ? "0%" : `${Math.round(speakerVolume * 100)}%`}
                               </span>
                             </div>
                             <input
                               id="call-options-volume"
-                              className="h-1.5 w-full cursor-pointer accent-[#8ab4f8]"
+                              className="h-1.5 w-full cursor-pointer accent-[var(--call-stage-accent)]"
                               max={1}
                               min={0}
                               onChange={(e) => {
@@ -1124,12 +1124,12 @@ export function ActiveCallOverlay({
                             </label>
                             <select
                               id="call-options-speaker-select"
-                              className="w-full rounded-xl bg-[#3c4043] px-2.5 py-2 text-xs text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8ab4f8]"
+                              className="w-full rounded-xl border border-[var(--call-stage-border)] bg-[var(--call-stage-control)] px-2.5 py-2 text-xs text-[var(--call-stage-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                               onChange={(e) => onSelectSpeaker(e.target.value)}
                               value={selectedSpeakerId}
                             >
                               {audioOutputDevices.map((dev) => (
-                                <option key={dev.deviceId} value={dev.deviceId} className="bg-[#202124] text-white">
+                                <option key={dev.deviceId} value={dev.deviceId} className="bg-[var(--surface-panel)] text-[var(--foreground)]">
                                   {dev.label}
                                 </option>
                               ))}
@@ -1138,10 +1138,10 @@ export function ActiveCallOverlay({
                         ) : null}
                       </div>
 
-                      <div className="my-1 h-px bg-white/10" role="separator" />
+                      <div className="my-1 h-px bg-[var(--call-stage-border)]" role="separator" />
 
                       <button
-                        className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-white transition-colors hover:bg-[#3c4043]"
+                        className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--call-stage-text)] transition-colors hover:bg-[var(--call-stage-control)]"
                         onClick={() => {
                           setShowOptionsMenu(false);
                           setShowDeviceSettingsModal(true);
@@ -1149,7 +1149,7 @@ export function ActiveCallOverlay({
                         role="menuitem"
                         type="button"
                       >
-                        <span className="grid size-8 shrink-0 place-items-center rounded-full bg-white/10 text-white">
+                        <span className="grid size-8 shrink-0 place-items-center rounded-full bg-[var(--call-stage-control)] text-[var(--call-stage-text)]">
                           <Icon className="size-4" name="settings" />
                         </span>
                         <span className="flex-1 truncate">
@@ -1163,9 +1163,9 @@ export function ActiveCallOverlay({
             </div>
           </header>
 
-          {/* Main Dark Stage (#131314) */}
+          {/* Main Stage */}
           <div
-            className={`relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-[#131314] ${
+            className={`relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-[var(--call-stage-bg)] ${
               isFullscreen ? "p-0" : isVideoMode && anyRemoteHasVideo ? "sm:p-3" : ""
             }`}
             onDoubleClick={() => {
@@ -1199,7 +1199,7 @@ export function ActiveCallOverlay({
                   className={`flex items-center gap-2 rounded-full px-3.5 py-2 text-xs font-medium shadow-lg backdrop-blur-md ${
                     toast.isError
                       ? "bg-[#ea4335]/90 text-white"
-                      : "bg-[#202124]/90 text-white"
+                      : "border border-[var(--call-stage-border)] bg-[var(--call-stage-surface)] text-[var(--call-stage-text)]"
                   }`}
                   role="status"
                 >
@@ -1223,17 +1223,17 @@ export function ActiveCallOverlay({
                     }}
                   />
                 </VoiceWaveRing>
-                <h3 className="mt-7 text-2xl font-semibold text-white sm:text-3xl">
+                <h3 className="mt-7 text-2xl font-semibold text-[var(--call-stage-text)] sm:text-3xl">
                   {session.isGroup ? session.title : primaryRemoteMeta.displayName}
                 </h3>
-                <p className="mt-2 text-sm font-medium text-white/70 tabular-nums">
+                <p className="mt-2 text-sm font-medium text-[var(--call-stage-muted)] tabular-nums">
                   {statusText}
                 </p>
 
                 {remotePeers.length > 0 ? (
                   <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
                     {!primaryRemoteMeta.mediaState.audioEnabled ? (
-                      <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ea4335]/20 px-3 py-1 text-xs font-medium text-[#f28b82]">
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--status-error-surface)] px-3 py-1 text-xs font-medium text-[var(--status-error)]">
                         <Icon className="size-3.5" name="mic-off" />
                         <LocalizedText text={"Đối phương đang tắt micro"} />
                       </span>
@@ -1242,7 +1242,7 @@ export function ActiveCallOverlay({
                     status === "connected" &&
                     !primaryRemoteMeta.mediaState.videoEnabled &&
                     !primaryRemoteMeta.mediaState.screenSharing ? (
-                      <span className="inline-flex items-center gap-1.5 rounded-full bg-[#202124]/85 px-3 py-1 text-xs font-medium text-white/80 backdrop-blur-md">
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--call-stage-border)] bg-[var(--call-stage-surface)] px-3 py-1 text-xs font-medium text-[var(--call-stage-muted)] backdrop-blur-md">
                         <Icon className="size-3.5" name="video-off" />
                         <LocalizedText text={"Camera đang tắt"} />
                       </span>
@@ -1265,7 +1265,7 @@ export function ActiveCallOverlay({
                 />
                 {!primaryRemoteMeta.mediaState.audioEnabled ? (
                   <span
-                    className="absolute left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-[#202124]/85 px-3.5 py-1.5 text-xs font-medium text-[#f28b82] backdrop-blur-md"
+                    className="absolute left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-[var(--call-stage-border)] bg-[var(--call-stage-surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--status-error)] backdrop-blur-md"
                     style={{ bottom: "max(92px, calc(env(safe-area-inset-bottom) + 84px))" }}
                   >
                     <Icon className="size-3.5" name="mic-off" />
@@ -1289,7 +1289,7 @@ export function ActiveCallOverlay({
                   return (
                     <div
                       key={peer.peerId}
-                      className={`relative flex min-h-48 items-center justify-center overflow-hidden bg-[#202124] ${
+                      className={`relative flex min-h-48 items-center justify-center overflow-hidden border border-[var(--call-stage-border)] bg-[var(--call-stage-surface)] ${
                         isFullscreen ? "rounded-none" : "rounded-2xl"
                       }`}
                     >
@@ -1314,7 +1314,7 @@ export function ActiveCallOverlay({
                             />
                           </VoiceWaveRing>
                           {!peer.mediaState.videoEnabled ? (
-                            <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-black/35 px-2.5 py-0.5 text-[11px] text-white/75">
+                            <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-[var(--call-stage-control)] px-2.5 py-0.5 text-[11px] text-[var(--call-stage-muted)]">
                               <Icon className="size-3" name="video-off" />
                               <LocalizedText text={"Camera đang tắt"} />
                             </span>
@@ -1342,20 +1342,20 @@ export function ActiveCallOverlay({
               isLocalPipCollapsed ? (
                 <button
                   aria-label={translateCurrentUiText("Hiện khung hình")}
-                  className={`absolute z-20 flex items-center gap-1.5 rounded-full bg-[#202124]/90 px-3 py-1.5 text-xs font-medium text-white shadow-xl backdrop-blur-md transition-colors hover:bg-[#3c4043] ${cornerPositionClass[localCorner]}`}
+                  className={`absolute z-20 flex items-center gap-1.5 rounded-full border border-[var(--call-stage-border)] bg-[var(--call-stage-surface)] px-3 py-1.5 text-xs font-medium text-[var(--call-stage-text)] shadow-xl backdrop-blur-md transition-colors hover:bg-[var(--call-stage-control)] ${cornerPositionClass[localCorner]}`}
                   onClick={(e) => {
                     e.stopPropagation();
                     setIsLocalPipCollapsed(false);
                   }}
                   type="button"
                 >
-                  <Icon className="size-3.5 text-[#8ab4f8]" name={isScreenSharing ? "screen-share" : "video"} />
+                  <Icon className="size-3.5 text-[var(--call-stage-accent)]" name={isScreenSharing ? "screen-share" : "video"} />
                   <span><LocalizedText text={isScreenSharing ? "Đang chia sẻ" : "Bạn"} /></span>
                 </button>
               ) : (
                 <div
                   aria-label={translateCurrentUiText("Khung hình của bạn")}
-                  className={`group absolute z-20 h-36 w-28 cursor-grab overflow-hidden rounded-[16px] bg-[#202124] shadow-2xl touch-none active:cursor-grabbing sm:h-44 sm:w-32 ${cornerPositionClass[localCorner]}`}
+                  className={`group absolute z-20 h-36 w-28 cursor-grab overflow-hidden rounded-[16px] border border-[var(--call-stage-border)] bg-[var(--call-stage-surface)] shadow-2xl touch-none active:cursor-grabbing sm:h-44 sm:w-32 ${cornerPositionClass[localCorner]}`}
                   onClick={(e) => e.stopPropagation()}
                   onPointerDown={handleLocalPipPointerDown}
                   onPointerMove={handleLocalPipPointerMove}
@@ -1391,8 +1391,8 @@ export function ActiveCallOverlay({
                     />
                   ) : (
                     <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 p-2 text-center">
-                      <Icon className="size-5 text-[#8ab4f8]" name="screen-share" />
-                      <span className="text-[11px] font-medium text-white/85">
+                      <Icon className="size-5 text-[var(--call-stage-accent)]" name="screen-share" />
+                      <span className="text-[11px] font-medium text-[var(--call-stage-text)]">
                         <LocalizedText text={"Đang chia sẻ"} />
                       </span>
                     </div>
@@ -1404,7 +1404,7 @@ export function ActiveCallOverlay({
             {/* Group Participants Drawer */}
             {showParticipantsDrawer && session.isGroup ? (
               <aside
-                className="absolute right-4 z-30 flex w-64 flex-col rounded-2xl bg-[#202124]/95 p-3 shadow-2xl backdrop-blur-md"
+                className="absolute right-4 z-30 flex w-64 flex-col rounded-2xl border border-[var(--call-stage-border)] bg-[var(--call-stage-surface)] p-3 shadow-2xl backdrop-blur-md"
                 onClick={(e) => e.stopPropagation()}
                 style={{
                   top: "max(64px, calc(env(safe-area-inset-top) + 52px))",
@@ -1412,12 +1412,12 @@ export function ActiveCallOverlay({
                 }}
               >
                 <div className="mb-2 flex items-center justify-between pb-2">
-                  <p className="text-sm font-semibold text-white">
+                  <p className="text-sm font-semibold text-[var(--call-stage-text)]">
                     <LocalizedText text={"Thành viên trong cuộc gọi"} />
                   </p>
                   <button
                     aria-label={translateCurrentUiText("Đóng")}
-                    className="grid size-7 place-items-center rounded-full text-white/75 hover:bg-[#3c4043] hover:text-white"
+                    className="grid size-7 place-items-center rounded-full text-[var(--call-stage-muted)] hover:bg-[var(--call-stage-control)] hover:text-[var(--call-stage-text)]"
                     onClick={() => setShowParticipantsDrawer(false)}
                     type="button"
                   >
@@ -1425,7 +1425,7 @@ export function ActiveCallOverlay({
                   </button>
                 </div>
                 <ul className="space-y-1.5 overflow-y-auto pr-1">
-                  <li className="flex items-center gap-2.5 rounded-xl bg-white/[0.06] px-2.5 py-2">
+                  <li className="flex items-center gap-2.5 rounded-xl bg-[var(--call-stage-control)]/55 px-2.5 py-2">
                     <ProfileAvatar
                       className="size-8 text-xs"
                       profile={{
@@ -1435,18 +1435,18 @@ export function ActiveCallOverlay({
                         avatar_url: session.currentUserAvatar,
                       }}
                     />
-                    <span className="min-w-0 flex-1 truncate text-xs font-medium text-white">
+                    <span className="min-w-0 flex-1 truncate text-xs font-medium text-[var(--call-stage-text)]">
                       {session.currentUserName} ({translateCurrentUiText("Bạn")})
                     </span>
                     <Icon
-                      className={`size-3.5 ${isMicMuted ? "text-[#ea4335]" : "text-[#81c995]"}`}
+                      className={`size-3.5 ${isMicMuted ? "text-[#ea4335]" : "text-[var(--presence-color)]"}`}
                       name={isMicMuted ? "mic-off" : "mic"}
                     />
                   </li>
                   {remotePeers.map((peer) => (
                     <li
                       key={peer.peerId}
-                      className="flex items-center gap-2.5 rounded-xl px-2.5 py-2 hover:bg-white/[0.05]"
+                      className="flex items-center gap-2.5 rounded-xl px-2.5 py-2 hover:bg-[var(--call-stage-control)]/45"
                     >
                       <ProfileAvatar
                         className="size-8 text-xs"
@@ -1457,15 +1457,15 @@ export function ActiveCallOverlay({
                           avatar_url: peer.avatarUrl,
                         }}
                       />
-                      <span className="min-w-0 flex-1 truncate text-xs font-medium text-white">
+                      <span className="min-w-0 flex-1 truncate text-xs font-medium text-[var(--call-stage-text)]">
                         {peer.displayName}
                       </span>
                       <Icon
-                        className={`size-3.5 ${peer.mediaState.audioEnabled ? "text-[#81c995]" : "text-[#ea4335]"}`}
+                        className={`size-3.5 ${peer.mediaState.audioEnabled ? "text-[var(--presence-color)]" : "text-[#ea4335]"}`}
                         name={peer.mediaState.audioEnabled ? "mic" : "mic-off"}
                       />
                       <Icon
-                        className={`size-3.5 ${peer.mediaState.videoEnabled ? "text-[#81c995]" : "text-white/45"}`}
+                        className={`size-3.5 ${peer.mediaState.videoEnabled ? "text-[var(--presence-color)]" : "text-[var(--call-stage-muted)]"}`}
                         name={peer.mediaState.videoEnabled ? "video" : "video-off"}
                       />
                     </li>
@@ -1478,7 +1478,7 @@ export function ActiveCallOverlay({
             {showDeviceSettingsModal ? (
               <div
                 aria-label={translateCurrentUiText("Cài đặt thiết bị")}
-                className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
+                className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--overlay-backdrop)] p-4 backdrop-blur-sm"
                 onClick={(e) => {
                   e.stopPropagation();
                   setShowDeviceSettingsModal(false);
@@ -1486,16 +1486,16 @@ export function ActiveCallOverlay({
                 role="dialog"
               >
                 <div
-                  className="w-full max-w-md rounded-2xl bg-[#202124] p-5 text-white shadow-2xl"
+                  className="w-full max-w-md rounded-2xl border border-[var(--call-stage-border)] bg-[var(--surface-panel)] p-5 text-[var(--foreground)] shadow-2xl"
                   onClick={(e) => e.stopPropagation()}
                 >
                   <div className="mb-4 flex items-center justify-between">
-                    <h4 className="text-base font-semibold text-white">
+                    <h4 className="text-base font-semibold text-[var(--foreground)]">
                       <LocalizedText text={"Cài đặt thiết bị"} />
                     </h4>
                     <button
                       aria-label={translateCurrentUiText("Đóng")}
-                      className="grid size-8 place-items-center rounded-full bg-white/10 text-white/80 transition-colors hover:bg-[#3c4043] hover:text-white"
+                      className="grid size-8 place-items-center rounded-full bg-[var(--surface-elevated)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
                       onClick={() => setShowDeviceSettingsModal(false)}
                       type="button"
                     >
@@ -1506,14 +1506,14 @@ export function ActiveCallOverlay({
                   <div className="space-y-4">
                     {/* Camera selector + Live preview */}
                     <div>
-                      <span className="mb-1.5 block text-xs font-medium text-white/75">
+                      <span className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
                         Camera
                       </span>
                       <div className="flex items-center gap-3">
                         <div className="min-w-0 flex-1 space-y-2">
                           <select
                             aria-label="Camera"
-                            className="w-full rounded-xl bg-[#3c4043] px-3 py-2 text-xs text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8ab4f8]"
+                            className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-input)] px-3 py-2 text-xs text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                             disabled={!onSelectCamera || videoInputDevices.length === 0}
                             onChange={(e) => void onSelectCamera?.(e.target.value)}
                             value={selectedCameraId}
@@ -1522,7 +1522,7 @@ export function ActiveCallOverlay({
                               <option value="">{translateCurrentUiText("Mặc định hệ thống")}</option>
                             ) : (
                               videoInputDevices.map((dev) => (
-                                <option key={dev.deviceId} value={dev.deviceId} className="bg-[#202124] text-white">
+                                <option key={dev.deviceId} value={dev.deviceId} className="bg-[var(--surface-panel)] text-[var(--foreground)]">
                                   {dev.label}
                                 </option>
                               ))
@@ -1530,7 +1530,7 @@ export function ActiveCallOverlay({
                           </select>
                           {isVideoMode && localHasActiveCamera && !isScreenSharing && canSwitchCamera ? (
                             <button
-                              className="inline-flex items-center gap-1.5 rounded-lg bg-[#3c4043] px-2.5 py-1.5 text-xs font-medium text-white hover:bg-[#4b5054]"
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--surface-elevated)] px-2.5 py-1.5 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--surface-hover)]"
                               onClick={() => void onSwitchCamera()}
                               type="button"
                             >
@@ -1539,7 +1539,7 @@ export function ActiveCallOverlay({
                             </button>
                           ) : null}
                         </div>
-                        <div className="grid h-16 w-24 shrink-0 place-items-center overflow-hidden rounded-xl bg-[#131314]">
+                        <div className="grid h-16 w-24 shrink-0 place-items-center overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--call-stage-bg)]">
                           {localHasActiveCamera ? (
                             <StreamVideoPlayer
                               mirrored={facingMode === "user" && !isScreenSharing}
@@ -1548,7 +1548,7 @@ export function ActiveCallOverlay({
                               className="h-full w-full"
                             />
                           ) : (
-                            <Icon className="size-5 text-white/40" name="video-off" />
+                            <Icon className="size-5 text-[var(--text-muted)]" name="video-off" />
                           )}
                         </div>
                       </div>
@@ -1556,12 +1556,12 @@ export function ActiveCallOverlay({
 
                     {/* Microphone selector */}
                     <div>
-                      <label className="mb-1.5 block text-xs font-medium text-white/75" htmlFor="modal-mic-select">
+                      <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]" htmlFor="modal-mic-select">
                         <LocalizedText text={"Micro"} />
                       </label>
                       <select
                         id="modal-mic-select"
-                        className="w-full rounded-xl bg-[#3c4043] px-3 py-2 text-xs text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8ab4f8]"
+                        className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-input)] px-3 py-2 text-xs text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                         onChange={(e) => void onSelectMicrophone(e.target.value)}
                         value={selectedMicId}
                       >
@@ -1569,7 +1569,7 @@ export function ActiveCallOverlay({
                           <option value="">{translateCurrentUiText("Mặc định hệ thống")}</option>
                         ) : (
                           audioInputDevices.map((dev) => (
-                            <option key={dev.deviceId} value={dev.deviceId} className="bg-[#202124] text-white">
+                            <option key={dev.deviceId} value={dev.deviceId} className="bg-[var(--surface-panel)] text-[var(--foreground)]">
                               {dev.label}
                             </option>
                           ))
@@ -1579,24 +1579,24 @@ export function ActiveCallOverlay({
 
                     {/* Speaker & Volume */}
                     <div>
-                      <label className="mb-1.5 block text-xs font-medium text-white/75" htmlFor="modal-speaker-select">
+                      <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]" htmlFor="modal-speaker-select">
                         <LocalizedText text={"Loa"} />
                       </label>
                       {isSinkIdSupported && audioOutputDevices.length > 0 ? (
                         <select
                           id="modal-speaker-select"
-                          className="mb-2.5 w-full rounded-xl bg-[#3c4043] px-3 py-2 text-xs text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8ab4f8]"
+                          className="mb-2.5 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-input)] px-3 py-2 text-xs text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                           onChange={(e) => onSelectSpeaker(e.target.value)}
                           value={selectedSpeakerId}
                         >
                           {audioOutputDevices.map((dev) => (
-                            <option key={dev.deviceId} value={dev.deviceId} className="bg-[#202124] text-white">
+                            <option key={dev.deviceId} value={dev.deviceId} className="bg-[var(--surface-panel)] text-[var(--foreground)]">
                               {dev.label}
                             </option>
                           ))}
                         </select>
                       ) : (
-                        <p className="mb-2.5 rounded-xl bg-[#3c4043]/60 px-3 py-2 text-[11px] text-white/70">
+                        <p className="mb-2.5 rounded-xl bg-[var(--surface-elevated)] px-3 py-2 text-[11px] text-[var(--text-secondary)]">
                           <LocalizedText text={"Trình duyệt dùng loa mặc định hệ thống"} />
                         </p>
                       )}
@@ -1606,7 +1606,7 @@ export function ActiveCallOverlay({
                           className={`grid size-8 shrink-0 place-items-center rounded-full transition-colors ${
                             isSpeakerMuted || speakerVolume === 0
                               ? "bg-[#ea4335] text-white"
-                              : "bg-[#3c4043] text-white hover:bg-[#4b5054]"
+                              : "bg-[var(--surface-elevated)] text-[var(--foreground)] hover:bg-[var(--surface-hover)]"
                           }`}
                           onClick={() => setIsSpeakerMuted((prev) => !prev)}
                           type="button"
@@ -1618,7 +1618,7 @@ export function ActiveCallOverlay({
                         </button>
                         <input
                           aria-label={translateCurrentUiText("Âm lượng cuộc gọi")}
-                          className="h-1.5 flex-1 cursor-pointer accent-[#8ab4f8]"
+                          className="h-1.5 flex-1 cursor-pointer accent-[var(--accent)]"
                           max={1}
                           min={0}
                           onChange={(e) => {
@@ -1632,7 +1632,7 @@ export function ActiveCallOverlay({
                           type="range"
                           value={isSpeakerMuted ? 0 : speakerVolume}
                         />
-                        <span className="w-9 text-right text-xs tabular-nums text-white/75">
+                        <span className="w-9 text-right text-xs tabular-nums text-[var(--text-secondary)]">
                           {isSpeakerMuted ? "0%" : `${Math.round(speakerVolume * 100)}%`}
                         </span>
                       </div>
@@ -1641,7 +1641,7 @@ export function ActiveCallOverlay({
 
                   <div className="mt-5 flex justify-end">
                     <button
-                      className="rounded-xl bg-[#0b57d0] px-5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#1a73e8]"
+                      className="rounded-xl bg-[var(--accent)] px-5 py-2 text-xs font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)]"
                       onClick={() => setShowDeviceSettingsModal(false)}
                       type="button"
                     >
@@ -1661,16 +1661,16 @@ export function ActiveCallOverlay({
             style={{ bottom: "max(20px, env(safe-area-inset-bottom))" }}
           >
             <div
-              className="pointer-events-auto flex items-center gap-2.5 rounded-full bg-[#202124]/85 px-3.5 py-2.5 shadow-2xl backdrop-blur-md sm:gap-3 sm:px-4"
+              className="pointer-events-auto flex items-center gap-2.5 rounded-full border border-[var(--call-stage-border)] bg-[var(--call-stage-surface)] px-3.5 py-2.5 shadow-2xl backdrop-blur-md sm:gap-3 sm:px-4"
               onClick={(e) => e.stopPropagation()}
             >
               {/* 1. Mic */}
               <button
                 aria-label={translateCurrentUiText(isMicMuted ? "Bật micro" : "Tắt micro")}
-                className={`relative grid size-12 place-items-center text-white transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8ab4f8] ${
+                className={`relative grid size-12 place-items-center transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
                   isMicMuted
-                    ? "rounded-2xl bg-[#ea4335] hover:bg-[#d93025]"
-                    : "rounded-full bg-[#3c4043] hover:bg-[#4b5054]"
+                    ? "rounded-2xl bg-[#ea4335] text-white hover:bg-[#d93025]"
+                    : "rounded-full bg-[var(--call-stage-control)] text-[var(--call-stage-text)] hover:bg-[var(--call-stage-control-hover)]"
                 }`}
                 data-tooltip={translateCurrentUiText(isMicMuted ? "Bật micro" : "Tắt micro")}
                 data-tooltip-pos="top"
@@ -1689,12 +1689,12 @@ export function ActiveCallOverlay({
                       ? "Bật camera"
                       : "Tắt camera",
                 )}
-                className={`relative grid size-12 place-items-center text-white transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8ab4f8] ${
+                className={`relative grid size-12 place-items-center transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
                   !isVideoMode
-                    ? "rounded-full bg-[#3c4043] hover:bg-[#4b5054]"
+                    ? "rounded-full bg-[var(--call-stage-control)] text-[var(--call-stage-text)] hover:bg-[var(--call-stage-control-hover)]"
                     : isCameraOff
-                      ? "rounded-2xl bg-[#ea4335] hover:bg-[#d93025]"
-                      : "rounded-full bg-[#3c4043] hover:bg-[#4b5054]"
+                      ? "rounded-2xl bg-[#ea4335] text-white hover:bg-[#d93025]"
+                      : "rounded-full bg-[var(--call-stage-control)] text-[var(--call-stage-text)] hover:bg-[var(--call-stage-control-hover)]"
                 }`}
                 data-tooltip={translateCurrentUiText(
                   !isVideoMode
@@ -1728,10 +1728,10 @@ export function ActiveCallOverlay({
                       ? "Dừng chia sẻ màn hình"
                       : "Chia sẻ màn hình",
                   )}
-                  className={`relative grid size-12 place-items-center transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8ab4f8] ${
+                  className={`relative grid size-12 place-items-center transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
                     isScreenSharing
-                      ? "rounded-2xl bg-[#8ab4f8] text-[#131314]"
-                      : "rounded-full bg-[#3c4043] text-white hover:bg-[#4b5054]"
+                      ? "rounded-2xl bg-[var(--call-stage-accent)] text-[var(--call-stage-accent-fg)]"
+                      : "rounded-full bg-[var(--call-stage-control)] text-[var(--call-stage-text)] hover:bg-[var(--call-stage-control-hover)]"
                   }`}
                   data-tooltip={translateCurrentUiText(
                     isScreenSharing
@@ -1751,7 +1751,7 @@ export function ActiveCallOverlay({
               {/* 4. Hangup pill button */}
               <button
                 aria-label={translateCurrentUiText("Kết thúc cuộc gọi")}
-                className="relative grid h-12 w-16 place-items-center rounded-full bg-[#ea4335] text-white shadow-lg transition-colors hover:bg-[#d93025] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                className="relative grid h-12 w-16 place-items-center rounded-full bg-[#ea4335] text-white shadow-lg transition-colors hover:bg-[#d93025] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                 data-tooltip={translateCurrentUiText("Kết thúc cuộc gọi")}
                 data-tooltip-pos="top"
                 onClick={onEndCall}

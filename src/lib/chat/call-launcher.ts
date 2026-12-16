@@ -55,8 +55,12 @@ export async function startHalooCall({
   if (!client || !conversationId || !currentUserId) return;
 
   if (!isGroup && participant.id !== currentUserId) {
-    const isBlocked = await isBlockedBetweenUsers(client, currentUserId, participant.id);
-    if (isBlocked) return;
+    try {
+      const isBlocked = await isBlockedBetweenUsers(client, currentUserId, participant.id);
+      if (isBlocked) return;
+    } catch {
+      return;
+    }
   }
 
   try {

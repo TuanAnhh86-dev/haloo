@@ -47,7 +47,7 @@ export function SelectedImageAttachment({
 
   return (
     <div className="group relative min-w-0 overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)]" role="listitem">
-      <div className="relative aspect-square overflow-hidden bg-black/20">
+      <div className="relative aspect-square overflow-hidden bg-[var(--surface-input)]">
         {attachment.local_file ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img alt="" className="h-full w-full object-cover" ref={imageRef} />

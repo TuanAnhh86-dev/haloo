@@ -342,10 +342,12 @@ export function HalooCallProvider({
         }
       }
 
-      const [blockedResult, allowedResult] = await Promise.all([
+      const [blockState, allowedResult] = await Promise.all([
         !isGroup && participant.id !== callerUserId
-          ? isBlockedBetweenUsers(client, callerUserId, participant.id).catch(() => false)
-          : Promise.resolve(false),
+          ? isBlockedBetweenUsers(client, callerUserId, participant.id)
+              .then((blocked) => (blocked ? ("blocked" as const) : ("none" as const)))
+              .catch(() => "error" as const)
+          : Promise.resolve("none" as const),
         Promise.resolve(
           client.rpc("can_start_conversation_call", {
             target_conversation_id: conversationId,
@@ -359,8 +361,12 @@ export function HalooCallProvider({
           .catch(() => false),
       ]);
 
-      if (blockedResult) {
+      if (blockState === "blocked") {
         showAlertBanner("Không thể gọi vì hai tài khoản đang chặn nhau.");
+        return;
+      }
+      if (blockState === "error") {
+        showAlertBanner("Không thể xác minh trạng thái chặn. Hãy thử lại.");
         return;
       }
       if (!allowedResult) {
@@ -922,11 +928,15 @@ export function HalooCallProvider({
           if (retryTimer !== null) window.clearTimeout(retryTimer);
           retryTimer = window.setTimeout(() => {
             if (!active) return;
-            if (currentChannel) {
-              void supabase.removeChannel(currentChannel).catch(() => {});
-              currentChannel = null;
-            }
-            void connectUserInbox();
+            const channelToRemove = currentChannel;
+            currentChannel = null;
+            void (async () => {
+              if (channelToRemove) {
+                await supabase.removeChannel(channelToRemove).catch(() => {});
+              }
+              if (!active) return;
+              void connectUserInbox();
+            })();
           }, 2500);
         }
       });
@@ -1508,16 +1518,16 @@ export function HalooCallProvider({
       {callBannerAlert ? (
         <div
           aria-live="polite"
-          className="fixed left-1/2 top-4 z-[9998] flex max-w-[min(26rem,calc(100vw-2rem))] -translate-x-1/2 items-center gap-2.5 rounded-2xl border border-white/10 bg-[#202124]/95 px-4 py-2.5 text-sm text-white shadow-2xl backdrop-blur-md"
+          className="fixed left-1/2 top-4 z-[9998] flex max-w-[min(26rem,calc(100vw-2rem))] -translate-x-1/2 items-center gap-2.5 rounded-2xl border border-[var(--call-stage-border)] bg-[var(--call-stage-surface)] px-4 py-2.5 text-sm text-[var(--call-stage-text)] shadow-2xl backdrop-blur-md"
           role="alert"
         >
-          <Icon className="size-4 shrink-0 text-[#f28b82]" name="alert" />
+          <Icon className="size-4 shrink-0 text-[var(--status-error)]" name="alert" />
           <p className="min-w-0 flex-1 text-[13px] leading-snug">
             <LocalizedText text={callBannerAlert} />
           </p>
           <button
             aria-label={translateCurrentUiText("Đóng thông báo")}
-            className="grid size-7 shrink-0 place-items-center rounded-full text-white/70 hover:bg-white/10 hover:text-white"
+            className="grid size-7 shrink-0 place-items-center rounded-full text-[var(--call-stage-muted)] hover:bg-[var(--call-stage-control)] hover:text-[var(--call-stage-text)]"
             onClick={() => setCallBannerAlert(null)}
             type="button"
           >

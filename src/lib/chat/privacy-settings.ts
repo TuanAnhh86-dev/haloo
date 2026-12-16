@@ -240,7 +240,7 @@ export async function saveUserPrivacySettings(
       Object.entries(patch).filter(([key]) => BASE_KEYS.has(key)),
     );
     if (Object.keys(basePatch).length === 0) {
-      return { saved: true, error: null };
+      return { saved: false, error };
     }
     const fallback = await client
       .from("user_privacy_settings")

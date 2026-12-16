@@ -114,14 +114,34 @@ export async function clearConversationForMe(
   conversationId: string,
   userId: string,
 ): Promise<{ clearedAt: string | null; error: string | null }> {
+  const rpcResult = await supabase.rpc("clear_conversation_for_me", {
+    p_conversation_id: conversationId,
+  });
+
+  if (!rpcResult.error && typeof rpcResult.data === "string" && rpcResult.data) {
+    return { clearedAt: rpcResult.data, error: null };
+  }
+
+  const isMissingRpc =
+    rpcResult.error?.code === "42883" ||
+    rpcResult.error?.code === "PGRST202";
+  if (rpcResult.error && !isMissingRpc) {
+    return {
+      clearedAt: null,
+      error: describeSupabaseError(rpcResult.error) || "Không thể xóa đoạn chat.",
+    };
+  }
+
   const clearedAt = new Date().toISOString();
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from("conversation_members")
     .update({
       cleared_at: clearedAt,
     })
     .eq("conversation_id", conversationId)
-    .eq("user_id", userId);
+    .eq("user_id", userId)
+    .select("cleared_at")
+    .maybeSingle();
 
   if (error) {
     return {
@@ -132,7 +152,13 @@ export async function clearConversationForMe(
           : describeSupabaseError(error) || "Không thể xóa đoạn chat.",
     };
   }
-  return { clearedAt, error: null };
+  if (!data?.cleared_at) {
+    return {
+      clearedAt: null,
+      error: "Không tìm thấy thành viên cuộc trò chuyện để xóa.",
+    };
+  }
+  return { clearedAt: data.cleared_at, error: null };
 }
 
 export async function acceptMessageRequest(

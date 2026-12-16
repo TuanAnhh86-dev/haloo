@@ -382,7 +382,12 @@ async function handleNotificationClick(event) {
     includeUncontrolled: true,
   });
   for (const client of windowClients) {
-    const clientUrl = new URL(client.url);
+    let clientUrl;
+    try {
+      clientUrl = new URL(client.url);
+    } catch {
+      continue;
+    }
     if (
       clientUrl.origin === self.location.origin &&
       clientUrl.pathname === "/" &&

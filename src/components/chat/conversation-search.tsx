@@ -402,7 +402,7 @@ export function ConversationSearch({
                     </span>
                   ) : isIncomingPending && onRespondFriendRequest && relation ? (
                     <button
-                      className="min-h-7 rounded-full bg-[var(--accent)] px-2.5 text-[11px] font-semibold text-white transition-colors hover:bg-[var(--accent-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
+                      className="min-h-7 rounded-full bg-[var(--accent)] px-2.5 text-[11px] font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
                       disabled={isBusyFriendAction}
                       onClick={() => {
                         if (isBusyFriendAction) return;

@@ -2041,6 +2041,11 @@ export function useWebRtcCall({
       if (cancelled || callEndedRef.current) return;
       if (!subscribed) {
         showToast("Không thể kết nối máy chủ tín hiệu cuộc gọi.", "alert", true);
+        void endCallInternal("ended", {
+          notifyPeers: false,
+          statusMessage: "Không thể kết nối máy chủ tín hiệu cuộc gọi.",
+        });
+        return;
       }
 
       if (session.role === "caller") {
@@ -2132,7 +2137,7 @@ export function useWebRtcCall({
               offer_sdp: upfrontOfferSdp ?? null,
             })
             .eq("id", session.callId);
-          if (sessionUpdateError) {
+          if (sessionUpdateError && process.env.NODE_ENV === "development") {
             console.warn("[haloo:call] call_sessions update on recovery failed:", sessionUpdateError.message);
           }
         } else {
@@ -2156,7 +2161,9 @@ export function useWebRtcCall({
               });
               return;
             }
-            console.warn("[haloo:call] call_sessions upsert failed:", sessionInsertError.message);
+            if (process.env.NODE_ENV === "development") {
+              console.warn("[haloo:call] call_sessions upsert failed:", sessionInsertError.message);
+            }
           }
         }
 

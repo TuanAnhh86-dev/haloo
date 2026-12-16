@@ -1,58 +1,7 @@
 @import "tailwindcss";
+@import "./themes.css";
 
 :root {
-  color-scheme: dark;
-  --tooltip-background: rgba(235, 238, 242, 0.78);
-  --tooltip-foreground: #1c1e21;
-  --tooltip-border: rgba(255, 255, 255, 0.35);
-  --tooltip-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
-  --background: #191919;
-  --foreground: #eaeaea;
-  --surface-panel: #202020;
-  --surface-elevated: #2c2c2c;
-  --surface-input: #252525;
-  --chat-canvas: #191919;
-  --active-surface: #303030;
-  --message-incoming: #282828;
-  --message-outgoing: #285b90;
-  --text-secondary: #a3a3a3;
-  --text-muted: #777777;
-  --border-subtle: #353535;
-  --accent: #5d9bff;
-  --accent-strong: #316fb3;
-  --composer-accent: #168cff;
-  --composer-accent-hover: #64b5ff;
-  --call-phone: #793cff;
-  --call-video: #793cff;
-  --call-info: #793cff;
-  --call-card-bg: #2b2c30;
-  --call-card-btn: #444549;
-  --call-card-btn-hover: #525358;
-  --call-card-icon-bg: #6b6d72;
-  --voice-message: #813bf3;
-  --surface-hover: #333333;
-  --focus-ring: #80b4ff;
-  --status-error: #ffb4ab;
-  --status-error-surface: #3b2828;
-  --status-success: #b5d8c2;
-  --status-success-surface: #26342b;
-  --presence-color: #22c55e;
-  --presence-away: #e6ad48;
-  --presence-away-text: #e6c27a;
-  --presence-offline: #e05252;
-  --avatar-fallback: #343434;
-  --file-type-pdf: #ff6b6b;
-  --file-type-word: #5eaaff;
-  --file-type-spreadsheet: #43c77a;
-  --file-type-presentation: #ff9d45;
-  --file-type-archive: #aa83ff;
-  --file-type-image: #d36bde;
-  --file-type-video: #ff6e8a;
-  --file-type-audio: #f2b84b;
-  --file-type-code: #53c7d4;
-  --file-type-text: #aeb8c4;
-  --file-type-generic: #aeb8c4;
-  --file-type-folder: #f2c14e;
   --motion-fast: 140ms;
   --motion-standard: 220ms;
   --motion-slow: 360ms;
@@ -71,175 +20,6 @@
   --motion-reaction-count: 160ms;
   --motion-ease-standard: cubic-bezier(0.2, 0, 0, 1);
   --motion-ease-emphasized: cubic-bezier(0.2, 0.8, 0.2, 1);
-  --shadow-motion-hover: 0 8px 22px rgb(0 0 0 / 0.16);
-}
-
-:root[data-theme="light"] {
-  color-scheme: light;
-  --tooltip-background: rgba(26, 29, 34, 0.82);
-  --tooltip-foreground: #f5f6f8;
-  --tooltip-border: rgba(255, 255, 255, 0.12);
-  --tooltip-shadow: 0 4px 14px rgba(0, 0, 0, 0.15);
-  --background: #f1f3f6;
-  --foreground: #20242a;
-  --surface-panel: #ffffff;
-  --surface-elevated: #e6e9ee;
-  --surface-input: #f8f9fb;
-  --chat-canvas: #f5f6f8;
-  --active-surface: #dce7f5;
-  --message-incoming: #e6e9ee;
-  --message-outgoing: #3979c6;
-  --text-secondary: #59616c;
-  --text-muted: #737b85;
-  --border-subtle: #d1d6dd;
-  --accent: #3979c6;
-  --accent-strong: #285f9e;
-  --composer-accent: #1273de;
-  --composer-accent-hover: #0c59b2;
-  --call-phone: #6734d8;
-  --call-video: #6734d8;
-  --call-info: #6734d8;
-  --call-card-bg: #e7e9ee;
-  --call-card-btn: #d5d8e0;
-  --call-card-btn-hover: #c9cdd6;
-  --call-card-icon-bg: #7a7d85;
-  --voice-message: #713bd1;
-  --surface-hover: #dfe3e8;
-  --focus-ring: #3979c6;
-  --status-error: #a93232;
-  --status-error-surface: #f8e4e4;
-  --status-success: #267044;
-  --status-success-surface: #e0f1e6;
-  --presence-color: #16a34a;
-  --presence-away: #a96800;
-  --presence-away-text: #805000;
-  --presence-offline: #c62828;
-  --avatar-fallback: #70819a;
-  --file-type-pdf: #c93636;
-  --file-type-word: #1769aa;
-  --file-type-spreadsheet: #178348;
-  --file-type-presentation: #c45c0a;
-  --file-type-archive: #7047b5;
-  --file-type-image: #9545aa;
-  --file-type-video: #b53660;
-  --file-type-audio: #956300;
-  --file-type-code: #087f8c;
-  --file-type-text: #465366;
-  --file-type-generic: #5f6b78;
-  --file-type-folder: #986900;
-  --shadow-motion-hover: 0 8px 22px rgb(25 35 50 / 0.1);
-}
-
-[data-conversation-theme="purple"] {
-  --chat-canvas: #1a1822;
-  --message-outgoing: #6946c7;
-  --accent: #9b7bf0;
-  --accent-strong: #7354ca;
-  --composer-accent: #9b7bf0;
-  --composer-accent-hover: #b8a0f8;
-  --call-phone: #9b7bf0;
-  --call-video: #9b7bf0;
-  --call-info: #9b7bf0;
-  --voice-message: #6946c7;
-  --focus-ring: #b39cf6;
-}
-
-[data-conversation-theme="green"] {
-  --chat-canvas: #171d1a;
-  --message-outgoing: #1d754f;
-  --accent: #3fc488;
-  --accent-strong: #23835a;
-  --composer-accent: #3fc488;
-  --composer-accent-hover: #6ad9a5;
-  --call-phone: #3fc488;
-  --call-video: #3fc488;
-  --call-info: #3fc488;
-  --voice-message: #1d754f;
-  --focus-ring: #6ad9a5;
-}
-
-[data-conversation-theme="orange"] {
-  --chat-canvas: #1e1a17;
-  --message-outgoing: #b35d18;
-  --accent: #ef984e;
-  --accent-strong: #cf7429;
-  --composer-accent: #ef984e;
-  --composer-accent-hover: #f5b379;
-  --call-phone: #ef984e;
-  --call-video: #ef984e;
-  --call-info: #ef984e;
-  --voice-message: #b35d18;
-  --focus-ring: #f5b379;
-}
-
-[data-conversation-theme="pink"] {
-  --chat-canvas: #1e181c;
-  --message-outgoing: #b84277;
-  --accent: #eb7cb0;
-  --accent-strong: #cb538b;
-  --composer-accent: #eb7cb0;
-  --composer-accent-hover: #f4a3c9;
-  --call-phone: #eb7cb0;
-  --call-video: #eb7cb0;
-  --call-info: #eb7cb0;
-  --voice-message: #b84277;
-  --focus-ring: #f4a3c9;
-}
-
-:root[data-theme="light"] [data-conversation-theme="purple"] {
-  --chat-canvas: #f5f4fb;
-  --message-outgoing: #6946c7;
-  --accent: #6946c7;
-  --accent-strong: #5635ad;
-  --composer-accent: #6946c7;
-  --composer-accent-hover: #5635ad;
-  --call-phone: #6946c7;
-  --call-video: #6946c7;
-  --call-info: #6946c7;
-  --voice-message: #6946c7;
-  --focus-ring: #6946c7;
-}
-
-:root[data-theme="light"] [data-conversation-theme="green"] {
-  --chat-canvas: #f2f8f5;
-  --message-outgoing: #1d754f;
-  --accent: #1d754f;
-  --accent-strong: #155c3d;
-  --composer-accent: #1d754f;
-  --composer-accent-hover: #155c3d;
-  --call-phone: #1d754f;
-  --call-video: #1d754f;
-  --call-info: #1d754f;
-  --voice-message: #1d754f;
-  --focus-ring: #1d754f;
-}
-
-:root[data-theme="light"] [data-conversation-theme="orange"] {
-  --chat-canvas: #fbf6f1;
-  --message-outgoing: #b35d18;
-  --accent: #b35d18;
-  --accent-strong: #8f470e;
-  --composer-accent: #b35d18;
-  --composer-accent-hover: #8f470e;
-  --call-phone: #b35d18;
-  --call-video: #b35d18;
-  --call-info: #b35d18;
-  --voice-message: #b35d18;
-  --focus-ring: #b35d18;
-}
-
-:root[data-theme="light"] [data-conversation-theme="pink"] {
-  --chat-canvas: #fcf3f7;
-  --message-outgoing: #b84277;
-  --accent: #b84277;
-  --accent-strong: #94305d;
-  --composer-accent: #b84277;
-  --composer-accent-hover: #94305d;
-  --call-phone: #b84277;
-  --call-video: #b84277;
-  --call-info: #b84277;
-  --voice-message: #b84277;
-  --focus-ring: #b84277;
 }
 
 .attachment-file-badge {
@@ -253,10 +33,6 @@
 
 @keyframes voice-recording-pulse {
   50% { opacity: 0.42; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .voice-recording-dot { animation: none; }
 }
 
 .attachment-file-badge[data-tone="pdf"] { --attachment-file-color: var(--file-type-pdf); }
@@ -284,20 +60,26 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: Inter, "Segoe UI", system-ui, sans-serif;
+  --font-sans: var(--font-sans-family), "Segoe UI", system-ui, sans-serif;
+  --font-serif: var(--font-serif-family), Georgia, serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --radius-xl: 0.625rem;
-  --radius-2xl: 0.75rem;
-  --radius-3xl: 0.875rem;
-  --shadow-md: 0 4px 12px rgb(0 0 0 / 0.16);
-  --shadow-lg: 0 6px 18px rgb(0 0 0 / 0.2);
-  --shadow-xl: 0 8px 24px rgb(0 0 0 / 0.24);
+  --radius-xl: 0.75rem;
+  --radius-2xl: 0.95rem;
+  --radius-3xl: 1.15rem;
+  --shadow-md: 0 2px 10px rgb(0 0 0 / 0.08);
+  --shadow-lg: 0 6px 18px rgb(0 0 0 / 0.11);
+  --shadow-xl: 0 10px 26px rgb(0 0 0 / 0.14);
+}
+
+.font-editorial {
+  font-family: var(--font-serif-family), Georgia, serif;
+  letter-spacing: -0.015em;
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Inter, "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, Arial, sans-serif;
+  font-family: var(--font-sans-family), "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, Arial, sans-serif;
   transition:
     background-color var(--motion-slow) var(--motion-ease-standard),
     color var(--motion-slow) var(--motion-ease-standard);
@@ -345,12 +127,12 @@ button:not(:disabled) {
 }
 
 .chat-search-field:focus-within {
-  border-color: var(--text-muted);
-  box-shadow: inset 0 0 0 1px var(--text-muted);
+  border-color: var(--border-strong);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
 }
 
 ::selection {
-  background: rgb(93 155 255 / 0.3);
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
   color: var(--foreground);
 }
 
@@ -380,7 +162,7 @@ button.motion-card {
 }
 
 .motion-card:hover {
-  translate: 0 -2px;
+  translate: 0 -1px;
   box-shadow: var(--shadow-motion-hover);
 }
 
@@ -713,12 +495,12 @@ button.motion-card {
 .chat-scrollbar {
   overflow-x: clip;
   scrollbar-width: thin;
-  scrollbar-color: #3b3b3b transparent;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 
 .chat-scrollbar::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
 }
 
 .chat-scrollbar::-webkit-scrollbar-track {
@@ -728,12 +510,17 @@ button.motion-card {
 .chat-scrollbar::-webkit-scrollbar-thumb {
   border: 2px solid transparent;
   border-radius: 999px;
-  background: #3b3b3b;
+  background: var(--scrollbar-thumb);
   background-clip: padding-box;
 }
 
 .chat-scrollbar::-webkit-scrollbar-thumb:hover {
-  background-color: #575757;
+  background: var(--scrollbar-thumb-hover);
+  background-clip: padding-box;
+}
+
+.chat-scrollbar::-webkit-scrollbar-button {
+  display: none;
 }
 
 [data-message-interaction][data-hovered="true"] [data-message-hover-control] {
@@ -1075,42 +862,12 @@ button.motion-card {
   .chat-action-menu-open,
   .reaction-pill-pop,
   .chat-reaction-picker-open,
-  .chat-reaction-picker-choice { animation-duration: 1ms; }
-  .reaction-firework { animation-duration: 1ms; }
-  .reaction-burst-rise { animation-duration: 1ms; }
-  .reaction-count { animation-duration: 1ms; }
+  .chat-reaction-picker-choice,
+  .reaction-firework,
+  .reaction-burst-rise,
+  .reaction-count,
   .reaction-slot-shake { animation-duration: 1ms; }
-}
 
-.chat-scrollbar::-webkit-scrollbar {
-  width: 6px;
-}
-
-.chat-scrollbar::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.chat-scrollbar::-webkit-scrollbar-thumb {
-  border: 2px solid transparent;
-  border-radius: 999px;
-  background: #3b3b3b;
-  background-clip: padding-box;
-}
-
-.chat-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: #555;
-  background-clip: padding-box;
-}
-
-.chat-scrollbar::-webkit-scrollbar-button {
-  display: none;
-}
-
-.chat-composer-safe-area {
-  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
-}
-
-@media (prefers-reduced-motion: reduce) {
   body > main,
   body > div:not([data-nextjs-toast]),
   .motion-card,
@@ -1127,7 +884,8 @@ button.motion-card {
   .motion-accordion,
   .animate-message-pop-own,
   .animate-message-pop-incoming,
-  [data-message-interaction] {
+  [data-message-interaction],
+  .voice-recording-dot {
     animation: none !important;
     transition: none !important;
     translate: none !important;
@@ -1144,13 +902,20 @@ button.motion-card {
   }
 }
 
-input:focus,
+.chat-composer-safe-area {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+input:focus:not(:focus-visible),
+textarea:focus:not(:focus-visible),
+select:focus:not(:focus-visible) {
+  outline: none;
+  border-color: var(--border-strong);
+  box-shadow: none;
+}
+
 input:focus-visible,
-textarea:focus,
 textarea:focus-visible,
-select:focus,
 select:focus-visible {
-  outline: none !important;
-  border-color: var(--text-muted) !important;
-  box-shadow: none !important;
+  border-color: var(--border-strong);
 }

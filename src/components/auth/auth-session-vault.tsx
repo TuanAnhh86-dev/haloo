@@ -11,7 +11,7 @@ export function AuthSessionVault() {
 
     const { data: authListener } = client.auth.onAuthStateChange((_event, session) => {
       if (session) {
-        rememberAuthSession(session);
+        void rememberAuthSession(session);
       }
     });
 

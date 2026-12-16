@@ -7,7 +7,7 @@ const BASE_STUN_SERVERS: RTCIceServer[] = [
   { urls: "stun:stun.relay.metered.ca:80" },
 ];
 
-export function getPublicTurnIceServers(): RTCIceServer[] {
+function getPublicTurnIceServers(): RTCIceServer[] {
   const rawUrl = process.env.NEXT_PUBLIC_TURN_URL?.trim();
   if (!rawUrl) return [];
 

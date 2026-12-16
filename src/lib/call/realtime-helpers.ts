@@ -15,7 +15,7 @@ export async function ensureRealtimeAuth(client: SupabaseBrowserClient): Promise
   }
 }
 
-export async function subscribeBroadcastChannel(
+async function subscribeBroadcastChannel(
   channel: RealtimeBroadcastChannel,
   timeoutMs = 3000,
 ): Promise<boolean> {

@@ -27,7 +27,7 @@ const MAX_MESSAGE_LENGTH = 10000;
 const MAX_EMOJI_ONLY_CACHE_ENTRIES = 500;
 const emojiOnlyCache = new Map<string, boolean>();
 
-export function hasEmojiInText(text: string): boolean {
+function hasEmojiInText(text: string): boolean {
   for (const { segment } of emojiSegmenter.segment(text)) {
     if (catalogByEmoji.has(normalizeEmoji(segment))) return true;
   }

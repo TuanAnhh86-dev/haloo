@@ -3,7 +3,9 @@
 import { useEffect, useState } from "react";
 import { Icon, type IconName } from "@/components/chat/shared/chat-icons";
 import { ProfileAvatar } from "@/components/chat/shared/user-avatar";
-import { useAppTheme, type AppTheme } from "@/components/theme/theme-provider";
+import { useAppTheme } from "@/components/theme/theme-provider";
+import { APP_THEMES, CHAT_PATTERNS, toRemoteThemePreference, type ChatPatternId, type ThemeOption } from "@/lib/theme/themes";
+import { translateUiText } from "@/lib/i18n/ui-translations";
 import { useAppSettings } from "@/hooks/use-app-settings";
 import { useAnimatedClose } from "@/hooks/use-animated-close";
 import { loadBlockedUsers, unblockUserAccount, type BlockRecord } from "@/lib/chat/block-service";
@@ -80,8 +82,13 @@ const settingsTranslations = {
     discoverPhoneHasNumber: "Số điện thoại đang dùng để tìm bạn: ",
     discoverPhoneNoNumber: "Thêm số điện thoại trong Thông tin cá nhân để người khác tìm bạn bằng số.",
     phoneRequired: "Hãy thêm số điện thoại trong Thông tin cá nhân trước khi bật tìm kiếm bằng số.",
-    appearanceTitle: "Cài đặt giao diện",
-    chooseAppearance: "Chọn giao diện",
+    appearanceTitle: "Chủ đề bảng màu",
+    chooseAppearance: "Chọn chủ đề giao diện",
+    patternTitle: "Họa tiết nền khung chat",
+    patternDescription: "Chỉ áp dụng cho nền vùng tin nhắn để thanh danh sách và ô nhập liệu luôn gọn mắt.",
+    choosePattern: "Chọn họa tiết nền khung chat",
+    lightBadge: "Sáng",
+    darkBadge: "Tối",
     light: "Sáng",
     dark: "Tối",
     system: "Hệ thống",
@@ -120,7 +127,7 @@ const settingsTranslations = {
     settingsSections: "Các mục cài đặt",
     close: "Đóng",
     emptySearch: "Không tìm thấy kết quả phù hợp.",
-    settingAppearanceDescription: "Chọn giao diện phù hợp với thiết bị của bạn.",
+    settingAppearanceDescription: "Chọn bảng màu toàn trang phù hợp tâm trạng. Sổ chấm bi và Nhật ký kẻ ngang sẽ tự gợi ý họa tiết nền tương ứng.",
   },
   en: {
     appTitle: "Settings",
@@ -168,8 +175,13 @@ const settingsTranslations = {
     discoverPhoneHasNumber: "Phone number used to find you: ",
     discoverPhoneNoNumber: "Add a phone number in Personal Information so people can find you by number.",
     phoneRequired: "Add a phone number in Personal Information before enabling phone search.",
-    appearanceTitle: "Appearance settings",
-    chooseAppearance: "Choose a theme",
+    appearanceTitle: "Color theme",
+    chooseAppearance: "Choose color theme",
+    patternTitle: "Chat canvas texture",
+    patternDescription: "Applied only to the message area so the sidebar and composer remain clean and scannable.",
+    choosePattern: "Choose chat canvas texture",
+    lightBadge: "Light",
+    darkBadge: "Dark",
     light: "Light",
     dark: "Dark",
     system: "System",
@@ -208,7 +220,7 @@ const settingsTranslations = {
     settingsSections: "Settings sections",
     close: "Close",
     emptySearch: "No matching results.",
-    settingAppearanceDescription: "Choose a theme that works for your device.",
+    settingAppearanceDescription: "Pick an overall palette for every surface. Dot Notebook and Lined Journal suggest matching canvas textures automatically.",
   },
 } as const;
 
@@ -236,7 +248,7 @@ function SettingSwitch({
     <button
       aria-checked={checked}
       aria-label={label}
-      className={`relative h-7 w-12 shrink-0 rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--surface-elevated)] disabled:cursor-not-allowed disabled:opacity-50 ${checked ? "bg-[var(--accent)]" : "bg-[var(--text-muted)]"}`}
+      className={`relative h-7 w-12 shrink-0 rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--surface-elevated)] disabled:cursor-not-allowed disabled:opacity-50 ${checked ? "bg-[var(--message-outgoing)]" : "bg-[var(--text-muted)]"}`}
       disabled={disabled}
       onClick={() => onChange(!checked)}
       role="switch"
@@ -300,12 +312,53 @@ function SelectControl({
   );
 }
 
-function ThemePreview({ theme }: { theme: AppTheme }) {
+function ThemePreview({ option }: { option: ThemeOption }) {
+  const isDark = option.colorScheme === "dark";
   return (
-    <div aria-hidden="true" className={`relative h-[76px] overflow-hidden rounded-xl border p-2 ${theme === "dark" ? "border-[#34383f] bg-[#171a1e]" : theme === "light" ? "border-[#dce1e8] bg-[#eef2f8]" : "border-[#cfd5de] bg-gradient-to-r from-[#eef2f8] from-50% to-[#171a1e] to-50%"}`}>
-      <span className={`absolute left-2 top-2 size-3 rounded-full ${theme === "dark" ? "bg-[#6ca8ff]" : "bg-[#a5c9ff]"}`} />
-      <span className={`absolute left-7 top-2 h-5 w-12 rounded ${theme === "dark" ? "bg-[#41464c]" : "bg-white"}`} />
-      <span className="absolute bottom-2 right-2 h-5 w-10 rounded bg-[#4b91e8]" />
+    <div
+      aria-hidden="true"
+      className="relative flex h-[76px] overflow-hidden rounded-xl border p-1.5 gap-1.5"
+      style={{
+        backgroundColor: option.preview.canvas,
+        borderColor: isDark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.08)",
+      }}
+    >
+      <div
+        className="flex w-7 shrink-0 flex-col justify-between rounded-lg p-1.5"
+        style={{ backgroundColor: option.preview.sidebar }}
+      >
+        <div className="space-y-1">
+          <span className="block h-1.5 w-full rounded-full opacity-35" style={{ backgroundColor: option.preview.ink }} />
+          <span className="block h-1.5 w-3/4 rounded-full opacity-25" style={{ backgroundColor: option.preview.ink }} />
+        </div>
+        <span className="size-2.5 rounded-full" style={{ backgroundColor: option.preview.accent }} />
+      </div>
+      <div className="flex min-w-0 flex-1 flex-col justify-center gap-1.5 px-1">
+        <span
+          className="h-3.5 w-[58%] rounded-full border"
+          style={{
+            backgroundColor: option.preview.card,
+            borderColor: isDark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.07)",
+          }}
+        />
+        <span
+          className="h-3.5 w-[66%] self-end rounded-full"
+          style={{ backgroundColor: option.preview.sent }}
+        />
+      </div>
+    </div>
+  );
+}
+
+function PatternPreview({ patternId }: { patternId: ChatPatternId }) {
+  return (
+    <div
+      aria-hidden="true"
+      className="chat-canvas-preview relative flex h-[60px] flex-col justify-center gap-1.5 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--chat-canvas)] px-2.5"
+      data-preview-pattern={patternId}
+    >
+      <span className="h-2.5 w-10 rounded-full border border-[var(--border-subtle)] bg-[var(--message-incoming)]" />
+      <span className="h-2.5 w-12 self-end rounded-full bg-[var(--message-outgoing)]" />
     </div>
   );
 }
@@ -340,7 +393,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const [unblockingId, setUnblockingId] = useState<string | null>(null);
   const [privacyError, setPrivacyError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
-  const { theme, setTheme } = useAppTheme();
+  const { theme, pattern, setTheme, setPattern } = useAppTheme();
   const settings = useAppSettings();
   const { isClosing, closeWithAnimation } = useAnimatedClose(onClose);
   const [notificationPermission, setNotificationPermission] = useState<NotificationPermission | "unsupported">(() =>
@@ -687,29 +740,108 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         <SettingCard>
           <fieldset>
             <legend className="sr-only">{t("chooseAppearance")}</legend>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              {([
-                ["light", t("light")], ["dark", t("dark")], ["system", t("system")],
-              ] as [AppTheme, string][]).map(([value, label]) => (
-                <label className={`cursor-pointer rounded-2xl border p-2.5 transition-colors focus-within:ring-2 focus-within:ring-[var(--focus-ring)] ${theme === value ? "border-[var(--accent)] bg-[var(--accent)]/5" : "border-[var(--border-subtle)] hover:bg-[var(--surface-elevated)]"}`} key={value}>
-                  <input
-                    checked={theme === value}
-                    className="sr-only"
-                    name="app-theme"
-                    onChange={() => {
-                      setTheme(value);
-                      void syncExtendedPreference("theme_preference", value);
-                    }}
-                    type="radio"
-                    value={value}
-                  />
-                  <ThemePreview theme={value} />
-                  <span className="mt-3 flex items-center justify-center gap-2 text-sm font-medium">
-                    <span aria-hidden="true" className={`grid size-[18px] place-items-center rounded-full border ${theme === value ? "border-[var(--accent)]" : "border-[var(--text-muted)]"}`}>{theme === value ? <span className="size-2.5 rounded-full bg-[var(--accent)]" /> : null}</span>
-                    {label}
-                  </span>
-                </label>
-              ))}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {APP_THEMES.map((option) => {
+                const selected = theme === option.id;
+                const label = translateUiText(option.label, settings.language);
+                const description = translateUiText(option.description, settings.language);
+                return (
+                  <label
+                    className={`cursor-pointer rounded-2xl border p-2.5 transition-colors focus-within:ring-2 focus-within:ring-[var(--focus-ring)] ${
+                      selected
+                        ? "border-[var(--accent)] bg-[var(--active-surface)]/55"
+                        : "border-[var(--border-subtle)] hover:bg-[var(--surface-elevated)]"
+                    }`}
+                    key={option.id}
+                  >
+                    <input
+                      checked={selected}
+                      className="sr-only"
+                      name="app-theme"
+                      onChange={() => {
+                        setTheme(option.id);
+                        if (option.suggestedPattern) {
+                          setPattern(option.suggestedPattern);
+                        }
+                        void syncExtendedPreference("theme_preference", toRemoteThemePreference(option.id));
+                      }}
+                      type="radio"
+                      value={option.id}
+                    />
+                    <ThemePreview option={option} />
+                    <span className="mt-2.5 flex items-center justify-between gap-2">
+                      <span className="flex min-w-0 items-center gap-2 text-sm font-medium text-[var(--foreground)]">
+                        <span
+                          aria-hidden="true"
+                          className={`grid size-[16px] shrink-0 place-items-center rounded-full border ${
+                            selected ? "border-[var(--accent)]" : "border-[var(--text-muted)]"
+                          }`}
+                        >
+                          {selected ? <span className="size-2 rounded-full bg-[var(--accent)]" /> : null}
+                        </span>
+                        <span className="truncate">{label}</span>
+                      </span>
+                      <span className="shrink-0 rounded-full bg-[var(--surface-elevated)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
+                        {option.colorScheme === "dark" ? t("darkBadge") : t("lightBadge")}
+                      </span>
+                    </span>
+                    <span className="mt-1 block truncate pl-6 text-[11px] text-[var(--text-secondary)]">
+                      {description}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          </fieldset>
+        </SettingCard>
+      </div>
+
+      <div>
+        <h4 className="mb-1 text-base font-semibold">{t("patternTitle")}</h4>
+        <p className="mb-3 text-sm text-[var(--text-secondary)]">{t("patternDescription")}</p>
+        <SettingCard>
+          <fieldset>
+            <legend className="sr-only">{t("choosePattern")}</legend>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              {CHAT_PATTERNS.map((item) => {
+                const selected = pattern === item.id;
+                const label = translateUiText(item.label, settings.language);
+                const description = translateUiText(item.description, settings.language);
+                return (
+                  <label
+                    className={`cursor-pointer rounded-2xl border p-2.5 transition-colors focus-within:ring-2 focus-within:ring-[var(--focus-ring)] ${
+                      selected
+                        ? "border-[var(--accent)] bg-[var(--active-surface)]/55"
+                        : "border-[var(--border-subtle)] hover:bg-[var(--surface-elevated)]"
+                    }`}
+                    key={item.id}
+                  >
+                    <input
+                      checked={selected}
+                      className="sr-only"
+                      name="chat-pattern"
+                      onChange={() => setPattern(item.id)}
+                      type="radio"
+                      value={item.id}
+                    />
+                    <PatternPreview patternId={item.id} />
+                    <span className="mt-2.5 flex items-center gap-2 text-sm font-medium text-[var(--foreground)]">
+                      <span
+                        aria-hidden="true"
+                        className={`grid size-[16px] shrink-0 place-items-center rounded-full border ${
+                          selected ? "border-[var(--accent)]" : "border-[var(--text-muted)]"
+                        }`}
+                      >
+                        {selected ? <span className="size-2 rounded-full bg-[var(--accent)]" /> : null}
+                      </span>
+                      <span className="truncate">{label}</span>
+                    </span>
+                    <span className="mt-1 block truncate pl-6 text-[11px] text-[var(--text-secondary)]">
+                      {description}
+                    </span>
+                  </label>
+                );
+              })}
             </div>
           </fieldset>
         </SettingCard>
@@ -801,7 +933,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   );
 
   return (
-    <div className="motion-overlay fixed inset-0 z-[100] flex items-center justify-center bg-black/65 p-2 backdrop-blur-sm sm:p-5" data-motion-closing={isClosing || undefined} onMouseDown={(event) => { if (event.target === event.currentTarget) closeWithAnimation(); }}>
+    <div className="motion-overlay fixed inset-0 z-[100] flex items-center justify-center bg-[var(--overlay-backdrop)] p-2 backdrop-blur-sm sm:p-5" data-motion-closing={isClosing || undefined} onMouseDown={(event) => { if (event.target === event.currentTarget) closeWithAnimation(); }}>
       <section aria-labelledby="settings-dialog-heading" aria-modal="true" className="relative flex h-[min(92dvh,900px)] w-full max-w-[1080px] flex-col overflow-hidden rounded-3xl border border-[var(--border-subtle)] bg-[var(--background)] text-[var(--foreground)] shadow-2xl md:flex-row" data-motion-closing={isClosing || undefined} role="dialog">
         <aside className="flex max-h-[10rem] w-full shrink-0 flex-col border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] p-2 md:max-h-none md:w-[250px] md:border-b-0 md:border-r md:p-5">
           <div className="flex shrink-0 items-center justify-between px-3 py-2 md:py-3">

@@ -1,0 +1,624 @@
+/* ==========================================================================
+   Haloo Multi-Theme & Chat Canvas Pattern Design Tokens
+   Tonal layering ("Warm Paper & Quiet Neutral"), minimal hairline borders (6-10%).
+   ========================================================================== */
+
+:root,
+:root[data-theme="warm-paper"] {
+  color-scheme: light;
+  --background: #E9E4D8;
+  --foreground: #262421;
+  --surface-panel: #EFECE3;
+  --surface-elevated: #E5E0D3;
+  --surface-hover: #DDD6C7;
+  --surface-input: #FAF8F3;
+  --surface-overlay: #FFFFFF;
+  --chat-canvas: #F7F4ED;
+  --active-surface: #E2DCCB;
+  --message-incoming: #FFFFFF;
+  --message-outgoing: #4E6B58;
+  --bubble-sent-text: #FFFFFF;
+  --text-secondary: #6E6A63;
+  --text-muted: #8B857B;
+  --border-subtle: rgba(38, 36, 33, 0.08);
+  --border-strong: rgba(38, 36, 33, 0.14);
+  --pattern-color: 38 36 33;
+  --accent: #C98A3E;
+  --accent-strong: #AD7028;
+  --accent-foreground: #FFFFFF;
+  --composer-accent: #4E6B58;
+  --composer-accent-hover: #3F5848;
+  --call-phone: #4E6B58;
+  --call-video: #4E6B58;
+  --call-info: #6E6A63;
+  --call-card-bg: #FFFFFF;
+  --call-card-btn: #EFECE3;
+  --call-card-btn-hover: #E5E0D3;
+  --call-card-icon-bg: #4E6B58;
+  --voice-message: #4E6B58;
+  --focus-ring: #C98A3E;
+  --status-error: #B43830;
+  --status-error-surface: #F7E5E3;
+  --status-error-solid: #B43830;
+  --status-error-solid-fg: #FFFFFF;
+  --status-success: #2B6D4A;
+  --status-success-surface: #E3F0E7;
+  --status-success-solid: #2B6D4A;
+  --status-success-solid-fg: #FFFFFF;
+  --presence-color: #2B8A57;
+  --presence-away: #C98A3E;
+  --presence-away-text: #946121;
+  --presence-offline: #B43830;
+  --avatar-fallback: #5C6B5E;
+  --tooltip-background: rgba(38, 36, 33, 0.92);
+  --tooltip-foreground: #FAF8F3;
+  --tooltip-border: rgba(255, 255, 255, 0.14);
+  --tooltip-shadow: 0 4px 12px rgba(38, 36, 33, 0.12);
+  --overlay-backdrop: rgba(32, 29, 25, 0.44);
+  --media-backdrop: #151412;
+  --scrollbar-thumb: rgba(38, 36, 33, 0.16);
+  --scrollbar-thumb-hover: rgba(38, 36, 33, 0.28);
+  --shadow-motion-hover: 0 4px 14px rgba(38, 36, 33, 0.06);
+  --shadow-soft: 0 2px 10px rgba(38, 36, 33, 0.05);
+  --call-stage-bg: #F3EFE5;
+  --call-stage-surface: rgba(255, 255, 255, 0.9);
+  --call-stage-control: #E5E0D3;
+  --call-stage-control-hover: #DAD3C3;
+  --call-stage-text: #262421;
+  --call-stage-muted: #6E6A63;
+  --call-stage-border: rgba(38, 36, 33, 0.1);
+  --call-stage-accent: #4E6B58;
+  --call-stage-accent-fg: #FFFFFF;
+  --file-type-pdf: #C2433A;
+  --file-type-word: #2F5D8A;
+  --file-type-spreadsheet: #2E6F4E;
+  --file-type-presentation: #C07128;
+  --file-type-archive: #71569C;
+  --file-type-image: #9A5589;
+  --file-type-video: #B4485E;
+  --file-type-audio: #A67521;
+  --file-type-code: #26757D;
+  --file-type-text: #596066;
+  --file-type-generic: #6A6760;
+  --file-type-folder: #B57F2A;
+}
+
+:root[data-theme="dot-notebook"] {
+  color-scheme: light;
+  --background: #EBE5DA;
+  --foreground: #2B2825;
+  --surface-panel: #F4EFE6;
+  --surface-elevated: #EAE3D6;
+  --surface-hover: #E1D9C9;
+  --surface-input: #FFFFFF;
+  --surface-overlay: #FFFFFF;
+  --chat-canvas: #FDFBF7;
+  --active-surface: #E5DED0;
+  --message-incoming: #FFFFFF;
+  --message-outgoing: #3A5A78;
+  --bubble-sent-text: #FFFFFF;
+  --text-secondary: #736D65;
+  --text-muted: #928A80;
+  --border-subtle: rgba(43, 40, 37, 0.08);
+  --border-strong: rgba(43, 40, 37, 0.14);
+  --pattern-color: 43 40 37;
+  --accent: #C45B4B;
+  --accent-strong: #A64638;
+  --accent-foreground: #FFFFFF;
+  --composer-accent: #3A5A78;
+  --composer-accent-hover: #2E4861;
+  --call-phone: #3A5A78;
+  --call-video: #3A5A78;
+  --call-info: #736D65;
+  --call-card-bg: #FFFFFF;
+  --call-card-btn: #F4EFE6;
+  --call-card-btn-hover: #EAE3D6;
+  --call-card-icon-bg: #3A5A78;
+  --voice-message: #3A5A78;
+  --focus-ring: #3A5A78;
+  --status-error: #BA3F37;
+  --status-error-surface: #F9E5E3;
+  --status-error-solid: #BA3F37;
+  --status-error-solid-fg: #FFFFFF;
+  --status-success: #2C6E4E;
+  --status-success-surface: #E2F0E8;
+  --status-success-solid: #2C6E4E;
+  --status-success-solid-fg: #FFFFFF;
+  --presence-color: #2B8A57;
+  --presence-away: #C98A3E;
+  --presence-away-text: #8D5C1E;
+  --presence-offline: #BA3F37;
+  --avatar-fallback: #4E6780;
+  --tooltip-background: rgba(43, 40, 37, 0.92);
+  --tooltip-foreground: #FDFBF7;
+  --tooltip-border: rgba(255, 255, 255, 0.14);
+  --tooltip-shadow: 0 4px 12px rgba(43, 40, 37, 0.12);
+  --overlay-backdrop: rgba(34, 31, 28, 0.44);
+  --media-backdrop: #151514;
+  --scrollbar-thumb: rgba(43, 40, 37, 0.16);
+  --scrollbar-thumb-hover: rgba(43, 40, 37, 0.28);
+  --shadow-motion-hover: 0 4px 14px rgba(43, 40, 37, 0.06);
+  --shadow-soft: 0 2px 10px rgba(43, 40, 37, 0.05);
+  --call-stage-bg: #F6F2EA;
+  --call-stage-surface: rgba(255, 255, 255, 0.92);
+  --call-stage-control: #EAE3D6;
+  --call-stage-control-hover: #DDD5C5;
+  --call-stage-text: #2B2825;
+  --call-stage-muted: #736D65;
+  --call-stage-border: rgba(43, 40, 37, 0.1);
+  --call-stage-accent: #3A5A78;
+  --call-stage-accent-fg: #FFFFFF;
+}
+
+:root[data-theme="lined-journal"] {
+  color-scheme: light;
+  --background: #E6DDD0;
+  --foreground: #2E2722;
+  --surface-panel: #EFE7D8;
+  --surface-elevated: #E5DBC8;
+  --surface-hover: #DBD0BA;
+  --surface-input: #FFFDF9;
+  --surface-overlay: #FFFDF9;
+  --chat-canvas: #FAF5EC;
+  --active-surface: #E2D6C1;
+  --message-incoming: #FFFDF9;
+  --message-outgoing: #B86240;
+  --bubble-sent-text: #FFFFFF;
+  --text-secondary: #7A6E63;
+  --text-muted: #998B7E;
+  --border-subtle: rgba(46, 39, 34, 0.085);
+  --border-strong: rgba(46, 39, 34, 0.15);
+  --pattern-color: 46 39 34;
+  --accent: #C79A3B;
+  --accent-strong: #A87E28;
+  --accent-foreground: #FFFFFF;
+  --composer-accent: #B86240;
+  --composer-accent-hover: #9C4F31;
+  --call-phone: #B86240;
+  --call-video: #B86240;
+  --call-info: #7A6E63;
+  --call-card-bg: #FFFDF9;
+  --call-card-btn: #EFE7D8;
+  --call-card-btn-hover: #E5DBC8;
+  --call-card-icon-bg: #B86240;
+  --voice-message: #B86240;
+  --focus-ring: #B86240;
+  --status-error: #B53B34;
+  --status-error-surface: #F7E4E1;
+  --status-error-solid: #B53B34;
+  --status-error-solid-fg: #FFFFFF;
+  --status-success: #3B6F4B;
+  --status-success-surface: #E5EFE7;
+  --status-success-solid: #3B6F4B;
+  --status-success-solid-fg: #FFFFFF;
+  --presence-color: #3B8254;
+  --presence-away: #C79A3B;
+  --presence-away-text: #8E6A1E;
+  --presence-offline: #B53B34;
+  --avatar-fallback: #8B6552;
+  --tooltip-background: rgba(46, 39, 34, 0.92);
+  --tooltip-foreground: #FFFDF9;
+  --tooltip-border: rgba(255, 255, 255, 0.14);
+  --tooltip-shadow: 0 4px 12px rgba(46, 39, 34, 0.12);
+  --overlay-backdrop: rgba(36, 30, 26, 0.44);
+  --media-backdrop: #161311;
+  --scrollbar-thumb: rgba(46, 39, 34, 0.16);
+  --scrollbar-thumb-hover: rgba(46, 39, 34, 0.28);
+  --shadow-motion-hover: 0 4px 14px rgba(46, 39, 34, 0.06);
+  --shadow-soft: 0 2px 10px rgba(46, 39, 34, 0.05);
+  --call-stage-bg: #F3ECE0;
+  --call-stage-surface: rgba(255, 253, 249, 0.92);
+  --call-stage-control: #E5DBC8;
+  --call-stage-control-hover: #DAD0BC;
+  --call-stage-text: #2E2722;
+  --call-stage-muted: #7A6E63;
+  --call-stage-border: rgba(46, 39, 34, 0.1);
+  --call-stage-accent: #B86240;
+  --call-stage-accent-fg: #FFFFFF;
+}
+
+:root[data-theme="matcha-peach"] {
+  color-scheme: light;
+  --background: #E3EAE0;
+  --foreground: #242B24;
+  --surface-panel: #EDF2E8;
+  --surface-elevated: #E2EAD9;
+  --surface-hover: #D6E1CB;
+  --surface-input: #FFFFFF;
+  --surface-overlay: #FFFFFF;
+  --chat-canvas: #FCF8F3;
+  --active-surface: #DAE5D2;
+  --message-incoming: #FFFFFF;
+  --message-outgoing: #5A7A5D;
+  --bubble-sent-text: #FFFFFF;
+  --text-secondary: #687368;
+  --text-muted: #849084;
+  --border-subtle: rgba(36, 43, 36, 0.08);
+  --border-strong: rgba(36, 43, 36, 0.14);
+  --pattern-color: 36 43 36;
+  --accent: #DE8E6D;
+  --accent-strong: #C57352;
+  --accent-foreground: #FFFFFF;
+  --composer-accent: #5A7A5D;
+  --composer-accent-hover: #49654B;
+  --call-phone: #5A7A5D;
+  --call-video: #5A7A5D;
+  --call-info: #687368;
+  --call-card-bg: #FFFFFF;
+  --call-card-btn: #EDF2E8;
+  --call-card-btn-hover: #E2EAD9;
+  --call-card-icon-bg: #5A7A5D;
+  --voice-message: #5A7A5D;
+  --focus-ring: #5A7A5D;
+  --status-error: #B9443C;
+  --status-error-surface: #F9E7E5;
+  --status-error-solid: #B9443C;
+  --status-error-solid-fg: #FFFFFF;
+  --status-success: #2F754E;
+  --status-success-surface: #E3F0E6;
+  --status-success-solid: #2F754E;
+  --status-success-solid-fg: #FFFFFF;
+  --presence-color: #2D8A56;
+  --presence-away: #D4924A;
+  --presence-away-text: #8F5B21;
+  --presence-offline: #B9443C;
+  --avatar-fallback: #5E7861;
+  --tooltip-background: rgba(36, 43, 36, 0.92);
+  --tooltip-foreground: #FCF8F3;
+  --tooltip-border: rgba(255, 255, 255, 0.14);
+  --tooltip-shadow: 0 4px 12px rgba(36, 43, 36, 0.12);
+  --overlay-backdrop: rgba(30, 36, 30, 0.44);
+  --media-backdrop: #141814;
+  --scrollbar-thumb: rgba(36, 43, 36, 0.16);
+  --scrollbar-thumb-hover: rgba(36, 43, 36, 0.28);
+  --shadow-motion-hover: 0 4px 14px rgba(36, 43, 36, 0.06);
+  --shadow-soft: 0 2px 10px rgba(36, 43, 36, 0.05);
+  --call-stage-bg: #F3F6EE;
+  --call-stage-surface: rgba(255, 255, 255, 0.92);
+  --call-stage-control: #E2EAD9;
+  --call-stage-control-hover: #D4DFC9;
+  --call-stage-text: #242B24;
+  --call-stage-muted: #687368;
+  --call-stage-border: rgba(36, 43, 36, 0.1);
+  --call-stage-accent: #5A7A5D;
+  --call-stage-accent-fg: #FFFFFF;
+}
+
+:root[data-theme="cozy-espresso"] {
+  color-scheme: dark;
+  --background: #141210;
+  --foreground: #EDE6DD;
+  --surface-panel: #221E1B;
+  --surface-elevated: #2D2723;
+  --surface-hover: #37302A;
+  --surface-input: #292420;
+  --surface-overlay: #27221E;
+  --chat-canvas: #1A1715;
+  --active-surface: #342D27;
+  --message-incoming: #2B2622;
+  --message-outgoing: #9E633E;
+  --bubble-sent-text: #FFF9F2;
+  --text-secondary: #A3988C;
+  --text-muted: #7C7166;
+  --border-subtle: rgba(237, 230, 221, 0.08);
+  --border-strong: rgba(237, 230, 221, 0.15);
+  --pattern-color: 237 230 221;
+  --accent: #E0A458;
+  --accent-strong: #C68A3E;
+  --accent-foreground: #1C1611;
+  --composer-accent: #E0A458;
+  --composer-accent-hover: #ECBA78;
+  --call-phone: #E0A458;
+  --call-video: #E0A458;
+  --call-info: #A3988C;
+  --call-card-bg: #26211E;
+  --call-card-btn: #352E29;
+  --call-card-btn-hover: #423933;
+  --call-card-icon-bg: #9E633E;
+  --voice-message: #9E633E;
+  --focus-ring: #E0A458;
+  --status-error: #F2988E;
+  --status-error-surface: #3E2522;
+  --status-error-solid: #C63B32;
+  --status-error-solid-fg: #FFFFFF;
+  --status-success: #9AD4AE;
+  --status-success-surface: #223528;
+  --status-success-solid: #1E7A48;
+  --status-success-solid-fg: #FFFFFF;
+  --presence-color: #4ADE80;
+  --presence-away: #E0A458;
+  --presence-away-text: #E6B97D;
+  --presence-offline: #E26258;
+  --avatar-fallback: #59463A;
+  --tooltip-background: rgba(237, 230, 221, 0.92);
+  --tooltip-foreground: #1A1715;
+  --tooltip-border: rgba(255, 255, 255, 0.18);
+  --tooltip-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+  --overlay-backdrop: rgba(12, 10, 9, 0.68);
+  --media-backdrop: #100E0D;
+  --scrollbar-thumb: rgba(237, 230, 221, 0.16);
+  --scrollbar-thumb-hover: rgba(237, 230, 221, 0.28);
+  --shadow-motion-hover: 0 6px 16px rgba(0, 0, 0, 0.22);
+  --shadow-soft: 0 4px 14px rgba(0, 0, 0, 0.18);
+  --call-stage-bg: #161311;
+  --call-stage-surface: rgba(34, 30, 27, 0.9);
+  --call-stage-control: #352E29;
+  --call-stage-control-hover: #453B34;
+  --call-stage-text: #EDE6DD;
+  --call-stage-muted: #A3988C;
+  --call-stage-border: rgba(237, 230, 221, 0.1);
+  --call-stage-accent: #E0A458;
+  --call-stage-accent-fg: #1C1611;
+  --file-type-pdf: #F28B82;
+  --file-type-word: #8AB4F8;
+  --file-type-spreadsheet: #81C995;
+  --file-type-presentation: #F5B16A;
+  --file-type-archive: #C0A4F8;
+  --file-type-image: #E093E6;
+  --file-type-video: #F48CA2;
+  --file-type-audio: #EBC374;
+  --file-type-code: #7ED4DD;
+  --file-type-text: #B8B2AA;
+  --file-type-generic: #B8B2AA;
+  --file-type-folder: #E0A458;
+}
+
+:root[data-theme="midnight-forest"] {
+  color-scheme: dark;
+  --background: #0E1311;
+  --foreground: #E6ECE9;
+  --surface-panel: #1B2320;
+  --surface-elevated: #242F2B;
+  --surface-hover: #2E3B36;
+  --surface-input: #202A26;
+  --surface-overlay: #1F2925;
+  --chat-canvas: #141A18;
+  --active-surface: #2A3832;
+  --message-incoming: #232E2A;
+  --message-outgoing: #2F5D50;
+  --bubble-sent-text: #F4FAF7;
+  --text-secondary: #92A39B;
+  --text-muted: #6C7D75;
+  --border-subtle: rgba(230, 236, 233, 0.08);
+  --border-strong: rgba(230, 236, 233, 0.15);
+  --pattern-color: 230 236 233;
+  --accent: #D8C7A8;
+  --accent-strong: #BFB090;
+  --accent-foreground: #141A18;
+  --composer-accent: #D8C7A8;
+  --composer-accent-hover: #EAE0CA;
+  --call-phone: #D8C7A8;
+  --call-video: #D8C7A8;
+  --call-info: #92A39B;
+  --call-card-bg: #1F2824;
+  --call-card-btn: #2A3732;
+  --call-card-btn-hover: #35453F;
+  --call-card-icon-bg: #2F5D50;
+  --voice-message: #2F5D50;
+  --focus-ring: #D8C7A8;
+  --status-error: #F29B92;
+  --status-error-surface: #3A2221;
+  --status-error-solid: #C63B32;
+  --status-error-solid-fg: #FFFFFF;
+  --status-success: #9AD4B4;
+  --status-success-surface: #1D3428;
+  --status-success-solid: #1E7A48;
+  --status-success-solid-fg: #FFFFFF;
+  --presence-color: #4ADE80;
+  --presence-away: #D8C7A8;
+  --presence-away-text: #DECFAF;
+  --presence-offline: #E26258;
+  --avatar-fallback: #3B544B;
+  --tooltip-background: rgba(230, 236, 233, 0.92);
+  --tooltip-foreground: #141A18;
+  --tooltip-border: rgba(255, 255, 255, 0.18);
+  --tooltip-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+  --overlay-backdrop: rgba(8, 12, 10, 0.68);
+  --media-backdrop: #0D110F;
+  --scrollbar-thumb: rgba(230, 236, 233, 0.16);
+  --scrollbar-thumb-hover: rgba(230, 236, 233, 0.28);
+  --shadow-motion-hover: 0 6px 16px rgba(0, 0, 0, 0.22);
+  --shadow-soft: 0 4px 14px rgba(0, 0, 0, 0.18);
+  --call-stage-bg: #111614;
+  --call-stage-surface: rgba(27, 35, 32, 0.9);
+  --call-stage-control: #2A3732;
+  --call-stage-control-hover: #364740;
+  --call-stage-text: #E6ECE9;
+  --call-stage-muted: #92A39B;
+  --call-stage-border: rgba(230, 236, 233, 0.1);
+  --call-stage-accent: #D8C7A8;
+  --call-stage-accent-fg: #141A18;
+  --file-type-pdf: #F28B82;
+  --file-type-word: #8AB4F8;
+  --file-type-spreadsheet: #81C995;
+  --file-type-presentation: #F5B16A;
+  --file-type-archive: #C0A4F8;
+  --file-type-image: #E093E6;
+  --file-type-video: #F48CA2;
+  --file-type-audio: #EBC374;
+  --file-type-code: #7ED4DD;
+  --file-type-text: #B4C2BC;
+  --file-type-generic: #B4C2BC;
+  --file-type-folder: #D8C7A8;
+}
+
+/* --------------------------------------------------------------------------
+   Per-Conversation Accents (Light & Dark polarities)
+   "blue" is left as the default conversation option inheriting active theme.
+   -------------------------------------------------------------------------- */
+:root[data-color-scheme="light"] [data-conversation-theme="purple"] {
+  --message-outgoing: #694D96;
+  --bubble-sent-text: #FFFFFF;
+  --accent: #7A5BA8;
+  --accent-strong: #61448C;
+  --composer-accent: #694D96;
+  --composer-accent-hover: #563C7E;
+  --call-phone: #694D96;
+  --call-video: #694D96;
+  --call-card-icon-bg: #694D96;
+  --voice-message: #694D96;
+  --focus-ring: #7A5BA8;
+}
+
+:root[data-color-scheme="dark"] [data-conversation-theme="purple"] {
+  --message-outgoing: #64498E;
+  --bubble-sent-text: #F9F6FE;
+  --accent: #B396E8;
+  --accent-strong: #8B6EC2;
+  --composer-accent: #B396E8;
+  --composer-accent-hover: #C8B2F0;
+  --call-phone: #B396E8;
+  --call-video: #B396E8;
+  --call-card-icon-bg: #64498E;
+  --voice-message: #64498E;
+  --focus-ring: #B396E8;
+}
+
+:root[data-color-scheme="light"] [data-conversation-theme="green"] {
+  --message-outgoing: #2E6B50;
+  --bubble-sent-text: #FFFFFF;
+  --accent: #3A7E60;
+  --accent-strong: #275D45;
+  --composer-accent: #2E6B50;
+  --composer-accent-hover: #24543F;
+  --call-phone: #2E6B50;
+  --call-video: #2E6B50;
+  --call-card-icon-bg: #2E6B50;
+  --voice-message: #2E6B50;
+  --focus-ring: #3A7E60;
+}
+
+:root[data-color-scheme="dark"] [data-conversation-theme="green"] {
+  --message-outgoing: #276449;
+  --bubble-sent-text: #F3FAF6;
+  --accent: #6DC79B;
+  --accent-strong: #439B71;
+  --composer-accent: #6DC79B;
+  --composer-accent-hover: #8AD7B2;
+  --call-phone: #6DC79B;
+  --call-video: #6DC79B;
+  --call-card-icon-bg: #276449;
+  --voice-message: #276449;
+  --focus-ring: #6DC79B;
+}
+
+:root[data-color-scheme="light"] [data-conversation-theme="orange"] {
+  --message-outgoing: #A65A2A;
+  --bubble-sent-text: #FFFFFF;
+  --accent: #C77238;
+  --accent-strong: #9C5322;
+  --composer-accent: #A65A2A;
+  --composer-accent-hover: #8C4A20;
+  --call-phone: #A65A2A;
+  --call-video: #A65A2A;
+  --call-card-icon-bg: #A65A2A;
+  --voice-message: #A65A2A;
+  --focus-ring: #C77238;
+}
+
+:root[data-color-scheme="dark"] [data-conversation-theme="orange"] {
+  --message-outgoing: #9B5628;
+  --bubble-sent-text: #FFF8F2;
+  --accent: #EAA564;
+  --accent-strong: #C87E3D;
+  --composer-accent: #EAA564;
+  --composer-accent-hover: #F2BA84;
+  --call-phone: #EAA564;
+  --call-video: #EAA564;
+  --call-card-icon-bg: #9B5628;
+  --voice-message: #9B5628;
+  --focus-ring: #EAA564;
+}
+
+:root[data-color-scheme="light"] [data-conversation-theme="pink"] {
+  --message-outgoing: #A6486E;
+  --bubble-sent-text: #FFFFFF;
+  --accent: #C05C85;
+  --accent-strong: #963E62;
+  --composer-accent: #A6486E;
+  --composer-accent-hover: #8B395B;
+  --call-phone: #A6486E;
+  --call-video: #A6486E;
+  --call-card-icon-bg: #A6486E;
+  --voice-message: #A6486E;
+  --focus-ring: #C05C85;
+}
+
+:root[data-color-scheme="dark"] [data-conversation-theme="pink"] {
+  --message-outgoing: #994366;
+  --bubble-sent-text: #FFF5F9;
+  --accent: #EA93B5;
+  --accent-strong: #C7688F;
+  --composer-accent: #EA93B5;
+  --composer-accent-hover: #F2AFC9;
+  --call-phone: #EA93B5;
+  --call-video: #EA93B5;
+  --call-card-icon-bg: #994366;
+  --voice-message: #994366;
+  --focus-ring: #EA93B5;
+}
+
+/* --------------------------------------------------------------------------
+   Chat Canvas Background Patterns (strictly scoped to .chat-canvas-surface)
+   -------------------------------------------------------------------------- */
+.chat-canvas-surface {
+  background-color: var(--chat-canvas);
+}
+
+:root[data-pattern="plain"] .chat-canvas-surface {
+  background-image: none;
+}
+
+:root[data-pattern="dot-grid"] .chat-canvas-surface,
+.chat-canvas-preview[data-preview-pattern="dot-grid"] {
+  background-image: radial-gradient(
+    circle,
+    rgb(var(--pattern-color) / 0.075) 1px,
+    transparent 1px
+  );
+  background-size: 20px 20px;
+}
+
+:root[data-color-scheme="dark"][data-pattern="dot-grid"] .chat-canvas-surface,
+:root[data-color-scheme="dark"] .chat-canvas-preview[data-preview-pattern="dot-grid"] {
+  background-image: radial-gradient(
+    circle,
+    rgb(var(--pattern-color) / 0.048) 1px,
+    transparent 1px
+  );
+  background-size: 20px 20px;
+}
+
+:root[data-pattern="lined"] .chat-canvas-surface,
+.chat-canvas-preview[data-preview-pattern="lined"] {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0,
+    transparent 27px,
+    rgb(var(--pattern-color) / 0.06) 27px,
+    rgb(var(--pattern-color) / 0.06) 28px
+  );
+}
+
+:root[data-color-scheme="dark"][data-pattern="lined"] .chat-canvas-surface,
+:root[data-color-scheme="dark"] .chat-canvas-preview[data-preview-pattern="lined"] {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0,
+    transparent 27px,
+    rgb(var(--pattern-color) / 0.042) 27px,
+    rgb(var(--pattern-color) / 0.042) 28px
+  );
+}
+
+:root[data-pattern="grain"] .chat-canvas-surface,
+.chat-canvas-preview[data-preview-pattern="grain"] {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='0.04'/%3E%3C/svg%3E");
+  background-size: 180px 180px;
+}
+
+:root[data-color-scheme="dark"][data-pattern="grain"] .chat-canvas-surface,
+:root[data-color-scheme="dark"] .chat-canvas-preview[data-preview-pattern="grain"] {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='0.032'/%3E%3C/svg%3E");
+  background-size: 180px 180px;
+}

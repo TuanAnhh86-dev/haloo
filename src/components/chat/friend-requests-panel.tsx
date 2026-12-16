@@ -177,7 +177,7 @@ export function FriendRequestsPanel({
             >
               <span><LocalizedText text={"Lời mời"} /></span>
               {incoming.length > 0 ? (
-                <span className="rounded-full bg-[var(--accent)] px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
+                <span className="rounded-full bg-[var(--accent)] px-1.5 py-0.5 text-[10px] font-bold leading-none text-[var(--accent-foreground)]">
                   {incoming.length > 99 ? "99+" : incoming.length}
                 </span>
               ) : null}
@@ -265,7 +265,7 @@ export function FriendRequestsPanel({
                                   </button>
                                 ) : isIncoming && relation ? (
                                   <button
-                                    className="min-h-8 rounded-lg bg-[var(--accent)] px-2.5 text-xs font-semibold text-white hover:bg-[var(--accent-strong)]"
+                                    className="min-h-8 rounded-lg bg-[var(--accent)] px-2.5 text-xs font-semibold text-[var(--accent-foreground)] hover:bg-[var(--accent-strong)]"
                                     disabled={busyId === relation.id}
                                     onClick={() => void handleRespond(relation.id, "accept")}
                                     type="button"
@@ -283,7 +283,7 @@ export function FriendRequestsPanel({
                                   </button>
                                 ) : (
                                   <button
-                                    className="min-h-8 rounded-lg bg-[var(--accent)] px-2.5 text-xs font-semibold text-white hover:bg-[var(--accent-strong)]"
+                                    className="min-h-8 rounded-lg bg-[var(--accent)] px-2.5 text-xs font-semibold text-[var(--accent-foreground)] hover:bg-[var(--accent-strong)]"
                                     disabled={busyId === profile.id}
                                     onClick={() => void handleSendRequest(profile.id)}
                                     type="button"
@@ -357,7 +357,7 @@ export function FriendRequestsPanel({
                             ) : null}
                             <div className="mt-3 flex items-center gap-2">
                               <button
-                                className="min-h-8 flex-1 rounded-lg bg-[var(--accent)] px-3 text-xs font-semibold text-white hover:bg-[var(--accent-strong)] disabled:opacity-60"
+                                className="min-h-8 flex-1 rounded-lg bg-[var(--accent)] px-3 text-xs font-semibold text-[var(--accent-foreground)] hover:bg-[var(--accent-strong)] disabled:opacity-60"
                                 disabled={isBusy}
                                 onClick={() => void handleRespond(record.id, "accept")}
                                 type="button"
@@ -449,7 +449,7 @@ export function FriendRequestsPanel({
                           </div>
                           {isConfirming ? (
                             <div className="flex shrink-0 items-center gap-1">
-                              <button className="min-h-7 rounded-lg bg-[var(--status-error)] px-2 text-[11px] font-semibold text-white" disabled={isBusy} onClick={() => void handleUnfriend(otherUserId)} type="button">
+                              <button className="min-h-7 rounded-lg bg-[var(--status-error-solid)] px-2 text-[11px] font-semibold text-[var(--status-error-solid-fg)]" disabled={isBusy} onClick={() => void handleUnfriend(otherUserId)} type="button">
                                 <LocalizedText text={"Xác nhận"} />
                               </button>
                               <button className="min-h-7 rounded-lg bg-[var(--surface-elevated)] px-2 text-[11px]" disabled={isBusy} onClick={() => setConfirmUnfriendUserId(null)} type="button">
@@ -504,7 +504,7 @@ export function FriendRequestsPanel({
         >
           <span><LocalizedText text={"Lời mời"} /></span>
           {incoming.length > 0 ? (
-            <span className="rounded-full bg-[var(--accent)] px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
+            <span className="rounded-full bg-[var(--accent)] px-1.5 py-0.5 text-[10px] font-bold leading-none text-[var(--accent-foreground)]">
               {incoming.length > 99 ? "99+" : incoming.length}
             </span>
           ) : null}
@@ -596,7 +596,7 @@ export function FriendRequestsPanel({
                         ) : null}
                         <div className="mt-2.5 flex items-center gap-2">
                           <button
-                            className="min-h-8 flex-1 rounded-lg bg-[var(--accent)] px-3 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
+                            className="min-h-8 flex-1 rounded-lg bg-[var(--accent)] px-3 text-xs font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
                             disabled={isBusy}
                             onClick={() => void handleRespond(record.id, "accept")}
                             type="button"
@@ -733,7 +733,7 @@ export function FriendRequestsPanel({
                     {isConfirming ? (
                       <div className="flex shrink-0 items-center gap-1">
                         <button
-                          className="min-h-7 rounded-lg bg-[var(--status-error)] px-2 text-[11px] font-semibold text-white transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
+                          className="min-h-7 rounded-lg bg-[var(--status-error-solid)] px-2 text-[11px] font-semibold text-[var(--status-error-solid-fg)] transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
                           disabled={isBusy}
                           onClick={() => void handleUnfriend(otherUserId)}
                           type="button"

@@ -47,11 +47,6 @@ function getVapidConfig() {
   return { publicKey, privateKey, subject };
 }
 
-export function isWebPushConfigured(): boolean {
-  const { publicKey, privateKey } = getVapidConfig();
-  return Boolean(publicKey && privateKey);
-}
-
 function ensureVapidConfigured(): boolean {
   const { publicKey, privateKey, subject } = getVapidConfig();
   if (!publicKey || !privateKey) return false;

@@ -89,13 +89,16 @@ export function shouldKeepConversationPreview(conversation: Conversation, messag
   if (!conversation.lastMessageAt) return false;
   const existingTimestamp = Date.parse(conversation.lastMessageAt);
   const incomingTimestamp = Date.parse(message.created_at);
+  const preview = getMessagePreview(message);
   return (
     existingTimestamp > incomingTimestamp ||
-    (existingTimestamp === incomingTimestamp && conversation.lastMessage === message.body)
+    (existingTimestamp === incomingTimestamp &&
+      (conversation.lastMessage === preview || conversation.lastMessage === message.body))
   );
 }
 
 export function getMessagePreview(message: ChatMessage) {
+  if (message.recalled_at) return "Tin nhắn đã thu hồi";
   return message.body.trim() || "Tệp đính kèm";
 }
 
@@ -107,7 +110,7 @@ export function isGroupDissolvedMessage(
   return !message.recalled_at && message.body === GROUP_DISSOLVED_MESSAGE_BODY;
 }
 
-export function formatMessageDate(value: string, language?: "vi" | "en") {
+function formatMessageDate(value: string, language?: "vi" | "en") {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
   const isEnglish = (language ?? getAppSettingsSnapshot().language) === "en";
@@ -270,7 +273,7 @@ export function formatMediaDuration(seconds: number) {
     : `${minutes}:${remainder}`;
 }
 
-export type AttachmentBadgeTone =
+type AttachmentBadgeTone =
   | "pdf"
   | "word"
   | "spreadsheet"

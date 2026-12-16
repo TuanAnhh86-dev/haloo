@@ -768,7 +768,8 @@ export function SplitChatPane({
         <>
           <div className="relative min-h-0 flex-1 overflow-hidden">
             <div
-              className="chat-scrollbar flex h-full flex-col gap-1 overflow-y-auto px-3 py-3"
+              className="chat-scrollbar chat-canvas-surface flex h-full flex-col gap-[3px] overflow-y-auto px-3 py-3"
+              data-chat-canvas="true"
               onScroll={(event) => {
                 const el = event.currentTarget;
                 const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
@@ -886,12 +887,12 @@ export function SplitChatPane({
 
                           {isRecalled || message.body.trim() ? (
                             <div
-                              className={`flex items-end gap-1 rounded-2xl px-3 py-1.5 text-[13px] leading-[1.4] break-words ${
+                              className={`flex items-end gap-1 rounded-[18px] px-3 py-1.5 text-[13px] leading-[1.4] break-words ${
                                 isRecalled
                                   ? "border border-[var(--border-subtle)] bg-[var(--surface-panel)] italic text-[var(--text-secondary)]"
                                   : isOwn
-                                    ? `bg-[var(--message-outgoing)] text-white ${isFirstInGroup ? "rounded-tr-md" : ""} ${isLastInGroup ? "" : "rounded-br-md"}`
-                                    : `bg-[var(--message-incoming)] text-[var(--foreground)] ${isFirstInGroup ? "rounded-tl-md" : ""} ${isLastInGroup ? "" : "rounded-bl-md"}`
+                                    ? `bg-[var(--message-outgoing)] text-[var(--bubble-sent-text)] ${isFirstInGroup ? "rounded-tr-[5px]" : ""} ${isLastInGroup ? "" : "rounded-br-[5px]"}`
+                                    : `border border-[var(--border-subtle)] bg-[var(--message-incoming)] text-[var(--foreground)] shadow-[0_1px_2px_rgb(var(--pattern-color)/0.04)] ${isFirstInGroup ? "rounded-tl-[5px]" : ""} ${isLastInGroup ? "" : "rounded-bl-[5px]"}`
                               }`}
                               title={formatMessageTime(message.created_at, language)}
                             >
@@ -939,7 +940,7 @@ export function SplitChatPane({
                 </span>
                 <div className="flex flex-wrap gap-1">
                   <button
-                    className="rounded-md bg-[var(--accent)] px-2 py-1 font-semibold text-white hover:bg-[var(--accent-strong)] disabled:opacity-60"
+                    className="rounded-md bg-[var(--accent)] px-2 py-1 font-semibold text-[var(--accent-foreground)] hover:bg-[var(--accent-strong)] disabled:opacity-60"
                     disabled={isBusyAction}
                     onClick={() => {
                       if (isBusyAction) return;
@@ -998,7 +999,7 @@ export function SplitChatPane({
                 </span>
                 {blockStatus === "blocked_by_me" ? (
                   <button
-                    className="shrink-0 rounded-lg bg-[var(--accent)] px-2.5 py-1 font-semibold text-white"
+                    className="shrink-0 rounded-lg bg-[var(--accent)] px-2.5 py-1 font-semibold text-[var(--accent-foreground)]"
                     disabled={isBusyAction}
                     onClick={() => {
                       if (isBusyAction) return;
@@ -1018,7 +1019,7 @@ export function SplitChatPane({
                 </span>
                 {friendRelationship.state === "none" ? (
                   <button
-                    className="shrink-0 rounded-lg bg-[var(--accent)] px-2.5 py-1 font-semibold text-white"
+                    className="shrink-0 rounded-lg bg-[var(--accent)] px-2.5 py-1 font-semibold text-[var(--accent-foreground)]"
                     disabled={isBusyAction}
                     onClick={() => {
                       if (isBusyAction) return;
@@ -1071,7 +1072,7 @@ export function SplitChatPane({
                         {EMOJI_CATALOG.map(({ emoji, name }) => (
                           <button
                             aria-label={`${translateCurrentUiText("Chèn")} ${name}`}
-                            className="grid size-8 place-items-center rounded-md hover:bg-white/10"
+                            className="grid size-8 place-items-center rounded-md hover:bg-[var(--surface-hover)]"
                             key={emoji}
                             onClick={() => setDraft((cur) => `${cur}${emoji}`)}
                             type="button"
@@ -1103,7 +1104,7 @@ export function SplitChatPane({
                   {draft.trim() ? (
                     <button
                       aria-label={translateCurrentUiText("Gửi tin nhắn")}
-                      className="grid size-8 shrink-0 place-items-center rounded-full bg-[var(--accent-strong)] text-white hover:brightness-110 disabled:opacity-50"
+                      className="grid size-8 shrink-0 place-items-center rounded-full bg-[var(--composer-accent)] text-[var(--bubble-sent-text)] hover:bg-[var(--composer-accent-hover)] disabled:opacity-50"
                       disabled={isSending}
                       type="submit"
                     >

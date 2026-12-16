@@ -72,7 +72,7 @@ export function ReactionCustomizer({
           <h3 className="text-sm font-semibold text-[var(--foreground)]"><LocalizedText text={"Tùy chỉnh cảm xúc nhanh"} /></h3>
         </div>
         <button
-          className="shrink-0 rounded-md px-2 py-1 text-xs font-medium text-[var(--text-secondary)] hover:bg-white/10 hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+          className="shrink-0 rounded-md px-2 py-1 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
           onClick={() => { onReset(); setEditingIndex(null); setShakingIndex(null); }}
           type="button"
         >
@@ -88,7 +88,7 @@ export function ReactionCustomizer({
                 <button
                   aria-label={`Chọn vị trí ${index + 1}: ${name} để thay thế`}
                   aria-pressed={editingIndex === index}
-                  className={`grid size-10 place-items-center rounded-full transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${editingIndex === index ? "bg-[var(--active-surface)] ring-1 ring-[var(--accent)]" : ""} ${shakingIndex === index ? "reaction-slot-shake" : ""}`}
+                  className={`grid size-10 place-items-center rounded-full transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${editingIndex === index ? "bg-[var(--active-surface)] ring-1 ring-[var(--accent)]" : ""} ${shakingIndex === index ? "reaction-slot-shake" : ""}`}
                   onClick={() => { setEditingIndex(index); shakeSlot(index); }}
                   type="button"
                 >
@@ -126,7 +126,7 @@ export function ReactionCustomizer({
                 <button
                   aria-label={`${selected ? "Đã có trên thanh nhanh" : editingIndex === null ? "Chọn một vị trí phía trên trước khi thay bằng" : `Thay vị trí ${editingIndex + 1} bằng`}: ${entry.name}`}
                   aria-pressed={selected}
-                  className={`grid size-9 place-items-center rounded-lg transition duration-100 hover:scale-110 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${selected ? "bg-[var(--active-surface)] ring-1 ring-[var(--accent)]" : ""} ${editingIndex === null && !selected ? "opacity-45" : ""}`}
+                  className={`grid size-9 place-items-center rounded-lg transition duration-100 hover:scale-110 hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${selected ? "bg-[var(--active-surface)] ring-1 ring-[var(--accent)]" : ""} ${editingIndex === null && !selected ? "opacity-45" : ""}`}
                   disabled={selected || editingIndex === null}
                   key={`${entry.category}:${entry.emoji}`}
                   onClick={() => selectEmoji(entry.emoji)}

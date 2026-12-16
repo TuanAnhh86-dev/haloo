@@ -218,7 +218,7 @@ export function SharedMediaGallery({
           aria-pressed={filter === "image"}
           className={`rounded-full px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
             filter === "image"
-              ? "bg-[var(--accent-strong)] text-white"
+              ? "bg-[var(--accent-strong)] text-[var(--accent-foreground)]"
               : "bg-[var(--surface-elevated)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
           }`}
           onClick={() => toggleFilter("image")}
@@ -230,7 +230,7 @@ export function SharedMediaGallery({
           aria-pressed={filter === "video"}
           className={`rounded-full px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
             filter === "video"
-              ? "bg-[var(--accent-strong)] text-white"
+              ? "bg-[var(--accent-strong)] text-[var(--accent-foreground)]"
               : "bg-[var(--surface-elevated)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
           }`}
           onClick={() => toggleFilter("video")}

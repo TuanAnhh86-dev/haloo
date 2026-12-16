@@ -234,7 +234,7 @@ export function AccountProfileDialog({
     : loadingLabel;
 
   return (
-    <div className="motion-overlay fixed inset-0 z-[100] flex items-center justify-center bg-black/65 p-2 sm:p-5" data-motion-closing={isClosing || undefined} onMouseDown={(event) => { if (event.target === event.currentTarget) closeWithAnimation(); }}>
+    <div className="motion-overlay fixed inset-0 z-[100] flex items-center justify-center bg-[var(--overlay-backdrop)] backdrop-blur-sm p-2 sm:p-5" data-motion-closing={isClosing || undefined} onMouseDown={(event) => { if (event.target === event.currentTarget) closeWithAnimation(); }}>
       {error || notice ? (
         <div className="pointer-events-none fixed left-1/2 top-4 z-[120] w-[min(32rem,calc(100vw-2rem))] -translate-x-1/2">
           <p aria-live="polite" className={`flex items-center gap-2 rounded-xl border px-4 py-3 text-sm shadow-2xl ${error ? "border-[var(--status-error)]/30 bg-[var(--surface-elevated)] text-[var(--status-error)]" : "border-[var(--status-success)]/30 bg-[var(--surface-elevated)] text-[var(--status-success)]"}`} role={error ? "alert" : "status"}>
@@ -288,7 +288,7 @@ export function AccountProfileDialog({
                     />
                     {nameError ? <p className="mt-1 text-xs text-[var(--status-error)]" id="profile-name-error" role="alert"><LocalizedText text={nameError} /></p> : null}
                   </div>
-                  <button className="min-h-10 self-start rounded-lg bg-[var(--accent-strong)] px-3 text-sm font-medium text-white disabled:opacity-50" disabled={busy || Boolean(nameError)} type="submit"><LocalizedText text={"Lưu tên"} /></button>
+                  <button className="min-h-10 self-start rounded-lg bg-[var(--accent-strong)] px-3 text-sm font-medium text-[var(--accent-foreground)] disabled:opacity-50" disabled={busy || Boolean(nameError)} type="submit"><LocalizedText text={"Lưu tên"} /></button>
                 </form>
               ) : null}
             </div>
@@ -298,7 +298,7 @@ export function AccountProfileDialog({
             <h3 className="mb-1 text-base font-semibold"><LocalizedText text={"Thông tin cá nhân"} /></h3>
             {isEditing ? (
               <form className="mt-4 space-y-4" noValidate onSubmit={(event) => void saveDetails(event)}>
-                <label className="block text-sm font-medium" htmlFor="profile-bio">Tiểu sử
+                <label className="block text-sm font-medium" htmlFor="profile-bio"><LocalizedText text={"Tiểu sử"} />
                   <textarea
                     aria-describedby={bioError ? "profile-bio-error" : undefined}
                     aria-invalid={Boolean(bioError)}
@@ -360,7 +360,7 @@ export function AccountProfileDialog({
 
                 <div className="flex justify-end gap-2 border-t border-[var(--border-subtle)] pt-4">
                   <button className="min-h-10 rounded-xl px-4 text-sm text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)]" onClick={() => setIsEditing(false)} type="button"><LocalizedText text={"Hủy"} /></button>
-                  <button className="min-h-10 rounded-xl bg-[var(--accent)] px-5 text-sm font-semibold text-white shadow-sm transition hover:opacity-90 disabled:opacity-50" disabled={busy || detailsHaveErrors} type="submit">{busy ? translateCurrentUiText("Đang lưu…") : translateCurrentUiText("Lưu thay đổi")}</button>
+                  <button className="min-h-10 rounded-xl bg-[var(--accent)] px-5 text-sm font-semibold text-[var(--accent-foreground)] shadow-sm transition hover:opacity-90 disabled:opacity-50" disabled={busy || detailsHaveErrors} type="submit">{busy ? translateCurrentUiText("Đang lưu…") : translateCurrentUiText("Lưu thay đổi")}</button>
                 </div>
               </form>
             ) : (

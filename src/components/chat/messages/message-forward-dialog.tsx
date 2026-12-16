@@ -46,7 +46,7 @@ export function MessageForwardDialog({
   }, [busy, closeWithAnimation]);
 
   return (
-    <div className="motion-overlay fixed inset-0 z-[60] grid place-items-center bg-black/75 p-4" data-motion-closing={isClosing || undefined} role="presentation" onMouseDown={(event) => {
+    <div className="motion-overlay fixed inset-0 z-[60] grid place-items-center bg-[var(--overlay-backdrop)] backdrop-blur-sm p-4" data-motion-closing={isClosing || undefined} role="presentation" onMouseDown={(event) => {
       if (event.target === event.currentTarget && !busy) closeWithAnimation();
     }}>
       <section aria-labelledby="forward-dialog-title" aria-modal="true" className="flex max-h-[min(42rem,90dvh)] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] shadow-xl" data-motion-closing={isClosing || undefined} role="dialog">
@@ -89,7 +89,7 @@ export function MessageForwardDialog({
                   aria-hidden="true"
                   className={`grid size-5 shrink-0 place-items-center rounded-full border transition-colors ${
                     checked
-                      ? "border-[var(--accent)] bg-[var(--accent)] text-white"
+                      ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-foreground)]"
                       : "border-[var(--border-subtle)] text-transparent"
                   }`}
                 >
@@ -102,7 +102,7 @@ export function MessageForwardDialog({
         {error ? <p className="px-5 pb-2 text-xs text-[var(--status-error)]" role="alert"><LocalizedText text={error ?? ""} /></p> : null}
         <footer className="flex justify-end gap-2 border-t border-[var(--border-subtle)] p-4">
           <button className="min-h-10 rounded-lg px-4 text-sm text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)]" disabled={busy} onClick={closeWithAnimation} type="button"><LocalizedText text={"Hủy"} /></button>
-          <button className="min-h-10 rounded-lg bg-[var(--accent-strong)] px-4 text-sm font-semibold text-white disabled:opacity-50" disabled={busy || selected.length === 0} onClick={() => onForward(selected)} type="button">{busy ? translateCurrentUiText("Đang chuyển tiếp…") : `${translateCurrentUiText("Chuyển tiếp")}${selected.length ? ` (${selected.length})` : ""}`}</button>
+          <button className="min-h-10 rounded-lg bg-[var(--accent-strong)] px-4 text-sm font-semibold text-[var(--accent-foreground)] disabled:opacity-50" disabled={busy || selected.length === 0} onClick={() => onForward(selected)} type="button">{busy ? translateCurrentUiText("Đang chuyển tiếp…") : `${translateCurrentUiText("Chuyển tiếp")}${selected.length ? ` (${selected.length})` : ""}`}</button>
         </footer>
       </section>
     </div>

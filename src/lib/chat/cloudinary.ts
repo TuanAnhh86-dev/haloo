@@ -150,7 +150,9 @@ async function fetchCloudinarySignature(
       typeof data?.error === "string" && data.error.trim()
         ? data.error.trim()
         : `Không lấy được chữ ký tải video (${response.status}).`;
-    console.error("[Haloo][Cloudinary] Signature request failed:", response.status, message);
+    if (process.env.NODE_ENV === "development") {
+      console.error("[Haloo][Cloudinary] Signature request failed:", response.status, message);
+    }
     throw new CloudinaryUploadError(message, response.status >= 500 || response.status === 429);
   }
 
@@ -293,7 +295,9 @@ function sendCloudinaryXhr({
         typeof cloudError?.message === "string" && cloudError.message.trim()
           ? cloudError.message.trim()
           : `Tải video lên Cloudinary thất bại (mã ${xhr.status}).`;
-      console.error("[Haloo][Cloudinary] Direct upload failed:", xhr.status, rawMessage);
+      if (process.env.NODE_ENV === "development") {
+        console.error("[Haloo][Cloudinary] Direct upload failed:", xhr.status, rawMessage);
+      }
       const retryable = xhr.status === 408 || xhr.status === 429 || xhr.status >= 500;
       fail(new CloudinaryUploadError(rawMessage, retryable));
     };

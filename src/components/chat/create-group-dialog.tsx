@@ -277,7 +277,7 @@ export function CreateGroupDialog({
 
   return (
     <div
-      className="motion-overlay fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-3 sm:p-5"
+      className="motion-overlay fixed inset-0 z-[100] flex items-center justify-center bg-[var(--overlay-backdrop)] backdrop-blur-sm p-3 sm:p-5"
       data-motion-closing={isClosing || undefined}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget && !isSubmitting) handleClose();
@@ -287,20 +287,20 @@ export function CreateGroupDialog({
       <section
         aria-labelledby="create-group-title"
         aria-modal="true"
-        className="flex max-h-[min(90dvh,680px)] w-full max-w-[460px] flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#242526] text-[#e4e6eb] shadow-2xl"
+        className="flex max-h-[min(90dvh,680px)] w-full max-w-[460px] flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--foreground)] shadow-[var(--shadow-card)]"
         data-motion-closing={isClosing || undefined}
         role="dialog"
       >
         {/* Header */}
-        <header className="flex h-14 shrink-0 items-center justify-between border-b border-white/10 px-5 sm:h-16">
+        <header className="flex h-14 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-5 sm:h-16">
           <h2
-            className="text-lg font-semibold tracking-tight text-white"
+            className="text-lg font-semibold tracking-tight text-[var(--foreground)]"
             id="create-group-title"
           >
             <LocalizedText text={"Tạo nhóm"} /></h2>
           <button
             aria-label={translateCurrentUiText("Đóng hộp thoại tạo nhóm")}
-            className="grid size-9 place-items-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+            className="grid size-9 place-items-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
             disabled={isSubmitting}
             onClick={handleClose}
             type="button"
@@ -311,7 +311,7 @@ export function CreateGroupDialog({
         </header>
 
         {/* Group Info: Avatar + Group Name */}
-        <div className="chat-group-name-field flex items-center gap-3.5 border-b border-white/10 px-5 py-4">
+        <div className="chat-group-name-field flex items-center gap-3.5 border-b border-[var(--border-subtle)] px-5 py-4">
           <input
             accept="image/jpeg,image/png,image/webp"
             className="sr-only"
@@ -321,7 +321,7 @@ export function CreateGroupDialog({
           />
           <button
             aria-label={translateCurrentUiText("Chọn ảnh đại diện cho nhóm")}
-            className="group relative grid size-12 shrink-0 place-items-center overflow-hidden rounded-full border border-white/15 bg-[#3a3b3c] text-white/80 transition-colors hover:bg-[#4e4f50] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+            className="group relative grid size-12 shrink-0 place-items-center overflow-hidden rounded-full border border-[var(--border-strong)] bg-[var(--surface-input)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
             onClick={() => fileInputRef.current?.click()}
             title={translateCurrentUiText("Đổi ảnh nhóm")}
             type="button"
@@ -334,7 +334,7 @@ export function CreateGroupDialog({
                 src={avatarPreviewUrl}
               />
             ) : (
-              <Icon className="size-5 text-white/70 group-hover:text-white" name="camera" />
+              <Icon className="size-5 text-[var(--text-secondary)] group-hover:text-[var(--foreground)]" name="camera" />
             )}
             {avatarPreviewUrl ? (
               <span className="absolute inset-0 grid place-items-center bg-black/40 opacity-0 transition-opacity group-hover:opacity-100">
@@ -345,7 +345,7 @@ export function CreateGroupDialog({
 
           <input
             aria-label={translateCurrentUiText("Tên nhóm")}
-            className="flex-1 bg-transparent text-[15px] text-white placeholder:text-white/45 outline-none"
+            className="flex-1 bg-transparent text-[15px] text-[var(--foreground)] placeholder:text-[var(--text-muted)] outline-none"
             maxLength={60}
             onChange={(event) => setGroupName(event.target.value)}
             placeholder={translateCurrentUiText("Nhập tên nhóm...")}
@@ -356,11 +356,11 @@ export function CreateGroupDialog({
 
         {/* Search Input */}
         <div className="px-5 py-3">
-          <label className="flex h-10 items-center gap-2.5 rounded-full bg-[#3a3b3c] px-3.5 text-white/60 transition-colors focus-within:ring-1 focus-within:ring-[var(--text-muted)]">
-            <Icon className="size-4 shrink-0 text-white/60" name="search" />
+          <label className="flex h-10 items-center gap-2.5 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-input)] px-3.5 text-[var(--text-secondary)] transition-colors focus-within:ring-1 focus-within:ring-[var(--focus-ring)]">
+            <Icon className="size-4 shrink-0 text-[var(--text-muted)]" name="search" />
             <input
               aria-label={translateCurrentUiText("Tìm kiếm người dùng")}
-              className="min-w-0 flex-1 bg-transparent text-sm text-white placeholder:text-white/50 outline-none"
+              className="min-w-0 flex-1 bg-transparent text-sm text-[var(--foreground)] placeholder:text-[var(--text-muted)] outline-none"
               onChange={(event) => setSearchQuery(event.target.value)}
               placeholder={translateCurrentUiText("Tìm theo tên hoặc username")}
               type="text"
@@ -369,7 +369,7 @@ export function CreateGroupDialog({
             {searchQuery ? (
               <button
                 aria-label={translateCurrentUiText("Xóa tìm kiếm")}
-                className="grid size-5 place-items-center rounded-full text-xs text-white/60 hover:text-white"
+                className="grid size-5 place-items-center rounded-full text-xs text-[var(--text-muted)] hover:text-[var(--foreground)]"
                 onClick={() => setSearchQuery("")}
                 type="button"
               >
@@ -383,7 +383,7 @@ export function CreateGroupDialog({
           {/* Section: Trò chuyện gần đây */}
           {filteredRecentContacts.length > 0 ? (
             <div className="mb-2">
-              <h3 className="px-3 pb-1 pt-2 text-sm font-semibold text-white/90">
+              <h3 className="px-3 pb-1 pt-2 text-sm font-semibold text-[var(--foreground)]">
                 <LocalizedText text={"Trò chuyện gần đây"} /></h3>
               <div className="space-y-0.5">
                 {filteredRecentContacts.map((contact) => {
@@ -391,7 +391,7 @@ export function CreateGroupDialog({
                   return (
                     <div
                       key={`recent:${contact.id}`}
-                      className="flex items-center gap-3.5 rounded-xl px-3 py-2 transition-colors hover:bg-white/5 cursor-pointer select-none"
+                      className="flex items-center gap-3.5 rounded-xl px-3 py-2 transition-colors hover:bg-[var(--surface-hover)] cursor-pointer select-none"
                       onClick={() => toggleUserSelection(contact.id)}
                       role="checkbox"
                       aria-checked={isSelected}
@@ -407,13 +407,13 @@ export function CreateGroupDialog({
                         aria-hidden="true"
                         className={`grid size-5 shrink-0 place-items-center rounded-full border transition-all ${
                           isSelected
-                            ? "border-[#0866ff] bg-[#0866ff] text-white"
-                            : "border-white/30 bg-transparent"
+                            ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-foreground)]"
+                            : "border-[var(--border-strong)] bg-transparent"
                         }`}
                       >
                         {isSelected ? (
                           <svg
-                            className="size-3 text-white"
+                            className="size-3 text-current"
                             fill="none"
                             stroke="currentColor"
                             strokeLinecap="round"
@@ -429,7 +429,7 @@ export function CreateGroupDialog({
                         className="size-10 text-xs"
                         profile={contact}
                       />
-                      <span className="min-w-0 flex-1 truncate text-[15px] font-medium text-white">
+                      <span className="min-w-0 flex-1 truncate text-[15px] font-medium text-[var(--foreground)]">
                         {contact.display_name}
                       </span>
                     </div>
@@ -442,7 +442,7 @@ export function CreateGroupDialog({
           {/* Section: Other contacts grouped alphabetically */}
           {groupedOtherContacts.map(([letter, contacts]) => (
             <div key={`letter:${letter}`} className="mb-2">
-              <h3 className="px-3 pb-1 pt-2 text-xs font-bold uppercase tracking-wider text-white/60">
+              <h3 className="px-3 pb-1 pt-2 text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
                 {letter}
               </h3>
               <div className="space-y-0.5">
@@ -451,7 +451,7 @@ export function CreateGroupDialog({
                   return (
                     <div
                       key={`other:${contact.id}`}
-                      className="flex items-center gap-3.5 rounded-xl px-3 py-2 transition-colors hover:bg-white/5 cursor-pointer select-none"
+                      className="flex items-center gap-3.5 rounded-xl px-3 py-2 transition-colors hover:bg-[var(--surface-hover)] cursor-pointer select-none"
                       onClick={() => toggleUserSelection(contact.id)}
                       role="checkbox"
                       aria-checked={isSelected}
@@ -467,13 +467,13 @@ export function CreateGroupDialog({
                         aria-hidden="true"
                         className={`grid size-5 shrink-0 place-items-center rounded-full border transition-all ${
                           isSelected
-                            ? "border-[#0866ff] bg-[#0866ff] text-white"
-                            : "border-white/30 bg-transparent"
+                            ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-foreground)]"
+                            : "border-[var(--border-strong)] bg-transparent"
                         }`}
                       >
                         {isSelected ? (
                           <svg
-                            className="size-3 text-white"
+                            className="size-3 text-current"
                             fill="none"
                             stroke="currentColor"
                             strokeLinecap="round"
@@ -489,7 +489,7 @@ export function CreateGroupDialog({
                         className="size-10 text-xs"
                         profile={contact}
                       />
-                      <span className="min-w-0 flex-1 truncate text-[15px] font-medium text-white">
+                      <span className="min-w-0 flex-1 truncate text-[15px] font-medium text-[var(--foreground)]">
                         {contact.display_name}
                       </span>
                     </div>
@@ -518,24 +518,24 @@ export function CreateGroupDialog({
         ) : null}
 
         {/* Footer */}
-        <footer className="flex items-center justify-end gap-3 border-t border-white/10 bg-[#242526] px-5 py-3.5">
+        <footer className="flex items-center justify-end gap-3 border-t border-[var(--border-subtle)] bg-[var(--surface-panel)] px-5 py-3.5">
           <button
-            className="min-h-10 rounded-lg bg-[#3a3b3c] px-5 text-sm font-medium text-white transition-colors hover:bg-[#4e4f50] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+            className="min-h-10 rounded-xl bg-[var(--surface-input)] px-5 text-sm font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
             disabled={isSubmitting}
             onClick={handleClose}
             type="button"
           >
-            Hủy
+            <LocalizedText text={"Hủy"} />
           </button>
           <button
-            className="inline-flex min-h-10 items-center justify-center rounded-lg bg-[#0866ff] px-6 text-sm font-semibold text-white transition-colors hover:bg-[#0052cc] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex min-h-10 items-center justify-center rounded-xl bg-[var(--accent)] px-6 text-sm font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-not-allowed disabled:opacity-50"
             disabled={!canSubmit}
             onClick={() => void handleCreateGroup()}
             type="button"
           >
             {isSubmitting
               ? translateCurrentUiText("Đang tạo…")
-              : `Tạo nhóm${selectedUserIds.length > 0 ? ` (${selectedUserIds.length})` : ""}`}
+              : `${translateCurrentUiText("Tạo nhóm")}${selectedUserIds.length > 0 ? ` (${selectedUserIds.length})` : ""}`}
           </button>
         </footer>
       </section>

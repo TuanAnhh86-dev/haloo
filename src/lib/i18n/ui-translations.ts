@@ -825,6 +825,33 @@ const englishUiText: Record<string, string> = {
   "Đang mở ở khung chính": "Currently open in main view",
   "Quay lại cuộc trò chuyện đang mở": "Return to active conversation",
   "Không thể nhắn tin cho cuộc trò chuyện này.": "Messaging is unavailable in this conversation.",
+  "Hộp thư tĩnh lặng. Trò chuyện rõ ràng.": "A quieter inbox. A clearer conversation.",
+  "Giấy ấm": "Warm Paper",
+  "Mặc định · Nhẹ mắt & tĩnh lặng": "Default · Soft paper & quiet neutral",
+  "Sổ chấm bi": "Dot Notebook",
+  "Ngà sáng · Xanh mực trầm": "Bright ivory · Muted slate ink",
+  "Nhật ký kẻ ngang": "Lined Journal",
+  "Giấy kem · Đất nung ấm": "Cream journal · Warm terracotta",
+  "Matcha & Đào": "Matcha & Peach",
+  "Lá xanh dịu · Đào san hô": "Soft matcha · Warm coral peach",
+  "Espresso tối": "Cozy Espresso",
+  "Tối ấm · Nâu rang êm dịu": "Warm dark · Roasted espresso & amber",
+  "Rừng đêm": "Midnight Forest",
+  "Tối sâu · Rêu trầm thư thái": "Deep dark · Moss & soft sand",
+  "Nền trơn": "Plain",
+  "Sạch sẽ, tối giản": "Clean & uncluttered",
+  "Chấm bi": "Dot Grid",
+  "Trang vở dot-grid nhẹ": "Subtle notebook dots",
+  "Kẻ ngang": "Lined",
+  "Dòng kẻ sổ tay dịu mắt": "Soft horizontal ruling lines",
+  "Hạt giấy": "Paper Grain",
+  "Vân giấy mịn tự nhiên": "Delicate tactile paper texture",
+  "Chủ đề mặc định theo bảng màu đang dùng": "Matches your active color theme",
+  "Đang gửi": "Sending",
+  "ảnh": "photos",
+  "Màn hình": "Screen",
+  "Đã gửi lời mời kết bạn.": "Friend request sent.",
+  "Bỏ chặn": "Unblock",
 };
 
 export function translateUiText(text: string, language: UiLanguage) {
@@ -837,6 +864,24 @@ export function translateUiText(text: string, language: UiLanguage) {
   const key = text.trim();
   const bioLimit = /^Tiểu sử không được vượt quá (\d+) ký tự\.$/.exec(key);
   if (bioLimit) return `${leading}Bio must be ${bioLimit[1]} characters or fewer.${trailing}`;
+  const sendingBatch = /^Đang gửi (\d+) tin nhắn…$/.exec(key);
+  if (sendingBatch) {
+    const count = Number(sendingBatch[1]);
+    return `${leading}Sending ${count} ${count === 1 ? "message" : "messages"}…${trailing}`;
+  }
+  const blockedNotice = /^Bạn đã chặn (.+)\. Bạn không thể nhắn tin hoặc gọi điện cho người này\.$/.exec(key);
+  if (blockedNotice) {
+    return `${leading}You blocked ${blockedNotice[1]}. You can't message or call this person.${trailing}`;
+  }
+  const retryUploadMatch = /^Thử lại tải (.+)$/.exec(key);
+  if (retryUploadMatch) return `${leading}Retry uploading ${retryUploadMatch[1]}${trailing}`;
+  const downloadMatch = /^Tải xuống (.+)$/.exec(key);
+  if (downloadMatch) return `${leading}Download ${downloadMatch[1]}${trailing}`;
+  const viewerMatch = /^Trình xem (ảnh|video): (.+)$/.exec(key);
+  if (viewerMatch) {
+    const kindLabel = viewerMatch[1] === "video" ? "Video viewer" : "Photo viewer";
+    return `${leading}${kindLabel}: ${viewerMatch[2]}${trailing}`;
+  }
   if (language === "en" && key.startsWith("Micrô và loa được kết nối: ")) {
     return `Microphone and speakers connected: ${key.slice("Micrô và loa được kết nối: ".length)}${trailing}`;
   }

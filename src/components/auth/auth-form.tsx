@@ -141,7 +141,7 @@ export function AuthForm({
 
       if (isSignup) {
         const currentSession = addAccount ? (await supabase.auth.getSession()).data.session : null;
-        if (currentSession) rememberAuthSession(currentSession);
+        if (currentSession) await rememberAuthSession(currentSession);
         const normalizedEmail = email.trim();
         const { data, error: signUpError } = await supabase.auth.signUp({
           email: normalizedEmail,
@@ -160,7 +160,7 @@ export function AuthForm({
         rememberSignupEmail(normalizedEmail);
 
         if (data.session) {
-          rememberAuthSession(data.session);
+          await rememberAuthSession(data.session);
           if (addAccount) {
             if (currentSession) {
               const { error: restoreError } = await supabase.auth.setSession({
@@ -192,7 +192,7 @@ export function AuthForm({
         if (signInError) throw signInError;
 
         const { data: signedInSession } = await supabase.auth.getSession();
-        if (signedInSession.session) rememberAuthSession(signedInSession.session);
+        if (signedInSession.session) await rememberAuthSession(signedInSession.session);
 
         router.replace("/");
         router.refresh();
@@ -205,15 +205,20 @@ export function AuthForm({
   }
 
   return (
-    <main className={`flex items-center justify-center ${isLogin ? "min-h-dvh w-full px-4 py-4" : "flex-1 px-6 py-16"}`}>
-      <section className={`motion-auth-panel motion-card w-full max-w-md rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-8 sm:p-10 ${isLogin ? "login-auth-panel" : ""}`}>
-        <Link aria-label="Haloo - trang chủ" className="inline-block" href="/">
-          <BrandMark className="mb-2 size-[72px] object-contain" />
-        </Link>
-        <h1 className="mt-1 text-2xl font-semibold tracking-tight text-[var(--foreground)]">
+    <main className={`chat-canvas-surface flex items-center justify-center ${isLogin ? "min-h-dvh w-full px-4 py-6" : "flex-1 px-6 py-16"}`}>
+      <section className={`motion-auth-panel motion-card w-full max-w-md rounded-3xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-8 shadow-[var(--shadow-soft)] sm:p-10 ${isLogin ? "login-auth-panel" : ""}`}>
+        <div className="flex items-center gap-3.5">
+          <Link aria-label="Haloo - trang chủ" className="inline-block shrink-0" href="/">
+            <BrandMark className="size-14" />
+          </Link>
+          <span className="text-xs font-medium tracking-wide text-[var(--text-muted)]">
+            <LocalizedText text={"Hộp thư tĩnh lặng. Trò chuyện rõ ràng."} />
+          </span>
+        </div>
+        <h1 className="font-editorial mt-5 text-[1.75rem] font-semibold tracking-tight text-[var(--foreground)]">
           {isSignup ? translateCurrentUiText("Tạo tài khoản") : addAccount ? translateCurrentUiText("Thêm tài khoản") : translateCurrentUiText("Đăng nhập")}
         </h1>
-        <p className="mt-2 text-sm leading-6 text-[var(--text-secondary)]">
+        <p className="mt-1.5 text-sm leading-6 text-[var(--text-secondary)]">
           {isSignup
             ? translateCurrentUiText("Dùng email và mật khẩu để đăng ký.")
             : addAccount
@@ -282,7 +287,7 @@ export function AuthForm({
           ) : null}
 
           <button
-            className="inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-[var(--accent)] px-5 font-medium text-[#101010] transition hover:brightness-110 disabled:cursor-wait disabled:opacity-60"
+            className="inline-flex min-h-11 w-full items-center justify-center rounded-xl bg-[var(--message-outgoing)] px-5 font-medium text-[var(--bubble-sent-text)] transition hover:brightness-110 disabled:cursor-wait disabled:opacity-60"
             disabled={isSubmitting}
             type="submit"
           >

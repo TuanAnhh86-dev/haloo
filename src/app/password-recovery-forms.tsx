@@ -24,13 +24,18 @@ function FormFrame({
   children: ReactNode;
 }) {
   return (
-    <main className="flex flex-1 items-center justify-center px-6 py-16">
-      <section className="motion-auth-panel motion-card w-full max-w-md rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-8 sm:p-10">
-        <Link aria-label="Haloo - trang chủ" className="inline-block" href="/">
-          <BrandMark className="mb-2 size-[72px] object-contain" />
-        </Link>
-        <h1 className="mt-1 text-2xl font-semibold tracking-tight text-[var(--foreground)]">{title}</h1>
-        <p className="mt-2 text-sm leading-6 text-[var(--text-secondary)]">{description}</p>
+    <main className="chat-canvas-surface flex flex-1 items-center justify-center px-6 py-16">
+      <section className="motion-auth-panel motion-card w-full max-w-md rounded-3xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-8 shadow-[var(--shadow-soft)] sm:p-10">
+        <div className="flex items-center gap-3.5">
+          <Link aria-label="Haloo - trang chủ" className="inline-block shrink-0" href="/">
+            <BrandMark className="size-14" />
+          </Link>
+          <span className="text-xs font-medium tracking-wide text-[var(--text-muted)]">
+            <LocalizedText text={"Hộp thư tĩnh lặng. Trò chuyện rõ ràng."} />
+          </span>
+        </div>
+        <h1 className="font-editorial mt-5 text-[1.75rem] font-semibold tracking-tight text-[var(--foreground)]">{title}</h1>
+        <p className="mt-1.5 text-sm leading-6 text-[var(--text-secondary)]">{description}</p>
         {children}
       </section>
     </main>
@@ -107,7 +112,7 @@ export function PasswordResetRequestForm({
           </p>
         ) : null}
         <button
-          className="inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-[var(--accent)] px-5 font-medium text-[#101010] transition hover:brightness-110 disabled:cursor-wait disabled:opacity-60"
+          className="inline-flex min-h-11 w-full items-center justify-center rounded-xl bg-[var(--message-outgoing)] px-5 font-medium text-[var(--bubble-sent-text)] transition hover:brightness-110 disabled:cursor-wait disabled:opacity-60"
           disabled={isSubmitting}
           type="submit"
         >
@@ -252,7 +257,7 @@ export function NewPasswordForm() {
             />
           </label>
           <button
-          className="inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-[var(--accent)] px-5 font-medium text-[#101010] transition hover:brightness-110 disabled:cursor-wait disabled:opacity-60"
+            className="inline-flex min-h-11 w-full items-center justify-center rounded-xl bg-[var(--message-outgoing)] px-5 font-medium text-[var(--bubble-sent-text)] transition hover:brightness-110 disabled:cursor-wait disabled:opacity-60"
             disabled={isSubmitting}
             type="submit"
           >

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { describeSupabaseError } from "@/lib/chat/chat-utils";
 import { createClient } from "@/lib/supabase/client";
 import type { UserPresence } from "@/lib/chat/presence";
@@ -54,15 +54,25 @@ export function useOnlinePresence(
   const [lastSeenLoadedKey, setLastSeenLoadedKey] = useState("");
   const isLastSeenLoaded = Boolean(userId) && lastSeenLoadedKey === observedUserIdsKey;
 
+  const observedUserIdsKeyRef = useRef(observedUserIdsKey);
+  const observedIdSetRef = useRef(new Set(observedUserIdsKey.split(",").filter(Boolean)));
+  const syncObservedPeersRef = useRef<((ids: string[], key: string) => void) | null>(null);
+
+  useEffect(() => {
+    observedUserIdsKeyRef.current = observedUserIdsKey;
+    const ids = observedUserIdsKey.split(",").filter(Boolean);
+    observedIdSetRef.current = new Set(ids);
+    syncObservedPeersRef.current?.(ids, observedUserIdsKey);
+  }, [observedUserIdsKey]);
+
   useEffect(() => {
     if (!client || !userId) return;
 
     const activeClient = client;
     const activeUserId = userId;
-    const userIds = observedUserIdsKey.split(",").filter(Boolean);
-    const observedIdSet = new Set(userIds);
     const visibilityById = new Map<string, boolean>();
     const visibilityUpdatesSeen = new Set<string>();
+    const fetchedPeerIds = new Set<string>();
     const sessionId = crypto.randomUUID();
 
     if (!showOwnActivityStatus) {
@@ -70,8 +80,8 @@ export function useOnlinePresence(
         setConnection({ userId: null, status: "idle", error: null });
         setOnlineUsers({});
         setLastSeenMap({});
-        setPresenceSyncedKey(observedUserIdsKey);
-        setLastSeenLoadedKey(observedUserIdsKey);
+        setPresenceSyncedKey(observedUserIdsKeyRef.current);
+        setLastSeenLoadedKey(observedUserIdsKeyRef.current);
       });
       return;
     }
@@ -84,7 +94,21 @@ export function useOnlinePresence(
     let isVisible = typeof document !== "undefined" ? document.visibilityState === "visible" : true;
 
     const presenceChannels = new Map<string, ReturnType<typeof activeClient.channel>>();
-    let synchronizedChannelCount = 0;
+    const subscribedSubjects = new Set<string>();
+    const channelCleanupChains = new Map<string, Promise<unknown>>();
+
+    function markSyncedIfReady() {
+      const currentIds = observedIdSetRef.current;
+      let expectedSubscribed = 1; // activeUserId is always subscribed
+      for (const peerId of currentIds) {
+        if (peerId !== activeUserId && visibilityById.get(peerId) === true) {
+          expectedSubscribed += 1;
+        }
+      }
+      if (subscribedSubjects.size >= expectedSubscribed) {
+        setPresenceSyncedKey(observedUserIdsKeyRef.current);
+      }
+    }
 
     function clearCachedPresence(subjectUserId: string) {
       setOnlineUsers((current) => {
@@ -101,21 +125,13 @@ export function useOnlinePresence(
       });
     }
 
-    function updateActivityVisibility(subjectUserId: string, isVisibleFlag: boolean) {
-      const previous = visibilityById.get(subjectUserId);
-      visibilityById.set(subjectUserId, isVisibleFlag);
-      visibilityUpdatesSeen.add(subjectUserId);
-      setActivityStatusVisibility((current) => current[subjectUserId] === isVisibleFlag
-        ? current
-        : { ...current, [subjectUserId]: isVisibleFlag });
-      if (!isVisibleFlag) {
-        clearCachedPresence(subjectUserId);
-        return;
-      }
-      if (previous === false && subjectUserId !== activeUserId) {
-        void subscribeSubjectPresence(subjectUserId);
-        void fetchDatabasePresenceForUser(subjectUserId);
-      }
+    function unsubscribeSubjectPresence(subjectUserId: string) {
+      subscribedSubjects.delete(subjectUserId);
+      const existing = presenceChannels.get(subjectUserId);
+      if (!existing) return;
+      presenceChannels.delete(subjectUserId);
+      const removal = Promise.resolve(activeClient.removeChannel(existing)).catch(() => {});
+      channelCleanupChains.set(subjectUserId, removal);
     }
 
     function canShowActivity(subjectUserId: string) {
@@ -151,57 +167,50 @@ export function useOnlinePresence(
       }
     }
 
-    function subscribeSubjectPresence(subjectUserId: string) {
-      const existing = presenceChannels.get(subjectUserId);
-      if (existing) {
-        presenceChannels.delete(subjectUserId);
-        void activeClient.removeChannel(existing);
+    const fetchDatabasePresenceForUser = async (targetUserId: string) => {
+      try {
+        const { data, error } = await activeClient
+          .from("user_presence")
+          .select("user_id, last_seen")
+          .eq("user_id", targetUserId)
+          .maybeSingle();
+
+        if (active && !error && data && typeof data.last_seen === "string") {
+          const rowLastSeen = data.last_seen;
+          setLastSeenMap((prev) => (prev[targetUserId] === rowLastSeen ? prev : { ...prev, [targetUserId]: rowLastSeen }));
+        }
+      } catch {
+        // Fallback to memory
       }
+    };
 
-      const presenceChannel = activeClient.channel(`${PRESENCE_TOPIC_PREFIX}${subjectUserId}`, {
-        config: { presence: { key: subjectUserId } },
-      });
+    function subscribeSubjectPresence(subjectUserId: string) {
+      if (!active || presenceChannels.has(subjectUserId)) return;
+      if (subjectUserId !== activeUserId && !canShowActivity(subjectUserId)) return;
 
-      const syncTopicState = () => {
-        if (!active) return;
-        const presences = Object.values(presenceChannel.presenceState<TrackedPresence>()).flat();
-        const entry = presences.find((presence) => presence.user_id === subjectUserId);
-        if (!canShowActivity(subjectUserId)) {
-          clearCachedPresence(subjectUserId);
+      const startSubscription = async () => {
+        const pendingRemoval = channelCleanupChains.get(subjectUserId);
+        if (pendingRemoval) {
+          await pendingRemoval;
+        }
+        if (!active || presenceChannels.has(subjectUserId)) return;
+        if (subjectUserId !== activeUserId && (!observedIdSetRef.current.has(subjectUserId) || !canShowActivity(subjectUserId))) {
           return;
         }
-        if (entry) {
-          const resolvedStatus = entry.status === "away" ? "away" : "online";
-          setOnlineUsers((current) =>
-            current[subjectUserId] === resolvedStatus
-              ? current
-              : { ...current, [subjectUserId]: resolvedStatus },
-          );
-          if (entry.online_at) {
-            setLastSeenMap((current) => {
-              const prev = current[subjectUserId];
-              if (prev && Date.parse(prev) >= Date.parse(entry.online_at)) return current;
-              return { ...current, [subjectUserId]: entry.online_at };
-            });
-          }
-        } else {
-          setOnlineUsers((current) => {
-            if (!current[subjectUserId]) return current;
-            const next = { ...current };
-            delete next[subjectUserId];
-            return next;
-          });
-        }
-      };
 
-      presenceChannel
-        .on("presence", { event: "sync" }, syncTopicState)
-        .on("presence", { event: "join" }, ({ newPresences }) => {
+        const presenceChannel = activeClient.channel(`${PRESENCE_TOPIC_PREFIX}${subjectUserId}`, {
+          config: { presence: { key: subjectUserId } },
+        });
+
+        const syncTopicState = () => {
           if (!active) return;
-          const entry = (newPresences as unknown as TrackedPresence[])?.find(
-            (presence) => presence.user_id === subjectUserId,
-          );
-          if (entry && canShowActivity(subjectUserId)) {
+          const presences = Object.values(presenceChannel.presenceState<TrackedPresence>()).flat();
+          const entry = presences.find((presence) => presence.user_id === subjectUserId);
+          if (!canShowActivity(subjectUserId)) {
+            clearCachedPresence(subjectUserId);
+            return;
+          }
+          if (entry) {
             const resolvedStatus = entry.status === "away" ? "away" : "online";
             setOnlineUsers((current) =>
               current[subjectUserId] === resolvedStatus
@@ -215,65 +224,203 @@ export function useOnlinePresence(
                 return { ...current, [subjectUserId]: entry.online_at };
               });
             }
+          } else {
+            setOnlineUsers((current) => {
+              if (!current[subjectUserId]) return current;
+              const next = { ...current };
+              delete next[subjectUserId];
+              return next;
+            });
           }
-        })
-        .on("presence", { event: "leave" }, () => {
-          if (!active) return;
-          if (!canShowActivity(subjectUserId)) {
-            clearCachedPresence(subjectUserId);
-            return;
-          }
-          // Verify no other tab/device session for this user remains connected in presence state.
-          const remainingEntries = Object.values(
-            presenceChannel.presenceState<TrackedPresence>(),
-          )
-            .flat()
-            .filter((item) => item.user_id === subjectUserId);
-          if (remainingEntries.length > 0) {
-            const latestStatus = remainingEntries.some((item) => item.status === "online")
-              ? "online"
-              : "away";
-            setOnlineUsers((current) =>
-              current[subjectUserId] === latestStatus
-                ? current
-                : { ...current, [subjectUserId]: latestStatus },
+        };
+
+        presenceChannel
+          .on("presence", { event: "sync" }, syncTopicState)
+          .on("presence", { event: "join" }, ({ newPresences }) => {
+            if (!active) return;
+            const entry = (newPresences as unknown as TrackedPresence[])?.find(
+              (presence) => presence.user_id === subjectUserId,
             );
-            return;
-          }
-          setOnlineUsers((current) => {
-            if (!current[subjectUserId]) return current;
-            const next = { ...current };
-            delete next[subjectUserId];
-            return next;
+            if (entry && canShowActivity(subjectUserId)) {
+              const resolvedStatus = entry.status === "away" ? "away" : "online";
+              setOnlineUsers((current) =>
+                current[subjectUserId] === resolvedStatus
+                  ? current
+                  : { ...current, [subjectUserId]: resolvedStatus },
+              );
+              if (entry.online_at) {
+                setLastSeenMap((current) => {
+                  const prev = current[subjectUserId];
+                  if (prev && Date.parse(prev) >= Date.parse(entry.online_at)) return current;
+                  return { ...current, [subjectUserId]: entry.online_at };
+                });
+              }
+            }
+          })
+          .on("presence", { event: "leave" }, () => {
+            if (!active) return;
+            if (!canShowActivity(subjectUserId)) {
+              clearCachedPresence(subjectUserId);
+              return;
+            }
+            // Verify no other tab/device session for this user remains connected in presence state.
+            const remainingEntries = Object.values(
+              presenceChannel.presenceState<TrackedPresence>(),
+            )
+              .flat()
+              .filter((item) => item.user_id === subjectUserId);
+            if (remainingEntries.length > 0) {
+              const latestStatus = remainingEntries.some((item) => item.status === "online")
+                ? "online"
+                : "away";
+              setOnlineUsers((current) =>
+                current[subjectUserId] === latestStatus
+                  ? current
+                  : { ...current, [subjectUserId]: latestStatus },
+              );
+              return;
+            }
+            setOnlineUsers((current) => {
+              if (!current[subjectUserId]) return current;
+              const next = { ...current };
+              delete next[subjectUserId];
+              return next;
+            });
+            setLastSeenMap((current) => ({ ...current, [subjectUserId]: new Date().toISOString() }));
           });
-          setLastSeenMap((current) => ({ ...current, [subjectUserId]: new Date().toISOString() }));
+
+        presenceChannels.set(subjectUserId, presenceChannel);
+        presenceChannel.subscribe((status, error) => {
+          if (!active) return;
+          if (status === "SUBSCRIBED") {
+            subscribedSubjects.add(subjectUserId);
+            markSyncedIfReady();
+            syncTopicState();
+            if (subjectUserId === activeUserId) {
+              setConnection({ userId: activeUserId, status: "connected", error: null });
+              void trackCurrentPresence(currentStatus);
+              void sendDatabaseHeartbeat();
+            }
+          } else if (subjectUserId === activeUserId && (status === "CHANNEL_ERROR" || status === "TIMED_OUT")) {
+            setConnection({
+              userId: activeUserId,
+              status: "connecting",
+              error: describeSupabaseError(error),
+            });
+          }
         });
+      };
 
-      presenceChannels.set(subjectUserId, presenceChannel);
-      presenceChannel.subscribe((status, error) => {
-        if (!active) return;
-        if (status === "SUBSCRIBED") {
-          synchronizedChannelCount += 1;
-          if (synchronizedChannelCount >= userIds.length) setPresenceSyncedKey(observedUserIdsKey);
-          syncTopicState();
-          if (subjectUserId === activeUserId) {
-            setConnection({ userId: activeUserId, status: "connected", error: null });
-            void trackCurrentPresence("online");
-            void sendDatabaseHeartbeat();
-          }
-        } else if (subjectUserId === activeUserId && (status === "CHANNEL_ERROR" || status === "TIMED_OUT")) {
-          setConnection({
-            userId: activeUserId,
-            status: "connecting",
-            error: describeSupabaseError(error),
-          });
+      void startSubscription();
+    }
+
+    function updateActivityVisibility(subjectUserId: string, isVisibleFlag: boolean) {
+      visibilityById.set(subjectUserId, isVisibleFlag);
+      visibilityUpdatesSeen.add(subjectUserId);
+      setActivityStatusVisibility((current) => current[subjectUserId] === isVisibleFlag
+        ? current
+        : { ...current, [subjectUserId]: isVisibleFlag });
+      if (!isVisibleFlag) {
+        clearCachedPresence(subjectUserId);
+        if (subjectUserId !== activeUserId) {
+          unsubscribeSubjectPresence(subjectUserId);
         }
-      });
+        markSyncedIfReady();
+        return;
+      }
+      if (subjectUserId !== activeUserId && observedIdSetRef.current.has(subjectUserId)) {
+        if (!presenceChannels.has(subjectUserId)) {
+          subscribeSubjectPresence(subjectUserId);
+        }
+        void fetchDatabasePresenceForUser(subjectUserId);
+      }
     }
 
-    for (const subjectUserId of userIds) {
-      subscribeSubjectPresence(subjectUserId);
-    }
+    const fetchDatabasePresence = async (targetIds: string[], snapshotKey: string) => {
+      if (targetIds.length === 0) {
+        if (active) setLastSeenLoadedKey(snapshotKey);
+        return;
+      }
+      try {
+        const { data, error } = await activeClient
+          .from("user_presence")
+          .select("user_id, last_seen")
+          .in("user_id", targetIds);
+
+        if (active && !error && data) {
+          const map: Record<string, string> = {};
+          for (const row of data as LastSeenRow[]) {
+            if (row.user_id && row.last_seen && visibilityById.get(row.user_id) !== false) {
+              map[row.user_id] = row.last_seen;
+            }
+          }
+          setLastSeenMap((prev) => ({ ...prev, ...map }));
+          setLastSeenLoadedKey(snapshotKey);
+        }
+      } catch {
+        // Fallback to memory
+      }
+    };
+
+    const syncObservedPeers = (userIds: string[], key: string) => {
+      if (!active) return;
+      const nextSet = new Set(userIds);
+
+      // Tear down channels for peers no longer observed
+      for (const subjectUserId of [...presenceChannels.keys()]) {
+        if (subjectUserId !== activeUserId && !nextSet.has(subjectUserId)) {
+          unsubscribeSubjectPresence(subjectUserId);
+        }
+      }
+
+      const newIdsToQuery = userIds.filter((id) => !fetchedPeerIds.has(id));
+      for (const id of newIdsToQuery) fetchedPeerIds.add(id);
+
+      // Re-subscribe any observed peers already known to allow visibility
+      for (const subjectUserId of userIds) {
+        if (subjectUserId !== activeUserId && visibilityById.get(subjectUserId) === true && !presenceChannels.has(subjectUserId)) {
+          subscribeSubjectPresence(subjectUserId);
+        }
+      }
+
+      if (newIdsToQuery.length === 0) {
+        markSyncedIfReady();
+        setLastSeenLoadedKey(key);
+        return;
+      }
+
+      void (async () => {
+        const { data, error } = await activeClient
+          .from("profiles")
+          .select("id, show_activity_status")
+          .in("id", newIdsToQuery);
+        if (!active) return;
+        if (!error && data) {
+          for (const row of data as Array<{ id: string; show_activity_status?: boolean }>) {
+            if (!visibilityUpdatesSeen.has(row.id)) {
+              updateActivityVisibility(row.id, row.show_activity_status !== false);
+            }
+          }
+        } else {
+          const legacyProfiles = await activeClient.from("profiles").select("id").in("id", newIdsToQuery);
+          if (!active || legacyProfiles.error || !legacyProfiles.data) return;
+          for (const row of legacyProfiles.data as Array<{ id: string }>) {
+            if (!visibilityUpdatesSeen.has(row.id)) {
+              updateActivityVisibility(row.id, true);
+            }
+          }
+        }
+        await fetchDatabasePresence(newIdsToQuery, key);
+        markSyncedIfReady();
+      })();
+    };
+
+    syncObservedPeersRef.current = syncObservedPeers;
+
+    // 1. Subscribe own presence channel immediately & sync initial peers
+    subscribeSubjectPresence(activeUserId);
+    const initialIds = observedUserIdsKeyRef.current.split(",").filter(Boolean);
+    syncObservedPeers(initialIds, observedUserIdsKeyRef.current);
 
     const visibilityChannel = activeClient
       .channel(`presence-visibility:${activeUserId}`)
@@ -283,31 +430,12 @@ export function useOnlinePresence(
         (payload) => {
           if (!active) return;
           const row = payload.new as Record<string, unknown>;
-          if (typeof row.id === "string" && observedIdSet.has(row.id) && typeof row.show_activity_status === "boolean") {
+          if (typeof row.id === "string" && observedIdSetRef.current.has(row.id) && typeof row.show_activity_status === "boolean") {
             updateActivityVisibility(row.id, row.show_activity_status);
           }
         },
       )
       .subscribe();
-
-    void (async () => {
-      const { data, error } = await activeClient
-        .from("profiles")
-        .select("id, show_activity_status")
-        .in("id", userIds);
-      if (!active) return;
-      if (!error && data) {
-        for (const row of data as Array<{ id: string; show_activity_status?: boolean }>) {
-          if (!visibilityUpdatesSeen.has(row.id)) updateActivityVisibility(row.id, row.show_activity_status !== false);
-        }
-        return;
-      }
-      const legacyProfiles = await activeClient.from("profiles").select("id").in("id", userIds);
-      if (!active || legacyProfiles.error || !legacyProfiles.data) return;
-      for (const row of legacyProfiles.data as Array<{ id: string }>) {
-        if (!visibilityUpdatesSeen.has(row.id)) updateActivityVisibility(row.id, true);
-      }
-    })();
 
     const parsePresenceState = () => {
       if (!active) return;
@@ -329,52 +457,10 @@ export function useOnlinePresence(
         }
         return next ?? current;
       });
-      if (synchronizedChannelCount >= userIds.length) setPresenceSyncedKey(observedUserIdsKey);
+      markSyncedIfReady();
     };
 
-    // 2. Fetch and listen to database user_presence table for accurate last_seen
-    const fetchDatabasePresenceForUser = async (targetUserId: string) => {
-      try {
-        const { data, error } = await activeClient
-          .from("user_presence")
-          .select("user_id, last_seen")
-          .eq("user_id", targetUserId)
-          .maybeSingle();
-
-        if (active && !error && data && typeof data.last_seen === "string") {
-          const rowLastSeen = data.last_seen;
-          setLastSeenMap((prev) => (prev[targetUserId] === rowLastSeen ? prev : { ...prev, [targetUserId]: rowLastSeen }));
-        }
-      } catch {
-        // Fallback to memory
-      }
-    };
-
-    const fetchDatabasePresence = async () => {
-      try {
-        const { data, error } = await activeClient
-          .from("user_presence")
-          .select("user_id, last_seen")
-          .in("user_id", userIds);
-
-        if (active && !error && data) {
-          const map: Record<string, string> = {};
-          for (const row of data as LastSeenRow[]) {
-            if (row.user_id && row.last_seen && visibilityById.get(row.user_id) !== false) {
-              map[row.user_id] = row.last_seen;
-            }
-          }
-          setLastSeenMap((prev) => ({ ...prev, ...map }));
-          setLastSeenLoadedKey(observedUserIdsKey);
-        }
-      } catch {
-        // Fallback to memory
-      }
-    };
-
-    void fetchDatabasePresence();
-
-    // 3. Realtime postgres changes subscription on user_presence table
+    // 2. Realtime postgres changes subscription on user_presence table
     const dbPresenceChannel = activeClient
       .channel(`user-presence:table-sync:${activeUserId}`)
       .on(
@@ -383,7 +469,7 @@ export function useOnlinePresence(
         (payload) => {
           if (!active || payload.eventType === "DELETE") return;
           const row = payload.new as Partial<LastSeenRow>;
-          if (row?.user_id && observedIdSet.has(row.user_id) && row.last_seen) {
+          if (row?.user_id && observedIdSetRef.current.has(row.user_id) && row.last_seen && visibilityById.get(row.user_id) !== false) {
             const updatedUserId = row.user_id;
             const updatedLastSeen = row.last_seen;
             setLastSeenMap((prev) =>
@@ -396,8 +482,9 @@ export function useOnlinePresence(
       )
       .subscribe();
 
-    // 4. Activity & Visibility handlers
+    // 3. Activity & Visibility handlers
     const updateActivityStatus = () => {
+      if (!active) return;
       const now = Date.now();
       const isAway = now - lastActivityAt >= AWAY_AFTER_MS;
       const nextStatus = isAway ? "away" : "online";
@@ -432,17 +519,19 @@ export function useOnlinePresence(
       isVisible = document.visibilityState === "visible";
       if (isVisible) {
         lastActivityAt = Date.now();
-        currentStatus = "online";
+        updateActivityStatus();
         void trackCurrentPresence("online");
         void sendDatabaseHeartbeat();
-        void fetchDatabasePresence();
+        void fetchDatabasePresence([...observedIdSetRef.current], observedUserIdsKeyRef.current);
         parsePresenceState();
       } else {
         updateActivityStatus();
       }
     };
 
-    // Heartbeat schedule
+    // Start the initial idle-away timer immediately on mount
+    updateActivityStatus();
+
     heartbeatTimer = window.setInterval(() => {
       if (isVisible) {
         void trackCurrentPresence(currentStatus);
@@ -458,6 +547,7 @@ export function useOnlinePresence(
 
     return () => {
       active = false;
+      syncObservedPeersRef.current = null;
       if (heartbeatTimer !== null) window.clearInterval(heartbeatTimer);
       if (awayTimer !== null) window.clearTimeout(awayTimer);
 
@@ -479,10 +569,11 @@ export function useOnlinePresence(
       for (const channel of presenceChannels.values()) {
         void activeClient.removeChannel(channel);
       }
+      presenceChannels.clear();
       void activeClient.removeChannel(visibilityChannel);
-      activeClient.removeChannel(dbPresenceChannel);
+      void activeClient.removeChannel(dbPresenceChannel);
     };
-  }, [client, observedUserIdsKey, showOwnActivityStatus, userId]);
+  }, [client, showOwnActivityStatus, userId]);
 
   // Combine live WebSocket presence and database last_seen
   const observedUserIdSet = useMemo(
@@ -515,11 +606,11 @@ export function useOnlinePresence(
       };
     }
 
-    // 3. Ensure active user is marked online if connected & sharing activity status
-    if (userId && connection.userId === userId && connection.status === "connected") {
+    // 3. Default active user to online only when connected without an explicit online/recent status
+    if (userId && connection.userId === userId && connection.status === "connected" && !result[userId]) {
       result[userId] = {
         status: "online",
-        lastSeen: result[userId]?.lastSeen ?? null,
+        lastSeen: null,
       };
     }
 
@@ -529,7 +620,5 @@ export function useOnlinePresence(
   return {
     presenceByUserId,
     presenceSynced: isPresenceSynced || isLastSeenLoaded,
-    presenceConnectionStatus: connection.status,
-    presenceError: connection.error,
   };
 }

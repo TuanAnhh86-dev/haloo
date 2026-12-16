@@ -21,6 +21,7 @@ export type ConversationPin = {
 export async function loadMessageInteractions(
   client: SupabaseBrowserClient,
   conversationId: string,
+  clearedAt: string | null = null,
 ) {
   const [reactionResult, pinResult] = await Promise.all([
     client
@@ -33,6 +34,20 @@ export async function loadMessageInteractions(
       .eq("conversation_id", conversationId)
       .order("created_at", { ascending: false }),
   ]);
+  const clearedTs = clearedAt ? Date.parse(clearedAt) : Number.NaN;
+  const rawPins = ((pinResult.data ?? []) as unknown as Array<Omit<ConversationPin, "message"> & {
+    message?: ConversationPin["message"] | NonNullable<ConversationPin["message"]>[] | null;
+  }>).map((pin) => ({
+    ...pin,
+    message: Array.isArray(pin.message) ? pin.message[0] ?? null : pin.message,
+  }));
+  const visiblePins = Number.isFinite(clearedTs)
+    ? rawPins.filter((pin) => {
+        const referenceIso = pin.message?.created_at ?? pin.created_at;
+        const referenceTs = Date.parse(referenceIso);
+        return !Number.isFinite(referenceTs) || referenceTs > clearedTs;
+      })
+    : rawPins;
   return {
     reactions: ((reactionResult.data ?? []) as unknown as Array<Omit<MessageReaction, "profile"> & {
       profile?: { display_name: string; avatar_url: string | null } | { display_name: string; avatar_url: string | null }[] | null;
@@ -40,12 +55,7 @@ export async function loadMessageInteractions(
       ...reaction,
       profile: Array.isArray(reaction.profile) ? reaction.profile[0] ?? null : reaction.profile,
     })),
-    pins: ((pinResult.data ?? []) as unknown as Array<Omit<ConversationPin, "message"> & {
-      message?: ConversationPin["message"] | NonNullable<ConversationPin["message"]>[] | null;
-    }>).map((pin) => ({
-      ...pin,
-      message: Array.isArray(pin.message) ? pin.message[0] ?? null : pin.message,
-    })),
+    pins: visiblePins,
     error: reactionResult.error ?? pinResult.error,
   };
 }

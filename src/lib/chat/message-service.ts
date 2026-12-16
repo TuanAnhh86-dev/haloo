@@ -111,6 +111,10 @@ export async function attachMessageFiles(
     loadHiddenAttachmentIds(),
   ]);
 
+  if (hiddenResult.error) {
+    throw hiddenResult.error;
+  }
+
   const hiddenIds = new Set((hiddenResult.data ?? []).map((row) => row.message_id as string));
   const visibleMessages = messages.filter((message) => !hiddenIds.has(message.id));
 
@@ -163,11 +167,20 @@ export async function fetchRecentMessages(
     error = fallback.error;
   }
   const messages = error ? [] : sortMessages(normalizeMessageRows(data as unknown[] | null));
+  let attachedMessages: ChatMessage[] = [];
+  let finalError: unknown = error;
+  if (!finalError) {
+    try {
+      attachedMessages = await attachMessageFiles(supabase, conversationId, messages, userId);
+    } catch (attachError) {
+      finalError = attachError;
+    }
+  }
 
   return {
-    messages: error ? [] : await attachMessageFiles(supabase, conversationId, messages, userId),
-    hasMore: !error && (data ?? []).length === MESSAGE_PAGE_SIZE,
-    error,
+    messages: finalError ? [] : attachedMessages,
+    hasMore: !finalError && (data ?? []).length === MESSAGE_PAGE_SIZE,
+    error: finalError,
   };
 }
 
@@ -207,11 +220,20 @@ export async function fetchOlderMessages(
     error = fallback.error;
   }
   const messages = error ? [] : sortMessages(normalizeMessageRows(data as unknown[] | null));
+  let attachedMessages: ChatMessage[] = [];
+  let finalError: unknown = error;
+  if (!finalError) {
+    try {
+      attachedMessages = await attachMessageFiles(supabase, conversationId, messages, userId);
+    } catch (attachError) {
+      finalError = attachError;
+    }
+  }
 
   return {
-    messages: error ? [] : await attachMessageFiles(supabase, conversationId, messages, userId),
-    hasMore: !error && (data ?? []).length === MESSAGE_PAGE_SIZE,
-    error,
+    messages: finalError ? [] : attachedMessages,
+    hasMore: !finalError && (data ?? []).length === MESSAGE_PAGE_SIZE,
+    error: finalError,
   };
 }
 
@@ -259,9 +281,17 @@ export async function fetchMessagesAfter(
     nextCursor = page[page.length - 1];
   }
 
+  let attachedMessages: ChatMessage[] = [];
+  let finalError: unknown = null;
+  try {
+    attachedMessages = await attachMessageFiles(supabase, conversationId, messages, userId);
+  } catch (attachError) {
+    finalError = attachError;
+  }
+
   return {
-    messages: await attachMessageFiles(supabase, conversationId, messages, userId),
-    error: null,
+    messages: finalError ? [] : attachedMessages,
+    error: finalError,
   };
 }
 
@@ -299,20 +329,37 @@ export async function fetchDeliveredMessageIds(
   };
 }
 
+const READ_MARKER_USER_CACHE_TTL_MS = 5_000;
+const verifiedReadMarkerUserCache = new WeakMap<
+  SupabaseBrowserClient,
+  { userId: string; expiresAt: number }
+>();
+
 async function getAuthenticatedReadMarkerUserId(
   supabase: SupabaseBrowserClient,
   expectedUserId: string,
 ) {
+  const cached = verifiedReadMarkerUserCache.get(supabase);
+  if (cached && cached.userId === expectedUserId && cached.expiresAt > Date.now()) {
+    return cached.userId;
+  }
   const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
   let user = sessionData.session?.user ?? null;
   if (!user && !sessionError) {
     const { data: authData } = await supabase.auth.getUser();
     user = authData.user ?? null;
   }
-  if (!user) return null;
+  if (!user) {
+    verifiedReadMarkerUserCache.delete(supabase);
+    return null;
+  }
   if (user.id !== expectedUserId && process.env.NODE_ENV === "development") {
     console.warn("[chat] read marker used the current Supabase user instead of stale chat state");
   }
+  verifiedReadMarkerUserCache.set(supabase, {
+    userId: user.id,
+    expiresAt: Date.now() + READ_MARKER_USER_CACHE_TTL_MS,
+  });
   return user.id;
 }
 
@@ -433,17 +480,8 @@ export async function markMessagesDelivered(
   conversationId: string,
   currentUserId: string,
 ) {
-  const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
-  let user = sessionData.session?.user ?? null;
-  if (!user && !sessionError) {
-    const { data: authData } = await supabase.auth.getUser();
-    user = authData.user ?? null;
-  }
-  if (!user) return;
-  const authenticatedUserId = user.id;
-  if (authenticatedUserId !== currentUserId && process.env.NODE_ENV === "development") {
-    console.warn("[chat] delivery receipt used the current Supabase user instead of stale chat state");
-  }
+  const authenticatedUserId = await getAuthenticatedReadMarkerUserId(supabase, currentUserId);
+  if (!authenticatedUserId) return;
 
   const messageIds = messages
     .filter((message) =>

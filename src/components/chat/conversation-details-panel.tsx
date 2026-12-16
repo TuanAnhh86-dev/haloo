@@ -872,7 +872,7 @@ export function ConversationDetailsPanel({
                   <LocalizedText text={"Xin chào!"} /></span>
               </div>
               <div className="flex justify-end">
-                <span className="max-w-[78%] rounded-2xl rounded-br-sm bg-[var(--message-outgoing)] px-2.5 py-1.5 text-xs font-medium text-white">
+                <span className="max-w-[78%] rounded-2xl rounded-br-sm bg-[var(--message-outgoing)] px-2.5 py-1.5 text-xs font-medium text-[var(--bubble-sent-text)]">
                   <LocalizedText text={"Chủ đề "} />{activeTheme.label}
                 </span>
               </div>
@@ -936,7 +936,7 @@ export function ConversationDetailsPanel({
     <>
       <button
         aria-label={translateCurrentUiText("Đóng bảng thông tin đoạn chat")}
-        className="absolute inset-0 z-40 bg-black/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)] xl:hidden"
+        className="absolute inset-0 z-40 bg-[var(--overlay-backdrop)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)] xl:hidden"
         onClick={onClose}
         type="button"
       />
@@ -1065,7 +1065,7 @@ export function ConversationDetailsPanel({
                     </p>
                     <div className="mt-2 flex items-center gap-2">
                       <button
-                        className="min-h-8 flex-1 rounded-lg bg-[var(--accent)] px-3 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
+                        className="min-h-8 flex-1 rounded-lg bg-[var(--accent)] px-3 text-xs font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
                         disabled={isSavingFriendAction || !onRespondFriendRequest}
                         onClick={() => {
                           if (!onRespondFriendRequest || !friendRelationship.record || isSavingFriendAction) return;
@@ -1387,15 +1387,15 @@ export function ConversationDetailsPanel({
                       />
                       <div className="mt-2 flex items-center justify-end gap-2">
                         <button
-                          className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-white/10 hover:text-[var(--foreground)]"
+                          className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
                           disabled={isSavingName}
                           onClick={() => setIsEditingName(false)}
                           type="button"
                         >
-                          Hủy
+                          <LocalizedText text={"Hủy"} />
                         </button>
                         <button
-                          className="rounded-lg bg-[var(--accent-strong)] px-3 py-1.5 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50"
+                          className="rounded-lg bg-[var(--accent-strong)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-foreground)] hover:brightness-110 disabled:opacity-50"
                           disabled={isGroupDissolved || isSavingName || !isGroupAdmin || draftName.trim() === (conversation.title ?? "")}
                           onClick={() => void saveName()}
                           type="button"
@@ -1497,7 +1497,7 @@ export function ConversationDetailsPanel({
                           </button>
                         ) : null}
                         <button
-                          className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-white/10 hover:text-[var(--foreground)]"
+                          className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
                           disabled={isSavingName}
                           onClick={() => setIsEditingName(false)}
                           type="button"
@@ -1505,7 +1505,7 @@ export function ConversationDetailsPanel({
                           <LocalizedText text={"Hủy"} />
                         </button>
                         <button
-                          className="rounded-lg bg-[var(--accent-strong)] px-3 py-1.5 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50"
+                          className="rounded-lg bg-[var(--accent-strong)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-foreground)] hover:brightness-110 disabled:opacity-50"
                           disabled={isSavingName || draftName.trim() === (preferences.nickname ?? "")}
                           onClick={() => void saveName()}
                           type="button"
@@ -1732,7 +1732,7 @@ export function ConversationDetailsPanel({
 
         {isMuteModalOpen ? (
           <div
-            className="fixed inset-0 z-[110] flex items-center justify-center bg-black/65 p-4"
+            className="fixed inset-0 z-[110] flex items-center justify-center bg-[var(--overlay-backdrop)] backdrop-blur-sm p-4"
             onMouseDown={(event) => {
               if (event.target === event.currentTarget && !isSavingMute) {
                 setIsMuteModalOpen(false);
@@ -1785,7 +1785,7 @@ export function ConversationDetailsPanel({
                   Hủy
                 </button>
                 <button
-                  className="min-h-10 rounded-xl bg-[var(--accent-strong)] px-4 text-sm font-semibold text-white transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-55"
+                  className="min-h-10 rounded-xl bg-[var(--accent-strong)] px-4 text-sm font-semibold text-[var(--accent-foreground)] transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-55"
                   disabled={isSavingMute}
                   onClick={() => void handleConfirmMute()}
                   type="button"
@@ -1799,7 +1799,7 @@ export function ConversationDetailsPanel({
 
         {pendingConfirmAction ? (
           <div
-            className="fixed inset-0 z-[110] flex items-center justify-center bg-black/65 p-4"
+            className="fixed inset-0 z-[110] flex items-center justify-center bg-[var(--overlay-backdrop)] backdrop-blur-sm p-4"
             onMouseDown={(event) => {
               if (event.target === event.currentTarget && !isSubmittingConfirmAction) {
                 setPendingConfirmAction(null);
@@ -1870,10 +1870,10 @@ export function ConversationDetailsPanel({
                   }}
                   type="button"
                 >
-                  Hủy
+                  <LocalizedText text={"Hủy"} />
                 </button>
                 <button
-                  className="min-h-10 rounded-xl bg-[var(--status-error)] px-4 text-sm font-semibold text-white transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-55"
+                  className="min-h-10 rounded-xl bg-[var(--status-error-solid)] px-4 text-sm font-semibold text-[var(--status-error-solid-fg)] transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-55"
                   disabled={isSubmittingConfirmAction}
                   onClick={() => void handleConfirmAction()}
                   type="button"
