@@ -8,6 +8,14 @@ export type WebPushPayload =
       senderName: string;
       senderAvatar?: string | null;
       body: string;
+      isMessageRequest?: boolean;
+    }
+  | {
+      type: "friend-request" | "friend-accepted";
+      senderName: string;
+      senderAvatar?: string | null;
+      body: string;
+      senderId?: string;
     }
   | {
       type: "call-invite";
@@ -61,6 +69,7 @@ type PushTargetRow = {
   p256dh: string;
   auth: string;
   show_message_preview?: boolean | null;
+  is_message_request?: boolean | null;
 };
 
 export async function dispatchConversationWebPush({
@@ -100,10 +109,16 @@ export async function dispatchConversationWebPush({
 
   await Promise.allSettled(
     targets.map(async (target) => {
-      const recipientPayload =
-        !isCall && payload.type === "message" && target.show_message_preview === false
-          ? { ...payload, body: "Tin nhắn mới" }
-          : payload;
+      let recipientPayload = payload;
+      if (!isCall && payload.type === "message") {
+        const isReq = Boolean(target.is_message_request);
+        const maskedBody = isReq ? "Tin nhắn chờ mới" : "Tin nhắn mới";
+        recipientPayload = {
+          ...payload,
+          ...(isReq ? { isMessageRequest: true } : {}),
+          ...(target.show_message_preview === false ? { body: maskedBody } : {}),
+        };
+      }
       try {
         await sendNotification(
           {
@@ -117,6 +132,67 @@ export async function dispatchConversationWebPush({
           {
             TTL: ttl,
             urgency,
+          },
+        );
+        sent += 1;
+      } catch (err: unknown) {
+        failed += 1;
+        const statusCode =
+          err && typeof err === "object" && "statusCode" in err
+            ? Number((err as { statusCode?: unknown }).statusCode)
+            : 0;
+        if (statusCode === 404 || statusCode === 410) {
+          await supabase.rpc("prune_expired_push_subscription", {
+            p_endpoint: target.endpoint,
+          });
+        }
+      }
+    }),
+  );
+
+  return { sent, failed };
+}
+
+export async function dispatchFriendWebPush({
+  supabase,
+  targetUserId,
+  payload,
+}: {
+  supabase: SupabaseClient;
+  targetUserId: string;
+  payload: Extract<WebPushPayload, { type: "friend-request" | "friend-accepted" }>;
+}): Promise<{ sent: number; failed: number }> {
+  if (!ensureVapidConfigured()) {
+    return { sent: 0, failed: 0 };
+  }
+
+  const { data, error } = await supabase.rpc("get_friend_push_targets", {
+    p_target_user_id: targetUserId,
+  });
+
+  if (error || !Array.isArray(data) || data.length === 0) {
+    return { sent: 0, failed: 0 };
+  }
+
+  const targets = data as PushTargetRow[];
+  let sent = 0;
+  let failed = 0;
+
+  await Promise.allSettled(
+    targets.map(async (target) => {
+      try {
+        await sendNotification(
+          {
+            endpoint: target.endpoint,
+            keys: {
+              p256dh: target.p256dh,
+              auth: target.auth,
+            },
+          },
+          JSON.stringify(payload),
+          {
+            TTL: 86400,
+            urgency: "normal",
           },
         );
         sent += 1;

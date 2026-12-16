@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -11,6 +10,7 @@ import type {
   PointerEvent as ReactPointerEvent,
 } from "react";
 import { useChatController, type IncomingMessageNotification } from "@/hooks/chat/use-chat-controller";
+import { FriendRequestsPanel } from "@/components/chat/friend-requests-panel";
 import { isConversationMuted, playMessageNotificationChime } from "@/lib/chat/mute-and-notification";
 import { createClient } from "@/lib/supabase/client";
 import { startHalooCall, type CallMedia } from "@/lib/chat/call-launcher";
@@ -32,13 +32,12 @@ import { useOptionalHalooCall } from "@/lib/call/call-context";
 import { formatCallTimer } from "@/lib/call/call-summary";
 import { ConversationCall } from "@/components/chat/conversation-call";
 import { ConversationDetailsPanel } from "@/components/chat/conversation-details-panel";
-import { BrandMark } from "@/components/brand/brand-mark";
 import { AccountMenu } from "@/components/account/account-menu";
 import { useOnlinePresence } from "@/hooks/chat/use-online-presence";
 import { useAppSettings } from "@/hooks/use-app-settings";
 import { PresenceLabel } from "@/components/chat/shared/presence-label";
 import { formatPresenceLabel, getPresenceForUser, isPresenceVisibleStatus } from "@/lib/chat/presence";
-import type { ChatAttachment, ChatMessage, Conversation, ConversationPreferences, UserProfile } from "@/types/chat";
+import type { ChatAttachment, ChatMessage, Conversation, ConversationPreferences, UserNotificationRecord, UserProfile } from "@/types/chat";
 import type { UserPresence } from "@/lib/chat/presence";
 import {
   GROUP_DISSOLVED_MESSAGE_BODY,
@@ -188,12 +187,13 @@ function MessageTimelineMarker({ label }: { label: string }) {
   );
 }
 
-const ConversationListItem = memo(function ConversationListItem({
+  const ConversationListItem = memo(function ConversationListItem({
   conversation,
   active,
   displayName,
   avatarUrl,
   previewText,
+  statusTag,
   isOwnLastMessage,
   hasUnreadMessage,
   unreadMessageCount,
@@ -207,6 +207,7 @@ const ConversationListItem = memo(function ConversationListItem({
   displayName: string;
   avatarUrl: string | null;
   previewText: string;
+  statusTag?: string | null;
   isOwnLastMessage: boolean;
   hasUnreadMessage: boolean;
   unreadMessageCount: number;
@@ -266,6 +267,11 @@ const ConversationListItem = memo(function ConversationListItem({
             <OpenMojiText text={previewText} />
           </span>
           {hasDraft ? <span className="shrink-0 text-[11px] font-medium text-red-400"><LocalizedText text={"Chưa gửi"} /></span> : null}
+          {!hasDraft && statusTag ? (
+            <span className="shrink-0 rounded-full bg-[var(--surface-elevated)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
+              <LocalizedText text={statusTag} />
+            </span>
+          ) : null}
         </span>
         <span className="flex min-h-5 items-center justify-end gap-2">
           {isMuted ? (
@@ -290,6 +296,7 @@ const ConversationListItem = memo(function ConversationListItem({
   previous.displayName === next.displayName &&
   previous.avatarUrl === next.avatarUrl &&
   previous.previewText === next.previewText &&
+  previous.statusTag === next.statusTag &&
   previous.isOwnLastMessage === next.isOwnLastMessage &&
   previous.hasUnreadMessage === next.hasUnreadMessage &&
   previous.unreadMessageCount === next.unreadMessageCount &&
@@ -391,6 +398,12 @@ export function ChatHome() {
   const [isForwardingMessage, setIsForwardingMessage] = useState(false);
   const [forwardError, setForwardError] = useState<string | null>(null);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [activeNavView, setActiveNavView] = useState<"chats" | "requests" | "archived" | "friends">("chats");
+  const [isBusyFriendHeaderAction, setIsBusyFriendHeaderAction] = useState(false);
+  const [isBusyRequestBannerAction, setIsBusyRequestBannerAction] = useState(false);
+  const [isBusyArchiveBannerAction, setIsBusyArchiveBannerAction] = useState(false);
+  const [incomingUserToast, setIncomingUserToast] = useState<UserNotificationRecord | null>(null);
+  const incomingUserToastTimerRef = useRef<number | null>(null);
   const [sidebarWidth, setSidebarWidth] = useState<number | null>(null);
   const [hasRestoredSidebarWidth, setHasRestoredSidebarWidth] = useState(false);
   const [isResizingSidebar, setIsResizingSidebar] = useState(false);
@@ -448,6 +461,7 @@ export function ChatHome() {
   const [incomingToast, setIncomingToast] = useState<IncomingMessageNotification | null>(null);
   const incomingToastTimerRef = useRef<number | null>(null);
   const openConversationFromNotifRef = useRef<(conversationId: string) => void>(() => {});
+  const setIsThreadOpenFromNotifRef = useRef<(open: boolean) => void>(() => {});
   const [muteExpiryNow, setMuteExpiryNow] = useState(0);
   const [isUnblockingActivePeer, setIsUnblockingActivePeer] = useState(false);
 
@@ -510,6 +524,75 @@ export function ChatHome() {
     }
   }, [appSettings.browserNotificationsEnabled, appSettings.messageSoundEnabled, appSettings.showMessagePreview]);
 
+  const handleIncomingUserNotification = useCallback((notification: UserNotificationRecord) => {
+    if (!appSettings.friendRequestNotificationsEnabled) return;
+    if (appSettings.messageSoundEnabled) playMessageNotificationChime();
+
+    setIncomingUserToast(notification);
+    if (incomingUserToastTimerRef.current !== null) {
+      window.clearTimeout(incomingUserToastTimerRef.current);
+    }
+    incomingUserToastTimerRef.current = window.setTimeout(() => {
+      setIncomingUserToast(null);
+    }, 5500);
+
+    if (
+      appSettings.browserNotificationsEnabled &&
+      typeof document !== "undefined" &&
+      document.hidden &&
+      "Notification" in window &&
+      Notification.permission === "granted"
+    ) {
+      const actorName = notification.actor?.display_name ?? translateCurrentUiText("Người dùng Haloo");
+      const title =
+        notification.kind === "friend_accepted"
+          ? `${actorName} ${translateCurrentUiText("đã chấp nhận lời mời kết bạn")}`
+          : `${actorName} ${translateCurrentUiText("đã gửi lời mời kết bạn")}`;
+      const body = notification.body?.trim() || undefined;
+      const openFriends = () => {
+        window.focus();
+        setActiveNavView("friends");
+        setIsSidebarCollapsed(false);
+        setIsThreadOpenFromNotifRef.current(false);
+      };
+      void (async () => {
+        if ("serviceWorker" in navigator) {
+          try {
+            const registration = await navigator.serviceWorker.getRegistration();
+            if (registration) {
+              await registration.showNotification(title, {
+                body,
+                icon: notification.actor?.avatar_url ?? undefined,
+                tag: `haloo-friend-${notification.id}`,
+                data: { url: "/?openFriendRequests=1" },
+              });
+              return;
+            }
+          } catch {
+            // Fall back below.
+          }
+        }
+        try {
+          const browserNotif = new Notification(title, {
+            body,
+            icon: notification.actor?.avatar_url ?? undefined,
+            tag: `haloo-friend-${notification.id}`,
+          });
+          browserNotif.onclick = () => {
+            openFriends();
+            browserNotif.close();
+          };
+        } catch {
+          // Ignore blocked browser notifications.
+        }
+      })();
+    }
+  }, [
+    appSettings.browserNotificationsEnabled,
+    appSettings.friendRequestNotificationsEnabled,
+    appSettings.messageSoundEnabled,
+  ]);
+
   const {
     currentUserId, currentProfile, isLoadingProfile, conversations, isLoadingConversations,
     conversationListError, activeId, isThreadOpen, messages, activeMessageActionsId,
@@ -538,7 +621,13 @@ export function ChatHome() {
     saveSelectedFolders, recallSelectedMessages, deleteSelectedMessages,
     deleteGroup, leaveGroup,
     activeBlockStatus, setConversationMute, clearConversation, blockUser, unblockUser,
-  } = useChatController({ onIncomingMessageNotification: handleIncomingMessageNotification });
+    friendships, friendProfilesById, isLoadingFriendships,
+    activeFriendRelationship, sendFriendRequest, respondFriendRequest, cancelFriendRequest,
+    unfriendUser, acceptRequestConversation, setConversationArchive, markNotificationsReadByKind,
+  } = useChatController({
+    onIncomingMessageNotification: handleIncomingMessageNotification,
+    onIncomingUserNotification: handleIncomingUserNotification,
+  });
 
   const callContext = useOptionalHalooCall();
   const syncChatCallState = callContext?.syncChatCallState;
@@ -621,7 +710,8 @@ export function ChatHome() {
 
   useEffect(() => {
     openConversationFromNotifRef.current = openConversation;
-  }, [openConversation]);
+    setIsThreadOpenFromNotifRef.current = setIsThreadOpen;
+  }, [openConversation, setIsThreadOpen]);
 
   useEffect(() => {
     const openFromNotification = (conversationId: unknown) => {
@@ -631,8 +721,16 @@ export function ChatHome() {
     };
     const handleServiceWorkerMessage = (event: MessageEvent<unknown>) => {
       if (!event.data || typeof event.data !== "object") return;
-      const message = event.data as { type?: unknown; conversationId?: unknown };
-      if (message.type === "haloo:open-conversation") openFromNotification(message.conversationId);
+      const message = event.data as { type?: unknown; conversationId?: unknown; box?: unknown };
+      if (message.type === "haloo:open-conversation") {
+        if (message.box === "requests") setActiveNavView("requests");
+        openFromNotification(message.conversationId);
+      } else if (message.type === "haloo:open-friend-requests") {
+        setActiveNavView("friends");
+        setIsSidebarCollapsed(false);
+        setIsThreadOpen(false);
+        void markNotificationsReadByKind(["friend_request", "friend_accepted"]);
+      }
     };
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.addEventListener("message", handleServiceWorkerMessage);
@@ -640,9 +738,24 @@ export function ChatHome() {
 
     const url = new URL(window.location.href);
     const requestedConversationId = url.searchParams.get("openConversation");
+    const requestedBox = url.searchParams.get("box");
+    const openFriendRequests = url.searchParams.get("openFriendRequests");
     if (requestedConversationId) {
+      if (requestedBox === "requests") {
+        window.requestAnimationFrame(() => setActiveNavView("requests"));
+      }
       openFromNotification(requestedConversationId);
       url.searchParams.delete("openConversation");
+      url.searchParams.delete("box");
+      window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+    } else if (openFriendRequests === "1") {
+      window.requestAnimationFrame(() => {
+        setActiveNavView("friends");
+        setIsSidebarCollapsed(false);
+        setIsThreadOpen(false);
+      });
+      void markNotificationsReadByKind(["friend_request", "friend_accepted"]);
+      url.searchParams.delete("openFriendRequests");
       window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
     }
     return () => {
@@ -650,12 +763,15 @@ export function ChatHome() {
         navigator.serviceWorker.removeEventListener("message", handleServiceWorkerMessage);
       }
     };
-  }, []);
+  }, [markNotificationsReadByKind, setIsThreadOpen]);
 
   useEffect(() => {
     return () => {
       if (incomingToastTimerRef.current !== null) {
         window.clearTimeout(incomingToastTimerRef.current);
+      }
+      if (incomingUserToastTimerRef.current !== null) {
+        window.clearTimeout(incomingUserToastTimerRef.current);
       }
     };
   }, []);
@@ -909,9 +1025,106 @@ export function ChatHome() {
     }
     return map;
   }, [activeConversationView]);
+  const acceptedFriendIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (!currentUserId) return ids;
+    for (const friendship of friendships) {
+      if (friendship.status !== "accepted") continue;
+      ids.add(friendship.requester_id === currentUserId ? friendship.addressee_id : friendship.requester_id);
+    }
+    return ids;
+  }, [currentUserId, friendships]);
+
+  const incomingFriendRequestCount = useMemo(() => {
+    if (!currentUserId) return 0;
+    return friendships.filter(
+      (item) => item.status === "pending" && item.addressee_id === currentUserId,
+    ).length;
+  }, [currentUserId, friendships]);
+
+  const {
+    chatConversations,
+    requestConversations,
+    archivedConversations,
+    unreadChatCount,
+    unreadRequestCount,
+  } = useMemo(() => {
+    const chats: Conversation[] = [];
+    const requests: Conversation[] = [];
+    const archived: Conversation[] = [];
+    let unreadChats = 0;
+    let unreadRequests = 0;
+
+    for (const conversation of conversations) {
+      const isUnread = Boolean(
+        conversation.hasUnreadMessage || (conversation.unreadMessageCount ?? 0) > 0,
+      );
+      if (conversation.archivedAt) {
+        archived.push(conversation);
+        continue;
+      }
+      const isIncomingReq =
+        conversation.kind === "direct" &&
+        conversation.inbox_status === "request" &&
+        Boolean(conversation.request_initiator_id) &&
+        conversation.request_initiator_id !== currentUserId &&
+        !acceptedFriendIds.has(conversation.participant.id);
+      if (isIncomingReq) {
+        requests.push(conversation);
+        if (isUnread) unreadRequests += 1;
+      } else {
+        chats.push(conversation);
+        if (isUnread) unreadChats += 1;
+      }
+    }
+
+    return {
+      chatConversations: chats,
+      requestConversations: requests,
+      archivedConversations: archived,
+      unreadChatCount: unreadChats,
+      unreadRequestCount: unreadRequests,
+    };
+  }, [acceptedFriendIds, conversations, currentUserId]);
+
+  const visibleSidebarConversations = useMemo(() => {
+    if (activeNavView === "requests") return requestConversations;
+    if (activeNavView === "archived") return archivedConversations;
+    return chatConversations;
+  }, [activeNavView, archivedConversations, chatConversations, requestConversations]);
+
+  const isDirectConversation = activeConversationView?.kind === "direct";
+  const activePeerIsFriend = activeFriendRelationship.state === "friends";
+  const isActiveConversationRequest = Boolean(
+    isDirectConversation &&
+      activeConversationView?.inbox_status === "request" &&
+      !activePeerIsFriend,
+  );
+  const isIncomingRequest = Boolean(
+    isActiveConversationRequest &&
+      activeConversationView?.request_initiator_id &&
+      activeConversationView.request_initiator_id !== currentUserId,
+  );
+  const isOutgoingRequest = Boolean(isActiveConversationRequest && !isIncomingRequest);
+  const activeRequestMessageCount = activeConversationView?.request_message_count ?? 0;
+  const isStrangerMessageLimitReached = isOutgoingRequest && activeRequestMessageCount >= 3;
+  const canCallActiveConversation = Boolean(
+    activeConversationView &&
+      currentUserId &&
+      !activeConversationView.dissolved_at &&
+      activeBlockStatus === "none" &&
+      (!isDirectConversation || (activePeerIsFriend && !isActiveConversationRequest)),
+  );
+
   const handleCallBack = useCallback(
     (media: CallMedia) => {
       if (!activeConversationView || !currentUserId) return;
+      if (!canCallActiveConversation) {
+        setConversationError(
+          translateCurrentUiText("Hãy kết bạn trước khi thực hiện cuộc gọi thoại hoặc video."),
+        );
+        return;
+      }
       void startHalooCall({
         client: callClient,
         router,
@@ -924,7 +1137,15 @@ export function ChatHome() {
         media,
       });
     },
-    [activeConversationView, callClient, currentProfile, currentUserId, router],
+    [
+      activeConversationView,
+      callClient,
+      canCallActiveConversation,
+      currentProfile,
+      currentUserId,
+      router,
+      setConversationError,
+    ],
   );
   const handlePreferencesChange = useCallback((preferences: ConversationPreferences) => {
     if (!activeId) return;
@@ -1174,7 +1395,7 @@ export function ChatHome() {
 
   const renderedSidebarConversations = useMemo(
     () =>
-      conversations.map((conversation) => {
+      visibleSidebarConversations.map((conversation) => {
         const override = conversationOverrides[conversation.id];
         const preferences = override?.preferences ?? conversation.preferences;
         const displayName =
@@ -1205,6 +1426,11 @@ export function ChatHome() {
               : isOwnLastMessage
                 ? `${appSettings.language === "en" ? "You" : "Bạn"}: ${localizedLastMessage}`
                 : localizedLastMessage;
+        const isOutgoingWaitingRequest =
+          conversation.kind === "direct" &&
+          conversation.inbox_status === "request" &&
+          (conversation.request_initiator_id === currentUserId || !conversation.request_initiator_id) &&
+          !acceptedFriendIds.has(conversation.participant.id);
         return (
           <ConversationListItem
             active={activeId === conversation.id}
@@ -1213,27 +1439,32 @@ export function ChatHome() {
             displayName={displayName}
             hasDraft={conversation.id !== activeId && Boolean(draftsByConversation[conversation.id]?.trim())}
             hasUnreadMessage={hasUnreadMessage}
-            isMuted={isConversationMuted(conversation.mutedUntil, preferences?.muted, muteExpiryNow)}
+            isMuted={
+              Boolean(conversation.archivedAt) ||
+              isConversationMuted(conversation.mutedUntil, preferences?.muted, muteExpiryNow)
+            }
             isOwnLastMessage={isOwnLastMessage}
             key={conversation.id}
             onOpen={stableUiActions.openConversation}
             peerPresence={peerPresence}
             previewText={previewText}
+            statusTag={isOutgoingWaitingRequest ? "Đang chờ phản hồi" : null}
             unreadMessageCount={unreadMessageCount}
           />
         );
       }),
     [
+      acceptedFriendIds,
       activeId,
       appSettings.language,
       conversationOverrides,
-      conversations,
       currentUserId,
       draftsByConversation,
       muteExpiryNow,
       presenceByUserId,
       presenceSynced,
       stableUiActions,
+      visibleSidebarConversations,
     ],
   );
 
@@ -2465,23 +2696,113 @@ export function ChatHome() {
   return (
     <main ref={chatRootRef} data-font-size={appSettings.messageFontSize} className={`chat-ui-scale h-dvh overflow-hidden bg-[var(--background)] text-[var(--foreground)] ${isResizingSidebar ? "select-none" : ""}`}>
       <div className="chat-mobile-stage relative flex h-full min-w-0 w-full">
-        <aside className={`${isSidebarCollapsed ? "hidden md:flex" : "hidden"} relative w-14 shrink-0 flex-col items-center justify-between border-r border-[var(--border-subtle)] bg-[var(--surface-panel)] py-4`}>
-          <nav aria-label={translateCurrentUiText("Điều hướng chính")} className="flex flex-col items-center gap-3">
-            <Link aria-label="Haloo trang chủ" className="mb-1 block rounded-lg p-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]" href="/">
-              <BrandMark className="size-8 object-contain" />
-            </Link>
-            <button aria-label={translateCurrentUiText("Mở thanh bên")} className="grid size-10 place-items-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => setIsSidebarCollapsed(false)} title={translateCurrentUiText("Mở thanh bên")} type="button">
+        <aside className="hidden relative w-[68px] shrink-0 flex-col items-center justify-between border-r border-[var(--border-subtle)] bg-[var(--surface-panel)] py-4 md:flex">
+          <nav aria-label={translateCurrentUiText("Điều hướng chính")} className="flex flex-col items-center gap-2.5">
+            <button
+              aria-label={translateCurrentUiText(isSidebarCollapsed ? "Mở thanh bên" : "Thu gọn thanh bên")}
+              className="grid size-10 place-items-center rounded-xl text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+              onClick={() => setIsSidebarCollapsed((collapsed) => !collapsed)}
+              title={translateCurrentUiText(isSidebarCollapsed ? "Mở thanh bên" : "Thu gọn thanh bên")}
+              type="button"
+            >
               <Icon className="size-5" name="sidebar" />
             </button>
-            <Link
-              aria-current="page"
+            <button
+              aria-current={activeNavView === "chats" ? "page" : undefined}
               aria-label={translateCurrentUiText("Đoạn chat")}
-              className="grid size-10 place-items-center rounded-lg bg-[var(--active-surface)] text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-              href="/"
+              className={`relative grid size-10 place-items-center rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
+                activeNavView === "chats"
+                  ? "bg-[var(--active-surface)] text-[var(--foreground)]"
+                  : "text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)]"
+              }`}
+              onClick={() => {
+                setActiveNavView("chats");
+                setIsSidebarCollapsed(false);
+              }}
               title={translateCurrentUiText("Đoạn chat")}
+              type="button"
             >
               <Icon className="size-[21px]" name="chat" />
-            </Link>
+              {unreadChatCount > 0 ? (
+                <span className="absolute -right-1 -top-1 min-w-4 rounded-full bg-[var(--accent)] px-1 text-center text-[10px] font-bold leading-4 text-white">
+                  {unreadChatCount > 99 ? "99+" : unreadChatCount}
+                </span>
+              ) : null}
+            </button>
+            <button
+              aria-current={activeNavView === "requests" ? "page" : undefined}
+              aria-label={translateCurrentUiText("Tin nhắn chờ")}
+              className={`relative grid size-10 place-items-center rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
+                activeNavView === "requests"
+                  ? "bg-[var(--active-surface)] text-[var(--foreground)]"
+                  : "text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)]"
+              }`}
+              onClick={() => {
+                setActiveNavView("requests");
+                setIsSidebarCollapsed(false);
+                void markNotificationsReadByKind(["message_request"]);
+              }}
+              title={translateCurrentUiText("Tin nhắn chờ")}
+              type="button"
+            >
+              <Icon className="size-[20px]" name="inbox" />
+              {requestConversations.length > 0 ? (
+                <span
+                  className={`absolute -right-1 -top-1 min-w-4 rounded-full px-1 text-center text-[10px] font-bold leading-4 ${
+                    unreadRequestCount > 0
+                      ? "bg-[var(--accent)] text-white"
+                      : "bg-[var(--surface-elevated)] text-[var(--foreground)]"
+                  }`}
+                >
+                  {requestConversations.length > 99 ? "99+" : requestConversations.length}
+                </span>
+              ) : null}
+            </button>
+            <button
+              aria-current={activeNavView === "archived" ? "page" : undefined}
+              aria-label={translateCurrentUiText("Lưu trữ")}
+              className={`relative grid size-10 place-items-center rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
+                activeNavView === "archived"
+                  ? "bg-[var(--active-surface)] text-[var(--foreground)]"
+                  : "text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)]"
+              }`}
+              onClick={() => {
+                setActiveNavView("archived");
+                setIsSidebarCollapsed(false);
+              }}
+              title={translateCurrentUiText("Lưu trữ")}
+              type="button"
+            >
+              <Icon className="size-[20px]" name="archive" />
+              {archivedConversations.length > 0 ? (
+                <span className="absolute -right-1 -top-1 min-w-4 rounded-full bg-[var(--surface-elevated)] px-1 text-center text-[10px] font-semibold leading-4 text-[var(--text-secondary)]">
+                  {archivedConversations.length > 99 ? "99+" : archivedConversations.length}
+                </span>
+              ) : null}
+            </button>
+            <button
+              aria-current={activeNavView === "friends" ? "page" : undefined}
+              aria-label={translateCurrentUiText("Bạn bè")}
+              className={`relative grid size-10 place-items-center rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
+                activeNavView === "friends"
+                  ? "bg-[var(--active-surface)] text-[var(--foreground)]"
+                  : "text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)]"
+              }`}
+              onClick={() => {
+                setActiveNavView("friends");
+                setIsSidebarCollapsed(false);
+                void markNotificationsReadByKind(["friend_request", "friend_accepted"]);
+              }}
+              title={translateCurrentUiText("Bạn bè")}
+              type="button"
+            >
+              <Icon className="size-[20px]" name="users" />
+              {incomingFriendRequestCount > 0 ? (
+                <span className="absolute -right-1 -top-1 min-w-4 rounded-full bg-[var(--accent)] px-1 text-center text-[10px] font-bold leading-4 text-white">
+                  {incomingFriendRequestCount > 99 ? "99+" : incomingFriendRequestCount}
+                </span>
+              ) : null}
+            </button>
           </nav>
 
           <AccountMenu compact presence={currentUserPresence} profile={currentProfile} />
@@ -2494,7 +2815,17 @@ export function ChatHome() {
         >
           <header className="flex h-[68px] shrink-0 items-center justify-between gap-3 px-4 sm:px-5">
             <h1 className="min-w-0 truncate text-xl font-bold tracking-tight text-[var(--foreground)]">
-              <LocalizedText text={"Đoạn chat"} />
+              <LocalizedText
+                text={
+                  activeNavView === "requests"
+                    ? "Tin nhắn chờ"
+                    : activeNavView === "archived"
+                      ? "Lưu trữ"
+                      : activeNavView === "friends"
+                        ? "Bạn bè"
+                        : "Đoạn chat"
+                }
+              />
             </h1>
             <div className="flex shrink-0 items-center gap-1">
               <button
@@ -2557,9 +2888,46 @@ export function ChatHome() {
                 </button>
               ) : null}
             </div>
+            <div className="mt-2 flex items-center gap-1 overflow-x-auto md:hidden">
+              {([
+                { id: "chats", label: "Đoạn chat", badge: unreadChatCount, highlight: unreadChatCount > 0 },
+                { id: "requests", label: "Tin nhắn chờ", badge: requestConversations.length, highlight: unreadRequestCount > 0 },
+                { id: "archived", label: "Lưu trữ", badge: archivedConversations.length, highlight: false },
+                { id: "friends", label: "Bạn bè", badge: incomingFriendRequestCount, highlight: incomingFriendRequestCount > 0 },
+              ] as const).map((tabItem) => (
+                <button
+                  className={`flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
+                    activeNavView === tabItem.id
+                      ? "bg-[var(--active-surface)] text-[var(--foreground)]"
+                      : "bg-[var(--surface-elevated)] text-[var(--text-secondary)]"
+                  }`}
+                  key={tabItem.id}
+                  onClick={() => {
+                    setActiveNavView(tabItem.id);
+                    if (tabItem.id === "friends") {
+                      void markNotificationsReadByKind(["friend_request", "friend_accepted"]);
+                    } else if (tabItem.id === "requests") {
+                      void markNotificationsReadByKind(["message_request"]);
+                    }
+                  }}
+                  type="button"
+                >
+                  <span><LocalizedText text={tabItem.label} /></span>
+                  {tabItem.badge > 0 ? (
+                    <span
+                      className={`rounded-full px-1.5 text-[10px] font-bold leading-4 ${
+                        tabItem.highlight ? "bg-[var(--accent)] text-white" : "bg-[var(--surface-panel)] text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      {tabItem.badge > 99 ? "99+" : tabItem.badge}
+                    </span>
+                  ) : null}
+                </button>
+              ))}
+            </div>
           </div>
 
-          <div aria-busy={isLoadingConversations} className="chat-scrollbar min-h-0 flex-1 overflow-y-auto px-2 pb-3 sm:px-2.5">
+          <div aria-busy={isLoadingConversations} className="chat-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-3 sm:px-2.5">
             {normalizedSearch ? (
               <ConversationSearch
                 contacts={searchResults}
@@ -2568,10 +2936,30 @@ export function ChatHome() {
                 conversations={conversations}
                 currentProfile={currentProfile}
                 currentUserId={currentUserId}
+                friendships={friendships}
                 isUserLoading={isLoadingProfile}
-                openingUserId={openingUserId}
-                onOpenContact={(profile) => void openDirectConversation(profile)}
-                onOpenConversation={openConversation}
+                onCancelFriendRequest={cancelFriendRequest}
+                onOpenContact={(profile) => {
+                  setActiveNavView("chats");
+                  void openDirectConversation(profile);
+                }}
+                onOpenConversation={(conversationId) => {
+                  const targetConv = conversations.find((item) => item.id === conversationId);
+                  if (targetConv?.archivedAt) {
+                    setActiveNavView("archived");
+                  } else if (
+                    targetConv?.kind === "direct" &&
+                    targetConv.inbox_status === "request" &&
+                    targetConv.request_initiator_id &&
+                    targetConv.request_initiator_id !== currentUserId &&
+                    !acceptedFriendIds.has(targetConv.participant.id)
+                  ) {
+                    setActiveNavView("requests");
+                  } else {
+                    setActiveNavView("chats");
+                  }
+                  openConversation(conversationId);
+                }}
                 onOpenMessage={(conversationId, messageId) => {
                   if (activeId === conversationId && !isLoadingMessages) {
                     setIsThreadOpen(true);
@@ -2582,15 +2970,42 @@ export function ChatHome() {
                   openConversation(conversationId);
                   shouldScrollToLatestRef.current = false;
                 }}
+                onRespondFriendRequest={respondFriendRequest}
+                onSendFriendRequest={sendFriendRequest}
+                openingUserId={openingUserId}
                 query={normalizedSearch}
+              />
+            ) : activeNavView === "friends" ? (
+              <FriendRequestsPanel
+                currentUserId={currentUserId}
+                friendships={friendships}
+                isLoading={isLoadingFriendships}
+                onCancelFriendRequest={cancelFriendRequest}
+                onOpenChat={(profile) => {
+                  setActiveNavView("chats");
+                  void openDirectConversation(profile);
+                }}
+                onRespondFriendRequest={respondFriendRequest}
+                onUnfriendUser={unfriendUser}
+                openingUserId={openingUserId}
+                profilesById={friendProfilesById}
               />
             ) : (
               <>
                 <div className="mb-2 flex items-center justify-between px-3 pt-3">
                   <span className="text-xs font-medium text-[var(--text-muted)]">
-                    <LocalizedText text={"Cuộc trò chuyện"} /></span>
+                    <LocalizedText
+                      text={
+                        activeNavView === "requests"
+                          ? "Tin nhắn chờ"
+                          : activeNavView === "archived"
+                            ? "Đoạn chat đã lưu trữ"
+                            : "Cuộc trò chuyện"
+                      }
+                    />
+                  </span>
                   <span className="text-xs text-[var(--text-secondary)]">
-                    {conversations.length}
+                    {visibleSidebarConversations.length}
                   </span>
                 </div>
                 <div className="space-y-0.5">
@@ -2622,9 +3037,18 @@ export function ChatHome() {
                       ) : null}
                     </div>
                   ) : null}
-                  {!isLoadingConversations && !conversationListError && conversations.length === 0 ? (
+                  {!isLoadingConversations && !conversationListError && visibleSidebarConversations.length === 0 ? (
                     <p className="px-3 py-5 text-sm leading-5 text-[var(--text-secondary)]">
-                      <LocalizedText text={"Chưa có đoạn chat. Tìm bằng tên, username, email hoặc số điện thoại."} /></p>
+                      <LocalizedText
+                        text={
+                          activeNavView === "requests"
+                            ? "Chưa có tin nhắn chờ nào."
+                            : activeNavView === "archived"
+                              ? "Chưa có đoạn chat nào được lưu trữ."
+                              : "Chưa có đoạn chat. Tìm bằng tên, username, email hoặc số điện thoại."
+                        }
+                      />
+                    </p>
                   ) : null}
                 </div>
               </>
@@ -2636,7 +3060,7 @@ export function ChatHome() {
             ) : null}
           </div>
 
-          <footer className="shrink-0 border-t border-[var(--border-subtle)] p-3">
+          <footer className="shrink-0 border-t border-[var(--border-subtle)] p-3 md:hidden">
             <AccountMenu presence={currentUserPresence} profile={currentProfile} />
           </footer>
           <div
@@ -2752,7 +3176,7 @@ export function ChatHome() {
               </span>
             </div>
             <div className="flex shrink-0 items-center gap-0.5 md:gap-2">
-              {activeConversationView && currentUserId && !activeConversationView.dissolved_at && activeBlockStatus === "none" ? (
+              {canCallActiveConversation && activeConversationView && currentUserId ? (
                 <ConversationCall
                   conversationId={activeConversationView.id}
                   currentUserId={currentUserId}
@@ -2761,6 +3185,59 @@ export function ChatHome() {
                   members={activeConversationView.members}
                   participant={activeConversationView.participant}
                 />
+              ) : activeConversationView?.kind === "direct" && activeBlockStatus === "none" ? (
+                activeFriendRelationship.state === "incoming_pending" && activeFriendRelationship.record ? (
+                  <button
+                    className="mr-1 inline-flex min-h-8 items-center gap-1.5 rounded-full bg-[var(--accent)] px-3 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
+                    disabled={isBusyFriendHeaderAction}
+                    onClick={() => {
+                      const requestId = activeFriendRelationship.record?.id;
+                      if (!requestId || isBusyFriendHeaderAction) return;
+                      setIsBusyFriendHeaderAction(true);
+                      void respondFriendRequest(requestId, "accept")
+                        .then((res) => { if (res.error) setConversationError(res.error); })
+                        .finally(() => setIsBusyFriendHeaderAction(false));
+                    }}
+                    type="button"
+                  >
+                    <Icon className="size-3.5" name="user-check" />
+                    <span><LocalizedText text={"Chấp nhận kết bạn"} /></span>
+                  </button>
+                ) : activeFriendRelationship.state === "outgoing_pending" ? (
+                  <button
+                    className="mr-1 inline-flex min-h-8 items-center gap-1.5 rounded-full bg-[var(--surface-elevated)] px-3 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
+                    disabled={isBusyFriendHeaderAction}
+                    onClick={() => {
+                      if (isBusyFriendHeaderAction) return;
+                      setIsBusyFriendHeaderAction(true);
+                      void cancelFriendRequest(activeConversationView.participant.id)
+                        .then((res) => { if (res.error) setConversationError(res.error); })
+                        .finally(() => setIsBusyFriendHeaderAction(false));
+                    }}
+                    title={translateCurrentUiText("Hủy lời mời kết bạn")}
+                    type="button"
+                  >
+                    <Icon className="size-3.5" name="user-check" />
+                    <span className="hidden sm:inline"><LocalizedText text={"Đã gửi lời mời"} /></span>
+                  </button>
+                ) : (
+                  <button
+                    className="mr-1 inline-flex min-h-8 items-center gap-1.5 rounded-full bg-[var(--surface-elevated)] px-3 text-xs font-semibold text-[var(--accent)] transition-colors hover:bg-[var(--accent)]/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
+                    disabled={isBusyFriendHeaderAction}
+                    onClick={() => {
+                      if (isBusyFriendHeaderAction) return;
+                      setIsBusyFriendHeaderAction(true);
+                      void sendFriendRequest(activeConversationView.participant.id)
+                        .then((res) => { if (res.error) setConversationError(res.error); })
+                        .finally(() => setIsBusyFriendHeaderAction(false));
+                    }}
+                    title={translateCurrentUiText("Kết bạn")}
+                    type="button"
+                  >
+                    <Icon className="size-3.5" name="user-plus" />
+                    <span className="hidden sm:inline"><LocalizedText text={"Kết bạn"} /></span>
+                  </button>
+                )
               ) : null}
               {activeConversationView ? (
                 <button
@@ -2778,6 +3255,30 @@ export function ChatHome() {
               ) : null}
             </div>
           </header>
+          {activeConversationView?.archivedAt ? (
+            <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--surface-elevated)]/65 px-3 py-1.5 text-xs md:px-5">
+              <span className="min-w-0 truncate text-[var(--text-secondary)]">
+                <LocalizedText text={"Đoạn chat đang trong Lưu trữ (đã tắt thông báo)."} />
+              </span>
+              <button
+                className="shrink-0 font-semibold text-[var(--accent)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
+                disabled={isBusyArchiveBannerAction}
+                onClick={() => {
+                  if (isBusyArchiveBannerAction) return;
+                  setIsBusyArchiveBannerAction(true);
+                  void setConversationArchive(activeConversationView.id, false)
+                    .then((res) => {
+                      if (res.error) setConversationError(res.error);
+                      else setActiveNavView("chats");
+                    })
+                    .finally(() => setIsBusyArchiveBannerAction(false));
+                }}
+                type="button"
+              >
+                <LocalizedText text={"Bỏ lưu trữ"} />
+              </button>
+            </div>
+          ) : null}
 
           {renderReturnToCallBanner()}
 
@@ -2972,6 +3473,98 @@ export function ChatHome() {
 
           {activeConversation ? (
             <div className="chat-composer-safe-area relative z-30 flex shrink-0 flex-col border-t border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2 pt-1.5 md:px-5 md:pt-3">
+            {isIncomingRequest && activeBlockStatus === "none" && !activeConversation.dissolved_at ? (
+              <div className="mb-2 flex flex-col gap-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between">
+                <p className="min-w-0 text-xs leading-5 text-[var(--text-secondary)]">
+                  <LocalizedText text={"Tin nhắn chờ · Nếu bạn trả lời hoặc chấp nhận, đoạn chat sẽ chuyển sang Đoạn chat và hiển thị trạng thái đã xem."} />
+                </p>
+                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                  <button
+                    className="min-h-8 rounded-lg bg-[var(--accent)] px-3 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
+                    disabled={isBusyRequestBannerAction}
+                    onClick={() => {
+                      if (isBusyRequestBannerAction) return;
+                      setIsBusyRequestBannerAction(true);
+                      void acceptRequestConversation(activeConversation.id)
+                        .then((res) => {
+                          if (res.error) setConversationError(res.error);
+                          else setActiveNavView("chats");
+                        })
+                        .finally(() => setIsBusyRequestBannerAction(false));
+                    }}
+                    type="button"
+                  >
+                    <LocalizedText text={"Chấp nhận"} />
+                  </button>
+                  {activeFriendRelationship.state === "incoming_pending" && activeFriendRelationship.record ? (
+                    <button
+                      className="min-h-8 rounded-lg bg-[var(--surface-panel)] px-3 text-xs font-semibold text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
+                      disabled={isBusyRequestBannerAction}
+                      onClick={() => {
+                        const requestId = activeFriendRelationship.record?.id;
+                        if (!requestId || isBusyRequestBannerAction) return;
+                        setIsBusyRequestBannerAction(true);
+                        void respondFriendRequest(requestId, "accept")
+                          .then((res) => {
+                            if (res.error) setConversationError(res.error);
+                            else setActiveNavView("chats");
+                          })
+                          .finally(() => setIsBusyRequestBannerAction(false));
+                      }}
+                      type="button"
+                    >
+                      <LocalizedText text={"Kết bạn"} />
+                    </button>
+                  ) : activeFriendRelationship.state === "none" ? (
+                    <button
+                      className="min-h-8 rounded-lg bg-[var(--surface-panel)] px-3 text-xs font-semibold text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
+                      disabled={isBusyRequestBannerAction}
+                      onClick={() => {
+                        if (isBusyRequestBannerAction) return;
+                        setIsBusyRequestBannerAction(true);
+                        void sendFriendRequest(activeConversation.participant.id)
+                          .then((res) => { if (res.error) setConversationError(res.error); })
+                          .finally(() => setIsBusyRequestBannerAction(false));
+                      }}
+                      type="button"
+                    >
+                      <LocalizedText text={"Kết bạn"} />
+                    </button>
+                  ) : null}
+                  <button
+                    className="min-h-8 rounded-lg bg-[var(--surface-panel)] px-3 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
+                    disabled={isBusyRequestBannerAction}
+                    onClick={() => {
+                      if (isBusyRequestBannerAction) return;
+                      setIsBusyRequestBannerAction(true);
+                      void clearConversation(activeConversation.id)
+                        .then((res) => {
+                          if (res.error) setConversationError(res.error);
+                          else setIsThreadOpen(false);
+                        })
+                        .finally(() => setIsBusyRequestBannerAction(false));
+                    }}
+                    type="button"
+                  >
+                    <LocalizedText text={"Xóa"} />
+                  </button>
+                  <button
+                    className="min-h-8 rounded-lg bg-[var(--status-error)]/15 px-3 text-xs font-semibold text-[var(--status-error)] transition-colors hover:bg-[var(--status-error)]/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
+                    disabled={isBusyRequestBannerAction}
+                    onClick={() => {
+                      if (isBusyRequestBannerAction) return;
+                      setIsBusyRequestBannerAction(true);
+                      void blockUser(activeConversation.participant.id)
+                        .then((res) => { if (res.error) setConversationError(res.error); })
+                        .finally(() => setIsBusyRequestBannerAction(false));
+                    }}
+                    type="button"
+                  >
+                    <LocalizedText text={"Chặn"} />
+                  </button>
+                </div>
+              </div>
+            ) : null}
             {selectedForwardMessages.length > 0 ? (
               <div
                 aria-label={translateCurrentUiText("Thao tác với tin nhắn đã chọn")}
@@ -3052,8 +3645,55 @@ export function ChatHome() {
                   </button>
                 ) : null}
               </div>
+            ) : isStrangerMessageLimitReached ? (
+              <div className="flex flex-col items-center justify-between gap-2.5 py-2.5 text-center sm:flex-row sm:text-left">
+                <p className="min-w-0 text-xs leading-5 text-[var(--text-secondary)] sm:text-sm">
+                  <LocalizedText text={"Đã đạt giới hạn 3 tin nhắn. Hãy chờ đối phương trả lời hoặc chấp nhận kết bạn."} />
+                </p>
+                {activeFriendRelationship.state === "incoming_pending" && activeFriendRelationship.record ? (
+                  <button
+                    className="min-h-9 shrink-0 rounded-xl bg-[var(--accent)] px-4 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
+                    disabled={isBusyFriendHeaderAction}
+                    onClick={() => {
+                      const requestId = activeFriendRelationship.record?.id;
+                      if (!requestId || isBusyFriendHeaderAction) return;
+                      setIsBusyFriendHeaderAction(true);
+                      void respondFriendRequest(requestId, "accept")
+                        .then((res) => { if (res.error) setConversationError(res.error); })
+                        .finally(() => setIsBusyFriendHeaderAction(false));
+                    }}
+                    type="button"
+                  >
+                    <LocalizedText text={"Chấp nhận kết bạn"} />
+                  </button>
+                ) : activeFriendRelationship.state === "outgoing_pending" ? (
+                  <span className="inline-flex min-h-9 shrink-0 items-center rounded-xl bg-[var(--surface-elevated)] px-3 text-xs font-medium text-[var(--text-secondary)]">
+                    <LocalizedText text={"Đã gửi lời mời kết bạn"} />
+                  </span>
+                ) : (
+                  <button
+                    className="min-h-9 shrink-0 rounded-xl bg-[var(--accent)] px-4 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
+                    disabled={isBusyFriendHeaderAction}
+                    onClick={() => {
+                      if (isBusyFriendHeaderAction) return;
+                      setIsBusyFriendHeaderAction(true);
+                      void sendFriendRequest(activeConversation.participant.id)
+                        .then((res) => { if (res.error) setConversationError(res.error); })
+                        .finally(() => setIsBusyFriendHeaderAction(false));
+                    }}
+                    type="button"
+                  >
+                    <LocalizedText text={"Gửi lời mời kết bạn"} />
+                  </button>
+                )}
+              </div>
             ) : (
               <>
+            {isOutgoingRequest ? (
+              <p className="mb-1.5 text-center text-[11px] font-medium text-[var(--text-secondary)]">
+                {`${translateCurrentUiText("Bạn có thể gửi tối đa 3 tin nhắn khi chưa kết bạn")} (${activeRequestMessageCount}/3)`}
+              </p>
+            ) : null}
             {replyTarget ? (
               <div className="mb-2 flex shrink-0 items-center gap-3 rounded-lg bg-[var(--surface-elevated)] px-3 py-2">
                 <button className="min-w-0 flex-1 text-left" onClick={() => navigateToMessage(replyTarget.id)} type="button">
@@ -3809,6 +4449,20 @@ export function ChatHome() {
             onNavigateToMessage={(messageId) => {
               void navigateToMessage(messageId);
             }}
+            friendRelationship={activeConversationView.kind === "direct" ? activeFriendRelationship : null}
+            onSendFriendRequest={sendFriendRequest}
+            onRespondFriendRequest={respondFriendRequest}
+            onCancelFriendRequest={cancelFriendRequest}
+            onUnfriendUser={unfriendUser}
+            onSetArchived={async (conversationId, archived) => {
+              const result = await setConversationArchive(conversationId, archived);
+              if (!result.error && archived) {
+                setActiveNavView("archived");
+              } else if (!result.error && !archived) {
+                setActiveNavView("chats");
+              }
+              return result;
+            }}
             onUnpinMessage={(messageId) => {
               void stableUiActions.togglePin({
                 id: messageId,
@@ -3982,6 +4636,18 @@ export function ChatHome() {
           <button
             className="flex min-w-0 flex-1 items-start gap-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
             onClick={() => {
+              const targetConv = conversations.find((item) => item.id === incomingToast.conversationId);
+              if (
+                targetConv?.kind === "direct" &&
+                targetConv.inbox_status === "request" &&
+                targetConv.request_initiator_id &&
+                targetConv.request_initiator_id !== currentUserId &&
+                !acceptedFriendIds.has(targetConv.participant.id)
+              ) {
+                setActiveNavView("requests");
+              } else {
+                setActiveNavView("chats");
+              }
               openConversation(incomingToast.conversationId);
               setIncomingToast(null);
             }}
@@ -4009,6 +4675,64 @@ export function ChatHome() {
             aria-label={translateCurrentUiText("Đóng thông báo tin nhắn mới")}
             className="grid size-7 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)]"
             onClick={() => setIncomingToast(null)}
+            type="button"
+          >
+            <Icon className="size-4" name="close" />
+          </button>
+        </div>
+      ) : null}
+      {incomingUserToast ? (
+        <div
+          aria-live="polite"
+          className={`fixed right-4 z-[95] flex w-[min(22rem,calc(100vw-2rem))] items-start gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-3 shadow-2xl ${incomingToast ? "top-24" : "top-4"}`}
+          role="status"
+        >
+          <button
+            className="flex min-w-0 flex-1 items-start gap-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+            onClick={() => {
+              if (incomingUserToast.kind === "friend_accepted" && incomingUserToast.conversation_id) {
+                setActiveNavView("chats");
+                openConversation(incomingUserToast.conversation_id);
+              } else {
+                setActiveNavView("friends");
+                setIsSidebarCollapsed(false);
+                setIsThreadOpen(false);
+                void markNotificationsReadByKind(["friend_request", "friend_accepted"]);
+              }
+              setIncomingUserToast(null);
+            }}
+            type="button"
+          >
+            <ProfileAvatar
+              className="size-10 shrink-0 text-xs"
+              profile={
+                incomingUserToast.actor ?? {
+                  id: incomingUserToast.actor_id ?? incomingUserToast.id,
+                  username: null,
+                  display_name: translateCurrentUiText("Người dùng Haloo"),
+                  avatar_url: null,
+                }
+              }
+            />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm font-semibold text-[var(--foreground)]">
+                {incomingUserToast.actor?.display_name ?? translateCurrentUiText("Người dùng Haloo")}
+              </span>
+              <span className="mt-0.5 block truncate text-xs text-[var(--text-secondary)]">
+                <LocalizedText
+                  text={
+                    incomingUserToast.kind === "friend_accepted"
+                      ? "đã chấp nhận lời mời kết bạn"
+                      : "đã gửi lời mời kết bạn"
+                  }
+                />
+              </span>
+            </span>
+          </button>
+          <button
+            aria-label={translateCurrentUiText("Đóng thông báo kết bạn")}
+            className="grid size-7 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)]"
+            onClick={() => setIncomingUserToast(null)}
             type="button"
           >
             <Icon className="size-4" name="close" />

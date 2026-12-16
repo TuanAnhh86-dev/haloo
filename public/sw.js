@@ -103,6 +103,41 @@ async function handlePushEvent(rawData) {
     return;
   }
 
+  if (type === "friend-request" || type === "friend-accepted") {
+    const windowClients = await self.clients.matchAll({
+      type: "window",
+      includeUncontrolled: true,
+    });
+    const hasVisibleFocusedClient = windowClients.some(
+      (client) =>
+        isSameOriginClient(client) &&
+        client.focused &&
+        client.visibilityState === "visible",
+    );
+    if (hasVisibleFocusedClient) {
+      return;
+    }
+
+    const title = payload.senderName || "Haloo";
+    const friendBody =
+      payload.body ||
+      (type === "friend-request"
+        ? "Đã gửi cho bạn lời mời kết bạn"
+        : "Đã chấp nhận lời mời kết bạn");
+    await self.registration.showNotification(title, {
+      body: friendBody,
+      icon: payload.senderAvatar || "/logo-transparent.png",
+      badge: "/logo-transparent.png",
+      tag: payload.senderId ? `friend-${type}-${payload.senderId}` : `friend-${type}`,
+      renotify: true,
+      data: {
+        type,
+        url: "/?openFriendRequests=1",
+      },
+    });
+    return;
+  }
+
   // Default: new chat message notification grouped per conversation (`tag: msg-<conversationId>`)
   const conversationId = payload.conversationId || "";
   const windowClients = await self.clients.matchAll({
@@ -119,8 +154,11 @@ async function handlePushEvent(rawData) {
     return;
   }
 
-  const senderTitle = payload.senderName || "Haloo";
-  const messageBody = payload.body || "Tin nhắn mới";
+  const isMessageRequest = Boolean(payload.isMessageRequest);
+  const senderTitle = isMessageRequest
+    ? `${payload.senderName || "Haloo"} (Tin nhắn chờ)`
+    : payload.senderName || "Haloo";
+  const messageBody = payload.body || (isMessageRequest ? "Tin nhắn chờ mới" : "Tin nhắn mới");
   await self.registration.showNotification(senderTitle, {
     body: messageBody,
     icon: payload.senderAvatar || "/logo-transparent.png",
@@ -130,8 +168,9 @@ async function handlePushEvent(rawData) {
     data: {
       type: "message",
       conversationId,
+      isMessageRequest,
       url: conversationId
-        ? `/?openConversation=${encodeURIComponent(conversationId)}`
+        ? `/?openConversation=${encodeURIComponent(conversationId)}${isMessageRequest ? "&box=requests" : ""}`
         : "/",
     },
   });
@@ -294,6 +333,39 @@ async function handleNotificationClick(event) {
     }
     if (self.clients.openWindow) {
       await self.clients.openWindow(answerHomeUrl);
+    }
+    return;
+  }
+
+  // Handle friend-request / friend-accepted notifications -> open Friend Requests view
+  if (data.type === "friend-request" || data.type === "friend-accepted") {
+    const targetUrl = new URL("/?openFriendRequests=1", self.location.origin).toString();
+    const windowClients = await self.clients.matchAll({
+      type: "window",
+      includeUncontrolled: true,
+    });
+    for (const client of windowClients) {
+      let clientUrl;
+      try {
+        clientUrl = new URL(client.url);
+      } catch {
+        continue;
+      }
+      if (
+        clientUrl.origin === self.location.origin &&
+        clientUrl.pathname === "/" &&
+        "focus" in client
+      ) {
+        const focused = await client.focus();
+        const target = focused || client;
+        if (target && "postMessage" in target) {
+          target.postMessage({ type: "haloo:open-friend-requests" });
+        }
+        return;
+      }
+    }
+    if (self.clients.openWindow) {
+      await self.clients.openWindow(targetUrl);
     }
     return;
   }

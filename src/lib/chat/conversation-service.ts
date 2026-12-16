@@ -135,6 +135,42 @@ export async function clearConversationForMe(
   return { clearedAt, error: null };
 }
 
+export async function acceptMessageRequest(
+  supabase: SupabaseBrowserClient,
+  conversationId: string,
+): Promise<{ error: string | null }> {
+  const { error } = await supabase.rpc("accept_message_request", {
+    p_conversation_id: conversationId,
+  });
+  if (error) {
+    return {
+      error: describeSupabaseError(error) || "Không thể chấp nhận tin nhắn chờ.",
+    };
+  }
+  return { error: null };
+}
+
+export async function setConversationArchived(
+  supabase: SupabaseBrowserClient,
+  conversationId: string,
+  archived: boolean,
+): Promise<{ archivedAt: string | null; error: string | null }> {
+  const { data, error } = await supabase.rpc("set_conversation_archived", {
+    p_conversation_id: conversationId,
+    p_archived: archived,
+  });
+  if (error) {
+    return {
+      archivedAt: null,
+      error: describeSupabaseError(error) || "Không thể cập nhật trạng thái lưu trữ.",
+    };
+  }
+  return {
+    archivedAt: typeof data === "string" ? data : archived ? new Date().toISOString() : null,
+    error: null,
+  };
+}
+
 export async function loadDirectConversations(
   supabase: SupabaseBrowserClient,
   currentUserId: string,
@@ -142,7 +178,7 @@ export async function loadDirectConversations(
   const [membershipsResult, localCursorsResult] = await Promise.all([
     supabase
       .from("conversation_members")
-      .select("conversation_id, last_read_at, muted_until, cleared_at")
+      .select("conversation_id, last_read_at, muted_until, cleared_at, archived_at")
       .eq("user_id", currentUserId),
     supabase
       .from("user_conversation_read_cursors")
@@ -155,6 +191,7 @@ export async function loadDirectConversations(
     last_read_at: string | null;
     muted_until?: string | null;
     cleared_at?: string | null;
+    archived_at?: string | null;
   }> | null;
   let membershipError = membershipsResult.error;
 
@@ -164,15 +201,34 @@ export async function loadDirectConversations(
   ) {
     const legacyMemberships = await supabase
       .from("conversation_members")
-      .select("conversation_id, last_read_at")
+      .select("conversation_id, last_read_at, muted_until, cleared_at")
       .eq("user_id", currentUserId);
-    memberships = (legacyMemberships.data ?? []).map((row) => ({
-      conversation_id: row.conversation_id as string,
-      last_read_at: row.last_read_at as string | null,
-      muted_until: null,
-      cleared_at: null,
-    }));
-    membershipError = legacyMemberships.error;
+    if (
+      legacyMemberships.error &&
+      (legacyMemberships.error.code === "42703" || legacyMemberships.error.code === "PGRST204")
+    ) {
+      const oldestMemberships = await supabase
+        .from("conversation_members")
+        .select("conversation_id, last_read_at")
+        .eq("user_id", currentUserId);
+      memberships = (oldestMemberships.data ?? []).map((row) => ({
+        conversation_id: row.conversation_id as string,
+        last_read_at: row.last_read_at as string | null,
+        muted_until: null,
+        cleared_at: null,
+        archived_at: null,
+      }));
+      membershipError = oldestMemberships.error;
+    } else {
+      memberships = (legacyMemberships.data ?? []).map((row) => ({
+        conversation_id: row.conversation_id as string,
+        last_read_at: row.last_read_at as string | null,
+        muted_until: (row.muted_until as string | null) ?? null,
+        cleared_at: (row.cleared_at as string | null) ?? null,
+        archived_at: null,
+      }));
+      membershipError = legacyMemberships.error;
+    }
   }
 
   if (membershipError) return { conversations: [], error: true };
@@ -196,6 +252,9 @@ export async function loadDirectConversations(
   const clearedAtByConversation = new Map(
     (memberships ?? []).map((row) => [row.conversation_id, (row.cleared_at as string | null) ?? null]),
   );
+  const archivedAtByConversation = new Map(
+    (memberships ?? []).map((row) => [row.conversation_id, (row.archived_at as string | null) ?? null]),
+  );
   const effectiveReadAtByConversation = new Map<string, string | null>();
   for (const conversationId of conversationIds) {
     effectiveReadAtByConversation.set(
@@ -210,7 +269,7 @@ export async function loadDirectConversations(
 
   const conversationResult = await supabase
     .from("conversations")
-    .select("id, kind, created_by, title, avatar_url, avatar_path, created_at, last_message_at, dissolved_at, dissolved_by, messages(body, sender_id, created_at, recalled_at)")
+    .select("id, kind, created_by, inbox_status, request_initiator_id, request_message_count, title, avatar_url, avatar_path, created_at, last_message_at, dissolved_at, dissolved_by, messages(body, sender_id, created_at, recalled_at)")
     .in("id", conversationIds)
     .order("created_at", { ascending: false, referencedTable: "messages" })
     .limit(1, { referencedTable: "messages" });
@@ -219,6 +278,9 @@ export async function loadDirectConversations(
     id: string;
     kind: string | null;
     created_by?: string | null;
+    inbox_status?: string | null;
+    request_initiator_id?: string | null;
+    request_message_count?: number | null;
     title: string | null;
     avatar_url: string | null;
     avatar_path?: string | null;
@@ -236,18 +298,31 @@ export async function loadDirectConversations(
   if (conversationResult.error) {
     const legacyConversationResult = await supabase
       .from("conversations")
-      .select("id, kind, created_by, title, avatar_url, created_at, last_message_at, messages(body, sender_id, created_at, recalled_at)")
+      .select("id, kind, created_by, title, avatar_url, avatar_path, created_at, last_message_at, dissolved_at, dissolved_by, messages(body, sender_id, created_at, recalled_at)")
       .in("id", conversationIds)
       .order("created_at", { ascending: false, referencedTable: "messages" })
       .limit(1, { referencedTable: "messages" });
-    if (legacyConversationResult.error) return { conversations: [], error: true };
-    conversationData = legacyConversationResult.data ?? [];
+    if (legacyConversationResult.error) {
+      const oldestConversationResult = await supabase
+        .from("conversations")
+        .select("id, kind, created_by, title, avatar_url, created_at, last_message_at, messages(body, sender_id, created_at, recalled_at)")
+        .in("id", conversationIds)
+        .order("created_at", { ascending: false, referencedTable: "messages" })
+        .limit(1, { referencedTable: "messages" });
+      if (oldestConversationResult.error) return { conversations: [], error: true };
+      conversationData = oldestConversationResult.data ?? [];
+    } else {
+      conversationData = legacyConversationResult.data ?? [];
+    }
   } else {
     conversationData = conversationResult.data ?? [];
   }
   const conversationRows = conversationData.map((row) => ({
     ...row,
     created_by: row.created_by ?? null,
+    inbox_status: row.inbox_status === "request" ? ("request" as const) : ("normal" as const),
+    request_initiator_id: row.request_initiator_id ?? null,
+    request_message_count: typeof row.request_message_count === "number" ? row.request_message_count : 0,
     avatar_path: row.avatar_path ?? null,
     created_at: row.created_at ?? null,
     dissolved_at: row.dissolved_at ?? null,
@@ -414,9 +489,20 @@ export async function loadDirectConversations(
         return [];
       }
     }
+    // Hide uninitiated 0-message request threads from recipient until initiator sends message #1
+    if (
+      row.kind !== "group" &&
+      row.inbox_status === "request" &&
+      row.request_initiator_id &&
+      row.request_initiator_id !== currentUserId &&
+      !latestMessage
+    ) {
+      return [];
+    }
+    const archivedAt = archivedAtByConversation.get(row.id) ?? null;
     const mutedUntil = mutedUntilByConversation.get(row.id) ?? null;
     const rawPreference = preferencesByConversation.get(row.id);
-    const effectiveMuted = isConversationMuted(mutedUntil, rawPreference?.muted);
+    const effectiveMuted = Boolean(archivedAt) || isConversationMuted(mutedUntil, rawPreference?.muted);
     const resolvedPreferences = rawPreference
       ? { ...rawPreference, muted: effectiveMuted }
       : effectiveMuted
@@ -453,6 +539,9 @@ export async function loadDirectConversations(
         created_by: row.created_by ?? null,
         dissolved_at: row.dissolved_at ?? null,
         dissolved_by: row.dissolved_by ?? null,
+        inbox_status: "normal",
+        request_initiator_id: null,
+        request_message_count: 0,
         title: groupTitle,
         avatar_url: avatarUrl,
         avatar_path: row.avatar_path ?? null,
@@ -460,6 +549,7 @@ export async function loadDirectConversations(
         memberCount: memberIdsByConversation.get(row.id)?.length ?? members.length,
         preferences: resolvedPreferences,
         mutedUntil,
+        archivedAt,
         clearedAt,
         participant: {
           id: row.id,
@@ -483,10 +573,14 @@ export async function loadDirectConversations(
       id: row.id,
       kind: "direct",
       created_by: row.created_by ?? null,
+      inbox_status: row.inbox_status,
+      request_initiator_id: row.request_initiator_id,
+      request_message_count: row.request_message_count,
       title: null,
       avatar_url: null,
       preferences: resolvedPreferences,
       mutedUntil,
+      archivedAt,
       clearedAt,
       participant: {
         ...participant,

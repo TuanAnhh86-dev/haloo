@@ -8,6 +8,8 @@ export type AppSettings = {
   language: "vi" | "en";
   showReadReceipts: boolean;
   showMessagePreview: boolean;
+  friendRequestNotificationsEnabled: boolean;
+  messageRequestNotificationsEnabled: boolean;
 };
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
@@ -18,6 +20,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   language: "vi",
   showReadReceipts: true,
   showMessagePreview: true,
+  friendRequestNotificationsEnabled: true,
+  messageRequestNotificationsEnabled: true,
 };
 
 const STORAGE_KEY = "haloo.app-settings.v1";
@@ -48,6 +52,12 @@ function normalizeSettings(value: unknown): AppSettings {
     showMessagePreview: typeof candidate.showMessagePreview === "boolean"
       ? candidate.showMessagePreview
       : DEFAULT_APP_SETTINGS.showMessagePreview,
+    friendRequestNotificationsEnabled: typeof candidate.friendRequestNotificationsEnabled === "boolean"
+      ? candidate.friendRequestNotificationsEnabled
+      : DEFAULT_APP_SETTINGS.friendRequestNotificationsEnabled,
+    messageRequestNotificationsEnabled: typeof candidate.messageRequestNotificationsEnabled === "boolean"
+      ? candidate.messageRequestNotificationsEnabled
+      : DEFAULT_APP_SETTINGS.messageRequestNotificationsEnabled,
   };
 }
 

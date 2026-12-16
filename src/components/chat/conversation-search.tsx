@@ -8,7 +8,7 @@ import { Icon } from "@/components/chat/shared/chat-icons";
 import { ProfileAvatar } from "@/components/chat/shared/user-avatar";
 import { createClient } from "@/lib/supabase/client";
 import { formatConversationTime, formatFileSize } from "@/lib/chat/chat-utils";
-import type { Conversation, UserProfile } from "@/types/chat";
+import type { Conversation, FriendshipRecord, UserProfile } from "@/types/chat";
 import { LocalizedText } from "@/components/common/localized-text";
 import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
 
@@ -112,6 +112,10 @@ export function ConversationSearch({
   onOpenContact,
   onOpenConversation,
   onOpenMessage,
+  friendships = [],
+  onSendFriendRequest,
+  onRespondFriendRequest,
+  onCancelFriendRequest,
 }: {
   query: string;
   currentUserId: string | null;
@@ -125,8 +129,23 @@ export function ConversationSearch({
   onOpenContact: (profile: UserProfile) => void;
   onOpenConversation: (conversationId: string) => void;
   onOpenMessage: (conversationId: string, messageId: string) => void;
+  friendships?: FriendshipRecord[];
+  onSendFriendRequest?: (targetUserId: string, note?: string) => Promise<{ outcome?: string | null; error: string | null }>;
+  onRespondFriendRequest?: (friendshipId: string, action: "accept" | "decline") => Promise<{ error: string | null }>;
+  onCancelFriendRequest?: (targetUserId: string) => Promise<{ error: string | null }>;
 }) {
   const [tab, setTab] = useState<SearchTab>("all");
+  const [friendActionBusyId, setFriendActionBusyId] = useState<string | null>(null);
+  const [friendActionError, setFriendActionError] = useState<string | null>(null);
+  const friendshipByOtherId = useMemo(() => {
+    const map = new Map<string, FriendshipRecord>();
+    if (!currentUserId) return map;
+    for (const record of friendships) {
+      const otherId = record.requester_id === currentUserId ? record.addressee_id : record.requester_id;
+      map.set(otherId, record);
+    }
+    return map;
+  }, [currentUserId, friendships]);
   const [contentResults, setContentResults] = useState<{
     key: string;
     messages: MessageResult[];
@@ -336,16 +355,104 @@ export function ConversationSearch({
         <SearchSection force={contactsLoading || Boolean(contactsError) || tab === "contacts"} title={translateCurrentUiText("Liên hệ")} count={contacts.length} onViewAll={tab === "all" && contacts.length > 3 ? () => setTab("contacts") : undefined}>
           {contactsLoading ? <p className="px-3 py-3 text-xs text-[var(--text-secondary)]" role="status"><LocalizedText text={"Đang tìm liên hệ…"} /></p> : null}
           {!contactsLoading && contactsError ? <p className="px-3 py-3 text-xs text-[var(--status-error)]" role="alert"><LocalizedText text={contactsError ?? ""} /></p> : null}
-          {visibleContacts.map((profile) => (
-            <ResultButton key={profile.id} label={`Mở cuộc trò chuyện với ${profile.display_name}`} onClick={() => onOpenContact(profile)}>
-              <ProfileAvatar className="size-10 text-sm" profile={profile} />
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-semibold text-[var(--foreground)]">{profile.display_name}</span>
-                <span className="mt-0.5 block truncate text-xs text-[var(--text-secondary)]">{profile.username ? `@${profile.username}` : translateCurrentUiText("Người dùng Haloo")}</span>
-              </span>
-              <span className="shrink-0 text-[11px] text-[var(--text-secondary)]">{openingUserId === profile.id ? translateCurrentUiText("Đang mở…") : translateCurrentUiText("Nhắn tin")}</span>
-            </ResultButton>
-          ))}
+          {friendActionError ? (
+            <p className="mx-2 mb-1 rounded-lg bg-[var(--status-error)]/10 px-2.5 py-1.5 text-xs text-[var(--status-error)]" role="alert">
+              <LocalizedText text={friendActionError} />
+            </p>
+          ) : null}
+          {visibleContacts.map((profile) => {
+            const relation = friendshipByOtherId.get(profile.id);
+            const isSelf = profile.id === currentUserId;
+            const isFriend = relation?.status === "accepted";
+            const isIncomingPending =
+              relation?.status === "pending" && Boolean(currentUserId) && relation.addressee_id === currentUserId;
+            const isOutgoingPending =
+              relation?.status === "pending" && Boolean(currentUserId) && relation.requester_id === currentUserId;
+            const isBusyFriendAction = friendActionBusyId === profile.id;
+
+            return (
+              <div
+                className="flex min-h-14 w-full items-center gap-2 rounded-lg px-2 py-1 transition-colors hover:bg-[var(--surface-elevated)]"
+                key={profile.id}
+              >
+                <button
+                  aria-label={`Mở cuộc trò chuyện với ${profile.display_name}`}
+                  className="flex min-w-0 flex-1 items-center gap-3 px-1 py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                  onClick={() => onOpenContact(profile)}
+                  type="button"
+                >
+                  <ProfileAvatar className="size-10 shrink-0 text-sm" profile={profile} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-semibold text-[var(--foreground)]">{profile.display_name}</span>
+                    <span className="mt-0.5 block truncate text-xs text-[var(--text-secondary)]">
+                      {profile.username ? `@${profile.username}` : translateCurrentUiText("Người dùng Haloo")}
+                    </span>
+                  </span>
+                </button>
+
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {openingUserId === profile.id ? (
+                    <span className="px-2 text-[11px] text-[var(--text-secondary)]">
+                      <LocalizedText text={"Đang mở…"} />
+                    </span>
+                  ) : isSelf ? null : isFriend ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent)]/12 px-2 py-1 text-[11px] font-medium text-[var(--accent)]">
+                      <Icon className="size-3" name="user-check" />
+                      <span><LocalizedText text={"Bạn bè"} /></span>
+                    </span>
+                  ) : isIncomingPending && onRespondFriendRequest && relation ? (
+                    <button
+                      className="min-h-7 rounded-full bg-[var(--accent)] px-2.5 text-[11px] font-semibold text-white transition-colors hover:bg-[var(--accent-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
+                      disabled={isBusyFriendAction}
+                      onClick={() => {
+                        if (isBusyFriendAction) return;
+                        setFriendActionBusyId(profile.id);
+                        setFriendActionError(null);
+                        void onRespondFriendRequest(relation.id, "accept")
+                          .then((res) => { if (res.error) setFriendActionError(res.error); })
+                          .finally(() => setFriendActionBusyId(null));
+                      }}
+                      type="button"
+                    >
+                      <LocalizedText text={"Chấp nhận"} />
+                    </button>
+                  ) : isOutgoingPending && onCancelFriendRequest && relation ? (
+                    <button
+                      className="min-h-7 rounded-full bg-[var(--surface-panel)] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
+                      disabled={isBusyFriendAction}
+                      onClick={() => {
+                        if (isBusyFriendAction) return;
+                        setFriendActionBusyId(profile.id);
+                        setFriendActionError(null);
+                        void onCancelFriendRequest(profile.id)
+                          .then((res) => { if (res.error) setFriendActionError(res.error); })
+                          .finally(() => setFriendActionBusyId(null));
+                      }}
+                      type="button"
+                    >
+                      <LocalizedText text={"Đã gửi"} />
+                    </button>
+                  ) : onSendFriendRequest ? (
+                    <button
+                      className="min-h-7 rounded-full bg-[var(--surface-panel)] px-2.5 text-[11px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent)]/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
+                      disabled={isBusyFriendAction}
+                      onClick={() => {
+                        if (isBusyFriendAction) return;
+                        setFriendActionBusyId(profile.id);
+                        setFriendActionError(null);
+                        void onSendFriendRequest(profile.id)
+                          .then((res) => { if (res.error) setFriendActionError(res.error); })
+                          .finally(() => setFriendActionBusyId(null));
+                      }}
+                      type="button"
+                    >
+                      <LocalizedText text={"Kết bạn"} />
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            );
+          })}
           {!contactsLoading && !contactsError && contacts.length === 0 && (tab === "contacts" || !contentError && !matchingGroups.length && !messages.length && !files.length) ? (
             <p className="px-3 py-3 text-xs text-[var(--text-secondary)]"><LocalizedText text={"Không tìm thấy liên hệ phù hợp."} /></p>
           ) : null}

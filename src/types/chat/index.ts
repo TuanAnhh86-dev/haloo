@@ -13,6 +13,9 @@ export type Conversation = {
   created_by?: string | null;
   dissolved_at?: string | null;
   dissolved_by?: string | null;
+  inbox_status?: "normal" | "request";
+  request_initiator_id?: string | null;
+  request_message_count?: number;
   title?: string | null;
   avatar_url?: string | null;
   avatar_path?: string | null;
@@ -20,6 +23,7 @@ export type Conversation = {
   memberCount?: number;
   preferences?: ConversationPreferences;
   mutedUntil?: string | null;
+  archivedAt?: string | null;
   clearedAt?: string | null;
   participant: UserProfile;
   lastMessage: string;
@@ -82,3 +86,42 @@ export type ChatMessage = {
 export type MessageCursor = Pick<ChatMessage, "created_at" | "id">;
 export type RealtimeStatus = "idle" | "connecting" | "connected" | "error";
 export type BlockStatus = "none" | "blocked_by_me" | "blocked_by_other";
+
+export type FriendshipStatus = "pending" | "accepted" | "declined" | "cancelled";
+
+export type FriendshipRecord = {
+  id: string;
+  user_low: string;
+  user_high: string;
+  requester_id: string;
+  addressee_id: string;
+  status: FriendshipStatus;
+  note: string | null;
+  created_at: string;
+  updated_at: string;
+  responded_at: string | null;
+};
+
+export type FriendRelationshipState =
+  | "none"
+  | "friends"
+  | "outgoing_pending"
+  | "incoming_pending";
+
+export type UserNotificationKind =
+  | "friend_request"
+  | "friend_accepted"
+  | "message_request";
+
+export type UserNotificationRecord = {
+  id: string;
+  user_id: string;
+  actor_id: string | null;
+  kind: UserNotificationKind;
+  reference_id: string | null;
+  conversation_id: string | null;
+  body: string | null;
+  read_at: string | null;
+  created_at: string;
+  actor?: UserProfile | null;
+};

@@ -3,14 +3,26 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import {
+  acceptMessageRequest,
   clearConversationForMe,
   countUnreadMessages,
   deleteGroupConversation,
   leaveGroupConversation,
   loadDirectConversations,
   maxIsoTimestamp,
+  setConversationArchived,
   updateConversationMute,
 } from "@/lib/chat/conversation-service";
+import {
+  cancelFriendRequestAction,
+  getFriendRelationship,
+  loadFriendshipsWithProfiles,
+  loadUserNotifications,
+  markUserNotificationsRead,
+  respondFriendRequestAction,
+  sendFriendRequestAction,
+  unfriendUserAction,
+} from "@/lib/chat/friendship-service";
 import {
   blockUserAccount,
   getDirectBlockStatus,
@@ -79,7 +91,17 @@ import { useAppSettings } from "@/hooks/use-app-settings";
 import { syncAppThemeFromRemote } from "@/components/theme/theme-provider";
 import { updateAppSettings } from "@/lib/chat/app-settings";
 import { loadUserPrivacySettings, normalizeUserPrivacySettings } from "@/lib/chat/privacy-settings";
-import type { BlockStatus, ChatAttachment, ChatMessage, Conversation, RealtimeStatus, UserProfile } from "@/types/chat";
+import type {
+  BlockStatus,
+  ChatAttachment,
+  ChatMessage,
+  Conversation,
+  FriendRelationshipState,
+  FriendshipRecord,
+  RealtimeStatus,
+  UserNotificationRecord,
+  UserProfile,
+} from "@/types/chat";
 
 export type IncomingMessageNotification = {
   conversationId: string;
@@ -89,6 +111,7 @@ export type IncomingMessageNotification = {
   senderAvatar: string | null;
   preview: string;
   isDifferentConversation: boolean;
+  isMessageRequest?: boolean;
 };
 
 const STAGED_ATTACHMENT_CLEANUP_NOTICE =
@@ -96,10 +119,33 @@ const STAGED_ATTACHMENT_CLEANUP_NOTICE =
 
 function describeMessageSendError(error: unknown) {
   const candidate = error as { code?: unknown; message?: unknown } | null;
+  if (typeof candidate?.message === "string" && candidate.message.includes("STRANGER_MESSAGE_LIMIT_REACHED")) {
+    return "Đã đạt giới hạn 3 tin nhắn khi chưa kết bạn. Hãy chờ đối phương trả lời hoặc chấp nhận kết bạn.";
+  }
   if (candidate?.code === "42501" && typeof candidate.message === "string" && candidate.message.includes("only accepts messages from friends")) {
-    return "Người này chỉ nhận tin nhắn từ bạn bè (hai bên đã trao đổi tin nhắn trước đó).";
+    return "Người này chỉ nhận tin nhắn từ bạn bè.";
   }
   return describeSupabaseError(error);
+}
+
+function isIncomingRequestConversation(
+  conversation: Conversation | undefined | null,
+  currentUserId: string | null,
+): boolean {
+  if (!conversation || !currentUserId || conversation.kind === "group") return false;
+  return (
+    conversation.inbox_status === "request" &&
+    conversation.request_initiator_id !== null &&
+    conversation.request_initiator_id !== currentUserId
+  );
+}
+
+function shouldHideReadReceipt(
+  conversation: Conversation | undefined | null,
+  currentUserId: string | null,
+  showReadReceipts: boolean,
+): boolean {
+  return !showReadReceipts || isIncomingRequestConversation(conversation, currentUserId);
 }
 
 function resolveLatestReadAt(
@@ -136,16 +182,27 @@ function keepMessagesAfterClearTime(messages: ChatMessage[], clearedAt: string |
 
 export function useChatController(options?: {
   onIncomingMessageNotification?: (notification: IncomingMessageNotification) => void;
+  onIncomingUserNotification?: (notification: UserNotificationRecord) => void;
 }) {
   const appSettings = useAppSettings();
   const showReadReceiptsRef = useRef(appSettings.showReadReceipts);
+  const friendRequestNotificationsEnabledRef = useRef(appSettings.friendRequestNotificationsEnabled);
+  const messageRequestNotificationsEnabledRef = useRef(appSettings.messageRequestNotificationsEnabled);
   useEffect(() => {
     showReadReceiptsRef.current = appSettings.showReadReceipts;
-  }, [appSettings.showReadReceipts]);
+    friendRequestNotificationsEnabledRef.current = appSettings.friendRequestNotificationsEnabled;
+    messageRequestNotificationsEnabledRef.current = appSettings.messageRequestNotificationsEnabled;
+  }, [
+    appSettings.friendRequestNotificationsEnabled,
+    appSettings.messageRequestNotificationsEnabled,
+    appSettings.showReadReceipts,
+  ]);
   const onIncomingMessageNotificationRef = useRef(options?.onIncomingMessageNotification);
+  const onIncomingUserNotificationRef = useRef(options?.onIncomingUserNotification);
   useEffect(() => {
     onIncomingMessageNotificationRef.current = options?.onIncomingMessageNotification;
-  }, [options?.onIncomingMessageNotification]);
+    onIncomingUserNotificationRef.current = options?.onIncomingUserNotification;
+  }, [options?.onIncomingMessageNotification, options?.onIncomingUserNotification]);
   const supabaseConfigured = Boolean(getSupabaseConfig());
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [currentProfile, setCurrentProfile] = useState<UserProfile | null>(null);
@@ -155,6 +212,10 @@ export function useChatController(options?: {
     supabaseConfigured ? null : SUPABASE_CONFIG_ERROR,
   );
   const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [friendships, setFriendships] = useState<FriendshipRecord[]>([]);
+  const [friendProfilesById, setFriendProfilesById] = useState<Record<string, UserProfile>>({});
+  const [isLoadingFriendships, setIsLoadingFriendships] = useState(supabaseConfigured);
+  const [userNotifications, setUserNotifications] = useState<UserNotificationRecord[]>([]);
   const [isLoadingConversations, setIsLoadingConversations] = useState(supabaseConfigured);
   const [conversationListError, setConversationListError] = useState<string | null>(
     supabaseConfigured ? null : SUPABASE_CONFIG_ERROR,
@@ -543,7 +604,10 @@ export function useChatController(options?: {
         active = false;
       };
     }
-    if (appSettings.showReadReceipts) {
+    const currentActiveConv = conversationsRef.current.find(
+      (conversation) => conversation.id === targetConversationId,
+    );
+    if (!shouldHideReadReceipt(currentActiveConv, currentUserId, appSettings.showReadReceipts)) {
       void markConversationRead(client, targetConversationId, currentUserId, latestMessage.created_at);
     } else {
       void markConversationLocalRead(client, targetConversationId, currentUserId, latestMessage.created_at);
@@ -669,6 +733,8 @@ export function useChatController(options?: {
           browserNotificationsEnabled:
             row.browser_notifications_enabled && canEnableBrowserNotifications,
           showMessagePreview: row.show_message_preview,
+          friendRequestNotificationsEnabled: row.friend_request_notifications_enabled,
+          messageRequestNotificationsEnabled: row.message_request_notifications_enabled,
         });
         syncAppThemeFromRemote(row.theme_preference);
       } else {
@@ -823,6 +889,91 @@ export function useChatController(options?: {
     const client = createClient();
     if (!client) return;
     let isActive = true;
+
+    const reloadFriendshipsAndNotifications = async () => {
+      const [friendRes, notifRes] = await Promise.all([
+        loadFriendshipsWithProfiles(client, currentUserId),
+        loadUserNotifications(client, currentUserId),
+      ]);
+      if (!isActive) return;
+      if (!friendRes.error) {
+        setFriendships(friendRes.friendships);
+        setFriendProfilesById((current) => ({ ...current, ...friendRes.profilesById }));
+      }
+      setIsLoadingFriendships(false);
+      if (!notifRes.error) {
+        setUserNotifications(notifRes.notifications);
+      }
+    };
+
+    void reloadFriendshipsAndNotifications();
+
+    const friendshipChannel = client
+      .channel(`user-friendships-notifications:${currentUserId}`)
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "friendships" },
+        (payload) => {
+          if (!isActive) return;
+          const nextRow = (payload.new ?? payload.old) as Partial<FriendshipRecord> | null;
+          if (
+            nextRow?.requester_id &&
+            nextRow.requester_id !== currentUserId &&
+            nextRow.addressee_id !== currentUserId
+          ) {
+            return;
+          }
+          void reloadFriendshipsAndNotifications();
+          if (
+            (payload.new as Partial<FriendshipRecord> | null)?.status === "accepted" ||
+            (payload.old as Partial<FriendshipRecord> | null)?.status === "accepted"
+          ) {
+            setConversationReloadAttempt((attempt) => attempt + 1);
+          }
+        },
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "user_notifications",
+          filter: `user_id=eq.${currentUserId}`,
+        },
+        (payload) => {
+          if (!isActive) return;
+          void loadUserNotifications(client, currentUserId).then(({ notifications, error }) => {
+            if (!isActive || error) return;
+            setUserNotifications(notifications);
+            if (payload.eventType === "INSERT") {
+              const insertedId = (payload.new as { id?: unknown } | null)?.id;
+              const matched = notifications.find((item) => item.id === insertedId);
+              if (matched) {
+                const allowToast =
+                  matched.kind === "message_request"
+                    ? messageRequestNotificationsEnabledRef.current
+                    : friendRequestNotificationsEnabledRef.current;
+                if (allowToast) {
+                  onIncomingUserNotificationRef.current?.(matched);
+                }
+              }
+            }
+          });
+        },
+      )
+      .subscribe();
+
+    return () => {
+      isActive = false;
+      void client.removeChannel(friendshipChannel);
+    };
+  }, [currentUserId]);
+
+  useEffect(() => {
+    if (!currentUserId) return;
+    const client = createClient();
+    if (!client) return;
+    let isActive = true;
     const versionAtLoad = quickReactionSaveVersionRef.current;
 
     const channel = client
@@ -935,14 +1086,21 @@ export function useChatController(options?: {
             isThreadOpenRef.current &&
             activeIdRef.current === incomingMessage.conversation_id &&
             isTabFocused;
-          const isMuted = isConversationMuted(
-            existingConversation?.mutedUntil,
-            existingConversation?.preferences?.muted,
-          );
+          const isMuted =
+            Boolean(existingConversation?.archivedAt) ||
+            isConversationMuted(
+              existingConversation?.mutedUntil,
+              existingConversation?.preferences?.muted,
+            );
           const isIncomingFromOtherUser =
             incomingMessage.sender_id !== null && incomingMessage.sender_id !== userId;
+          const isIncomingReq = isIncomingRequestConversation(existingConversation, userId);
+          const allowsThisNotification =
+            !isMuted &&
+            !isViewingThisConversation &&
+            (!isIncomingReq || messageRequestNotificationsEnabledRef.current);
 
-          if (isIncomingFromOtherUser && !isMuted && !isViewingThisConversation) {
+          if (isIncomingFromOtherUser && allowsThisNotification && existingConversation) {
             const matchedSender =
               existingConversation?.kind === "group"
                 ? existingConversation.members?.find((member) => member.id === incomingMessage.sender_id)
@@ -960,6 +1118,7 @@ export function useChatController(options?: {
               preview: getMessagePreview(incomingMessage),
               isDifferentConversation:
                 activeIdRef.current !== incomingMessage.conversation_id || !isThreadOpenRef.current,
+              isMessageRequest: isIncomingReq,
             });
           }
           setConversations((current) => {
@@ -1052,18 +1211,48 @@ export function useChatController(options?: {
               setConversationReloadAttempt((attempt) => attempt + 1);
             }
           }
-          if (typeof row.dissolved_at !== "string") return;
-          const dissolvedAt = row.dissolved_at;
+          const nextInboxStatus =
+            row.inbox_status === "request"
+              ? ("request" as const)
+              : row.inbox_status === "normal"
+                ? ("normal" as const)
+                : undefined;
+          const nextInitiatorId =
+            typeof row.request_initiator_id === "string"
+              ? row.request_initiator_id
+              : row.request_initiator_id === null
+                ? null
+                : undefined;
+          const nextRequestCount =
+            typeof row.request_message_count === "number"
+              ? row.request_message_count
+              : undefined;
+          const dissolvedAt = typeof row.dissolved_at === "string" ? row.dissolved_at : undefined;
           const dissolvedBy = typeof row.dissolved_by === "string" ? row.dissolved_by : null;
-          setConversations((current) => current.map((conversation) =>
-            conversation.id === row.id
-              ? {
-                  ...conversation,
-                  dissolved_at: dissolvedAt,
-                  dissolved_by: dissolvedBy ?? conversation.dissolved_by ?? null,
-                }
-              : conversation,
-          ));
+
+          if (
+            nextInboxStatus !== undefined ||
+            nextInitiatorId !== undefined ||
+            nextRequestCount !== undefined ||
+            dissolvedAt !== undefined
+          ) {
+            setConversations((current) => current.map((conversation) =>
+              conversation.id === row.id
+                ? {
+                    ...conversation,
+                    ...(nextInboxStatus !== undefined ? { inbox_status: nextInboxStatus } : {}),
+                    ...(nextInitiatorId !== undefined ? { request_initiator_id: nextInitiatorId } : {}),
+                    ...(nextRequestCount !== undefined ? { request_message_count: nextRequestCount } : {}),
+                    ...(dissolvedAt !== undefined
+                      ? {
+                          dissolved_at: dissolvedAt,
+                          dissolved_by: dissolvedBy ?? conversation.dissolved_by ?? null,
+                        }
+                      : {}),
+                  }
+                : conversation,
+            ));
+          }
         },
       )
       .on(
@@ -1079,9 +1268,10 @@ export function useChatController(options?: {
           const row = payload.new as Record<string, unknown>;
           if (typeof row.conversation_id !== "string") return;
           const conversationId = row.conversation_id;
-          if ("muted_until" in row || "cleared_at" in row) {
+          if ("muted_until" in row || "cleared_at" in row || "archived_at" in row) {
             const nextMutedUntil = typeof row.muted_until === "string" ? row.muted_until : row.muted_until === null ? null : undefined;
             const nextClearedAt = typeof row.cleared_at === "string" ? row.cleared_at : row.cleared_at === null ? null : undefined;
+            const nextArchivedAt = typeof row.archived_at === "string" ? row.archived_at : row.archived_at === null ? null : undefined;
             const currentConversation = conversationsRef.current.find(
               (conversation) => conversation.id === conversationId,
             );
@@ -1094,6 +1284,7 @@ export function useChatController(options?: {
                     ...conversation,
                     ...(nextMutedUntil !== undefined ? { mutedUntil: nextMutedUntil } : {}),
                     ...(nextClearedAt !== undefined ? { clearedAt: nextClearedAt } : {}),
+                    ...(nextArchivedAt !== undefined ? { archivedAt: nextArchivedAt } : {}),
                   }
                 : conversation,
             );
@@ -1135,6 +1326,7 @@ export function useChatController(options?: {
                       ...conversation,
                       ...(nextMutedUntil !== undefined ? { mutedUntil: nextMutedUntil } : {}),
                       ...(nextClearedAt !== undefined ? { clearedAt: nextClearedAt } : {}),
+                      ...(nextArchivedAt !== undefined ? { archivedAt: nextArchivedAt } : {}),
                     }
                   : conversation,
               ),
@@ -1384,7 +1576,10 @@ export function useChatController(options?: {
       void markMessagesDelivered(client, visibleRecentMessages, conversationId, userId);
       const latestMessage = visibleRecentMessages[visibleRecentMessages.length - 1];
       if (isThreadOpenRef.current && latestMessage) {
-        if (showReadReceiptsRef.current) {
+        const currentActiveConv = conversationsRef.current.find(
+          (conversation) => conversation.id === conversationId,
+        );
+        if (!shouldHideReadReceipt(currentActiveConv, userId, showReadReceiptsRef.current)) {
           void markConversationRead(
             client,
             conversationId,
@@ -1484,7 +1679,10 @@ export function useChatController(options?: {
         void markMessagesDelivered(client, newMessages, conversationId, userId);
         const latestMessage = visibleRecentMessages[visibleRecentMessages.length - 1];
         if (isThreadOpenRef.current && latestMessage) {
-          if (showReadReceiptsRef.current) {
+          const currentActiveConv = conversationsRef.current.find(
+            (conversation) => conversation.id === conversationId,
+          );
+          if (!shouldHideReadReceipt(currentActiveConv, userId, showReadReceiptsRef.current)) {
             void markConversationRead(
               client,
               conversationId,
@@ -1644,7 +1842,10 @@ export function useChatController(options?: {
             ];
           });
           if (incomingMessage.sender_id !== userId && isThreadOpenRef.current) {
-            if (showReadReceiptsRef.current) {
+            const currentActiveConv = conversationsRef.current.find(
+              (conversation) => conversation.id === conversationId,
+            );
+            if (!shouldHideReadReceipt(currentActiveConv, userId, showReadReceiptsRef.current)) {
               void markConversationRead(
                 client,
                 conversationId,
@@ -2468,9 +2669,16 @@ export function useChatController(options?: {
       setConversations((current) => {
         const existing = current.find((conversation) => conversation.id === message.conversation_id);
         if (!existing || shouldKeepConversationPreview(existing, confirmedMessage)) return current;
+        const nextRequestFields =
+          existing.kind !== "group" && existing.inbox_status === "request"
+            ? confirmedMessage.sender_id === existing.request_initiator_id
+              ? { request_message_count: (existing.request_message_count ?? 0) + 1 }
+              : { inbox_status: "normal" as const }
+            : {};
         return [
           {
             ...existing,
+            ...nextRequestFields,
             lastMessage: getMessagePreview(confirmedMessage),
             lastMessageAt: confirmedMessage.created_at,
             lastMessageSenderId: confirmedMessage.sender_id,
@@ -2796,9 +3004,16 @@ export function useChatController(options?: {
       const existing = current.find((conversation) => conversation.id === message.conversation_id);
       if (!existing) return current;
       if (shouldKeepConversationPreview(existing, confirmedMessage)) return current;
+      const nextRequestFields =
+        existing.kind !== "group" && existing.inbox_status === "request"
+          ? confirmedMessage.sender_id === existing.request_initiator_id
+            ? { request_message_count: (existing.request_message_count ?? 0) + 1 }
+            : { inbox_status: "normal" as const }
+          : {};
       return [
         {
           ...existing,
+          ...nextRequestFields,
           lastMessage: getMessagePreview(confirmedMessage),
           lastMessageAt: confirmedMessage.created_at,
           lastMessageSenderId: confirmedMessage.sender_id,
@@ -3545,24 +3760,79 @@ export function useChatController(options?: {
     });
 
     if (error || typeof data !== "string") {
+      const errMsg = error?.message ?? "";
       setConversationError(
-        error?.code === "42501"
-          ? "Người này chỉ nhận tin nhắn từ bạn bè (hai bên đã trao đổi tin nhắn trước đó)."
-          : "Chưa tạo được đoạn chat. Kiểm tra RPC get_or_create_direct_conversation và migration mới nhất trên Supabase.",
+        errMsg.includes("blocked")
+          ? "Không thể nhắn tin khi hai tài khoản đang chặn nhau."
+          : error?.code === "42501"
+            ? "Người này chỉ nhận tin nhắn từ bạn bè."
+            : "Chưa tạo được đoạn chat. Kiểm tra RPC get_or_create_direct_conversation và migration mới nhất trên Supabase.",
       );
       setOpeningUserId(null);
       return;
     }
 
-    const conversation: Conversation = {
-      id: data,
-      participant: profile,
-      lastMessage: "Nhấn để chat",
-      lastMessageAt: null,
-      lastMessageSenderId: null,
-      hasUnreadMessage: false,
-      unreadMessageCount: 0,
-    };
+    const existingConv = conversationsRef.current.find((item) => item.id === data);
+    const convStatusResult = await client
+      .from("conversations")
+      .select("inbox_status, request_initiator_id, request_message_count")
+      .eq("id", data)
+      .maybeSingle();
+
+    const rel = getFriendRelationship(friendships, currentUserId, profile.id);
+    const defaultInboxStatus = rel.state === "friends" ? ("normal" as const) : ("request" as const);
+    const rowStatus = convStatusResult.data as
+      | {
+          inbox_status?: string | null;
+          request_initiator_id?: string | null;
+          request_message_count?: number | null;
+        }
+      | null;
+
+    const conversation: Conversation = existingConv
+      ? {
+          ...existingConv,
+          inbox_status:
+            rowStatus?.inbox_status === "normal"
+              ? "normal"
+              : rowStatus?.inbox_status === "request"
+                ? "request"
+                : existingConv.inbox_status ?? defaultInboxStatus,
+          request_initiator_id:
+            rowStatus?.request_initiator_id !== undefined
+              ? rowStatus.request_initiator_id
+              : existingConv.request_initiator_id ?? null,
+          request_message_count:
+            typeof rowStatus?.request_message_count === "number"
+              ? rowStatus.request_message_count
+              : existingConv.request_message_count ?? 0,
+        }
+      : {
+          id: data,
+          kind: "direct",
+          inbox_status:
+            rowStatus?.inbox_status === "normal"
+              ? "normal"
+              : rowStatus?.inbox_status === "request"
+                ? "request"
+                : defaultInboxStatus,
+          request_initiator_id:
+            rowStatus?.request_initiator_id !== undefined
+              ? rowStatus.request_initiator_id
+              : defaultInboxStatus === "request"
+                ? currentUserId
+                : null,
+          request_message_count:
+            typeof rowStatus?.request_message_count === "number"
+              ? rowStatus.request_message_count
+              : 0,
+          participant: profile,
+          lastMessage: "Nhấn để chat",
+          lastMessageAt: null,
+          lastMessageSenderId: null,
+          hasUnreadMessage: false,
+          unreadMessageCount: 0,
+        };
 
     removedConversationIdsRef.current.delete(data);
     optimisticallyOpenedConversationIdsRef.current.add(data);
@@ -3749,12 +4019,33 @@ export function useChatController(options?: {
     });
   }
 
+  function isStrangerSendBlocked(conversation: Conversation | undefined | null): string | null {
+    if (!conversation || conversation.kind === "group" || !currentUserId) return null;
+    const isFriends =
+      getFriendRelationship(friendships, currentUserId, conversation.participant.id).state ===
+      "friends";
+    if (isFriends) return null;
+    if (
+      conversation.inbox_status === "request" &&
+      (!conversation.request_initiator_id || conversation.request_initiator_id === currentUserId) &&
+      (conversation.request_message_count ?? 0) >= 3
+    ) {
+      return "Đã đạt giới hạn 3 tin nhắn khi chưa kết bạn. Hãy chờ đối phương trả lời hoặc chấp nhận kết bạn.";
+    }
+    return null;
+  }
+
   function queueSelectedFiles(
     fileList: FileList | (File | DroppedAttachmentItem)[] | null,
     folderSelection = false,
     filterNonMedia = false,
   ) {
     if (!activeId || !currentUserId || !fileList || activeConversation?.dissolved_at) return;
+    const strangerLimitMsg = isStrangerSendBlocked(activeConversation);
+    if (strangerLimitMsg) {
+      setAttachmentNotice(strangerLimitMsg);
+      return;
+    }
     const rawList = Array.from(fileList);
     if (rawList.length === 0) {
       if (folderSelection) setAttachmentNotice("Thư mục đã chọn không chứa tệp nào.");
@@ -3878,6 +4169,11 @@ export function useChatController(options?: {
   ): string | null {
     if (!activeId || !currentUserId || !inputItems) return "Không có cuộc trò chuyện để gửi tệp.";
     if (activeConversation?.dissolved_at) return "Nhóm đã bị giải tán, không thể gửi tệp.";
+    const strangerLimitMsg = isStrangerSendBlocked(activeConversation);
+    if (strangerLimitMsg) {
+      setAttachmentNotice(strangerLimitMsg);
+      return strangerLimitMsg;
+    }
     if (!createClient()) return SUPABASE_CONFIG_ERROR;
 
     const rawList = Array.from(inputItems);
@@ -3999,6 +4295,11 @@ export function useChatController(options?: {
   function sendEditedImage(file: File): string | null {
     if (!activeId || !currentUserId) return "Không có cuộc trò chuyện để gửi ảnh.";
     if (activeConversation?.dissolved_at) return "Nhóm đã bị giải tán, không thể gửi ảnh.";
+    const strangerLimitMsg = isStrangerSendBlocked(activeConversation);
+    if (strangerLimitMsg) {
+      setAttachmentNotice(strangerLimitMsg);
+      return strangerLimitMsg;
+    }
     const mimeType = resolveAttachmentMimeType(file);
     if (!mimeType || !ATTACHMENT_MIME_TYPES.has(mimeType)) {
       return "Ảnh đã chỉnh sửa có định dạng chưa được hỗ trợ.";
@@ -4059,6 +4360,11 @@ export function useChatController(options?: {
     if (!activeId || !currentUserId) return "Không có cuộc trò chuyện để gửi tin nhắn thoại.";
     if (activeConversation?.dissolved_at) return "Nhóm đã bị giải tán, không thể gửi tin nhắn thoại.";
     if (activeBlockStatus !== "none") return "Cuộc trò chuyện đang bị chặn, không thể gửi tin nhắn thoại.";
+    const strangerLimitMsg = isStrangerSendBlocked(activeConversation);
+    if (strangerLimitMsg) {
+      setMessageError(strangerLimitMsg);
+      return strangerLimitMsg;
+    }
     const mimeType = resolveAttachmentMimeType(file);
     if (!mimeType || !ATTACHMENT_MIME_TYPES.has(mimeType)) {
       return "Bản ghi âm có định dạng chưa được hỗ trợ.";
@@ -4147,6 +4453,11 @@ export function useChatController(options?: {
     event.preventDefault();
     const body = draft.trim();
     if (!activeId || !currentUserId || activeConversation?.dissolved_at || activeBlockStatus !== "none" || (!body && selectedAttachments.length === 0)) return;
+    const strangerLimitMsg = isStrangerSendBlocked(activeConversation);
+    if (strangerLimitMsg) {
+      setMessageError(strangerLimitMsg);
+      return;
+    }
     if (!createClient()) {
       setMessageError(SUPABASE_CONFIG_ERROR);
       return;
@@ -4387,6 +4698,214 @@ export function useChatController(options?: {
     return { error: null };
   }, [clearRemovedConversationState]);
 
+  const activeFriendRelationship: { state: FriendRelationshipState; record: FriendshipRecord | null } =
+    useMemo(() => {
+      if (!activeConversation || activeConversation.kind === "group" || !currentUserId) {
+        return { state: "none", record: null };
+      }
+      return getFriendRelationship(friendships, currentUserId, activeConversation.participant.id);
+    }, [activeConversation, currentUserId, friendships]);
+
+  const sendFriendRequest = useCallback(async (
+    targetUserId: string,
+    note?: string,
+  ): Promise<{ outcome: string | null; error: string | null }> => {
+    if (!currentUserId) return { outcome: null, error: "Chưa đăng nhập." };
+    const client = createClient();
+    if (!client) return { outcome: null, error: SUPABASE_CONFIG_ERROR };
+
+    const result = await sendFriendRequestAction(client, targetUserId, note);
+    if (result.error) return { outcome: null, error: result.error };
+
+    if (result.friendship) {
+      const updated = result.friendship;
+      setFriendships((current) => {
+        const filtered = current.filter((item) => item.id !== updated.id);
+        return [updated, ...filtered];
+      });
+    }
+
+    if (result.outcome === "cross_accepted") {
+      setConversations((current) =>
+        current.map((conversation) =>
+          conversation.kind !== "group" && conversation.participant.id === targetUserId
+            ? { ...conversation, inbox_status: "normal" }
+            : conversation,
+        ),
+      );
+      void fetch("/api/push/send", {
+        method: "POST",
+        credentials: "include",
+        keepalive: true,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: "friend-accepted",
+          targetUserId,
+        }),
+      }).catch(() => {});
+    } else if (result.outcome === "sent") {
+      void fetch("/api/push/send", {
+        method: "POST",
+        credentials: "include",
+        keepalive: true,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: "friend-request",
+          targetUserId,
+          note: note?.trim() || undefined,
+        }),
+      }).catch(() => {});
+    }
+
+    return { outcome: result.outcome, error: null };
+  }, [currentUserId]);
+
+  const respondFriendRequest = useCallback(async (
+    requestId: string,
+    action: "accept" | "decline",
+  ): Promise<{ error: string | null }> => {
+    if (!currentUserId) return { error: "Chưa đăng nhập." };
+    const client = createClient();
+    if (!client) return { error: SUPABASE_CONFIG_ERROR };
+
+    const result = await respondFriendRequestAction(client, requestId, action);
+    if (result.error) return { error: result.error };
+
+    if (result.friendship) {
+      const updated = result.friendship;
+      setFriendships((current) => {
+        const filtered = current.filter((item) => item.id !== updated.id);
+        return [updated, ...filtered];
+      });
+      if (action === "accept") {
+        const peerId =
+          updated.requester_id === currentUserId ? updated.addressee_id : updated.requester_id;
+        setConversations((current) =>
+          current.map((conversation) =>
+            conversation.kind !== "group" && conversation.participant.id === peerId
+              ? { ...conversation, inbox_status: "normal" }
+              : conversation,
+          ),
+        );
+        void fetch("/api/push/send", {
+          method: "POST",
+          credentials: "include",
+          keepalive: true,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            type: "friend-accepted",
+            targetUserId: peerId,
+          }),
+        }).catch(() => {});
+      }
+    }
+
+    return { error: null };
+  }, [currentUserId]);
+
+  const cancelFriendRequest = useCallback(async (
+    targetUserId: string,
+  ): Promise<{ error: string | null }> => {
+    if (!currentUserId) return { error: "Chưa đăng nhập." };
+    const client = createClient();
+    if (!client) return { error: SUPABASE_CONFIG_ERROR };
+
+    const result = await cancelFriendRequestAction(client, targetUserId);
+    if (result.error) return { error: result.error };
+    if (result.friendship) {
+      const updated = result.friendship;
+      setFriendships((current) => {
+        const filtered = current.filter((item) => item.id !== updated.id);
+        return [updated, ...filtered];
+      });
+    }
+    return { error: null };
+  }, [currentUserId]);
+
+  const unfriendUser = useCallback(async (
+    targetUserId: string,
+  ): Promise<{ error: string | null }> => {
+    if (!currentUserId) return { error: "Chưa đăng nhập." };
+    const client = createClient();
+    if (!client) return { error: SUPABASE_CONFIG_ERROR };
+
+    const result = await unfriendUserAction(client, targetUserId);
+    if (result.error) return { error: result.error };
+    if (result.friendship) {
+      const updated = result.friendship;
+      setFriendships((current) => {
+        const filtered = current.filter((item) => item.id !== updated.id);
+        return [updated, ...filtered];
+      });
+    }
+    return { error: null };
+  }, [currentUserId]);
+
+  const acceptRequestConversation = useCallback(async (
+    conversationId: string,
+  ): Promise<{ error: string | null }> => {
+    if (!currentUserId) return { error: "Chưa đăng nhập." };
+    const client = createClient();
+    if (!client) return { error: SUPABASE_CONFIG_ERROR };
+
+    const result = await acceptMessageRequest(client, conversationId);
+    if (result.error) return result;
+    setConversations((current) =>
+      current.map((conversation) =>
+        conversation.id === conversationId
+          ? { ...conversation, inbox_status: "normal" }
+          : conversation,
+      ),
+    );
+    return { error: null };
+  }, [currentUserId]);
+
+  const setConversationArchive = useCallback(async (
+    conversationId: string,
+    archived: boolean,
+  ): Promise<{ error: string | null }> => {
+    if (!currentUserId) return { error: "Chưa đăng nhập." };
+    const client = createClient();
+    if (!client) return { error: SUPABASE_CONFIG_ERROR };
+
+    const result = await setConversationArchived(client, conversationId, archived);
+    if (result.error) return { error: result.error };
+    setConversations((current) =>
+      current.map((conversation) => {
+        if (conversation.id !== conversationId) return conversation;
+        const effectiveMuted =
+          Boolean(result.archivedAt) || isConversationMuted(conversation.mutedUntil, false);
+        return {
+          ...conversation,
+          archivedAt: result.archivedAt,
+          preferences: conversation.preferences
+            ? { ...conversation.preferences, muted: effectiveMuted }
+            : effectiveMuted
+              ? { theme: "blue", emoji: "👍", nickname: null, muted: true, avatar_path: null }
+              : undefined,
+        };
+      }),
+    );
+    return { error: null };
+  }, [currentUserId]);
+
+  const markNotificationsReadByKind = useCallback(async (
+    kinds?: UserNotificationRecord["kind"][],
+  ) => {
+    if (!currentUserId) return;
+    const client = createClient();
+    if (!client) return;
+    const readIso = new Date().toISOString();
+    setUserNotifications((current) =>
+      current.map((item) =>
+        (!kinds || kinds.includes(item.kind)) && !item.read_at
+          ? { ...item, read_at: readIso }
+          : item,
+      ),
+    );
+    await markUserNotificationsRead(client, currentUserId, kinds);
+  }, [currentUserId]);
+
   return {
     currentUserId, currentProfile, isLoadingProfile, profileError,
     conversations, isLoadingConversations, conversationListError,
@@ -4421,5 +4940,9 @@ export function useChatController(options?: {
     deleteGroup, leaveGroup,
     blockedUsers, activeBlockStatus,
     setConversationMute, clearConversation, blockUser, unblockUser,
+    friendships, friendProfilesById, isLoadingFriendships, userNotifications,
+    activeFriendRelationship,
+    sendFriendRequest, respondFriendRequest, cancelFriendRequest, unfriendUser,
+    acceptRequestConversation, setConversationArchive, markNotificationsReadByKind,
   };
 }

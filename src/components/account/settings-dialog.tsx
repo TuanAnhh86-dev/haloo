@@ -56,11 +56,13 @@ const settingsTranslations = {
     whoCanMessage: "Ai được nhắn tin cho bạn",
     everyone: "Tất cả mọi người",
     friends: "Bạn bè",
-    friendsDefinition: "Bạn bè là người đã trao đổi tin nhắn hai chiều với bạn.",
+    friendsDefinition: "Bạn bè là người đã chấp nhận lời mời kết bạn hai chiều với bạn.",
     allowCalls: "Cho phép gọi điện",
     whoCanCall: "Ai được gọi điện cho bạn",
     friendsAndContacted: "Bạn bè và người lạ từng liên hệ",
     nobody: "Không ai",
+    allowFriendRequests: "Lời mời kết bạn",
+    whoCanSendFriendRequests: "Ai được gửi lời mời kết bạn cho bạn",
     blockedOnLabel: "Đã chặn ngày ",
     contactedDefinition: "Người lạ từng liên hệ là người bạn đã chủ động nhắn tin trước đó.",
     blockedMessages: "Chặn tin nhắn",
@@ -98,6 +100,12 @@ const settingsTranslations = {
     messagePreviewTitle: "Hiển thị nội dung tin nhắn",
     messagePreviewLabel: "Xem trước nội dung tin nhắn khi có thông báo đến",
     messagePreviewDescription: "Hiển thị nội dung tin nhắn ngay trên thông báo trình duyệt và thanh thông báo.",
+    friendRequestNotifTitle: "Thông báo lời mời kết bạn",
+    friendRequestNotifLabel: "Nhận thông báo khi có lời mời hoặc được chấp nhận kết bạn",
+    friendRequestNotifDescription: "Hiển thị thông báo trong ứng dụng và trình duyệt khi có hoạt động kết bạn mới.",
+    messageRequestNotifTitle: "Thông báo tin nhắn chờ",
+    messageRequestNotifLabel: "Nhận thông báo khi người lạ gửi tin nhắn chờ",
+    messageRequestNotifDescription: "Tắt để không nhận thông báo chuông và thông báo đẩy cho tin nhắn từ người chưa kết bạn.",
     supabaseUnavailable: "Chưa kết nối được Supabase.",
     userUnavailable: "Không xác định được tài khoản hiện tại.",
     privacyMigration: "Cần áp dụng migration quyền riêng tư mới nhất trên Supabase.",
@@ -136,11 +144,13 @@ const settingsTranslations = {
     whoCanMessage: "Who can message you",
     everyone: "Everyone",
     friends: "Friends",
-    friendsDefinition: "Friends are people you have exchanged messages with.",
+    friendsDefinition: "Friends are people who have mutually accepted friend requests with you.",
     allowCalls: "Allow calls",
     whoCanCall: "Who can call you",
     friendsAndContacted: "Friends and people you have contacted",
     nobody: "No one",
+    allowFriendRequests: "Friend requests",
+    whoCanSendFriendRequests: "Who can send you friend requests",
     blockedOnLabel: "Blocked on ",
     contactedDefinition: "Previously contacted people are users you have messaged first.",
     blockedMessages: "Message blocking",
@@ -178,6 +188,12 @@ const settingsTranslations = {
     messagePreviewTitle: "Message preview",
     messagePreviewLabel: "Show message content in notifications",
     messagePreviewDescription: "Show a preview of incoming messages directly inside browser and system notifications.",
+    friendRequestNotifTitle: "Friend request notifications",
+    friendRequestNotifLabel: "Notify me about friend requests and acceptances",
+    friendRequestNotifDescription: "Receive in-app and browser alerts for new or accepted friend requests.",
+    messageRequestNotifTitle: "Message request notifications",
+    messageRequestNotifLabel: "Notify me about incoming message requests",
+    messageRequestNotifDescription: "Turn off to silence sound and push alerts for messages from people you are not friends with.",
     supabaseUnavailable: "Could not connect to Supabase.",
     userUnavailable: "Could not identify the current account.",
     privacyMigration: "Apply the latest privacy settings migration to Supabase.",
@@ -396,6 +412,8 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         setPrivacy(privacyResult.settings);
         updateAppSettings({
           showReadReceipts: privacyResult.settings.show_read_receipts,
+          friendRequestNotificationsEnabled: privacyResult.settings.friend_request_notifications_enabled,
+          messageRequestNotificationsEnabled: privacyResult.settings.message_request_notifications_enabled,
           ...(privacyResult.hasExtendedPreferences
             ? { showMessagePreview: privacyResult.settings.show_message_preview }
             : {}),
@@ -449,11 +467,15 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
     setPrivacyError(null);
     setFeedback(null);
     if (key === "show_read_receipts") updateAppSettings({ showReadReceipts: value as boolean });
+    if (key === "friend_request_notifications_enabled") updateAppSettings({ friendRequestNotificationsEnabled: value as boolean });
+    if (key === "message_request_notifications_enabled") updateAppSettings({ messageRequestNotificationsEnabled: value as boolean });
     setBusySetting(key);
     const result = await saveUserPrivacySettings(client, currentUserId, { [key]: value });
     if (!result.saved) {
       setPrivacy(previous);
       if (key === "show_read_receipts") updateAppSettings({ showReadReceipts: previous.show_read_receipts });
+      if (key === "friend_request_notifications_enabled") updateAppSettings({ friendRequestNotificationsEnabled: previous.friend_request_notifications_enabled });
+      if (key === "message_request_notifications_enabled") updateAppSettings({ messageRequestNotificationsEnabled: previous.message_request_notifications_enabled });
       setPrivacyError(result.error ? describeSupabaseError(result.error) : t("privacySaveFailed"));
     } else {
       setFeedback(t("privacySaved"));
@@ -598,6 +620,9 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
             <SelectControl disabled={isLoadingPrivacy || busySetting !== null} label={t("allowCalls")} onChange={(value) => void savePrivacy("call_policy", value as UserPrivacySettings["call_policy"])} options={[{ value: "everyone", label: t("everyone") }, { value: "friends", label: t("friends") }, { value: "known", label: t("friendsAndContacted") }, { value: "nobody", label: t("nobody") }]} value={privacy.call_policy} />
           </SettingRow>
           <p className="border-t border-[var(--border-subtle)] pt-3 text-xs leading-5 text-[var(--text-secondary)]">{t("contactedDefinition")}</p>
+          <SettingRow description={t("whoCanSendFriendRequests")} title={t("allowFriendRequests")}>
+            <SelectControl disabled={isLoadingPrivacy || busySetting !== null} label={t("allowFriendRequests")} onChange={(value) => void savePrivacy("friend_request_policy", value as UserPrivacySettings["friend_request_policy"])} options={[{ value: "everyone", label: t("everyone") }, { value: "nobody", label: t("nobody") }]} value={privacy.friend_request_policy} />
+          </SettingRow>
         </SettingCard>
       </div>
 
@@ -742,6 +767,32 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
                 void syncExtendedPreference("message_sound_enabled", checked);
                 if (checked) playMessageNotificationChime();
               }}
+            />
+          </SettingRow>
+        </SettingCard>
+      </div>
+      <div>
+        <h4 className="mb-3 text-base font-semibold">{t("friendRequestNotifTitle")}</h4>
+        <SettingCard>
+          <SettingRow description={t("friendRequestNotifDescription")} title={t("friendRequestNotifLabel")}>
+            <SettingSwitch
+              checked={privacy.friend_request_notifications_enabled}
+              disabled={isLoadingPrivacy || busySetting !== null}
+              label={t("friendRequestNotifLabel")}
+              onChange={(checked) => void savePrivacy("friend_request_notifications_enabled", checked)}
+            />
+          </SettingRow>
+        </SettingCard>
+      </div>
+      <div>
+        <h4 className="mb-3 text-base font-semibold">{t("messageRequestNotifTitle")}</h4>
+        <SettingCard>
+          <SettingRow description={t("messageRequestNotifDescription")} title={t("messageRequestNotifLabel")}>
+            <SettingSwitch
+              checked={privacy.message_request_notifications_enabled}
+              disabled={isLoadingPrivacy || busySetting !== null}
+              label={t("messageRequestNotifLabel")}
+              onChange={(checked) => void savePrivacy("message_request_notifications_enabled", checked)}
             />
           </SettingRow>
         </SettingCard>

@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
-import { dispatchConversationWebPush, type WebPushPayload } from "@/lib/push/push-server";
+import {
+  dispatchConversationWebPush,
+  dispatchFriendWebPush,
+  type WebPushPayload,
+} from "@/lib/push/push-server";
 import { createClient } from "@/lib/supabase/server";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -25,6 +29,57 @@ export async function POST(request: Request) {
 
   const data = body as Record<string, unknown>;
   const type = data.type;
+  const targetUserId =
+    typeof data.targetUserId === "string" && UUID_PATTERN.test(data.targetUserId)
+      ? data.targetUserId
+      : null;
+
+  if (type === "friend-request" || type === "friend-accepted") {
+    if (!targetUserId || targetUserId === user.id) {
+      return jsonError("Người nhận không hợp lệ.", 400);
+    }
+
+    const { data: profile } = await supabase
+      .from("profiles")
+      .select("display_name, username, avatar_url")
+      .eq("id", user.id)
+      .maybeSingle();
+
+    const resolvedName =
+      (typeof profile?.display_name === "string" && profile.display_name.trim()) ||
+      (typeof profile?.username === "string" && profile.username.trim()) ||
+      "Haloo";
+    const resolvedAvatar =
+      typeof profile?.avatar_url === "string" ? profile.avatar_url : null;
+    const note =
+      typeof data.note === "string" && data.note.trim()
+        ? data.note.trim().slice(0, 120)
+        : null;
+
+    const notificationBody =
+      type === "friend-request"
+        ? note
+          ? `${resolvedName} đã gửi lời mời kết bạn: "${note}"`
+          : `${resolvedName} đã gửi lời mời kết bạn`
+        : `${resolvedName} đã chấp nhận lời mời kết bạn`;
+
+    const result = await dispatchFriendWebPush({
+      supabase,
+      targetUserId,
+      payload: {
+        type,
+        senderId: user.id,
+        senderName: resolvedName,
+        senderAvatar: resolvedAvatar,
+        body: notificationBody,
+      },
+    });
+
+    return NextResponse.json(result, {
+      headers: { "Cache-Control": "private, no-store" },
+    });
+  }
+
   const conversationId = typeof data.conversationId === "string" ? data.conversationId : "";
   if (!UUID_PATTERN.test(conversationId)) {
     return jsonError("Cuộc trò chuyện không hợp lệ.", 400);
@@ -51,11 +106,6 @@ export async function POST(request: Request) {
     "Haloo";
   const resolvedAvatar =
     typeof profile?.avatar_url === "string" ? profile.avatar_url : null;
-
-  const targetUserId =
-    typeof data.targetUserId === "string" && UUID_PATTERN.test(data.targetUserId)
-      ? data.targetUserId
-      : null;
 
   if (type === "call-invite" || type === "call-cancelled") {
     const callId = typeof data.callId === "string" ? data.callId : "";

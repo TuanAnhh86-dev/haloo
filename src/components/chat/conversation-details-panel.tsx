@@ -25,7 +25,16 @@ import type { ConversationPin } from "@/lib/chat/message-action-service";
 import { PresenceLabel } from "@/components/chat/shared/presence-label";
 import { getPresenceForUser, isPresenceVisibleStatus, type UserPresence } from "@/lib/chat/presence";
 import { createClient } from "@/lib/supabase/client";
-import type { BlockStatus, ChatAttachment, ChatMessage, Conversation, ConversationPreferences, UserProfile } from "@/types/chat";
+import type {
+  BlockStatus,
+  ChatAttachment,
+  ChatMessage,
+  Conversation,
+  ConversationPreferences,
+  FriendRelationshipState,
+  FriendshipRecord,
+  UserProfile,
+} from "@/types/chat";
 import { LocalizedText } from "@/components/common/localized-text";
 import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
 
@@ -151,6 +160,12 @@ export function ConversationDetailsPanel({
   onUnblockUser,
   onDeleteGroup,
   onLeaveGroup,
+  friendRelationship = null,
+  onSendFriendRequest,
+  onRespondFriendRequest,
+  onCancelFriendRequest,
+  onUnfriendUser,
+  onSetArchived,
 }: {
   conversation: Conversation;
   currentUserId: string;
@@ -176,6 +191,12 @@ export function ConversationDetailsPanel({
   onUnblockUser?: (targetUserId: string) => Promise<{ error: string | null }>;
   onDeleteGroup?: (conversationId: string) => Promise<{ error: string | null }>;
   onLeaveGroup?: (conversationId: string) => Promise<{ error: string | null }>;
+  friendRelationship?: { state: FriendRelationshipState; record: FriendshipRecord | null } | null;
+  onSendFriendRequest?: (targetUserId: string, note?: string) => Promise<{ outcome?: string | null; error: string | null }>;
+  onRespondFriendRequest?: (friendshipId: string, action: "accept" | "decline") => Promise<{ error: string | null }>;
+  onCancelFriendRequest?: (targetUserId: string) => Promise<{ error: string | null }>;
+  onUnfriendUser?: (targetUserId: string) => Promise<{ error: string | null }>;
+  onSetArchived?: (conversationId: string, archived: boolean) => Promise<{ error: string | null }>;
 }) {
   const client = useMemo(() => createClient(), []);
   const photoInputRef = useRef<HTMLInputElement>(null);
@@ -222,12 +243,14 @@ export function ConversationDetailsPanel({
     !isGroupDissolved &&
     (resolvedCreatedBy === currentUserId || (resolvedCreatedBy === null && isGroupAdmin));
   const [pendingConfirmAction, setPendingConfirmAction] = useState<
-    "delete-group" | "leave-group" | "clear-chat" | "block-user" | null
+    "delete-group" | "leave-group" | "clear-chat" | "block-user" | "unfriend" | null
   >(null);
   const [isSubmittingConfirmAction, setIsSubmittingConfirmAction] = useState(false);
   const [confirmActionError, setConfirmActionError] = useState<string | null>(null);
   const [isMuteModalOpen, setIsMuteModalOpen] = useState(false);
   const [selectedMuteOption, setSelectedMuteOption] = useState<MuteDurationOptionId>("1h");
+  const [isSavingFriendAction, setIsSavingFriendAction] = useState(false);
+  const [isSavingArchive, setIsSavingArchive] = useState(false);
   const [isSavingMute, setIsSavingMute] = useState(false);
   const [isUpdatingBlock, setIsUpdatingBlock] = useState(false);
   const [draftName, setDraftName] = useState(
@@ -286,6 +309,8 @@ export function ConversationDetailsPanel({
       result = await onClearConversation(conversation.id);
     } else if (pendingConfirmAction === "block-user" && onBlockUser && !isGroup) {
       result = await onBlockUser(conversation.participant.id);
+    } else if (pendingConfirmAction === "unfriend" && onUnfriendUser && !isGroup) {
+      result = await onUnfriendUser(conversation.participant.id);
     }
 
     if (result.error) {
@@ -301,16 +326,27 @@ export function ConversationDetailsPanel({
       setNotice(`Đã chặn ${conversation.participant.display_name}.`);
       return;
     }
+    if (finishedAction === "unfriend") {
+      setNotice(translateCurrentUiText("Đã hủy kết bạn."));
+      return;
+    }
     onClose();
   }
 
-  const isMuted = isConversationMuted(conversation.mutedUntil, preferences.muted);
-  const mutedSubtitle = formatMutedUntilLabel(conversation.mutedUntil, preferences.muted);
+  const isArchived = Boolean(conversation.archivedAt);
+  const isMuted = isArchived || isConversationMuted(conversation.mutedUntil, preferences.muted);
+  const mutedSubtitle = isArchived
+    ? translateCurrentUiText("Tắt tự động trong Lưu trữ")
+    : formatMutedUntilLabel(conversation.mutedUntil, preferences.muted);
 
   async function handleMuteButtonClick() {
     if (isSavingMute) return;
     setError(null);
     setNotice(null);
+    if (isArchived) {
+      setNotice(translateCurrentUiText("Đoạn chat đang ở Lưu trữ nên thông báo tự động tắt."));
+      return;
+    }
     if (isMuted) {
       setIsSavingMute(true);
       try {
@@ -994,6 +1030,137 @@ export function ConversationDetailsPanel({
           </div>
         </div>
             <div className="space-y-1 border-t border-[var(--border-subtle)] pt-3">
+              {!isGroup && blockStatus === "none" ? (
+                friendRelationship?.state === "friends" ? (
+                  <div className="flex min-h-12 w-full items-center gap-3 rounded-xl px-2.5 py-1.5">
+                    <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--accent)]/15 text-[var(--accent)]">
+                      <Icon className="size-4" name="user-check" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <span className="block text-sm font-medium text-[var(--foreground)]">
+                        <LocalizedText text={"Bạn bè"} />
+                      </span>
+                      <span className="block text-xs text-[var(--text-secondary)]">
+                        <LocalizedText text={"Đã kết bạn trên Haloo"} />
+                      </span>
+                    </div>
+                    {onUnfriendUser ? (
+                      <button
+                        className="min-h-8 shrink-0 rounded-lg bg-[var(--surface-elevated)] px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--status-error)]/12 hover:text-[var(--status-error)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
+                        disabled={isSavingFriendAction}
+                        onClick={() => {
+                          setConfirmActionError(null);
+                          setPendingConfirmAction("unfriend");
+                        }}
+                        type="button"
+                      >
+                        <LocalizedText text={"Hủy kết bạn"} />
+                      </button>
+                    ) : null}
+                  </div>
+                ) : friendRelationship?.state === "incoming_pending" && friendRelationship.record ? (
+                  <div className="rounded-xl bg-[var(--surface-elevated)] p-3">
+                    <p className="text-xs font-medium text-[var(--foreground)]">
+                      <LocalizedText text={"Đã gửi cho bạn lời mời kết bạn"} />
+                    </p>
+                    <div className="mt-2 flex items-center gap-2">
+                      <button
+                        className="min-h-8 flex-1 rounded-lg bg-[var(--accent)] px-3 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
+                        disabled={isSavingFriendAction || !onRespondFriendRequest}
+                        onClick={() => {
+                          if (!onRespondFriendRequest || !friendRelationship.record || isSavingFriendAction) return;
+                          setIsSavingFriendAction(true);
+                          setError(null);
+                          setNotice(null);
+                          void onRespondFriendRequest(friendRelationship.record.id, "accept")
+                            .then((res) => {
+                              if (res.error) setError(res.error);
+                              else setNotice(translateCurrentUiText("Đã chấp nhận lời mời kết bạn."));
+                            })
+                            .finally(() => setIsSavingFriendAction(false));
+                        }}
+                        type="button"
+                      >
+                        <LocalizedText text={"Chấp nhận"} />
+                      </button>
+                      <button
+                        className="min-h-8 flex-1 rounded-lg bg-[var(--surface-panel)] px-3 text-xs font-semibold text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
+                        disabled={isSavingFriendAction || !onRespondFriendRequest}
+                        onClick={() => {
+                          if (!onRespondFriendRequest || !friendRelationship.record || isSavingFriendAction) return;
+                          setIsSavingFriendAction(true);
+                          setError(null);
+                          setNotice(null);
+                          void onRespondFriendRequest(friendRelationship.record.id, "decline")
+                            .then((res) => {
+                              if (res.error) setError(res.error);
+                              else setNotice(translateCurrentUiText("Đã từ chối lời mời kết bạn."));
+                            })
+                            .finally(() => setIsSavingFriendAction(false));
+                        }}
+                        type="button"
+                      >
+                        <LocalizedText text={"Từ chối"} />
+                      </button>
+                    </div>
+                  </div>
+                ) : friendRelationship?.state === "outgoing_pending" ? (
+                  <div className="flex min-h-12 w-full items-center gap-3 rounded-xl px-2.5 py-1.5">
+                    <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)] text-[var(--text-secondary)]">
+                      <Icon className="size-4" name="user-plus" />
+                    </span>
+                    <span className="min-w-0 flex-1 text-sm font-medium text-[var(--foreground)]">
+                      <LocalizedText text={"Đã gửi lời mời kết bạn"} />
+                    </span>
+                    {onCancelFriendRequest ? (
+                      <button
+                        className="min-h-8 shrink-0 rounded-lg bg-[var(--surface-elevated)] px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
+                        disabled={isSavingFriendAction}
+                        onClick={() => {
+                          if (isSavingFriendAction) return;
+                          setIsSavingFriendAction(true);
+                          setError(null);
+                          setNotice(null);
+                          void onCancelFriendRequest(conversation.participant.id)
+                            .then((res) => {
+                              if (res.error) setError(res.error);
+                              else setNotice(translateCurrentUiText("Đã hủy lời mời kết bạn."));
+                            })
+                            .finally(() => setIsSavingFriendAction(false));
+                        }}
+                        type="button"
+                      >
+                        <LocalizedText text={"Hủy lời mời"} />
+                      </button>
+                    ) : null}
+                  </div>
+                ) : onSendFriendRequest ? (
+                  <button
+                    className="flex min-h-12 w-full items-center gap-3 rounded-xl px-2.5 text-left transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
+                    disabled={isSavingFriendAction}
+                    onClick={() => {
+                      if (isSavingFriendAction) return;
+                      setIsSavingFriendAction(true);
+                      setError(null);
+                      setNotice(null);
+                      void onSendFriendRequest(conversation.participant.id)
+                        .then((res) => {
+                          if (res.error) setError(res.error);
+                          else setNotice(translateCurrentUiText("Đã gửi lời mời kết bạn."));
+                        })
+                        .finally(() => setIsSavingFriendAction(false));
+                    }}
+                    type="button"
+                  >
+                    <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--accent)]/15 text-[var(--accent)]">
+                      <Icon className="size-4" name="user-plus" />
+                    </span>
+                    <span className="min-w-0 flex-1 text-sm font-medium text-[var(--foreground)]">
+                      <LocalizedText text={"Kết bạn"} />
+                    </span>
+                  </button>
+                ) : null
+              ) : null}
               <button className="flex min-h-12 w-full items-center gap-3 rounded-xl px-2.5 text-left transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => setRightPanelView("pinned")} type="button">
                 <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)]"><Icon className="size-4" name="pin" /></span>
                 <span className="min-w-0 flex-1 text-sm font-medium text-[var(--foreground)]"><LocalizedText text={"Tin nhắn đã ghim"} /></span>
@@ -1016,6 +1183,44 @@ export function ConversationDetailsPanel({
                   <span className="min-w-0 flex-1 text-sm font-medium text-[var(--foreground)]"><LocalizedText text={"Thành viên trong đoạn chat"} /></span>
                   <span className="text-xs tabular-nums text-[var(--text-secondary)]">{members.length}</span>
                   <Icon className="size-4 shrink-0 text-[var(--text-secondary)]" name="chevron" />
+                </button>
+              ) : null}
+              {onSetArchived ? (
+                <button
+                  className="flex min-h-12 w-full items-center gap-3 rounded-xl px-2.5 text-left transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
+                  disabled={isSavingArchive}
+                  onClick={() => {
+                    if (isSavingArchive) return;
+                    setIsSavingArchive(true);
+                    setError(null);
+                    setNotice(null);
+                    const nextArchived = !isArchived;
+                    void onSetArchived(conversation.id, nextArchived)
+                      .then((res) => {
+                        if (res.error) setError(res.error);
+                        else {
+                          setNotice(
+                            nextArchived
+                              ? translateCurrentUiText("Đã lưu trữ đoạn chat và tự động tắt thông báo.")
+                              : translateCurrentUiText("Đã bỏ lưu trữ đoạn chat."),
+                          );
+                        }
+                      })
+                      .finally(() => setIsSavingArchive(false));
+                  }}
+                  type="button"
+                >
+                  <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)]">
+                    <Icon className="size-4" name="archive" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-medium text-[var(--foreground)]">
+                      {isArchived ? translateCurrentUiText("Bỏ lưu trữ đoạn chat") : translateCurrentUiText("Lưu trữ đoạn chat")}
+                    </span>
+                    <span className="block text-xs text-[var(--text-secondary)]">
+                      {isArchived ? translateCurrentUiText("Đưa trở lại danh sách Đoạn chat") : translateCurrentUiText("Ẩn khỏi danh sách chính và tắt thông báo")}
+                    </span>
+                  </span>
                 </button>
               ) : null}
               <button className="flex min-h-12 w-full items-center gap-3 rounded-xl px-2.5 text-left transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => setRightPanelView("privacy")} type="button">
@@ -1619,7 +1824,9 @@ export function ConversationDetailsPanel({
                         ? "logout"
                         : pendingConfirmAction === "block-user"
                           ? "ban"
-                          : "trash"
+                          : pendingConfirmAction === "unfriend"
+                            ? "user-x"
+                            : "trash"
                     }
                   />
                 </span>
@@ -1631,7 +1838,9 @@ export function ConversationDetailsPanel({
                         ? translateCurrentUiText("Bạn có chắc chắn muốn rời nhóm?")
                         : pendingConfirmAction === "clear-chat"
                           ? translateCurrentUiText("Xóa đoạn chat này?")
-                          : `Chặn ${displayName}?`}
+                          : pendingConfirmAction === "unfriend"
+                            ? `${translateCurrentUiText("Hủy kết bạn với")} ${displayName}?`
+                            : `Chặn ${displayName}?`}
                   </h3>
                   <p className="mt-1.5 text-sm leading-5 text-[var(--text-secondary)]" id="group-action-confirm-desc">
                     {pendingConfirmAction === "delete-group"
@@ -1640,7 +1849,9 @@ export function ConversationDetailsPanel({
                         ? `Bạn sẽ rời khỏi nhóm "${displayName}" và không còn nhận tin nhắn mới trừ khi được thêm lại.`
                         : pendingConfirmAction === "clear-chat"
                           ? translateCurrentUiText("Đoạn chat này sẽ chỉ bị xóa ở phía bạn. Những người khác vẫn có thể xem nội dung bình thường.")
-                          : translateCurrentUiText("Bạn và người này sẽ không thể nhắn tin hoặc gọi điện cho nhau nữa.")}
+                          : pendingConfirmAction === "unfriend"
+                            ? translateCurrentUiText("Hai bạn vẫn giữ lịch sử trò chuyện, nhưng quyền nhắn tin và gọi điện sẽ tuân theo cài đặt quyền riêng tư.")
+                            : translateCurrentUiText("Bạn và người này sẽ không thể nhắn tin hoặc gọi điện cho nhau nữa.")}
                   </p>
                 </div>
               </div>
@@ -1675,7 +1886,9 @@ export function ConversationDetailsPanel({
                         ? translateCurrentUiText("Xác nhận rời nhóm")
                         : pendingConfirmAction === "clear-chat"
                           ? translateCurrentUiText("Xác nhận xóa")
-                          : translateCurrentUiText("Xác nhận chặn")}
+                          : pendingConfirmAction === "unfriend"
+                            ? translateCurrentUiText("Xác nhận hủy kết bạn")
+                            : translateCurrentUiText("Xác nhận chặn")}
                 </button>
               </div>
             </section>
