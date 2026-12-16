@@ -197,7 +197,6 @@ export function useChatController(options?: {
   const [attachmentNotice, setAttachmentNotice] = useState<string | null>(null);
   const [lightboxAttachment, setLightboxAttachment] = useState<ChatAttachment | null>(null);
   const [isEmojiPickerOpen, setIsEmojiPickerOpen] = useState(false);
-  const [isComposerMenuOpen, setIsComposerMenuOpen] = useState(false);
   const [pendingSendCount, setPendingSendCount] = useState(0);
   const [realtimeStatus, setRealtimeStatus] = useState<RealtimeStatus>("idle");
   const [search, setSearch] = useState("");
@@ -424,7 +423,6 @@ export function useChatController(options?: {
       setShowJumpToLatest(false);
       setDraftState("");
       setIsEmojiPickerOpen(false);
-      setIsComposerMenuOpen(false);
       setAttachmentNotice(null);
     }
   }, []);
@@ -2052,7 +2050,6 @@ export function useChatController(options?: {
     setIsLoadingMessages(true);
     setDraftState(draftsByConversationRef.current[id] ?? "");
     setIsEmojiPickerOpen(false);
-    setIsComposerMenuOpen(false);
     setIsThreadOpen(true);
   }
 
@@ -3874,7 +3871,6 @@ export function useChatController(options?: {
       void startStagedAttachmentUpload(stagedConversationId, attachment);
     }
     setAttachmentNotice(errors.length > 0 ? errors.join(" · ") : null);
-    setIsComposerMenuOpen(false);
   }
 
   function sendFilesDirectly(
@@ -4198,7 +4194,6 @@ export function useChatController(options?: {
     setAttachmentNotice(null);
     updateReplyTarget(null);
     setIsEmojiPickerOpen(false);
-    setIsComposerMenuOpen(false);
     enqueueMessage(optimisticMessage);
     messageInputRef.current?.focus({ preventScroll: true });
   }
@@ -4402,7 +4397,7 @@ export function useChatController(options?: {
     copyStatus, isLoadingMessages, messageError, isMessageLoadError,
     hasOlderMessages, isLoadingOlderMessages, olderMessagesError,
     deliveredMessageIds, recipientLastReadAt, seenUserIdsByMessageId, draft, attachmentNotice,
-    lightboxAttachment, isEmojiPickerOpen, isComposerMenuOpen,
+    lightboxAttachment, isEmojiPickerOpen,
     pendingSendCount, realtimeStatus, search, searchResults, isSearching,
     searchError, openingUserId, conversationError,
     searchInputRef, messageInputRef, mediaFileInputRef, documentFileInputRef, folderFileInputRef,
@@ -4410,7 +4405,7 @@ export function useChatController(options?: {
     loadingOlderRef, showJumpToLatest,
     activeConversation, normalizedSearch, selectedAttachments, seenMessageId,
     setIsThreadOpen, setActiveMessageActionsId, setShowJumpToLatest,
-    setLightboxAttachment, setIsComposerMenuOpen, setIsEmojiPickerOpen,
+    setLightboxAttachment, setIsEmojiPickerOpen,
     setReplyTarget: updateReplyTarget, setForwardTarget,
     setSearch, setConversationError, setSearchResults, setSearchError,
     setIsSearching, setDraft: updateDraft, draftsByConversation,

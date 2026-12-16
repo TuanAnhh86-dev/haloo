@@ -20,7 +20,11 @@ export async function registerHalooServiceWorker(): Promise<ServiceWorkerRegistr
   }
   if (!registrationPromise) {
     registrationPromise = navigator.serviceWorker
-      .register("/sw.js", { scope: "/" })
+      .register("/sw.js", { scope: "/", updateViaCache: "none" })
+      .then((reg) => {
+        void reg.update().catch(() => {});
+        return reg;
+      })
       .catch(() => {
         registrationPromise = null;
         return null;

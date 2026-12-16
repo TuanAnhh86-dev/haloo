@@ -134,29 +134,6 @@ function localizeConversationPreviewText(text: string): string {
   return text;
 }
 
-const WORK_COMMAND_SAMPLES = [
-  {
-    label: "Việc cần làm",
-    description: "Tạo danh sách đầu việc",
-    text: "Việc cần làm:\n- [ ] ",
-  },
-  {
-    label: "Biên bản họp",
-    description: "Ghi nhanh nội dung cuộc họp",
-    text: "Biên bản họp\nThời gian: \nThành phần: \nNội dung chính: \nViệc cần làm: ",
-  },
-  {
-    label: "Cập nhật tiến độ",
-    description: "Chia sẻ tình hình công việc",
-    text: "Cập nhật tiến độ\nĐã hoàn thành: \nĐang thực hiện: \nVướng mắc: \nBước tiếp theo: ",
-  },
-  {
-    label: "Kế hoạch công việc",
-    description: "Phác thảo mục tiêu và thời hạn",
-    text: "Kế hoạch công việc\nMục tiêu: \nCác bước: \nThời hạn: ",
-  },
-] as const;
-
 const DEFAULT_CONVERSATION_PREFERENCES: ConversationPreferences = {
   theme: "blue",
   emoji: "👍",
@@ -445,7 +422,6 @@ export function ChatHome() {
   const sidebarResizePointerRef = useRef<number | null>(null);
   const emojiPickerRef = useRef<HTMLDivElement>(null);
   const emojiPickerButtonRef = useRef<HTMLButtonElement>(null);
-  const composerMenuRef = useRef<HTMLDivElement>(null);
   const voiceRecorderRef = useRef<MediaRecorder | null>(null);
   const voiceStreamRef = useRef<MediaStream | null>(null);
   const voiceChunksRef = useRef<Blob[]>([]);
@@ -540,7 +516,7 @@ export function ChatHome() {
     copyStatus, isLoadingMessages, messageError, isMessageLoadError,
     hasOlderMessages, isLoadingOlderMessages, olderMessagesError, deliveredMessageIds,
     seenUserIdsByMessageId, draft, attachmentNotice, lightboxAttachment, isEmojiPickerOpen,
-    isComposerMenuOpen, pendingSendCount, search, searchResults,
+    pendingSendCount, search, searchResults,
     isSearching, searchError, openingUserId, conversationError, searchInputRef,
     messageInputRef, mediaFileInputRef, documentFileInputRef, folderFileInputRef, messagesEndRef,
     messagesScrollRef, shouldScrollToLatestRef, loadingOlderRef,
@@ -549,7 +525,7 @@ export function ChatHome() {
     quickReactionEmojis, isSavingQuickReactions, quickReactionPreferencesError,
     conversationPins, replyTarget, forwardTarget, actionError, highlightedMessageId,
     selectedForwardMessages, selectMessageForForward, startForwardSelectedMessages,
-    setShowJumpToLatest, setLightboxAttachment, setIsComposerMenuOpen,
+    setShowJumpToLatest, setLightboxAttachment,
     setIsEmojiPickerOpen, setSearch, setConversationError, setSearchResults,
     setSearchError,     setIsSearching, setDraft, draftsByConversation, openConversation,
     retryConversationLoad, retryMessageLoad, loadOlderMessages, copyMessage, enqueueMessage, retryAttachmentUpload, retryStagedAttachment,
@@ -573,8 +549,15 @@ export function ChatHome() {
     syncChatCallState?.({ currentUserId, currentProfile, conversations });
   }, [conversations, currentProfile, currentUserId, syncChatCallState]);
 
-  const renderReturnToCallBanner = (variant: "mobile-list" | "thread") => {
-    if (!activeCallBanner || !returnToCall) return null;
+  const renderReturnToCallBanner = () => {
+    if (
+      !activeCallBanner ||
+      !returnToCall ||
+      !activeConversation ||
+      activeConversation.id !== activeCallBanner.conversationId
+    ) {
+      return null;
+    }
     const isIncoming = activeCallBanner.isIncomingPending;
     const statusLabel = isIncoming
       ? activeCallBanner.callType === "video"
@@ -595,9 +578,7 @@ export function ChatHome() {
       <div
         role="region"
         aria-label={translateCurrentUiText("Nhấn để quay lại cuộc gọi")}
-        className={`flex shrink-0 items-center justify-between gap-2 border-b border-white/10 bg-[#167a42] py-2 text-white ${
-          variant === "mobile-list" ? "px-3" : "px-3 md:px-5"
-        }`}
+        className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 bg-[#167a42] px-3 py-2 text-white md:px-5"
       >
         <button
           type="button"
@@ -2118,17 +2099,6 @@ export function ChatHome() {
   }, [isEmojiPickerOpen, setIsEmojiPickerOpen]);
 
   useEffect(() => {
-    if (!isComposerMenuOpen) return;
-    function closeMenuOnOutsideClick(event: PointerEvent) {
-      if (!composerMenuRef.current?.contains(event.target as Node)) {
-        setIsComposerMenuOpen(false);
-      }
-    }
-    document.addEventListener("pointerdown", closeMenuOnOutsideClick);
-    return () => document.removeEventListener("pointerdown", closeMenuOnOutsideClick);
-  }, [isComposerMenuOpen, setIsComposerMenuOpen]);
-
-  useEffect(() => {
     if (!isAttachmentMenuOpen) return;
     function closeAttachmentMenuOnOutsideClick(event: PointerEvent) {
       if (!attachmentMenuRef.current?.contains(event.target as Node)) {
@@ -2522,9 +2492,6 @@ export function ChatHome() {
           className={`chat-conversation-sidebar motion-mobile-panel ${isThreadOpen ? "motion-mobile-panel-hidden" : "motion-mobile-panel-visible"} ${isSidebarCollapsed ? "md:hidden" : ""} relative flex w-full min-w-0 shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--surface-panel)] md:w-[260px]`}
           style={{ "--chat-sidebar-width": sidebarWidth ? `${sidebarWidth}px` : undefined } as CSSProperties}
         >
-          <div className="md:hidden">
-            {renderReturnToCallBanner("mobile-list")}
-          </div>
           <header className="flex h-[68px] shrink-0 items-center justify-between gap-3 px-4 sm:px-5">
             <h1 className="min-w-0 truncate text-xl font-bold tracking-tight text-[var(--foreground)]">
               <LocalizedText text={"Đoạn chat"} />
@@ -2731,7 +2698,6 @@ export function ChatHome() {
             setDragTargetZone(null);
           }}
         >
-          {renderReturnToCallBanner("thread")}
           <header className="relative z-40 flex h-[54px] shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 md:h-[88px] md:px-5">
             <div className="flex min-w-0 items-center gap-2 md:gap-3">
               <button
@@ -2812,6 +2778,8 @@ export function ChatHome() {
               ) : null}
             </div>
           </header>
+
+          {renderReturnToCallBanner()}
 
           {visiblePins.length > 0 ? (
             <section aria-label={translateCurrentUiText("Tin nhắn đã ghim")} className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)]">
@@ -3366,67 +3334,13 @@ export function ChatHome() {
               {!activeVoicePreview ? (
               <div className="flex min-w-0 items-center gap-1 md:items-end md:gap-2">
               <div className="flex shrink-0 items-center gap-0 md:gap-0.5">
-                <div className="relative" ref={composerMenuRef}>
-                  <button
-                    aria-controls="composer-work-menu"
-                    aria-expanded={isComposerMenuOpen}
-                    aria-haspopup="menu"
-                    aria-label={translateCurrentUiText("Mở lệnh công việc")}
-                    className="grid size-8 place-items-center rounded-[11px] border border-[var(--border-subtle)] bg-transparent text-[var(--composer-accent)] transition-colors hover:border-[var(--composer-accent)]/60 hover:bg-transparent hover:text-[var(--composer-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] md:size-11 md:rounded-[16px]"
-                    disabled={!activeConversation}
-                    onClick={() => {
-                      setIsComposerMenuOpen((open) => !open);
-                      setIsEmojiPickerOpen(false);
-                    }}
-                    title={translateCurrentUiText("Lệnh công việc")}
-                    type="button"
-                  >
-                    <Icon className="size-[18px] md:size-[25px]" name="list" />
-                  </button>
-                  {isComposerMenuOpen ? (
-                    <div
-                      aria-label={translateCurrentUiText("Lệnh công việc mẫu")}
-                      className="chat-composer-menu absolute bottom-[calc(100%+0.65rem)] left-0 z-40 w-[min(19rem,calc(100vw-1.5rem))] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-2 shadow-xl"
-                      id="composer-work-menu"
-                      role="menu"
-                    >
-                      {WORK_COMMAND_SAMPLES.map((command) => (
-                        <button
-                          className="flex min-h-12 w-full flex-col justify-center rounded-lg px-3 text-left hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-                          key={command.label}
-                          onClick={() => {
-                            const separator = draft && !draft.endsWith("\n") ? "\n" : "";
-                            setDraft(`${draft}${separator}${translateCurrentUiText(command.text)}`);
-                            setIsComposerMenuOpen(false);
-                            window.requestAnimationFrame(() => messageInputRef.current?.focus({ preventScroll: true }));
-                          }}
-                          role="menuitem"
-                          type="button"
-                        >
-                          <span className="text-sm font-medium text-[var(--foreground)]">{translateCurrentUiText(command.label)}</span>
-                          <span className="mt-0.5 text-xs text-[var(--text-secondary)]">{translateCurrentUiText(command.description)}</span>
-                        </button>
-                      ))}
-                    </div>
-                  ) : null}
-                </div>
-                <button
-                  aria-label={translateCurrentUiText(isRecordingVoice ? "Dừng ghi âm" : isStartingVoiceRecording ? "Đang bật micrô" : "Ghi âm tin nhắn thoại")}
-                  className="relative grid size-8 place-items-center rounded-full text-[var(--composer-accent)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--composer-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] md:size-10"
-                  data-tooltip={translateCurrentUiText(isRecordingVoice ? "Dừng ghi âm" : isStartingVoiceRecording ? "Đang bật micrô" : "Ghi âm tin nhắn thoại")}
-                  disabled={isStartingVoiceRecording || Boolean(activeVoicePreview) || (!activeConversation && !isRecordingVoice)}
-                  onClick={() => void toggleVoiceRecording()}
-                  type="button"
-                >
-                  <Icon className="size-[18px] md:size-[23px]" name="composer-mic" />
-                </button>
                 <button
                   aria-label={translateCurrentUiText("Chọn ảnh hoặc video")}
                   className="relative grid size-8 place-items-center rounded-full text-[var(--composer-accent)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--composer-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] md:size-10"
                   data-tooltip={translateCurrentUiText("Đính kèm ảnh hoặc video")}
                   disabled={!activeConversation}
                   onClick={() => {
-                    setIsComposerMenuOpen(false);
+                    setIsAttachmentMenuOpen(false);
                     mediaFileInputRef.current?.click();
                   }}
                   type="button"
@@ -3442,7 +3356,6 @@ export function ChatHome() {
                     data-tooltip={translateCurrentUiText("Đính kèm tệp")}
                     disabled={!activeConversation}
                     onClick={() => {
-                      setIsComposerMenuOpen(false);
                       setIsAttachmentMenuOpen((open) => !open);
                     }}
                     type="button"
@@ -3492,6 +3405,19 @@ export function ChatHome() {
                     </div>
                   ) : null}
                 </div>
+                <button
+                  aria-label={translateCurrentUiText(isRecordingVoice ? "Dừng ghi âm" : isStartingVoiceRecording ? "Đang bật micrô" : "Ghi âm tin nhắn thoại")}
+                  className="relative grid size-8 place-items-center rounded-full text-[var(--composer-accent)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--composer-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] md:size-10"
+                  data-tooltip={translateCurrentUiText(isRecordingVoice ? "Dừng ghi âm" : isStartingVoiceRecording ? "Đang bật micrô" : "Ghi âm tin nhắn thoại")}
+                  disabled={isStartingVoiceRecording || Boolean(activeVoicePreview) || (!activeConversation && !isRecordingVoice)}
+                  onClick={() => {
+                    setIsAttachmentMenuOpen(false);
+                    void toggleVoiceRecording();
+                  }}
+                  type="button"
+                >
+                  <Icon className="size-[18px] md:size-[23px]" name="composer-mic" />
+                </button>
               </div>
               <div className="relative flex min-h-9 min-w-0 flex-1 items-end rounded-full border border-[var(--border-subtle)] bg-[var(--surface-input)] px-1 py-0.5 md:min-h-[50px] md:px-2 md:py-1">
                 {isEmojiPickerOpen ? (
@@ -3512,8 +3438,8 @@ export function ChatHome() {
                   data-tooltip={translateCurrentUiText("Chọn biểu tượng cảm xúc")}
                   disabled={!activeConversation}
                   onClick={() => {
+                    setIsAttachmentMenuOpen(false);
                     setIsEmojiPickerOpen((open) => !open);
-                    setIsComposerMenuOpen(false);
                   }}
                   type="button"
                 >
@@ -3526,7 +3452,10 @@ export function ChatHome() {
                   sendOnEnter={appSettings.sendOnEnter}
                   onDraftChange={setDraft}
                   onDropFiles={(files) => queueSelectedFiles(files)}
-                  onEscape={() => setIsComposerMenuOpen(false)}
+                  onEscape={() => {
+                    setIsEmojiPickerOpen(false);
+                    setIsAttachmentMenuOpen(false);
+                  }}
                   onPasteFiles={(files) => queueSelectedFiles(files)}
                 />
                 {draft.trim() || selectedAttachments.length > 0 ? (

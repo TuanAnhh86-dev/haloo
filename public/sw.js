@@ -8,6 +8,29 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(self.clients.claim());
 });
 
+function isSameOriginClient(client) {
+  if (!client || typeof client.url !== "string") return false;
+  try {
+    return new URL(client.url).origin === self.location.origin;
+  } catch {
+    return false;
+  }
+}
+
+const CALL_HANDOFF_CACHE = "haloo-call-handoff";
+const CALL_HANDOFF_KEY = "/__haloo_pending_answer";
+
+function broadcastSwCallAction(payload) {
+  if (typeof BroadcastChannel === "undefined") return;
+  try {
+    const channel = new BroadcastChannel("haloo:sw-call-action");
+    channel.postMessage(payload);
+    channel.close();
+  } catch {
+    // Ignore BroadcastChannel errors on restricted browsers.
+  }
+}
+
 async function handlePushEvent(rawData) {
   let payload = {};
   try {
@@ -53,7 +76,9 @@ async function handlePushEvent(rawData) {
     const body =
       payload.body ||
       (callType === "video" ? "Cuộc gọi video đến..." : "Cuộc gọi thoại đến...");
-    const callUrl = callId ? `/call/${encodeURIComponent(callId)}?autoAnswer=1` : "/";
+    const callUrl = callId
+      ? `/?answerCall=${encodeURIComponent(callId)}${payload.conversationId ? `&openConversation=${encodeURIComponent(payload.conversationId)}` : ""}`
+      : "/";
 
     await self.registration.showNotification(title, {
       body,
@@ -86,7 +111,7 @@ async function handlePushEvent(rawData) {
   });
   const hasVisibleFocusedClient = windowClients.some(
     (client) =>
-      client.origin === self.location.origin &&
+      isSameOriginClient(client) &&
       client.focused &&
       client.visibilityState === "visible",
   );
@@ -125,6 +150,16 @@ async function handleNotificationClick(event) {
   // Handle "Từ chối" directly in background without opening a browser window
   if (action === "decline" && data.callId) {
     try {
+      const cache = await caches.open(CALL_HANDOFF_CACHE);
+      await cache.delete(CALL_HANDOFF_KEY);
+    } catch {
+      // Ignore Cache API errors on restricted browsers.
+    }
+    broadcastSwCallAction({
+      type: "haloo:decline-call",
+      callId: data.callId,
+    });
+    try {
       await fetch("/api/calls/respond", {
         method: "POST",
         credentials: "include",
@@ -140,32 +175,88 @@ async function handleNotificationClick(event) {
     return;
   }
 
-  // Handle "Nghe máy" or tapping a call-invite notification
+  // Handle "Nghe máy" or tapping anywhere on a call-invite notification -> auto-accept immediately
   if (data.type === "call-invite" && data.callId) {
-    const answerUrl = new URL(
-      `/call/${encodeURIComponent(data.callId)}?autoAnswer=1`,
+    try {
+      const stale = await self.registration.getNotifications({ tag: `call-${data.callId}` });
+      for (const notif of stale) {
+        notif.close();
+      }
+    } catch {
+      // Ignore getNotifications failures.
+    }
+
+    const answerPayload = {
+      type: "haloo:answer-call",
+      callId: data.callId,
+      conversationId: data.conversationId || "",
+      callType: data.callType || "audio",
+    };
+    const answerHomeUrl = new URL(
+      `/?answerCall=${encodeURIComponent(data.callId)}${data.conversationId ? `&openConversation=${encodeURIComponent(data.conversationId)}` : ""}`,
       self.location.origin,
     ).toString();
+
+    broadcastSwCallAction(answerPayload);
+    try {
+      const cache = await caches.open(CALL_HANDOFF_CACHE);
+      await cache.put(
+        CALL_HANDOFF_KEY,
+        new Response(JSON.stringify({ ...answerPayload, at: Date.now() }), {
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    } catch {
+      // Ignore Cache API errors on restricted browsers.
+    }
+
     const windowClients = await self.clients.matchAll({
       type: "window",
       includeUncontrolled: true,
     });
-    for (const client of windowClients) {
-      if (client.origin === self.location.origin && "focus" in client) {
-        const focused = await client.focus();
-        if (focused && "postMessage" in focused) {
-          focused.postMessage({
-            type: "haloo:answer-call",
-            callId: data.callId,
-            conversationId: data.conversationId || "",
-            callType: data.callType || "audio",
-          });
+    const sameOriginClients = windowClients
+      .filter((client) => isSameOriginClient(client))
+      .sort((a, b) => {
+        const aIsRoot = new URL(a.url).pathname === "/" ? 0 : 1;
+        const bIsRoot = new URL(b.url).pathname === "/" ? 0 : 1;
+        return aIsRoot - bIsRoot;
+      });
+
+    for (const client of sameOriginClients) {
+      try {
+        if ("postMessage" in client) {
+          client.postMessage(answerPayload);
+        }
+      } catch {
+        // Ignore postMessage failure before focus.
+      }
+      if ("focus" in client) {
+        try {
+          const focused = await client.focus();
+          const target = focused || client;
+          if (target && "postMessage" in target) {
+            target.postMessage(answerPayload);
+          }
+          broadcastSwCallAction(answerPayload);
+    try {
+      const cache = await caches.open(CALL_HANDOFF_CACHE);
+      await cache.put(
+        CALL_HANDOFF_KEY,
+        new Response(JSON.stringify({ ...answerPayload, at: Date.now() }), {
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    } catch {
+      // Ignore Cache API errors on restricted browsers.
+    }
           return;
+        } catch {
+          // Focus rejected on mobile backgrounded tab; try next or openWindow below.
         }
       }
     }
     if (self.clients.openWindow) {
-      await self.clients.openWindow(answerUrl);
+      await self.clients.openWindow(answerHomeUrl);
     }
     return;
   }
