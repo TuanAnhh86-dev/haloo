@@ -246,6 +246,8 @@ export function ActiveCallOverlay({
   selectedSpeakerId,
   selectedCameraId = "",
   isSinkIdSupported,
+  isMiniDismissed,
+  onDismissMinimized,
   onToggleMinimize,
   onToggleMic,
   onToggleCamera,
@@ -283,6 +285,8 @@ export function ActiveCallOverlay({
   selectedSpeakerId: string;
   selectedCameraId?: string;
   isSinkIdSupported: boolean;
+  isMiniDismissed?: boolean;
+  onDismissMinimized?: () => void;
   onToggleMinimize: () => void;
   onToggleMic: () => void;
   onToggleCamera: () => Promise<void> | void;
@@ -319,6 +323,9 @@ export function ActiveCallOverlay({
 
   // Draggable free-position coordinates for minimized In-App PiP card
   const [pipCoords, setPipCoords] = useState<{ x: number; y: number } | null>(null);
+  const [isDraggingPip, setIsDraggingPip] = useState(false);
+  const [isOverPipDismiss, setIsOverPipDismiss] = useState(false);
+  const [localMiniDismissed, setLocalMiniDismissed] = useState(false);
   const pipDragRef = useRef<{
     pointerId: number;
     startX: number;
@@ -327,8 +334,12 @@ export function ActiveCallOverlay({
     originY: number;
     moved: boolean;
   } | null>(null);
+  const isOverPipDismissRef = useRef(false);
   const pipCardRef = useRef<HTMLDivElement>(null);
+  const pipDismissZoneRef = useRef<HTMLDivElement>(null);
   const hideControlsTimerRef = useRef<number | null>(null);
+
+  const effectiveMiniDismissed = isMiniDismissed ?? (isMinimized && localMiniDismissed);
 
   const isVideoMode = effectiveCallType === "video";
   const isFullscreen = (isNativeFullscreen || isViewportFullscreen) && !isMinimized;
@@ -390,6 +401,7 @@ export function ActiveCallOverlay({
     setShowOptionsMenu(false);
     setShowDeviceSettingsModal(false);
     setShowParticipantsDrawer(false);
+    setLocalMiniDismissed(false);
     await exitFullscreenIfActive();
     onToggleMinimize();
   }, [exitFullscreenIfActive, onToggleMinimize]);
@@ -465,7 +477,7 @@ export function ActiveCallOverlay({
 
   // Keep minimized In-App PiP card safely clamped inside viewport
   useEffect(() => {
-    if (!isMinimized) return;
+    if (!isMinimized || effectiveMiniDismissed) return;
     const clampPip = () => {
       const cardWidth = pipCardRef.current?.offsetWidth || 200;
       const cardHeight = pipCardRef.current?.offsetHeight || 220;
@@ -487,7 +499,7 @@ export function ActiveCallOverlay({
     clampPip();
     window.addEventListener("resize", clampPip);
     return () => window.removeEventListener("resize", clampPip);
-  }, [isMinimized]);
+  }, [effectiveMiniDismissed, isMinimized]);
 
   useEffect(() => {
     return () => {
@@ -589,10 +601,35 @@ export function ActiveCallOverlay({
     setLocalCorner(`${isBottom ? "bottom" : "top"}-${isRight ? "right" : "left"}`);
   }
 
+  function isPointOverDismissZone(
+    clientX: number,
+    clientY: number,
+    nextX: number,
+    nextY: number,
+    cardWidth: number,
+    cardHeight: number,
+  ) {
+    const zoneRect = pipDismissZoneRef.current?.getBoundingClientRect();
+    const zoneCx = zoneRect ? zoneRect.left + zoneRect.width / 2 : window.innerWidth / 2;
+    const zoneCy = zoneRect ? zoneRect.top + zoneRect.height / 2 : window.innerHeight - 52;
+    const pointerDistance = Math.hypot(clientX - zoneCx, clientY - zoneCy);
+    if (pointerDistance <= 56) return true;
+
+    const cardCenterX = nextX + cardWidth / 2;
+    const cardBottomAnchorY = nextY + cardHeight - 24;
+    return Math.hypot(cardCenterX - zoneCx, cardBottomAnchorY - zoneCy) <= 56;
+  }
+
   function handlePipCardPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
     if ((event.target as HTMLElement).closest("button")) return;
     event.currentTarget.setPointerCapture(event.pointerId);
-    const origin = pipCoords ?? { x: window.innerWidth - 216, y: window.innerHeight - 310 };
+    const rect = pipCardRef.current?.getBoundingClientRect();
+    const origin = pipCoords ?? {
+      x: rect?.left ?? window.innerWidth - 216,
+      y: rect?.top ?? window.innerHeight - 310,
+    };
+    isOverPipDismissRef.current = false;
+    setIsOverPipDismiss(false);
     pipDragRef.current = {
       pointerId: event.pointerId,
       startX: event.clientX,
@@ -608,27 +645,70 @@ export function ActiveCallOverlay({
     if (!drag || drag.pointerId !== event.pointerId) return;
     const dx = event.clientX - drag.startX;
     const dy = event.clientY - drag.startY;
-    if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
+    if (!drag.moved && Math.hypot(dx, dy) > 6) {
       drag.moved = true;
+      setIsDraggingPip(true);
     }
     const cardWidth = pipCardRef.current?.offsetWidth || 200;
     const cardHeight = pipCardRef.current?.offsetHeight || 220;
     const maxX = Math.max(12, window.innerWidth - cardWidth - 12);
     const maxY = Math.max(12, window.innerHeight - cardHeight - 12);
-    setPipCoords({
-      x: Math.min(maxX, Math.max(12, drag.originX + dx)),
-      y: Math.min(maxY, Math.max(12, drag.originY + dy)),
-    });
+    const nextX = Math.min(maxX, Math.max(12, drag.originX + dx));
+    const nextY = Math.min(maxY, Math.max(12, drag.originY + dy));
+    setPipCoords({ x: nextX, y: nextY });
+
+    if (drag.moved) {
+      const over = isPointOverDismissZone(
+        event.clientX,
+        event.clientY,
+        nextX,
+        nextY,
+        cardWidth,
+        cardHeight,
+      );
+      if (isOverPipDismissRef.current !== over) {
+        isOverPipDismissRef.current = over;
+        setIsOverPipDismiss(over);
+      }
+    }
+  }
+
+  function resetPipDragState() {
+    pipDragRef.current = null;
+    isOverPipDismissRef.current = false;
+    setIsDraggingPip(false);
+    setIsOverPipDismiss(false);
   }
 
   function handlePipCardPointerUp(event: ReactPointerEvent<HTMLDivElement>) {
     const drag = pipDragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     const wasTap = !drag.moved;
-    pipDragRef.current = null;
+    const shouldDismiss = drag.moved && isOverPipDismissRef.current;
+    resetPipDragState();
+
+    if (shouldDismiss) {
+      if (!isCameraOff) {
+        void onToggleCamera();
+      }
+      if (onDismissMinimized) {
+        onDismissMinimized();
+      } else {
+        setLocalMiniDismissed(true);
+      }
+      return;
+    }
+
     if (wasTap && !(event.target as HTMLElement).closest("button")) {
+      setLocalMiniDismissed(false);
       onToggleMinimize();
     }
+  }
+
+  function handlePipCardPointerCancel(event: ReactPointerEvent<HTMLDivElement>) {
+    const drag = pipDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    resetPipDragState();
   }
 
   const statusText = statusNotice || formatCallStatusText(status, elapsedSeconds);
@@ -659,20 +739,25 @@ export function ActiveCallOverlay({
       ))}
 
       {isMinimized ? (
-        <div
-          ref={pipCardRef}
-          aria-label={translateCurrentUiText("Cuộc gọi đang thu nhỏ")}
-          className="fixed z-[9995] w-48 overflow-hidden rounded-2xl bg-[#202124]/95 text-white shadow-2xl backdrop-blur-md touch-none select-none sm:w-56"
-          onPointerDown={handlePipCardPointerDown}
-          onPointerMove={handlePipCardPointerMove}
-          onPointerUp={handlePipCardPointerUp}
-          style={{
-            left: pipCoords ? `${pipCoords.x}px` : undefined,
-            top: pipCoords ? `${pipCoords.y}px` : undefined,
-            right: pipCoords ? undefined : "16px",
-            bottom: pipCoords ? undefined : "92px",
-          }}
-        >
+        !effectiveMiniDismissed ? (
+          <>
+            <div
+              ref={pipCardRef}
+              aria-label={translateCurrentUiText("Cuộc gọi đang thu nhỏ")}
+              className={`fixed z-[9995] w-48 overflow-hidden rounded-2xl bg-[#202124]/95 text-white shadow-2xl backdrop-blur-md transition-[transform,opacity] duration-150 touch-none select-none sm:w-56 ${
+                isOverPipDismiss ? "scale-90 opacity-85 ring-2 ring-[#ea4335]" : ""
+              }`}
+              onPointerCancel={handlePipCardPointerCancel}
+              onPointerDown={handlePipCardPointerDown}
+              onPointerMove={handlePipCardPointerMove}
+              onPointerUp={handlePipCardPointerUp}
+              style={{
+                left: pipCoords ? `${pipCoords.x}px` : undefined,
+                top: pipCoords ? `${pipCoords.y}px` : undefined,
+                right: pipCoords ? undefined : "16px",
+                bottom: pipCoords ? undefined : "92px",
+              }}
+            >
           <div className="relative flex h-44 w-full cursor-pointer flex-col items-center justify-center bg-[#131314]">
             {isVideoMode &&
             hasLiveVideo(
@@ -734,7 +819,10 @@ export function ActiveCallOverlay({
             <button
               aria-label={translateCurrentUiText("Phóng to cuộc gọi")}
               className="grid size-9 place-items-center rounded-full bg-[#3c4043] text-white transition-colors hover:bg-[#4b5054] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-              onClick={onToggleMinimize}
+              onClick={() => {
+                setLocalMiniDismissed(false);
+                onToggleMinimize();
+              }}
               type="button"
             >
               <Icon className="size-4" name="maximize" />
@@ -749,6 +837,41 @@ export function ActiveCallOverlay({
             </button>
           </div>
         </div>
+            {isDraggingPip ? (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none fixed left-1/2 z-[9996] flex -translate-x-1/2 flex-col items-center gap-2"
+                style={{ bottom: "max(24px, env(safe-area-inset-bottom))" }}
+              >
+                <span
+                  className={`whitespace-nowrap rounded-full px-3 py-1 text-[11px] font-medium shadow-lg backdrop-blur-md transition-colors ${
+                    isOverPipDismiss
+                      ? "bg-[#ea4335] text-white"
+                      : "bg-[#202124]/90 text-white/90"
+                  }`}
+                >
+                  <LocalizedText
+                    text={
+                      isOverPipDismiss
+                        ? "Thả để ẩn & tắt camera"
+                        : "Kéo xuống đây để ẩn cửa sổ"
+                    }
+                  />
+                </span>
+                <div
+                  ref={pipDismissZoneRef}
+                  className={`grid size-14 place-items-center rounded-full border shadow-2xl backdrop-blur-md transition-all duration-150 ${
+                    isOverPipDismiss
+                      ? "scale-110 border-white/60 bg-[#ea4335] text-white shadow-[#ea4335]/40"
+                      : "border-white/25 bg-[#202124]/95 text-white"
+                  }`}
+                >
+                  <Icon className="size-6" name="close" />
+                </div>
+              </div>
+            ) : null}
+          </>
+        ) : null
       ) : (
         <div
           ref={stageRootRef}

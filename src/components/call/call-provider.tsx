@@ -111,6 +111,7 @@ export function HalooCallProvider({
   const [activeSession, setActiveSession] = useState<ActiveCallSession | null>(null);
   const [incomingInvite, setIncomingInvite] = useState<IncomingCallInvite | null>(null);
   const [isMinimized, setIsMinimized] = useState(false);
+  const [isMiniWindowDismissed, setIsMiniWindowDismissed] = useState(false);
   const [isIncomingMinimized, setIsIncomingMinimized] = useState(false);
   const [callBannerAlert, setCallBannerAlert] = useState<string | null>(null);
 
@@ -403,6 +404,7 @@ export function HalooCallProvider({
 
       connectedAtMsRef.current = null;
       setIsMinimized(false);
+      setIsMiniWindowDismissed(false);
       setActiveSession({
         callId: createCallId(),
         conversationId,
@@ -1035,6 +1037,7 @@ export function HalooCallProvider({
 
       connectedAtMsRef.current = null;
       setIsMinimized(false);
+      setIsMiniWindowDismissed(false);
       setActiveSession({
         callId: invite.callId,
         conversationId: invite.conversationId,
@@ -1145,6 +1148,7 @@ export function HalooCallProvider({
         clearIncomingState();
         connectedAtMsRef.current = null;
         setIsMinimized(false);
+        setIsMiniWindowDismissed(false);
         setActiveSession({
           callId: row.id,
           conversationId: row.conversation_id,
@@ -1260,6 +1264,7 @@ export function HalooCallProvider({
       connectedAtMsRef.current = null;
       setActiveSession(null);
       setIsMinimized(false);
+      setIsMiniWindowDismissed(false);
       if (statusMessage) {
         showAlertBanner(statusMessage);
       }
@@ -1388,6 +1393,7 @@ export function HalooCallProvider({
       setIsIncomingMinimized(false);
     }
     if (activeSessionRef.current) {
+      setIsMiniWindowDismissed(false);
       setIsMinimized(false);
     }
   }, []);
@@ -1518,12 +1524,14 @@ export function HalooCallProvider({
           facingMode={webrtc.facingMode}
           isCameraOff={webrtc.isCameraOff}
           isMicMuted={webrtc.isMicMuted}
+          isMiniDismissed={isMiniWindowDismissed}
           isMinimized={isMinimized}
           isScreenSharing={webrtc.isScreenSharing}
           isSinkIdSupported={webrtc.isSinkIdSupported}
           localStream={webrtc.localStream}
           networkMetrics={webrtc.networkMetrics}
           networkQuality={webrtc.networkQuality}
+          onDismissMinimized={() => setIsMiniWindowDismissed(true)}
           onEndCall={webrtc.endCall}
           onSelectCamera={webrtc.selectCamera}
           onSelectMicrophone={webrtc.selectMicrophone}
@@ -1531,7 +1539,10 @@ export function HalooCallProvider({
           onSwitchCamera={webrtc.switchCamera}
           onToggleCamera={webrtc.toggleCamera}
           onToggleMic={webrtc.toggleMic}
-          onToggleMinimize={() => setIsMinimized((prev) => !prev)}
+          onToggleMinimize={() => {
+            setIsMiniWindowDismissed(false);
+            setIsMinimized((prev) => !prev);
+          }}
           onToggleScreenShare={webrtc.toggleScreenShare}
           onUpgradeToVideoCall={webrtc.upgradeToVideoCall}
           remotePeers={webrtc.remotePeers}

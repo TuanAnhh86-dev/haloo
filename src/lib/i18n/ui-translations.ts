@@ -722,6 +722,8 @@ const englishUiText: Record<string, string> = {
   "Nhấn để quay lại": "Tap to return",
   "Quay lại": "Return",
   "Kết thúc": "End",
+  "Kéo xuống đây để ẩn cửa sổ": "Drag here to hide window",
+  "Thả để ẩn & tắt camera": "Release to hide & turn off camera",
 };
 
 export function translateUiText(text: string, language: UiLanguage) {
