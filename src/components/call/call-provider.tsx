@@ -448,7 +448,14 @@ export function HalooCallProvider({
   const presentIncomingInvite = useCallback(
     (nextInvite: IncomingCallInvite) => {
       if (!effectiveUserId || !supabase) return;
-      if (typeof window !== "undefined" && window.location.pathname.startsWith("/call")) return;
+      if (typeof window !== "undefined") {
+        if (window.location.pathname.startsWith("/call")) return;
+        const urlAnswerCallId = new URLSearchParams(window.location.search).get("answerCall");
+        if (urlAnswerCallId) {
+          pendingAutoAnswerCallIdsRef.current.add(urlAnswerCallId);
+          dismissedCallIdsRef.current.add(urlAnswerCallId);
+        }
+      }
       if (pendingAutoAnswerCallIdsRef.current.has(nextInvite.callId)) {
         dismissedCallIdsRef.current.add(nextInvite.callId);
         void answerCallByIdRef.current?.(nextInvite.callId);
@@ -774,7 +781,7 @@ export function HalooCallProvider({
       const data = (await matched.json()) as { callId?: unknown; at?: unknown } | null;
       const callId = typeof data?.callId === "string" ? data.callId : "";
       const at = typeof data?.at === "number" ? data.at : 0;
-      if (!callId || Date.now() - at > 60_000) return null;
+      if (!callId || Date.now() - at > 120_000) return null;
       pendingAutoAnswerCallIdsRef.current.add(callId);
       dismissedCallIdsRef.current.add(callId);
       if (effectiveUserId && supabase) {
@@ -1082,11 +1089,22 @@ export function HalooCallProvider({
       autoAnswerInFlightRef.current.add(callId);
 
       try {
-        const { data: sessionRow } = await supabase
+        let { data: sessionRow, error: sessionErr } = await supabase
           .from("call_sessions")
           .select("id, conversation_id, caller_id, callee_id, call_type, status, offer_sdp, created_at")
           .eq("id", callId)
           .maybeSingle();
+
+        if (sessionErr) {
+          await new Promise((resolve) => window.setTimeout(resolve, 450));
+          const retryRes = await supabase
+            .from("call_sessions")
+            .select("id, conversation_id, caller_id, callee_id, call_type, status, offer_sdp, created_at")
+            .eq("id", callId)
+            .maybeSingle();
+          sessionRow = retryRes.data;
+          sessionErr = retryRes.error;
+        }
 
         if (!sessionRow) return;
         const row = sessionRow as CallSessionRow;
@@ -1180,7 +1198,7 @@ export function HalooCallProvider({
     answerCallByIdRef.current = answerCallById;
   }, [acceptIncomingCall, answerCallById]);
 
-  // Capture `?answerCall=<callId>` launched from a closed-app mobile notification click
+  // Capture `?answerCall=<callId>` launched from a mobile notification click without clearing before auth settles
   useEffect(() => {
     if (typeof window === "undefined") return;
     const url = new URL(window.location.href);
@@ -1190,21 +1208,25 @@ export function HalooCallProvider({
     pendingAutoAnswerCallIdsRef.current.add(requestedCallId);
     dismissedCallIdsRef.current.add(requestedCallId);
     pendingUrlAnswerCallIdRef.current = requestedCallId;
-
-    url.searchParams.delete("answerCall");
-    window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
   }, []);
 
   useEffect(() => {
-    const pendingCallId = pendingUrlAnswerCallIdRef.current;
-    if (pendingCallId && effectiveUserId && supabase) {
+    if (typeof window === "undefined" || !effectiveUserId || !supabase) return;
+    const url = new URL(window.location.href);
+    const urlCallId = url.searchParams.get("answerCall");
+    const pendingCallId = urlCallId ?? pendingUrlAnswerCallIdRef.current;
+    if (pendingCallId) {
       pendingUrlAnswerCallIdRef.current = null;
+      pendingAutoAnswerCallIdsRef.current.add(pendingCallId);
+      dismissedCallIdsRef.current.add(pendingCallId);
+      if (urlCallId) {
+        url.searchParams.delete("answerCall");
+        window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+      }
       void answerCallById(pendingCallId);
       return;
     }
-    if (effectiveUserId && supabase) {
-      void consumePendingNotificationHandoff();
-    }
+    void consumePendingNotificationHandoff();
   }, [answerCallById, consumePendingNotificationHandoff, effectiveUserId, supabase]);
 
   // Listen to notification click actions via Service Worker `postMessage` & BroadcastChannel
@@ -1290,6 +1312,13 @@ export function HalooCallProvider({
 
     const snapshot = loadCallRecoverySnapshot(effectiveUserId);
     if (!snapshot) return;
+    if (
+      pendingAutoAnswerCallIdsRef.current.has(snapshot.callId) ||
+      (typeof window !== "undefined" &&
+        new URLSearchParams(window.location.search).get("answerCall") === snapshot.callId)
+    ) {
+      return;
+    }
 
     let active = true;
     void (async () => {
@@ -1325,7 +1354,8 @@ export function HalooCallProvider({
         snapshot.invite &&
         row.status === "ringing" &&
         !activeSessionRef.current &&
-        !incomingInviteRef.current
+        !incomingInviteRef.current &&
+        !pendingAutoAnswerCallIdsRef.current.has(snapshot.callId)
       ) {
         presentIncomingInvite({
           ...snapshot.invite,

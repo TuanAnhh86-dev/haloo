@@ -1,4 +1,4 @@
-// Service Worker for Haloo PWA, Message Web Push, and High-Priority Call Notifications
+// Service Worker v3 for Haloo PWA, Message Web Push, and High-Priority Call Notifications
 
 self.addEventListener("install", () => {
   self.skipWaiting();
@@ -217,12 +217,60 @@ async function handleNotificationClick(event) {
     const sameOriginClients = windowClients
       .filter((client) => isSameOriginClient(client))
       .sort((a, b) => {
-        const aIsRoot = new URL(a.url).pathname === "/" ? 0 : 1;
-        const bIsRoot = new URL(b.url).pathname === "/" ? 0 : 1;
-        return aIsRoot - bIsRoot;
+        const aUrl = new URL(a.url);
+        const bUrl = new URL(b.url);
+        const aScore =
+          (a.visibilityState === "visible" ? 0 : 10) +
+          (aUrl.pathname === "/" ? 0 : aUrl.pathname.startsWith("/call") ? 1 : 5);
+        const bScore =
+          (b.visibilityState === "visible" ? 0 : 10) +
+          (bUrl.pathname === "/" ? 0 : bUrl.pathname.startsWith("/call") ? 1 : 5);
+        return aScore - bScore;
       });
 
     for (const client of sameOriginClients) {
+      if (client.visibilityState === "visible") {
+        try {
+          if ("postMessage" in client) {
+            client.postMessage(answerPayload);
+          }
+        } catch {
+          // Ignore postMessage failure.
+        }
+        if ("focus" in client) {
+          try {
+            const focused = await client.focus();
+            const target = focused || client;
+            if (target && "postMessage" in target) {
+              target.postMessage(answerPayload);
+            }
+            broadcastSwCallAction(answerPayload);
+            return;
+          } catch {
+            // Fall through if focus failed.
+          }
+        }
+      }
+
+      // Backgrounded / suspended / MIUI-frozen tab: navigate straight to `/?answerCall=...`
+      // so the page never wakes up frozen on the Accept/Decline overlay.
+      if ("navigate" in client) {
+        try {
+          const navigated = await client.navigate(answerHomeUrl);
+          const target = navigated || client;
+          if ("focus" in target) {
+            await target.focus();
+          }
+          if ("postMessage" in target) {
+            target.postMessage(answerPayload);
+          }
+          broadcastSwCallAction(answerPayload);
+          return;
+        } catch {
+          // Fall through if navigate is unsupported or rejected.
+        }
+      }
+
       try {
         if ("postMessage" in client) {
           client.postMessage(answerPayload);
@@ -238,17 +286,6 @@ async function handleNotificationClick(event) {
             target.postMessage(answerPayload);
           }
           broadcastSwCallAction(answerPayload);
-    try {
-      const cache = await caches.open(CALL_HANDOFF_CACHE);
-      await cache.put(
-        CALL_HANDOFF_KEY,
-        new Response(JSON.stringify({ ...answerPayload, at: Date.now() }), {
-          headers: { "Content-Type": "application/json" },
-        }),
-      );
-    } catch {
-      // Ignore Cache API errors on restricted browsers.
-    }
           return;
         } catch {
           // Focus rejected on mobile backgrounded tab; try next or openWindow below.
