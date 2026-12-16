@@ -13,12 +13,15 @@ export function buildVoiceAudioConstraints(deviceId?: string | null): MediaTrack
 export function buildVideoConstraints(
   facingMode: "user" | "environment" = "user",
   deviceId?: string | null,
+  exactFacing = false,
 ): MediaTrackConstraints {
   return {
     width: { ideal: 1280, max: 1280 },
     height: { ideal: 720, max: 720 },
     frameRate: { ideal: 30, max: 30 },
-    ...(deviceId ? { deviceId: { exact: deviceId } } : { facingMode: { ideal: facingMode } }),
+    ...(deviceId
+      ? { deviceId: { exact: deviceId } }
+      : { facingMode: exactFacing ? { exact: facingMode } : { ideal: facingMode } }),
   };
 }
 

@@ -710,6 +710,13 @@ const englishUiText: Record<string, string> = {
   "Cuộc gọi nhỡ": "Missed call",
   "Thu gọn khung hình": "Minimize preview",
   "Hiện khung hình": "Show preview",
+  "Chuyển sang toàn màn hình": "Switch to fullscreen",
+  "Cài đặt thiết bị": "Device settings",
+  "Âm lượng cuộc gọi": "Call volume",
+  "Tắt tiếng loa": "Mute speaker",
+  "Bật tiếng loa": "Unmute speaker",
+  "Chọn đầu ra âm thanh": "Select audio output",
+  "Xong": "Done",
 };
 
 export function translateUiText(text: string, language: UiLanguage) {

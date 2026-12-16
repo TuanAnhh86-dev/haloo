@@ -1313,11 +1313,11 @@ export function ChatHome() {
         );
         const messageBody = message.body ? (
           isCallLog ? (
-            <div className="w-[min(17.5rem,72vw)] rounded-2xl border border-[var(--border-subtle)] bg-[var(--call-card-bg)] p-3.5 text-[var(--foreground)]">
-              <div className="flex items-center gap-3">
-                <div className="grid size-10 shrink-0 place-items-center rounded-full bg-[var(--call-card-icon-bg)] text-white">
+            <div className="w-[min(14.5rem,68vw)] rounded-xl border border-[var(--border-subtle)] bg-[var(--call-card-bg)] p-2.5 text-[var(--foreground)] md:w-[min(17.5rem,72vw)] md:rounded-2xl md:p-3.5">
+              <div className="flex items-center gap-2.5 md:gap-3">
+                <div className="grid size-8 shrink-0 place-items-center rounded-full bg-[var(--call-card-icon-bg)] text-white md:size-10">
                   <Icon
-                    className={`size-5 ${!isMissedCall ? "fill-current" : ""}`}
+                    className={`size-4 md:size-5 ${!isMissedCall ? "fill-current" : ""}`}
                     name={
                       isVideoCall
                         ? isMissedCall
@@ -1330,18 +1330,18 @@ export function ChatHome() {
                   />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="text-[15px] font-semibold leading-snug text-[var(--foreground)]">
+                  <p className="text-[13.5px] font-semibold leading-snug text-[var(--foreground)] md:text-[15px]">
                     <LocalizedText text={callTitle} />
                   </p>
                   {callDetail && !isMissedCall ? (
-                    <p className="mt-0.5 text-xs tabular-nums text-[var(--text-secondary)]">
+                    <p className="mt-0.5 text-[11px] tabular-nums text-[var(--text-secondary)] md:text-xs">
                       <LocalizedText text={callDetail} />
                     </p>
                   ) : null}
                 </div>
               </div>
               <button
-                className="mt-3 flex h-9 w-full items-center justify-center rounded-xl bg-[var(--call-card-btn)] px-4 text-sm font-semibold text-[var(--foreground)] transition-colors hover:bg-[var(--call-card-btn-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-50"
+                className="mt-2 flex h-8 w-full items-center justify-center rounded-lg bg-[var(--call-card-btn)] px-3 text-xs font-semibold text-[var(--foreground)] transition-colors hover:bg-[var(--call-card-btn-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-50 md:mt-3 md:h-9 md:rounded-xl md:px-4 md:text-sm"
                 disabled={!activeConversation || !currentUserId}
                 onClick={() => stableUiActions.handleCallBack(isVideoCall ? "video" : "audio")}
                 type="button"
@@ -1350,8 +1350,8 @@ export function ChatHome() {
               </button>
             </div>
           ) : (
-            <div className={isOwnMessage && !hasAudioAttachment && !hasNonAudioAttachment ? `flex items-end ${isEmojiOnlyMessage ? "gap-1" : "gap-3"}` : ""}>
-              <p className="min-w-0 max-w-full whitespace-pre-wrap [overflow-wrap:anywhere] leading-relaxed" style={{ fontSize: "var(--chat-message-font-size, 1rem)" }}>
+            <div className={isOwnMessage && !hasAudioAttachment && !hasNonAudioAttachment ? `flex items-end ${isEmojiOnlyMessage ? "gap-1" : "gap-2 md:gap-3"}` : ""}>
+              <p className="min-w-0 max-w-full whitespace-pre-wrap [overflow-wrap:anywhere] leading-[1.4] md:leading-relaxed" style={{ fontSize: "var(--chat-message-font-size, 1rem)" }}>
                 <OpenMojiText enlargeEmojiOnly text={message.body} />
                 {isOwnMessage && hasAudioAttachment && !message.local_send_state ? (
                   <span className="ml-1 inline-flex align-middle">
@@ -1393,7 +1393,7 @@ export function ChatHome() {
 
         return (
           <div
-            className={`flex w-full flex-col ${!endsGroup ? "gap-0.5" : "gap-1.5"} ${
+            className={`flex w-full flex-col ${!endsGroup ? "gap-0.5" : "gap-1 md:gap-1.5"} ${
               isRowActionsOpen ? "relative z-30" : ""
             }`}
             key={message.client_message_id ?? message.id}
@@ -1402,7 +1402,7 @@ export function ChatHome() {
             <div
               id={`message-${message.id}`}
               data-message-index={index}
-              className={`touch-pan-y flex w-full items-end gap-2 ${isOwnMessage ? "justify-end" : "justify-start"} ${
+              className={`touch-pan-y flex w-full items-end gap-1.5 md:gap-2 ${isOwnMessage ? "justify-end" : "justify-start"} ${
                 isRowActionsOpen ? "relative z-30" : ""
               } ${isRecentPop ? (isOwnMessage ? "animate-message-pop-own" : "animate-message-pop-incoming") : ""}`}
               onContextMenu={(event) => {
@@ -1479,11 +1479,11 @@ export function ChatHome() {
               {!isOwnMessage && activeConversation ? (
                 showIncomingAvatar && incomingSenderProfile ? (
                   <ProfileAvatar
-                    className="mb-0.5 size-9 text-xs"
+                    className="mb-0.5 size-7 text-[10px] md:size-9 md:text-xs"
                     profile={incomingSenderProfile}
                   />
                 ) : (
-                  <span aria-hidden="true" className="size-9 shrink-0" />
+                  <span aria-hidden="true" className="size-7 shrink-0 md:size-9" />
                 )
               ) : null}
               <div
@@ -1507,7 +1507,7 @@ export function ChatHome() {
                 <div className="relative w-fit min-w-0 max-w-full">
                 <div
                   data-message-bubble="true"
-                  className={`${isAttachmentOnly || isCallLog ? "bg-transparent p-0" : isEmojiOnlyMessage ? `bg-transparent py-2.5 text-[var(--foreground)] ${isOwnMessage ? "pl-4 pr-0" : "px-4"}` : "px-4 py-2.5 text-[var(--foreground)]"} ${
+                  className={`${isAttachmentOnly || isCallLog ? "bg-transparent p-0" : isEmojiOnlyMessage ? `bg-transparent py-1.5 text-[var(--foreground)] md:py-2.5 ${isOwnMessage ? "pl-3 pr-0 md:pl-4" : "px-3 md:px-4"}` : "px-3 py-1.5 text-[var(--foreground)] md:px-4 md:py-2.5"} ${
                     isAttachmentOnly || isEmojiOnlyMessage || isCallLog ? "" :
                     isOwnMessage
                       ? `rounded-[18px] bg-[var(--message-outgoing)] text-white ${
@@ -2422,7 +2422,7 @@ export function ChatHome() {
   }
 
   return (
-    <main ref={chatRootRef} className={`chat-ui-scale h-dvh overflow-hidden bg-[var(--background)] text-[var(--foreground)] ${isResizingSidebar ? "select-none" : ""}`} style={{ "--chat-message-font-size": appSettings.messageFontSize === "small" ? "0.875rem" : appSettings.messageFontSize === "large" ? "1.125rem" : "1rem" } as CSSProperties}>
+    <main ref={chatRootRef} data-font-size={appSettings.messageFontSize} className={`chat-ui-scale h-dvh overflow-hidden bg-[var(--background)] text-[var(--foreground)] ${isResizingSidebar ? "select-none" : ""}`}>
       <div className="chat-mobile-stage relative flex h-full min-w-0 w-full">
         <aside className={`${isSidebarCollapsed ? "hidden md:flex" : "hidden"} relative w-14 shrink-0 flex-col items-center justify-between border-r border-[var(--border-subtle)] bg-[var(--surface-panel)] py-4`}>
           <nav aria-label={translateCurrentUiText("Điều hướng chính")} className="flex flex-col items-center gap-3">
@@ -2657,11 +2657,11 @@ export function ChatHome() {
             setDragTargetZone(null);
           }}
         >
-          <header className="relative z-40 flex h-[72px] shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 sm:h-[88px] sm:px-5">
-            <div className="flex min-w-0 items-center gap-3">
+          <header className="relative z-40 flex h-[54px] shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 md:h-[88px] md:px-5">
+            <div className="flex min-w-0 items-center gap-2 md:gap-3">
               <button
                 aria-label={translateCurrentUiText("Quay lại danh sách")}
-                className="grid size-11 shrink-0 place-items-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] md:hidden"
+                className="grid size-9 shrink-0 place-items-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] md:hidden"
                 onClick={() => setIsThreadOpen(false)}
                 title={translateCurrentUiText("Quay lại danh sách hội thoại")}
                 type="button"
@@ -2671,7 +2671,7 @@ export function ChatHome() {
               {activeConversation ? (
                 <span className="relative shrink-0">
                   <ConversationAvatar
-                    className="size-11 text-sm"
+                    className="size-[34px] text-xs md:size-11 md:text-sm"
                     isGroup={activeConversationView!.kind === "group"}
                     memberCount={activeConversationView!.memberCount}
                     members={activeConversationView!.members}
@@ -2680,7 +2680,7 @@ export function ChatHome() {
                   {activeConversationView?.kind !== "group" && isPresenceVisibleStatus(activePeerPresence) ? (
                     <span
                       aria-hidden="true"
-                      className={`absolute bottom-0 right-0 size-[14.4px] rounded-full border-2 border-[var(--surface-panel)] ${
+                      className={`absolute bottom-0 right-0 size-3 rounded-full border-2 border-[var(--surface-panel)] md:size-[14.4px] ${
                         activePeerPresence.status === "online"
                           ? "bg-[var(--presence-color)]"
                           : "bg-[var(--presence-away)]"
@@ -2689,12 +2689,12 @@ export function ChatHome() {
                   ) : null}
                 </span>
               ) : (
-                <span className="grid size-11 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)] text-[var(--text-secondary)]">
-                  <Icon className="size-5" name="chat" />
+                <span className="grid size-[34px] shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)] text-[var(--text-secondary)] md:size-11">
+                  <Icon className="size-4 md:size-5" name="chat" />
                 </span>
               )}
               <span className="flex min-w-0 flex-col justify-center">
-                <span className="block truncate text-base font-semibold leading-snug text-[var(--foreground)] sm:text-lg">
+                <span className="block truncate text-[15px] font-semibold leading-tight text-[var(--foreground)] md:text-lg md:leading-snug">
                   {activeConversationView?.participant.display_name ?? translateCurrentUiText("Cuộc trò chuyện")}
                 </span>
                 {activeConversationView?.kind !== "group" && isPresenceVisibleStatus(activePeerPresence) ? (
@@ -2710,7 +2710,7 @@ export function ChatHome() {
                 ) : null}
               </span>
             </div>
-            <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+            <div className="flex shrink-0 items-center gap-0.5 md:gap-2">
               {activeConversationView && currentUserId && !activeConversationView.dissolved_at && activeBlockStatus === "none" ? (
                 <ConversationCall
                   conversationId={activeConversationView.id}
@@ -2725,14 +2725,14 @@ export function ChatHome() {
                 <button
                   aria-expanded={isConversationDetailsOpen}
                   aria-label={translateCurrentUiText("Thông tin đoạn chat")}
-                  className="relative grid size-11 shrink-0 place-items-center rounded-full text-[var(--call-info)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                  className="relative grid size-9 shrink-0 place-items-center rounded-full text-[var(--call-info)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] md:size-11"
                   data-tooltip={translateCurrentUiText("Thông tin đoạn chat")}
                   data-tooltip-pos="bottom"
                   data-tooltip-align="right"
                   onClick={() => setIsConversationDetailsOpen((open) => !open)}
                   type="button"
                 >
-                  <Icon className="size-6 [stroke-width:1.9]" name="info" />
+                  <Icon className="size-5 [stroke-width:1.9] md:size-6" name="info" />
                 </button>
               ) : null}
             </div>
@@ -2815,7 +2815,7 @@ export function ChatHome() {
               aria-busy={isLoadingMessages}
               aria-label={translateCurrentUiText("Lịch sử tin nhắn")}
               data-message-scroll="true"
-              className="chat-scrollbar flex h-full min-h-0 flex-col overflow-y-auto bg-[var(--chat-canvas)] px-3 py-4 sm:px-6 sm:py-6"
+              className="chat-scrollbar flex h-full min-h-0 flex-col overflow-y-auto bg-[var(--chat-canvas)] px-2.5 py-2.5 md:px-6 md:py-6"
               onPointerMove={handleMessagePointerMove}
               onPointerLeave={clearHoveredMessageInteraction}
               onScroll={(event) => {
@@ -2837,7 +2837,7 @@ export function ChatHome() {
               }}
               role="region"
             >
-            <div className="mx-0 flex w-full flex-1 flex-col justify-end gap-1">
+            <div className="mx-0 flex w-full flex-1 flex-col justify-end gap-0.5 md:gap-1">
               {hasOlderMessages || isLoadingOlderMessages || olderMessagesError ? (
                 <div className="flex min-h-10 items-center justify-center gap-3 py-2">
                   {hasOlderMessages || olderMessagesError ? (
@@ -2910,10 +2910,9 @@ export function ChatHome() {
             {showJumpToLatest ? (
               <button
                 aria-label={translateCurrentUiText("Cuộn đến tin nhắn mới nhất")}
-                className="absolute bottom-4 z-20 grid size-12 place-items-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--foreground)] shadow-lg transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                className="absolute bottom-2.5 left-1/2 z-20 grid size-9 -translate-x-1/2 place-items-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--foreground)] shadow-lg transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] md:bottom-4 md:size-12"
                 data-tooltip={translateCurrentUiText("Tin nhắn mới")}
                 title={translateCurrentUiText("Tin nhắn mới")}
-                style={{ left: "calc(50% - 1.5rem)", translate: "none" }}
                 onClick={() => {
                   shouldScrollToLatestRef.current = true;
                   messagesScrollRef.current?.scrollTo({
@@ -2923,13 +2922,13 @@ export function ChatHome() {
                 }}
                 type="button"
               >
-                <Icon className="size-6" name="down" />
+                <Icon className="size-[18px] md:size-6" name="down" />
               </button>
             ) : null}
           </div>
 
           {activeConversation ? (
-            <div className="chat-composer-safe-area relative z-30 flex shrink-0 flex-col border-t border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 pt-2 sm:px-5 sm:pt-3">
+            <div className="chat-composer-safe-area relative z-30 flex shrink-0 flex-col border-t border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2 pt-1.5 md:px-5 md:pt-3">
             {selectedForwardMessages.length > 0 ? (
               <div
                 aria-label={translateCurrentUiText("Thao tác với tin nhắn đã chọn")}
@@ -3290,15 +3289,15 @@ export function ChatHome() {
                 </div>
               ) : null}
               {!activeVoicePreview ? (
-              <div className="flex min-w-0 items-end gap-1 sm:gap-2">
-              <div className="flex shrink-0 items-center gap-0.5">
+              <div className="flex min-w-0 items-center gap-1 md:items-end md:gap-2">
+              <div className="flex shrink-0 items-center gap-0 md:gap-0.5">
                 <div className="relative" ref={composerMenuRef}>
                   <button
                     aria-controls="composer-work-menu"
                     aria-expanded={isComposerMenuOpen}
                     aria-haspopup="menu"
                     aria-label={translateCurrentUiText("Mở lệnh công việc")}
-                    className="grid size-10 place-items-center rounded-[16px] border border-[var(--border-subtle)] bg-transparent text-[var(--composer-accent)] transition-colors hover:border-[var(--composer-accent)]/60 hover:bg-transparent hover:text-[var(--composer-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-11"
+                    className="grid size-8 place-items-center rounded-[11px] border border-[var(--border-subtle)] bg-transparent text-[var(--composer-accent)] transition-colors hover:border-[var(--composer-accent)]/60 hover:bg-transparent hover:text-[var(--composer-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] md:size-11 md:rounded-[16px]"
                     disabled={!activeConversation}
                     onClick={() => {
                       setIsComposerMenuOpen((open) => !open);
@@ -3307,7 +3306,7 @@ export function ChatHome() {
                     title={translateCurrentUiText("Lệnh công việc")}
                     type="button"
                   >
-                    <Icon className="size-[25px]" name="list" />
+                    <Icon className="size-[18px] md:size-[25px]" name="list" />
                   </button>
                   {isComposerMenuOpen ? (
                     <div
@@ -3338,17 +3337,17 @@ export function ChatHome() {
                 </div>
                 <button
                   aria-label={translateCurrentUiText(isRecordingVoice ? "Dừng ghi âm" : isStartingVoiceRecording ? "Đang bật micrô" : "Ghi âm tin nhắn thoại")}
-                  className="relative grid size-9 place-items-center rounded-full text-[var(--composer-accent)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--composer-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-10"
+                  className="relative grid size-8 place-items-center rounded-full text-[var(--composer-accent)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--composer-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] md:size-10"
                   data-tooltip={translateCurrentUiText(isRecordingVoice ? "Dừng ghi âm" : isStartingVoiceRecording ? "Đang bật micrô" : "Ghi âm tin nhắn thoại")}
                   disabled={isStartingVoiceRecording || Boolean(activeVoicePreview) || (!activeConversation && !isRecordingVoice)}
                   onClick={() => void toggleVoiceRecording()}
                   type="button"
                 >
-                  <Icon className="size-[23px]" name="composer-mic" />
+                  <Icon className="size-[18px] md:size-[23px]" name="composer-mic" />
                 </button>
                 <button
                   aria-label={translateCurrentUiText("Chọn ảnh hoặc video")}
-                  className="relative grid size-9 place-items-center rounded-full text-[var(--composer-accent)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--composer-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-10"
+                  className="relative grid size-8 place-items-center rounded-full text-[var(--composer-accent)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--composer-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] md:size-10"
                   data-tooltip={translateCurrentUiText("Đính kèm ảnh hoặc video")}
                   disabled={!activeConversation}
                   onClick={() => {
@@ -3357,14 +3356,14 @@ export function ChatHome() {
                   }}
                   type="button"
                 >
-                  <Icon className="size-[23px]" name="image-stack" />
+                  <Icon className="size-[18px] md:size-[23px]" name="image-stack" />
                 </button>
                 <div className="relative">
                   <button
                     aria-expanded={isAttachmentMenuOpen}
                     aria-haspopup="menu"
                     aria-label={translateCurrentUiText("Đính kèm tệp hoặc thư mục")}
-                    className="relative grid size-9 place-items-center rounded-full text-[var(--composer-accent)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--composer-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-10"
+                    className="relative grid size-8 place-items-center rounded-full text-[var(--composer-accent)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--composer-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] md:size-10"
                     data-tooltip={translateCurrentUiText("Đính kèm tệp")}
                     disabled={!activeConversation}
                     onClick={() => {
@@ -3373,7 +3372,7 @@ export function ChatHome() {
                     }}
                     type="button"
                   >
-                    <Icon className="size-[23px]" name="paperclip-bold" />
+                    <Icon className="size-[18px] md:size-[23px]" name="paperclip-bold" />
                   </button>
                   {isAttachmentMenuOpen ? (
                     <div
@@ -3419,7 +3418,7 @@ export function ChatHome() {
                   ) : null}
                 </div>
               </div>
-              <div className="relative flex min-h-12 min-w-0 flex-1 items-end rounded-full border border-[var(--border-subtle)] bg-[var(--surface-input)] px-1.5 py-1 sm:min-h-[50px] sm:px-2">
+              <div className="relative flex min-h-9 min-w-0 flex-1 items-end rounded-full border border-[var(--border-subtle)] bg-[var(--surface-input)] px-1 py-0.5 md:min-h-[50px] md:px-2 md:py-1">
                 {isEmojiPickerOpen ? (
                   <div
                     ref={emojiPickerRef}
@@ -3434,7 +3433,7 @@ export function ChatHome() {
                   ref={emojiPickerButtonRef}
                   aria-expanded={isEmojiPickerOpen}
                   aria-label={translateCurrentUiText("Chọn biểu tượng cảm xúc")}
-                  className="relative mb-0.5 order-2 grid size-9 shrink-0 place-items-center rounded-full text-[var(--composer-accent)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--composer-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                  className="relative order-2 grid size-8 shrink-0 place-items-center rounded-full text-[var(--composer-accent)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--composer-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] md:mb-0.5 md:size-9"
                   data-tooltip={translateCurrentUiText("Chọn biểu tượng cảm xúc")}
                   disabled={!activeConversation}
                   onClick={() => {
@@ -3443,7 +3442,7 @@ export function ChatHome() {
                   }}
                   type="button"
                 >
-                  <Icon className="size-[21px]" name="smile" />
+                  <Icon className="size-[18px] md:size-[21px]" name="smile" />
                 </button>
                 <OpenMojiComposerInput
                   ref={messageInputRef}
@@ -3458,13 +3457,13 @@ export function ChatHome() {
                 {draft.trim() || selectedAttachments.length > 0 ? (
                   <button
                     aria-label={translateCurrentUiText("Gửi tin nhắn")}
-                    className="relative mb-0.5 order-3 grid size-9 shrink-0 place-items-center rounded-full bg-[var(--accent-strong)] text-white transition-colors hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-not-allowed disabled:bg-[var(--surface-elevated)] disabled:text-[var(--text-muted)] sm:size-10"
+                    className="relative order-3 grid size-8 shrink-0 place-items-center rounded-full bg-[var(--accent-strong)] text-white transition-colors hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-not-allowed disabled:bg-[var(--surface-elevated)] disabled:text-[var(--text-muted)] md:mb-0.5 md:size-10"
                     data-tooltip={translateCurrentUiText("Gửi tin nhắn")}
                     disabled={!activeConversation}
                     onMouseDown={(event) => event.preventDefault()}
                     type="submit"
                   >
-                    <Icon className="size-[17px]" name="send" />
+                    <Icon className="size-[15px] md:size-[17px]" name="send" />
                   </button>
                 ) : null}
               </div>

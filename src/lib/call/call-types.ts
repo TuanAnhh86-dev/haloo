@@ -23,7 +23,7 @@ export type PeerMediaState = {
 export type AudioDeviceOption = {
   deviceId: string;
   label: string;
-  kind: "audioinput" | "audiooutput";
+  kind: "audioinput" | "audiooutput" | "videoinput";
 };
 
 export type CallParticipantInfo = {

@@ -1085,6 +1085,8 @@ export function HalooCallProvider({
           audioInputDevices={webrtc.audioInputDevices}
           audioLevels={webrtc.audioLevels}
           audioOutputDevices={webrtc.audioOutputDevices}
+          canShareScreen={webrtc.canShareScreen}
+          canSwitchCamera={webrtc.canSwitchCamera}
           effectiveCallType={webrtc.effectiveCallType}
           elapsedSeconds={webrtc.elapsedSeconds}
           facingMode={webrtc.facingMode}
@@ -1097,6 +1099,7 @@ export function HalooCallProvider({
           networkMetrics={webrtc.networkMetrics}
           networkQuality={webrtc.networkQuality}
           onEndCall={webrtc.endCall}
+          onSelectCamera={webrtc.selectCamera}
           onSelectMicrophone={webrtc.selectMicrophone}
           onSelectSpeaker={webrtc.selectSpeaker}
           onSwitchCamera={webrtc.switchCamera}
@@ -1106,12 +1109,15 @@ export function HalooCallProvider({
           onToggleScreenShare={webrtc.toggleScreenShare}
           onUpgradeToVideoCall={webrtc.upgradeToVideoCall}
           remotePeers={webrtc.remotePeers}
+          screenStream={webrtc.screenStream}
+          selectedCameraId={webrtc.selectedCameraId}
           selectedMicId={webrtc.selectedMicId}
           selectedSpeakerId={webrtc.selectedSpeakerId}
           session={activeSession}
           status={webrtc.status}
           statusNotice={webrtc.statusNotice}
           toasts={webrtc.toasts}
+          videoInputDevices={webrtc.videoInputDevices}
         />
       ) : null}
     </HalooCallContext.Provider>

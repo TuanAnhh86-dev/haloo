@@ -70,26 +70,26 @@ export function ConversationCall({
   );
 
   return (
-    <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+    <div className="flex shrink-0 items-center gap-0.5 md:gap-2">
       <button
         aria-label={translateCurrentUiText("Bắt đầu gọi thoại")}
-        className="relative grid size-11 shrink-0 place-items-center rounded-full text-[var(--call-phone)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+        className="relative grid size-9 shrink-0 place-items-center rounded-full text-[var(--call-phone)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] md:size-11"
         data-tooltip={translateCurrentUiText("Bắt đầu gọi thoại")}
         data-tooltip-pos="bottom"
         onClick={() => void startCall("audio")}
         type="button"
       >
-        <Icon className="size-6 [stroke-width:1.9]" name="phone" />
+        <Icon className="size-5 [stroke-width:1.9] md:size-6" name="phone" />
       </button>
       <button
         aria-label={translateCurrentUiText("Bắt đầu gọi video")}
-        className="relative grid size-11 shrink-0 place-items-center rounded-full text-[var(--call-video)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+        className="relative grid size-9 shrink-0 place-items-center rounded-full text-[var(--call-video)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] md:size-11"
         data-tooltip={translateCurrentUiText("Bắt đầu gọi video")}
         data-tooltip-pos="bottom"
         onClick={() => void startCall("video")}
         type="button"
       >
-        <Icon className="size-6 [stroke-width:1.9]" name="video" />
+        <Icon className="size-5 [stroke-width:1.9] md:size-6" name="video" />
       </button>
     </div>
   );

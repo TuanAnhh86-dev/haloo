@@ -28,11 +28,15 @@ function StreamAudioPlayer({
   stream,
   speakerDeviceId,
   playbackNonce,
+  volume,
+  muted,
   onAutoplayBlocked,
 }: {
   stream: MediaStream | null;
   speakerDeviceId: string;
   playbackNonce: number;
+  volume: number;
+  muted: boolean;
   onAutoplayBlocked: () => void;
 }) {
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -43,13 +47,21 @@ function StreamAudioPlayer({
     if (el.srcObject !== stream) {
       el.srcObject = stream;
     }
-    el.muted = false;
+    el.muted = muted;
+    el.volume = Math.max(0, Math.min(1, volume));
     void el.play().catch((err: unknown) => {
       if (err instanceof DOMException && err.name === "NotAllowedError") {
         onAutoplayBlocked();
       }
     });
-  }, [onAutoplayBlocked, playbackNonce, stream]);
+  }, [muted, onAutoplayBlocked, playbackNonce, stream, volume]);
+
+  useEffect(() => {
+    const el = audioRef.current;
+    if (!el) return;
+    el.muted = muted;
+    el.volume = Math.max(0, Math.min(1, volume));
+  }, [muted, volume]);
 
   useEffect(() => {
     const el = audioRef.current as (HTMLAudioElement & {
@@ -214,11 +226,14 @@ export function ActiveCallOverlay({
   statusNotice,
   elapsedSeconds,
   localStream,
+  screenStream = null,
   remotePeers,
   isMicMuted,
   isCameraOff,
   isScreenSharing,
   facingMode,
+  canSwitchCamera = false,
+  canShareScreen = false,
   toasts,
   isMinimized,
   networkQuality,
@@ -226,14 +241,17 @@ export function ActiveCallOverlay({
   audioLevels,
   audioInputDevices,
   audioOutputDevices,
+  videoInputDevices = [],
   selectedMicId,
   selectedSpeakerId,
+  selectedCameraId = "",
   isSinkIdSupported,
   onToggleMinimize,
   onToggleMic,
   onToggleCamera,
   onUpgradeToVideoCall,
   onSwitchCamera,
+  onSelectCamera,
   onSelectMicrophone,
   onSelectSpeaker,
   onToggleScreenShare,
@@ -245,11 +263,14 @@ export function ActiveCallOverlay({
   statusNotice: string | null;
   elapsedSeconds: number;
   localStream: MediaStream | null;
+  screenStream?: MediaStream | null;
   remotePeers: RemotePeerView[];
   isMicMuted: boolean;
   isCameraOff: boolean;
   isScreenSharing: boolean;
   facingMode: "user" | "environment";
+  canSwitchCamera?: boolean;
+  canShareScreen?: boolean;
   toasts: CallNoticeToast[];
   isMinimized: boolean;
   networkQuality: NetworkQualityLevel;
@@ -257,14 +278,17 @@ export function ActiveCallOverlay({
   audioLevels: Record<string, number>;
   audioInputDevices: AudioDeviceOption[];
   audioOutputDevices: AudioDeviceOption[];
+  videoInputDevices?: AudioDeviceOption[];
   selectedMicId: string;
   selectedSpeakerId: string;
+  selectedCameraId?: string;
   isSinkIdSupported: boolean;
   onToggleMinimize: () => void;
   onToggleMic: () => void;
   onToggleCamera: () => Promise<void> | void;
   onUpgradeToVideoCall: () => Promise<void> | void;
   onSwitchCamera: () => Promise<void> | void;
+  onSelectCamera?: (deviceId: string) => Promise<void> | void;
   onSelectMicrophone: (deviceId: string) => Promise<void> | void;
   onSelectSpeaker: (deviceId: string) => void;
   onToggleScreenShare: () => Promise<void> | void;
@@ -272,10 +296,13 @@ export function ActiveCallOverlay({
 }) {
   const stageRootRef = useRef<HTMLDivElement>(null);
   const [showParticipantsDrawer, setShowParticipantsDrawer] = useState(false);
-  const [showDeviceMenu, setShowDeviceMenu] = useState(false);
+  const [showOptionsMenu, setShowOptionsMenu] = useState(false);
+  const [showDeviceSettingsModal, setShowDeviceSettingsModal] = useState(false);
   const [isControlsVisible, setIsControlsVisible] = useState(true);
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const [playbackNonce, setPlaybackNonce] = useState(0);
+  const [speakerVolume, setSpeakerVolume] = useState(1);
+  const [isSpeakerMuted, setIsSpeakerMuted] = useState(false);
 
   // Two-layer fullscreen state: Native Fullscreen API + Viewport Fullscreen fallback (iOS Safari)
   const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
@@ -302,29 +329,34 @@ export function ActiveCallOverlay({
   const hideControlsTimerRef = useRef<number | null>(null);
 
   const isVideoMode = effectiveCallType === "video";
-  const isFullscreen = isNativeFullscreen || isViewportFullscreen;
+  const isFullscreen = (isNativeFullscreen || isViewportFullscreen) && !isMinimized;
+
+  const exitFullscreenIfActive = useCallback(async () => {
+    if (typeof document !== "undefined") {
+      const doc = document as Document & {
+        webkitFullscreenElement?: Element | null;
+        webkitExitFullscreen?: () => Promise<void>;
+      };
+      const activeFullscreenEl = document.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
+      if (activeFullscreenEl) {
+        try {
+          if (document.exitFullscreen) {
+            await document.exitFullscreen();
+          } else if (doc.webkitExitFullscreen) {
+            await doc.webkitExitFullscreen();
+          }
+        } catch {
+          // Ignore exitFullscreen errors.
+        }
+      }
+    }
+    setIsNativeFullscreen(false);
+    setIsViewportFullscreen(false);
+  }, []);
 
   const toggleFullscreen = useCallback(async () => {
-    if (isNativeFullscreen) {
-      try {
-        const doc = document as Document & {
-          webkitExitFullscreen?: () => Promise<void>;
-        };
-        if (document.exitFullscreen) {
-          await document.exitFullscreen();
-        } else if (doc.webkitExitFullscreen) {
-          await doc.webkitExitFullscreen();
-        }
-      } catch {
-        // Ignore fullscreen exit errors.
-      }
-      setIsNativeFullscreen(false);
-      setIsViewportFullscreen(false);
-      return;
-    }
-
-    if (isViewportFullscreen) {
-      setIsViewportFullscreen(false);
+    if (isNativeFullscreen || isViewportFullscreen) {
+      await exitFullscreenIfActive();
       return;
     }
 
@@ -350,7 +382,37 @@ export function ActiveCallOverlay({
     }
 
     setIsViewportFullscreen(true);
-  }, [isNativeFullscreen, isViewportFullscreen]);
+  }, [exitFullscreenIfActive, isNativeFullscreen, isViewportFullscreen]);
+
+  const handleMinimizeFromStage = useCallback(async () => {
+    setShowOptionsMenu(false);
+    setShowDeviceSettingsModal(false);
+    setShowParticipantsDrawer(false);
+    await exitFullscreenIfActive();
+    onToggleMinimize();
+  }, [exitFullscreenIfActive, onToggleMinimize]);
+
+  // Safety guarantee: fullscreen and minimized states are strictly mutually exclusive.
+  useEffect(() => {
+    if (!isMinimized) return;
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void>;
+    };
+    const activeFullscreenEl = document.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
+    if (activeFullscreenEl) {
+      if (document.exitFullscreen) {
+        void document.exitFullscreen().catch(() => {});
+      } else if (doc.webkitExitFullscreen) {
+        void doc.webkitExitFullscreen().catch(() => {});
+      }
+    }
+    const resetTimer = window.setTimeout(() => {
+      setIsNativeFullscreen(false);
+      setIsViewportFullscreen(false);
+    }, 0);
+    return () => window.clearTimeout(resetTimer);
+  }, [isMinimized]);
 
   useEffect(() => {
     const handleFullscreenChange = () => {
@@ -373,12 +435,18 @@ export function ActiveCallOverlay({
       hideControlsTimerRef.current = null;
     }
     // Auto-hide controls after 3.5s only when connected in Video mode without open menus.
-    if (isVideoMode && status === "connected" && !showDeviceMenu && !showParticipantsDrawer) {
+    if (
+      isVideoMode &&
+      status === "connected" &&
+      !showOptionsMenu &&
+      !showDeviceSettingsModal &&
+      !showParticipantsDrawer
+    ) {
       hideControlsTimerRef.current = window.setTimeout(() => {
         setIsControlsVisible(false);
       }, 3500);
     }
-  }, [isVideoMode, showDeviceMenu, showParticipantsDrawer, status]);
+  }, [isVideoMode, showDeviceSettingsModal, showOptionsMenu, showParticipantsDrawer, status]);
 
   useEffect(() => {
     const syncTimer = window.setTimeout(() => {
@@ -561,10 +629,12 @@ export function ActiveCallOverlay({
       {remotePeers.map((peer) => (
         <StreamAudioPlayer
           key={`audio-${peer.peerId}`}
+          muted={isSpeakerMuted}
           onAutoplayBlocked={handleAutoplayBlocked}
           playbackNonce={playbackNonce}
           speakerDeviceId={selectedSpeakerId}
           stream={peer.stream}
+          volume={speakerVolume}
         />
       ))}
 
@@ -688,7 +758,7 @@ export function ActiveCallOverlay({
                 className="grid size-8 shrink-0 place-items-center rounded-full text-white/85 transition-colors hover:bg-[#3c4043] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                 onClick={(e) => {
                   e.stopPropagation();
-                  onToggleMinimize();
+                  void handleMinimizeFromStage();
                 }}
                 type="button"
               >
@@ -725,7 +795,7 @@ export function ActiveCallOverlay({
                 </button>
               ) : null}
 
-              {isVideoMode && localHasActiveCamera && !isScreenSharing ? (
+              {isVideoMode && localHasActiveCamera && !isScreenSharing && canSwitchCamera ? (
                 <button
                   aria-label={translateCurrentUiText("Đổi camera trước/sau")}
                   className="grid size-10 place-items-center rounded-full bg-[#202124]/85 text-white shadow-lg backdrop-blur-md transition-colors hover:bg-[#3c4043] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
@@ -969,8 +1039,8 @@ export function ActiveCallOverlay({
                   }}
                   type="button"
                 >
-                  <Icon className="size-3.5 text-[#8ab4f8]" name="video" />
-                  <span><LocalizedText text={"Bạn"} /></span>
+                  <Icon className="size-3.5 text-[#8ab4f8]" name={isScreenSharing ? "screen-share" : "video"} />
+                  <span><LocalizedText text={isScreenSharing ? "Đang chia sẻ" : "Bạn"} /></span>
                 </button>
               ) : (
                 <div
@@ -994,7 +1064,15 @@ export function ActiveCallOverlay({
                   >
                     <Icon className="size-3.5" name="minimize" />
                   </button>
-                  {localHasActiveCamera ? (
+                  {isScreenSharing && screenStream ? (
+                    <StreamVideoPlayer
+                      mirrored={false}
+                      muted
+                      objectContain
+                      stream={screenStream}
+                      className="h-full w-full"
+                    />
+                  ) : localHasActiveCamera ? (
                     <StreamVideoPlayer
                       mirrored={facingMode === "user" && !isScreenSharing}
                       muted
@@ -1086,48 +1164,252 @@ export function ActiveCallOverlay({
               </aside>
             ) : null}
 
-            {/* Audio Devices & Screen Share Popover */}
-            {showDeviceMenu ? (
+            {/* Call Options Menu (...) Popover */}
+            {showOptionsMenu ? (
               <>
                 <button
                   aria-label={translateCurrentUiText("Đóng")}
                   className="fixed inset-0 z-30 cursor-default"
                   onClick={(e) => {
                     e.stopPropagation();
-                    setShowDeviceMenu(false);
+                    setShowOptionsMenu(false);
                   }}
                   tabIndex={-1}
                   type="button"
                 />
                 <div
-                  aria-label={translateCurrentUiText("Thiết bị âm thanh")}
-                  className="absolute left-1/2 z-40 w-[min(20rem,calc(100vw-2rem))] -translate-x-1/2 rounded-2xl bg-[#202124]/95 p-4 text-white shadow-2xl backdrop-blur-md"
+                  aria-label={translateCurrentUiText("Tùy chọn cuộc gọi")}
+                  className="absolute left-1/2 z-40 w-[min(19.5rem,calc(100vw-2rem))] -translate-x-1/2 overflow-hidden rounded-2xl bg-[#202124]/95 p-2 text-white shadow-2xl backdrop-blur-md"
                   onClick={(e) => e.stopPropagation()}
                   style={{ bottom: "max(92px, calc(env(safe-area-inset-bottom) + 84px))" }}
-                  role="dialog"
+                  role="menu"
                 >
-                  <div className="mb-3 flex items-center justify-between">
-                    <span className="text-xs font-semibold uppercase tracking-wide text-white/80">
-                      <LocalizedText text={"Thiết bị âm thanh"} />
+                  <button
+                    className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-white transition-colors hover:bg-[#3c4043]"
+                    onClick={() => {
+                      setShowOptionsMenu(false);
+                      void toggleFullscreen();
+                    }}
+                    role="menuitem"
+                    type="button"
+                  >
+                    <span className="grid size-8 shrink-0 place-items-center rounded-full bg-white/10 text-white">
+                      <Icon className="size-4" name={isFullscreen ? "minimize" : "maximize"} />
                     </span>
+                    <span className="flex-1 truncate">
+                      <LocalizedText
+                        text={isFullscreen ? "Thoát toàn màn hình" : "Chuyển sang toàn màn hình"}
+                      />
+                    </span>
+                  </button>
+
+                  {canShareScreen ? (
                     <button
-                      aria-label={translateCurrentUiText("Đóng")}
-                      className="grid size-6 place-items-center rounded-full text-white/70 hover:bg-[#3c4043] hover:text-white"
-                      onClick={() => setShowDeviceMenu(false)}
+                      className={`mt-0.5 flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium transition-colors ${
+                        isScreenSharing
+                          ? "bg-[#8ab4f8]/20 text-[#8ab4f8] hover:bg-[#8ab4f8]/30"
+                          : "text-white hover:bg-[#3c4043]"
+                      }`}
+                      onClick={() => {
+                        setShowOptionsMenu(false);
+                        void onToggleScreenShare();
+                      }}
+                      role="menuitem"
                       type="button"
                     >
-                      <Icon className="size-3.5" name="close" />
+                      <span
+                        className={`grid size-8 shrink-0 place-items-center rounded-full ${
+                          isScreenSharing ? "bg-[#8ab4f8] text-[#131314]" : "bg-white/10 text-white"
+                        }`}
+                      >
+                        <Icon className="size-4" name="screen-share" />
+                      </span>
+                      <span className="flex-1 truncate">
+                        <LocalizedText
+                          text={isScreenSharing ? "Dừng chia sẻ màn hình" : "Chia sẻ màn hình"}
+                        />
+                      </span>
+                    </button>
+                  ) : null}
+
+                  <div className="my-1 h-px bg-white/10" role="separator" />
+
+                  <div className="space-y-2 rounded-xl px-3 py-2">
+                    <div className="flex items-center gap-2.5">
+                      <button
+                        aria-label={translateCurrentUiText(isSpeakerMuted ? "Bật tiếng loa" : "Tắt tiếng loa")}
+                        className={`grid size-8 shrink-0 place-items-center rounded-full transition-colors ${
+                          isSpeakerMuted || speakerVolume === 0
+                            ? "bg-[#ea4335] text-white"
+                            : "bg-white/10 text-white hover:bg-[#3c4043]"
+                        }`}
+                        onClick={() => setIsSpeakerMuted((prev) => !prev)}
+                        type="button"
+                      >
+                        <Icon
+                          className="size-4"
+                          name={isSpeakerMuted || speakerVolume === 0 ? "volume-off" : "volume"}
+                        />
+                      </button>
+                      <div className="flex min-w-0 flex-1 flex-col gap-1">
+                        <div className="flex items-center justify-between text-xs text-white/80">
+                          <label className="font-medium" htmlFor="call-options-volume">
+                            <LocalizedText text={"Âm lượng cuộc gọi"} />
+                          </label>
+                          <span className="tabular-nums text-[11px] text-white/60">
+                            {isSpeakerMuted ? "0%" : `${Math.round(speakerVolume * 100)}%`}
+                          </span>
+                        </div>
+                        <input
+                          id="call-options-volume"
+                          className="h-1.5 w-full cursor-pointer accent-[#8ab4f8]"
+                          max={1}
+                          min={0}
+                          onChange={(e) => {
+                            const nextVol = Number(e.target.value);
+                            setSpeakerVolume(nextVol);
+                            if (nextVol > 0 && isSpeakerMuted) {
+                              setIsSpeakerMuted(false);
+                            }
+                          }}
+                          step={0.05}
+                          type="range"
+                          value={isSpeakerMuted ? 0 : speakerVolume}
+                        />
+                      </div>
+                    </div>
+
+                    {isSinkIdSupported && audioOutputDevices.length > 0 ? (
+                      <div className="pt-1">
+                        <label className="sr-only" htmlFor="call-options-speaker-select">
+                          <LocalizedText text={"Chọn đầu ra âm thanh"} />
+                        </label>
+                        <select
+                          id="call-options-speaker-select"
+                          className="w-full rounded-xl bg-[#3c4043] px-2.5 py-2 text-xs text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8ab4f8]"
+                          onChange={(e) => onSelectSpeaker(e.target.value)}
+                          value={selectedSpeakerId}
+                        >
+                          {audioOutputDevices.map((dev) => (
+                            <option key={dev.deviceId} value={dev.deviceId} className="bg-[#202124] text-white">
+                              {dev.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    ) : null}
+                  </div>
+
+                  <div className="my-1 h-px bg-white/10" role="separator" />
+
+                  <button
+                    className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-white transition-colors hover:bg-[#3c4043]"
+                    onClick={() => {
+                      setShowOptionsMenu(false);
+                      setShowDeviceSettingsModal(true);
+                    }}
+                    role="menuitem"
+                    type="button"
+                  >
+                    <span className="grid size-8 shrink-0 place-items-center rounded-full bg-white/10 text-white">
+                      <Icon className="size-4" name="settings" />
+                    </span>
+                    <span className="flex-1 truncate">
+                      <LocalizedText text={"Cài đặt thiết bị"} />
+                    </span>
+                  </button>
+                </div>
+              </>
+            ) : null}
+
+            {/* Clean Device Settings Modal (Camera, Mic, Speaker) */}
+            {showDeviceSettingsModal ? (
+              <div
+                aria-label={translateCurrentUiText("Cài đặt thiết bị")}
+                className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setShowDeviceSettingsModal(false);
+                }}
+                role="dialog"
+              >
+                <div
+                  className="w-full max-w-md rounded-2xl bg-[#202124] p-5 text-white shadow-2xl"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="mb-4 flex items-center justify-between">
+                    <h4 className="text-base font-semibold text-white">
+                      <LocalizedText text={"Cài đặt thiết bị"} />
+                    </h4>
+                    <button
+                      aria-label={translateCurrentUiText("Đóng")}
+                      className="grid size-8 place-items-center rounded-full bg-white/10 text-white/80 transition-colors hover:bg-[#3c4043] hover:text-white"
+                      onClick={() => setShowDeviceSettingsModal(false)}
+                      type="button"
+                    >
+                      <Icon className="size-4" name="close" />
                     </button>
                   </div>
 
-                  <div className="space-y-3">
+                  <div className="space-y-4">
+                    {/* Camera selector + Live preview */}
                     <div>
-                      <label className="mb-1 block text-[11px] font-medium text-white/65" htmlFor="call-mic-select">
+                      <span className="mb-1.5 block text-xs font-medium text-white/75">
+                        Camera
+                      </span>
+                      <div className="flex items-center gap-3">
+                        <div className="min-w-0 flex-1 space-y-2">
+                          <select
+                            aria-label="Camera"
+                            className="w-full rounded-xl bg-[#3c4043] px-3 py-2 text-xs text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8ab4f8]"
+                            disabled={!onSelectCamera || videoInputDevices.length === 0}
+                            onChange={(e) => void onSelectCamera?.(e.target.value)}
+                            value={selectedCameraId}
+                          >
+                            {videoInputDevices.length === 0 ? (
+                              <option value="">{translateCurrentUiText("Mặc định hệ thống")}</option>
+                            ) : (
+                              videoInputDevices.map((dev) => (
+                                <option key={dev.deviceId} value={dev.deviceId} className="bg-[#202124] text-white">
+                                  {dev.label}
+                                </option>
+                              ))
+                            )}
+                          </select>
+                          {isVideoMode && localHasActiveCamera && !isScreenSharing && canSwitchCamera ? (
+                            <button
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-[#3c4043] px-2.5 py-1.5 text-xs font-medium text-white hover:bg-[#4b5054]"
+                              onClick={() => void onSwitchCamera()}
+                              type="button"
+                            >
+                              <Icon className="size-3.5" name="camera-switch" />
+                              <span><LocalizedText text={"Đổi camera trước/sau"} /></span>
+                            </button>
+                          ) : null}
+                        </div>
+                        <div className="grid h-16 w-24 shrink-0 place-items-center overflow-hidden rounded-xl bg-[#131314]">
+                          {localHasActiveCamera ? (
+                            <StreamVideoPlayer
+                              mirrored={facingMode === "user" && !isScreenSharing}
+                              muted
+                              stream={localStream}
+                              className="h-full w-full"
+                            />
+                          ) : (
+                            <Icon className="size-5 text-white/40" name="video-off" />
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Microphone selector */}
+                    <div>
+                      <label className="mb-1.5 block text-xs font-medium text-white/75" htmlFor="modal-mic-select">
                         <LocalizedText text={"Micro"} />
                       </label>
                       <select
-                        id="call-mic-select"
-                        className="w-full rounded-xl bg-[#3c4043] px-2.5 py-2 text-xs text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8ab4f8]"
+                        id="modal-mic-select"
+                        className="w-full rounded-xl bg-[#3c4043] px-3 py-2 text-xs text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8ab4f8]"
                         onChange={(e) => void onSelectMicrophone(e.target.value)}
                         value={selectedMicId}
                       >
@@ -1143,14 +1425,15 @@ export function ActiveCallOverlay({
                       </select>
                     </div>
 
+                    {/* Speaker & Volume */}
                     <div>
-                      <label className="mb-1 block text-[11px] font-medium text-white/65" htmlFor="call-speaker-select">
+                      <label className="mb-1.5 block text-xs font-medium text-white/75" htmlFor="modal-speaker-select">
                         <LocalizedText text={"Loa"} />
                       </label>
                       {isSinkIdSupported && audioOutputDevices.length > 0 ? (
                         <select
-                          id="call-speaker-select"
-                          className="w-full rounded-xl bg-[#3c4043] px-2.5 py-2 text-xs text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8ab4f8]"
+                          id="modal-speaker-select"
+                          className="mb-2.5 w-full rounded-xl bg-[#3c4043] px-3 py-2 text-xs text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8ab4f8]"
                           onChange={(e) => onSelectSpeaker(e.target.value)}
                           value={selectedSpeakerId}
                         >
@@ -1161,38 +1444,64 @@ export function ActiveCallOverlay({
                           ))}
                         </select>
                       ) : (
-                        <p className="rounded-xl bg-[#3c4043]/60 px-2.5 py-2 text-[11px] text-white/70">
+                        <p className="mb-2.5 rounded-xl bg-[#3c4043]/60 px-3 py-2 text-[11px] text-white/70">
                           <LocalizedText text={"Trình duyệt dùng loa mặc định hệ thống"} />
                         </p>
                       )}
+                      <div className="flex items-center gap-2.5">
+                        <button
+                          aria-label={translateCurrentUiText(isSpeakerMuted ? "Bật tiếng loa" : "Tắt tiếng loa")}
+                          className={`grid size-8 shrink-0 place-items-center rounded-full transition-colors ${
+                            isSpeakerMuted || speakerVolume === 0
+                              ? "bg-[#ea4335] text-white"
+                              : "bg-[#3c4043] text-white hover:bg-[#4b5054]"
+                          }`}
+                          onClick={() => setIsSpeakerMuted((prev) => !prev)}
+                          type="button"
+                        >
+                          <Icon
+                            className="size-4"
+                            name={isSpeakerMuted || speakerVolume === 0 ? "volume-off" : "volume"}
+                          />
+                        </button>
+                        <input
+                          aria-label={translateCurrentUiText("Âm lượng cuộc gọi")}
+                          className="h-1.5 flex-1 cursor-pointer accent-[#8ab4f8]"
+                          max={1}
+                          min={0}
+                          onChange={(e) => {
+                            const nextVol = Number(e.target.value);
+                            setSpeakerVolume(nextVol);
+                            if (nextVol > 0 && isSpeakerMuted) {
+                              setIsSpeakerMuted(false);
+                            }
+                          }}
+                          step={0.05}
+                          type="range"
+                          value={isSpeakerMuted ? 0 : speakerVolume}
+                        />
+                        <span className="w-9 text-right text-xs tabular-nums text-white/75">
+                          {isSpeakerMuted ? "0%" : `${Math.round(speakerVolume * 100)}%`}
+                        </span>
+                      </div>
                     </div>
+                  </div>
 
+                  <div className="mt-5 flex justify-end">
                     <button
-                      className={`flex w-full items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-medium transition-colors ${
-                        isScreenSharing
-                          ? "bg-[#8ab4f8] text-[#131314]"
-                          : "bg-[#3c4043] text-white hover:bg-[#4b5054]"
-                      }`}
-                      onClick={() => {
-                        setShowDeviceMenu(false);
-                        void onToggleScreenShare();
-                      }}
+                      className="rounded-xl bg-[#0b57d0] px-5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#1a73e8]"
+                      onClick={() => setShowDeviceSettingsModal(false)}
                       type="button"
                     >
-                      <Icon className="size-4" name="screen-share" />
-                      <span>
-                        <LocalizedText
-                          text={isScreenSharing ? "Dừng chia sẻ màn hình" : "Chia sẻ màn hình"}
-                        />
-                      </span>
+                      <LocalizedText text={"Xong"} />
                     </button>
                   </div>
                 </div>
-              </>
+              </div>
             ) : null}
           </div>
 
-          {/* Floating Bottom Pill Control Bar (Material You / Google Meet style) */}
+          {/* Floating Bottom Pill Control Bar (Material You / Google Meet style - Compact 4 buttons) */}
           <div
             className={`pointer-events-none absolute inset-x-0 z-30 flex justify-center px-4 transition-all duration-300 ${
               showChrome ? "translate-y-0 opacity-100" : "translate-y-6 opacity-0"
@@ -1203,7 +1512,7 @@ export function ActiveCallOverlay({
               className="pointer-events-auto flex items-center gap-2.5 rounded-full bg-[#202124]/85 px-3.5 py-2.5 shadow-2xl backdrop-blur-md sm:gap-3 sm:px-4"
               onClick={(e) => e.stopPropagation()}
             >
-              {/* 1. Mic (round when ON, rounded-2xl red when OFF) */}
+              {/* 1. Mic */}
               <button
                 aria-label={translateCurrentUiText(isMicMuted ? "Bật micro" : "Tắt micro")}
                 className={`relative grid size-12 place-items-center text-white transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8ab4f8] ${
@@ -1219,7 +1528,7 @@ export function ActiveCallOverlay({
                 <Icon className="size-5" name={isMicMuted ? "mic-off" : "mic"} />
               </button>
 
-              {/* 2. Camera (round when ON, rounded-2xl red when OFF in video; or switch to video in audio mode) */}
+              {/* 2. Camera */}
               <button
                 aria-label={translateCurrentUiText(
                   !isVideoMode
@@ -1258,42 +1567,25 @@ export function ActiveCallOverlay({
                 />
               </button>
 
-              {/* 3. Audio Devices / Speaker */}
+              {/* 3. Options Menu (...) */}
               <button
-                aria-expanded={showDeviceMenu}
-                aria-label={translateCurrentUiText("Thiết bị âm thanh")}
+                aria-expanded={showOptionsMenu}
+                aria-haspopup="menu"
+                aria-label={translateCurrentUiText("Tùy chọn cuộc gọi")}
                 className={`relative grid size-12 place-items-center transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8ab4f8] ${
-                  showDeviceMenu
+                  showOptionsMenu
                     ? "rounded-2xl bg-[#8ab4f8] text-[#131314]"
                     : "rounded-full bg-[#3c4043] text-white hover:bg-[#4b5054]"
                 }`}
-                data-tooltip={translateCurrentUiText("Thiết bị âm thanh")}
+                data-tooltip={translateCurrentUiText("Tùy chọn cuộc gọi")}
                 data-tooltip-pos="top"
-                onClick={() => setShowDeviceMenu((prev) => !prev)}
+                onClick={() => setShowOptionsMenu((prev) => !prev)}
                 type="button"
               >
-                <Icon className="size-5" name="volume" />
+                <Icon className="size-5" name="more" />
               </button>
 
-              {/* 4. Fullscreen toggle (Native API + iOS Viewport fallback) */}
-              <button
-                aria-label={translateCurrentUiText(isFullscreen ? "Thoát toàn màn hình" : "Toàn màn hình")}
-                className={`relative grid size-12 place-items-center transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8ab4f8] ${
-                  isFullscreen
-                    ? "rounded-2xl bg-[#8ab4f8] text-[#131314]"
-                    : "rounded-full bg-[#3c4043] text-white hover:bg-[#4b5054]"
-                }`}
-                data-tooltip={translateCurrentUiText(
-                  isFullscreen ? "Thoát toàn màn hình" : "Toàn màn hình",
-                )}
-                data-tooltip-pos="top"
-                onClick={() => void toggleFullscreen()}
-                type="button"
-              >
-                <Icon className="size-5" name={isFullscreen ? "minimize" : "maximize"} />
-              </button>
-
-              {/* 5. Hangup pill button */}
+              {/* 4. Hangup pill button */}
               <button
                 aria-label={translateCurrentUiText("Kết thúc cuộc gọi")}
                 className="relative grid h-12 w-16 place-items-center rounded-full bg-[#ea4335] text-white shadow-lg transition-colors hover:bg-[#d93025] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"

@@ -304,9 +304,18 @@ body {
 }
 
 .chat-ui-scale {
+  --chat-message-font-size: 1rem;
   zoom: 0.9;
   width: 111.111111vw;
   height: 111.111111dvh;
+}
+
+.chat-ui-scale[data-font-size="small"] {
+  --chat-message-font-size: 0.875rem;
+}
+
+.chat-ui-scale[data-font-size="large"] {
+  --chat-message-font-size: 1.125rem;
 }
 
 button:not(:disabled) {
@@ -444,12 +453,25 @@ button.motion-card {
 
 @media (max-width: 767px) {
   .chat-ui-scale {
+    --chat-message-font-size: 0.875rem;
     position: fixed;
     inset-inline: 0;
     top: var(--chat-mobile-viewport-offset-top, 0px);
     zoom: 1;
     width: 100%;
     height: var(--chat-mobile-viewport-height, 100dvh);
+  }
+
+  .chat-ui-scale[data-font-size="small"] {
+    --chat-message-font-size: 0.8125rem;
+  }
+
+  .chat-ui-scale[data-font-size="large"] {
+    --chat-message-font-size: 1rem;
+  }
+
+  .chat-composer-safe-area {
+    padding-bottom: max(0.375rem, env(safe-area-inset-bottom));
   }
 
   .chat-mobile-stage {
