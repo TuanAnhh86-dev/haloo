@@ -742,7 +742,9 @@ export function ActiveCallOverlay({
         >
           {/* Floating Minimal Top Bar (Auto-hides alongside bottom pill during connected video call) */}
           <header
-            className={`pointer-events-none absolute inset-x-0 top-0 z-30 flex items-center justify-between gap-3 transition-opacity duration-300 ${
+            className={`pointer-events-none absolute inset-x-0 top-0 ${
+              showOptionsMenu ? "z-50" : "z-30"
+            } flex items-center justify-between gap-3 transition-opacity duration-300 ${
               showChrome ? "opacity-100" : "opacity-0"
             }`}
             style={{
@@ -777,24 +779,8 @@ export function ActiveCallOverlay({
               ) : null}
             </div>
 
-            {/* Top-right: Fit toggle (when video) + Switch Camera + Fullscreen + Group participants */}
-            <div className="pointer-events-auto flex shrink-0 items-center gap-2">
-              {isVideoMode && anyRemoteHasVideo ? (
-                <button
-                  aria-label={translateCurrentUiText(preferContainFit ? "Tràn viền" : "Toàn khung")}
-                  className="grid size-10 place-items-center rounded-full bg-[#202124]/85 text-white shadow-lg backdrop-blur-md transition-colors hover:bg-[#3c4043] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-                  data-tooltip={translateCurrentUiText(preferContainFit ? "Tràn viền" : "Toàn khung")}
-                  data-tooltip-pos="bottom"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setPreferContainFit((prev) => !prev);
-                  }}
-                  type="button"
-                >
-                  <Icon className="size-5" name={preferContainFit ? "fit-cover" : "fit-contain"} />
-                </button>
-              ) : null}
-
+            {/* Top-right: Switch Camera + Group participants + Options (...) */}
+            <div className="pointer-events-auto relative z-40 flex shrink-0 items-center gap-2">
               {isVideoMode && localHasActiveCamera && !isScreenSharing && canSwitchCamera ? (
                 <button
                   aria-label={translateCurrentUiText("Đổi camera trước/sau")}
@@ -811,26 +797,6 @@ export function ActiveCallOverlay({
                 </button>
               ) : null}
 
-              <button
-                aria-label={translateCurrentUiText(isFullscreen ? "Thoát toàn màn hình" : "Toàn màn hình")}
-                className={`grid size-10 place-items-center rounded-full shadow-lg backdrop-blur-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
-                  isFullscreen
-                    ? "bg-[#8ab4f8] text-[#131314]"
-                    : "bg-[#202124]/85 text-white hover:bg-[#3c4043]"
-                }`}
-                data-tooltip={translateCurrentUiText(
-                  isFullscreen ? "Thoát toàn màn hình" : "Toàn màn hình",
-                )}
-                data-tooltip-pos="bottom"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  void toggleFullscreen();
-                }}
-                type="button"
-              >
-                <Icon className="size-5" name={isFullscreen ? "minimize" : "maximize"} />
-              </button>
-
               {session.isGroup ? (
                 <button
                   aria-expanded={showParticipantsDrawer}
@@ -842,6 +808,7 @@ export function ActiveCallOverlay({
                   }`}
                   onClick={(e) => {
                     e.stopPropagation();
+                    setShowOptionsMenu(false);
                     setShowParticipantsDrawer((prev) => !prev);
                   }}
                   type="button"
@@ -850,6 +817,177 @@ export function ActiveCallOverlay({
                   <span className="tabular-nums">{remotePeers.length + 1}</span>
                 </button>
               ) : null}
+
+              {/* Top-right Options Menu (...) button & dropdown */}
+              <div className="relative">
+                <button
+                  aria-expanded={showOptionsMenu}
+                  aria-haspopup="menu"
+                  aria-label={translateCurrentUiText("Tùy chọn cuộc gọi")}
+                  className={`grid size-10 place-items-center rounded-full shadow-lg backdrop-blur-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
+                    showOptionsMenu
+                      ? "bg-[#8ab4f8] text-[#131314]"
+                      : "bg-[#202124]/85 text-white hover:bg-[#3c4043]"
+                  }`}
+                  data-tooltip={translateCurrentUiText("Tùy chọn cuộc gọi")}
+                  data-tooltip-align="right"
+                  data-tooltip-pos="bottom"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setShowParticipantsDrawer(false);
+                    setShowOptionsMenu((prev) => !prev);
+                  }}
+                  type="button"
+                >
+                  <Icon className="size-5" name="more" />
+                </button>
+
+                {showOptionsMenu ? (
+                  <>
+                    <button
+                      aria-label={translateCurrentUiText("Đóng")}
+                      className="pointer-events-auto fixed inset-0 z-30 cursor-default"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setShowOptionsMenu(false);
+                      }}
+                      tabIndex={-1}
+                      type="button"
+                    />
+                    <div
+                      aria-label={translateCurrentUiText("Tùy chọn cuộc gọi")}
+                      className="pointer-events-auto absolute right-0 top-[calc(100%+0.5rem)] z-50 w-[min(19.5rem,calc(100vw-2rem))] origin-top-right overflow-hidden rounded-2xl bg-[#202124]/95 p-2 text-white shadow-2xl backdrop-blur-md"
+                      onClick={(e) => e.stopPropagation()}
+                      role="menu"
+                    >
+                      <button
+                        className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-white transition-colors hover:bg-[#3c4043]"
+                        onClick={() => {
+                          setShowOptionsMenu(false);
+                          void toggleFullscreen();
+                        }}
+                        role="menuitem"
+                        type="button"
+                      >
+                        <span className="grid size-8 shrink-0 place-items-center rounded-full bg-white/10 text-white">
+                          <Icon className="size-4" name={isFullscreen ? "minimize" : "maximize"} />
+                        </span>
+                        <span className="flex-1 truncate">
+                          <LocalizedText
+                            text={isFullscreen ? "Thoát toàn màn hình" : "Chuyển sang toàn màn hình"}
+                          />
+                        </span>
+                      </button>
+
+                      {isVideoMode && anyRemoteHasVideo ? (
+                        <button
+                          className="mt-0.5 flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-white transition-colors hover:bg-[#3c4043]"
+                          onClick={() => {
+                            setShowOptionsMenu(false);
+                            setPreferContainFit((prev) => !prev);
+                          }}
+                          role="menuitem"
+                          type="button"
+                        >
+                          <span className="grid size-8 shrink-0 place-items-center rounded-full bg-white/10 text-white">
+                            <Icon className="size-4" name={preferContainFit ? "fit-cover" : "fit-contain"} />
+                          </span>
+                          <span className="flex-1 truncate">
+                            <LocalizedText text={preferContainFit ? "Tràn viền" : "Toàn khung"} />
+                          </span>
+                        </button>
+                      ) : null}
+
+                      <div className="my-1 h-px bg-white/10" role="separator" />
+
+                      <div className="space-y-2 rounded-xl px-3 py-2">
+                        <div className="flex items-center gap-2.5">
+                          <button
+                            aria-label={translateCurrentUiText(isSpeakerMuted ? "Bật tiếng loa" : "Tắt tiếng loa")}
+                            className={`grid size-8 shrink-0 place-items-center rounded-full transition-colors ${
+                              isSpeakerMuted || speakerVolume === 0
+                                ? "bg-[#ea4335] text-white"
+                                : "bg-white/10 text-white hover:bg-[#3c4043]"
+                            }`}
+                            onClick={() => setIsSpeakerMuted((prev) => !prev)}
+                            type="button"
+                          >
+                            <Icon
+                              className="size-4"
+                              name={isSpeakerMuted || speakerVolume === 0 ? "volume-off" : "volume"}
+                            />
+                          </button>
+                          <div className="flex min-w-0 flex-1 flex-col gap-1">
+                            <div className="flex items-center justify-between text-xs text-white/80">
+                              <label className="font-medium" htmlFor="call-options-volume">
+                                <LocalizedText text={"Âm lượng cuộc gọi"} />
+                              </label>
+                              <span className="tabular-nums text-[11px] text-white/60">
+                                {isSpeakerMuted ? "0%" : `${Math.round(speakerVolume * 100)}%`}
+                              </span>
+                            </div>
+                            <input
+                              id="call-options-volume"
+                              className="h-1.5 w-full cursor-pointer accent-[#8ab4f8]"
+                              max={1}
+                              min={0}
+                              onChange={(e) => {
+                                const nextVol = Number(e.target.value);
+                                setSpeakerVolume(nextVol);
+                                if (nextVol > 0 && isSpeakerMuted) {
+                                  setIsSpeakerMuted(false);
+                                }
+                              }}
+                              step={0.05}
+                              type="range"
+                              value={isSpeakerMuted ? 0 : speakerVolume}
+                            />
+                          </div>
+                        </div>
+
+                        {isSinkIdSupported && audioOutputDevices.length > 0 ? (
+                          <div className="pt-1">
+                            <label className="sr-only" htmlFor="call-options-speaker-select">
+                              <LocalizedText text={"Chọn đầu ra âm thanh"} />
+                            </label>
+                            <select
+                              id="call-options-speaker-select"
+                              className="w-full rounded-xl bg-[#3c4043] px-2.5 py-2 text-xs text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8ab4f8]"
+                              onChange={(e) => onSelectSpeaker(e.target.value)}
+                              value={selectedSpeakerId}
+                            >
+                              {audioOutputDevices.map((dev) => (
+                                <option key={dev.deviceId} value={dev.deviceId} className="bg-[#202124] text-white">
+                                  {dev.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        ) : null}
+                      </div>
+
+                      <div className="my-1 h-px bg-white/10" role="separator" />
+
+                      <button
+                        className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-white transition-colors hover:bg-[#3c4043]"
+                        onClick={() => {
+                          setShowOptionsMenu(false);
+                          setShowDeviceSettingsModal(true);
+                        }}
+                        role="menuitem"
+                        type="button"
+                      >
+                        <span className="grid size-8 shrink-0 place-items-center rounded-full bg-white/10 text-white">
+                          <Icon className="size-4" name="settings" />
+                        </span>
+                        <span className="flex-1 truncate">
+                          <LocalizedText text={"Cài đặt thiết bị"} />
+                        </span>
+                      </button>
+                    </div>
+                  </>
+                ) : null}
+              </div>
             </div>
           </header>
 
@@ -1164,164 +1302,6 @@ export function ActiveCallOverlay({
               </aside>
             ) : null}
 
-            {/* Call Options Menu (...) Popover */}
-            {showOptionsMenu ? (
-              <>
-                <button
-                  aria-label={translateCurrentUiText("Đóng")}
-                  className="fixed inset-0 z-30 cursor-default"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setShowOptionsMenu(false);
-                  }}
-                  tabIndex={-1}
-                  type="button"
-                />
-                <div
-                  aria-label={translateCurrentUiText("Tùy chọn cuộc gọi")}
-                  className="absolute left-1/2 z-40 w-[min(19.5rem,calc(100vw-2rem))] -translate-x-1/2 overflow-hidden rounded-2xl bg-[#202124]/95 p-2 text-white shadow-2xl backdrop-blur-md"
-                  onClick={(e) => e.stopPropagation()}
-                  style={{ bottom: "max(92px, calc(env(safe-area-inset-bottom) + 84px))" }}
-                  role="menu"
-                >
-                  <button
-                    className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-white transition-colors hover:bg-[#3c4043]"
-                    onClick={() => {
-                      setShowOptionsMenu(false);
-                      void toggleFullscreen();
-                    }}
-                    role="menuitem"
-                    type="button"
-                  >
-                    <span className="grid size-8 shrink-0 place-items-center rounded-full bg-white/10 text-white">
-                      <Icon className="size-4" name={isFullscreen ? "minimize" : "maximize"} />
-                    </span>
-                    <span className="flex-1 truncate">
-                      <LocalizedText
-                        text={isFullscreen ? "Thoát toàn màn hình" : "Chuyển sang toàn màn hình"}
-                      />
-                    </span>
-                  </button>
-
-                  {canShareScreen ? (
-                    <button
-                      className={`mt-0.5 flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium transition-colors ${
-                        isScreenSharing
-                          ? "bg-[#8ab4f8]/20 text-[#8ab4f8] hover:bg-[#8ab4f8]/30"
-                          : "text-white hover:bg-[#3c4043]"
-                      }`}
-                      onClick={() => {
-                        setShowOptionsMenu(false);
-                        void onToggleScreenShare();
-                      }}
-                      role="menuitem"
-                      type="button"
-                    >
-                      <span
-                        className={`grid size-8 shrink-0 place-items-center rounded-full ${
-                          isScreenSharing ? "bg-[#8ab4f8] text-[#131314]" : "bg-white/10 text-white"
-                        }`}
-                      >
-                        <Icon className="size-4" name="screen-share" />
-                      </span>
-                      <span className="flex-1 truncate">
-                        <LocalizedText
-                          text={isScreenSharing ? "Dừng chia sẻ màn hình" : "Chia sẻ màn hình"}
-                        />
-                      </span>
-                    </button>
-                  ) : null}
-
-                  <div className="my-1 h-px bg-white/10" role="separator" />
-
-                  <div className="space-y-2 rounded-xl px-3 py-2">
-                    <div className="flex items-center gap-2.5">
-                      <button
-                        aria-label={translateCurrentUiText(isSpeakerMuted ? "Bật tiếng loa" : "Tắt tiếng loa")}
-                        className={`grid size-8 shrink-0 place-items-center rounded-full transition-colors ${
-                          isSpeakerMuted || speakerVolume === 0
-                            ? "bg-[#ea4335] text-white"
-                            : "bg-white/10 text-white hover:bg-[#3c4043]"
-                        }`}
-                        onClick={() => setIsSpeakerMuted((prev) => !prev)}
-                        type="button"
-                      >
-                        <Icon
-                          className="size-4"
-                          name={isSpeakerMuted || speakerVolume === 0 ? "volume-off" : "volume"}
-                        />
-                      </button>
-                      <div className="flex min-w-0 flex-1 flex-col gap-1">
-                        <div className="flex items-center justify-between text-xs text-white/80">
-                          <label className="font-medium" htmlFor="call-options-volume">
-                            <LocalizedText text={"Âm lượng cuộc gọi"} />
-                          </label>
-                          <span className="tabular-nums text-[11px] text-white/60">
-                            {isSpeakerMuted ? "0%" : `${Math.round(speakerVolume * 100)}%`}
-                          </span>
-                        </div>
-                        <input
-                          id="call-options-volume"
-                          className="h-1.5 w-full cursor-pointer accent-[#8ab4f8]"
-                          max={1}
-                          min={0}
-                          onChange={(e) => {
-                            const nextVol = Number(e.target.value);
-                            setSpeakerVolume(nextVol);
-                            if (nextVol > 0 && isSpeakerMuted) {
-                              setIsSpeakerMuted(false);
-                            }
-                          }}
-                          step={0.05}
-                          type="range"
-                          value={isSpeakerMuted ? 0 : speakerVolume}
-                        />
-                      </div>
-                    </div>
-
-                    {isSinkIdSupported && audioOutputDevices.length > 0 ? (
-                      <div className="pt-1">
-                        <label className="sr-only" htmlFor="call-options-speaker-select">
-                          <LocalizedText text={"Chọn đầu ra âm thanh"} />
-                        </label>
-                        <select
-                          id="call-options-speaker-select"
-                          className="w-full rounded-xl bg-[#3c4043] px-2.5 py-2 text-xs text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8ab4f8]"
-                          onChange={(e) => onSelectSpeaker(e.target.value)}
-                          value={selectedSpeakerId}
-                        >
-                          {audioOutputDevices.map((dev) => (
-                            <option key={dev.deviceId} value={dev.deviceId} className="bg-[#202124] text-white">
-                              {dev.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    ) : null}
-                  </div>
-
-                  <div className="my-1 h-px bg-white/10" role="separator" />
-
-                  <button
-                    className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-white transition-colors hover:bg-[#3c4043]"
-                    onClick={() => {
-                      setShowOptionsMenu(false);
-                      setShowDeviceSettingsModal(true);
-                    }}
-                    role="menuitem"
-                    type="button"
-                  >
-                    <span className="grid size-8 shrink-0 place-items-center rounded-full bg-white/10 text-white">
-                      <Icon className="size-4" name="settings" />
-                    </span>
-                    <span className="flex-1 truncate">
-                      <LocalizedText text={"Cài đặt thiết bị"} />
-                    </span>
-                  </button>
-                </div>
-              </>
-            ) : null}
-
             {/* Clean Device Settings Modal (Camera, Mic, Speaker) */}
             {showDeviceSettingsModal ? (
               <div
@@ -1567,23 +1547,28 @@ export function ActiveCallOverlay({
                 />
               </button>
 
-              {/* 3. Options Menu (...) */}
-              <button
-                aria-expanded={showOptionsMenu}
-                aria-haspopup="menu"
-                aria-label={translateCurrentUiText("Tùy chọn cuộc gọi")}
-                className={`relative grid size-12 place-items-center transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8ab4f8] ${
-                  showOptionsMenu
-                    ? "rounded-2xl bg-[#8ab4f8] text-[#131314]"
-                    : "rounded-full bg-[#3c4043] text-white hover:bg-[#4b5054]"
-                }`}
-                data-tooltip={translateCurrentUiText("Tùy chọn cuộc gọi")}
-                data-tooltip-pos="top"
-                onClick={() => setShowOptionsMenu((prev) => !prev)}
-                type="button"
-              >
-                <Icon className="size-5" name="more" />
-              </button>
+              {/* 3. Share Screen (only shown when browser supports getDisplayMedia) */}
+              {canShareScreen ? (
+                <button
+                  aria-pressed={isScreenSharing}
+                  aria-label={translateCurrentUiText(
+                    isScreenSharing ? "Dừng chia sẻ màn hình" : "Chia sẻ màn hình",
+                  )}
+                  className={`relative grid size-12 place-items-center transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8ab4f8] ${
+                    isScreenSharing
+                      ? "rounded-2xl bg-[#8ab4f8] text-[#131314]"
+                      : "rounded-full bg-[#3c4043] text-white hover:bg-[#4b5054]"
+                  }`}
+                  data-tooltip={translateCurrentUiText(
+                    isScreenSharing ? "Dừng chia sẻ màn hình" : "Chia sẻ màn hình",
+                  )}
+                  data-tooltip-pos="top"
+                  onClick={() => void onToggleScreenShare()}
+                  type="button"
+                >
+                  <Icon className="size-5" name="screen-share" />
+                </button>
+              ) : null}
 
               {/* 4. Hangup pill button */}
               <button
