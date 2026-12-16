@@ -112,6 +112,17 @@ export async function POST(request: Request) {
     if (!UUID_PATTERN.test(callId)) {
       return jsonError("Mã cuộc gọi không hợp lệ.", 400);
     }
+    if (type === "call-invite") {
+      const { data: canCall, error: canCallError } = await supabase.rpc(
+        "can_start_conversation_call",
+        { target_conversation_id: conversationId },
+      );
+      const isMissingRpc =
+        canCallError?.code === "42883" || canCallError?.code === "PGRST202";
+      if (!isMissingRpc && (canCallError || canCall !== true)) {
+        return jsonError("Không thể thực hiện cuộc gọi trong cuộc trò chuyện này.", 403);
+      }
+    }
     const callType = data.callType === "video" ? "video" : "audio";
     const pushPayload: WebPushPayload =
       type === "call-invite"

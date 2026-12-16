@@ -6,6 +6,7 @@ import { Icon } from "@/components/chat/shared/chat-icons";
 import { ProfileAvatar } from "@/components/chat/shared/user-avatar";
 import { ReactionEmoji } from "@/components/chat/messages/reaction-emoji";
 import { useMessageReactions } from "@/lib/chat/message-reaction-store";
+import { useAppSettings } from "@/hooks/use-app-settings";
 import type { MessageReaction } from "@/lib/chat/message-action-service";
 import { LocalizedText } from "@/components/common/localized-text";
 import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
@@ -22,6 +23,7 @@ export function MessageReactionList({
   onSelect: (emoji: string) => void;
 }) {
   const reactions = useMessageReactions(messageId);
+  useAppSettings();
   const listRef = useRef<HTMLDivElement>(null);
   const [openEmoji, setOpenEmoji] = useState<string | null>(null);
   const grouped = new Map<string, MessageReaction[]>();

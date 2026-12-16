@@ -5,6 +5,7 @@ import { ProfileAvatar } from "@/components/chat/shared/user-avatar";
 import { OpenMojiText } from "@/components/chat/messages/openmoji-text";
 import { Icon } from "@/components/chat/shared/chat-icons";
 import { useAnimatedClose } from "@/hooks/use-animated-close";
+import { useAppSettings } from "@/hooks/use-app-settings";
 import type { ChatMessage, Conversation } from "@/types/chat";
 import { LocalizedText } from "@/components/common/localized-text";
 import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
@@ -25,6 +26,7 @@ export function MessageForwardDialog({
   onForward: (conversationIds: string[]) => void;
 }) {
   const [search, setSearch] = useState("");
+  useAppSettings();
   const [selected, setSelected] = useState<string[]>([]);
   const { isClosing, closeWithAnimation } = useAnimatedClose(onClose);
   const visibleConversations = useMemo(() => {

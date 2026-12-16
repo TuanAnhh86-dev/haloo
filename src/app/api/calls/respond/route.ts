@@ -50,12 +50,42 @@ export async function POST(request: Request) {
   if (fetchError) return jsonError("Không thể truy xuất phiên cuộc gọi.", 500);
   if (!sessionRow) return jsonError("Không tìm thấy cuộc gọi.", 404);
 
+  const isParticipant =
+    sessionRow.caller_id === user.id || sessionRow.callee_id === user.id;
+  if (!isParticipant) {
+    if (sessionRow.callee_id !== null) {
+      return jsonError("Bạn không có quyền phản hồi cuộc gọi này.", 403);
+    }
+    const { data: membership, error: memberError } = await supabase
+      .from("conversation_members")
+      .select("conversation_id")
+      .eq("conversation_id", sessionRow.conversation_id)
+      .eq("user_id", user.id)
+      .maybeSingle();
+    if (memberError) return jsonError("Không thể xác minh thành viên.", 500);
+    if (!membership) return jsonError("Bạn không có quyền phản hồi cuộc gọi này.", 403);
+  }
+
+  if (action === "accept" && sessionRow.caller_id === user.id && sessionRow.callee_id !== null) {
+    return jsonError("Người gọi không thể tự chấp nhận cuộc gọi.", 403);
+  }
+
   const nextStatus =
     action === "accept"
       ? "accepted"
       : action === "decline"
         ? "declined"
         : action;
+  const isAlreadyTerminal =
+    sessionRow.status === "declined" ||
+    sessionRow.status === "missed" ||
+    sessionRow.status === "ended";
+  if (isAlreadyTerminal && (nextStatus === "accepted" || nextStatus === "declined" || nextStatus === "missed")) {
+    return NextResponse.json(
+      { ok: false, status: sessionRow.status },
+      { status: 409, headers: { "Cache-Control": "private, no-store" } },
+    );
+  }
   const endedAt =
     nextStatus === "declined" || nextStatus === "missed" || nextStatus === "ended"
       ? new Date().toISOString()

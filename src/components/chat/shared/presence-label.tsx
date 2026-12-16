@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useAppSettings } from "@/hooks/use-app-settings";
 import { formatPresenceLabel, isPresenceVisibleStatus, type UserPresence } from "@/lib/chat/presence";
 
 export function PresenceLabel({
@@ -15,6 +16,7 @@ export function PresenceLabel({
   showTitle?: boolean;
 }) {
   const [, setTick] = useState(0);
+  useAppSettings();
 
   useEffect(() => {
     if (presence.status !== "recent") return;

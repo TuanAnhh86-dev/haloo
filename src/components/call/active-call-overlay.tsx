@@ -307,8 +307,6 @@ export function ActiveCallOverlay({
   const [playbackNonce, setPlaybackNonce] = useState(0);
   const [speakerVolume, setSpeakerVolume] = useState(1);
   const [isSpeakerMuted, setIsSpeakerMuted] = useState(false);
-  const [localCallNotice, setLocalCallNotice] = useState<string | null>(null);
-  const localCallNoticeTimerRef = useRef<number | null>(null);
 
   // Two-layer fullscreen state: Native Fullscreen API + Viewport Fullscreen fallback (iOS Safari)
   const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
@@ -501,24 +499,6 @@ export function ActiveCallOverlay({
     window.addEventListener("resize", clampPip);
     return () => window.removeEventListener("resize", clampPip);
   }, [effectiveMiniDismissed, isMinimized]);
-
-  useEffect(() => {
-    return () => {
-      if (localCallNoticeTimerRef.current !== null) {
-        window.clearTimeout(localCallNoticeTimerRef.current);
-      }
-    };
-  }, []);
-
-  const showSubtleNotice = useCallback((message: string) => {
-    setLocalCallNotice(message);
-    if (localCallNoticeTimerRef.current !== null) {
-      window.clearTimeout(localCallNoticeTimerRef.current);
-    }
-    localCallNoticeTimerRef.current = window.setTimeout(() => {
-      setLocalCallNotice(null);
-    }, 2800);
-  }, []);
 
   const handleAutoplayBlocked = useCallback(() => {
     setAutoplayBlocked(true);
@@ -1213,15 +1193,6 @@ export function ActiveCallOverlay({
                   <span><LocalizedText text={"Không nhận được âm thanh? Chạm vào đây"} /></span>
                 </button>
               ) : null}
-              {localCallNotice ? (
-                <div
-                  className="flex items-center gap-2 rounded-full bg-[#202124]/95 px-3.5 py-2 text-xs font-medium text-white shadow-lg backdrop-blur-md"
-                  role="status"
-                >
-                  <Icon className="size-4 shrink-0 text-[#8ab4f8]" name="screen-share" />
-                  <span><LocalizedText text={localCallNotice} /></span>
-                </div>
-              ) : null}
               {toasts.map((toast) => (
                 <div
                   key={toast.id}
@@ -1748,42 +1719,34 @@ export function ActiveCallOverlay({
                 />
               </button>
 
-              {/* 3. Share Screen (always visible on Desktop & Mobile pill for consistent layout) */}
-              <button
-                aria-pressed={canShareScreen ? isScreenSharing : false}
-                aria-label={translateCurrentUiText(
-                  !canShareScreen
-                    ? "Chia sẻ màn hình chỉ hỗ trợ trên máy tính"
-                    : isScreenSharing
+              {/* 3. Share Screen (hidden cleanly when browser/mobile lacks getDisplayMedia support) */}
+              {canShareScreen ? (
+                <button
+                  aria-pressed={isScreenSharing}
+                  aria-label={translateCurrentUiText(
+                    isScreenSharing
                       ? "Dừng chia sẻ màn hình"
                       : "Chia sẻ màn hình",
-                )}
-                className={`relative grid size-12 place-items-center transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8ab4f8] ${
-                  !canShareScreen
-                    ? "rounded-full bg-[#3c4043]/55 text-white/55 hover:bg-[#3c4043]/75"
-                    : isScreenSharing
+                  )}
+                  className={`relative grid size-12 place-items-center transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8ab4f8] ${
+                    isScreenSharing
                       ? "rounded-2xl bg-[#8ab4f8] text-[#131314]"
                       : "rounded-full bg-[#3c4043] text-white hover:bg-[#4b5054]"
-                }`}
-                data-tooltip={translateCurrentUiText(
-                  !canShareScreen
-                    ? "Chia sẻ màn hình chỉ hỗ trợ trên máy tính"
-                    : isScreenSharing
+                  }`}
+                  data-tooltip={translateCurrentUiText(
+                    isScreenSharing
                       ? "Dừng chia sẻ màn hình"
                       : "Chia sẻ màn hình",
-                )}
-                data-tooltip-pos="top"
-                onClick={() => {
-                  if (!canShareScreen) {
-                    showSubtleNotice("Chia sẻ màn hình chỉ hỗ trợ trên trình duyệt máy tính.");
-                    return;
-                  }
-                  void onToggleScreenShare();
-                }}
-                type="button"
-              >
-                <Icon className="size-5" name="screen-share" />
-              </button>
+                  )}
+                  data-tooltip-pos="top"
+                  onClick={() => {
+                    void onToggleScreenShare();
+                  }}
+                  type="button"
+                >
+                  <Icon className="size-5" name="screen-share" />
+                </button>
+              ) : null}
 
               {/* 4. Hangup pill button */}
               <button

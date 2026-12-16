@@ -6,6 +6,7 @@ import { Icon } from "@/components/chat/shared/chat-icons";
 import { ReactionEmoji } from "@/components/chat/messages/reaction-emoji";
 import { ReactionCustomizer } from "@/components/chat/messages/reaction-customizer";
 import { useMessageReactions } from "@/lib/chat/message-reaction-store";
+import { useAppSettings } from "@/hooks/use-app-settings";
 import type { ChatMessage } from "@/types/chat";
 import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
 
@@ -72,6 +73,7 @@ export function MessageActionMenu({
 }) {
   const reactions = useMessageReactions(message.id);
   const rootRef = useRef<HTMLDivElement>(null);
+  useAppSettings();
   const menuAnchorRef = useRef<HTMLDivElement>(null);
   const quickReactionButtonRef = useRef<HTMLButtonElement>(null);
   const reactionBarRef = useRef<HTMLDivElement>(null);
@@ -98,7 +100,7 @@ export function MessageActionMenu({
     (isFolderMessage && imageCount > 0
       ? "Lưu tệp đính kèm"
       : imageCount > 1
-        ? `Lưu ${imageCount} ảnh`
+        ? `${translateCurrentUiText("Lưu")} ${imageCount} ${translateCurrentUiText("ảnh")}`
         : imageCount === 1
           ? "Lưu ảnh"
           : "Lưu thư mục");

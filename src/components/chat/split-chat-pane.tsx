@@ -1,0 +1,1364 @@
+"use client";
+
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent as ReactDragEvent,
+  type FormEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
+import { ConversationCall } from "@/components/chat/conversation-call";
+import {
+  ChatAttachmentView,
+  FolderAttachmentView,
+  ImageGrid,
+  isVideoAttachment,
+} from "@/components/chat/messages/attachment-view";
+import { MessageDeliveryIcon } from "@/components/chat/messages/message-status";
+import { OpenMojiComposerInput, OpenMojiText } from "@/components/chat/messages/openmoji-text";
+import { ReactionEmoji } from "@/components/chat/messages/reaction-emoji";
+import { Icon } from "@/components/chat/shared/chat-icons";
+import { ConversationAvatar } from "@/components/chat/shared/conversation-avatar";
+import { PresenceLabel } from "@/components/chat/shared/presence-label";
+import { ProfileAvatar } from "@/components/chat/shared/user-avatar";
+import { LocalizedText } from "@/components/common/localized-text";
+import { useAppSettings } from "@/hooks/use-app-settings";
+import type { BlockRecord } from "@/lib/chat/block-service";
+import { getDirectBlockStatus } from "@/lib/chat/block-service";
+import {
+  CHAT_ATTACHMENT_BUCKET,
+  MAX_ATTACHMENT_FILE_SIZE,
+  areMessagesInSameGroup,
+  describeSupabaseError,
+  formatFileSize,
+  formatMessageTime,
+  getAttachmentKind,
+  getMessagePreview,
+  getMessageTimelineMarker,
+  groupFolderAttachments,
+  isGroupDissolvedMessage,
+  mergeConversationMessages,
+  resolveAttachmentMimeType,
+  scrollElementToLatest,
+} from "@/lib/chat/chat-utils";
+import { isVideoUploadFile, uploadVideoToCloudinaryWithProgress } from "@/lib/chat/cloudinary";
+import { getFriendRelationship } from "@/lib/chat/friendship-service";
+import { compressImageAttachmentFile } from "@/lib/chat/image-compression";
+import {
+  fetchMessageAttachments,
+  fetchRecentMessages,
+  markConversationLocalRead,
+  markConversationRead,
+  markMessagesDelivered,
+} from "@/lib/chat/message-service";
+import { getPresenceForUser, isPresenceVisibleStatus, type UserPresence } from "@/lib/chat/presence";
+import { EMOJI_CATALOG } from "@/lib/chat/reaction-emoji-catalog";
+import { uploadChatAttachmentWithProgress } from "@/lib/chat/resumable-upload";
+import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
+import { createClient } from "@/lib/supabase/client";
+import type {
+  ChatAttachment,
+  ChatMessage,
+  Conversation,
+  FriendshipRecord,
+  UserProfile,
+} from "@/types/chat";
+
+type SplitChatPaneProps = {
+  paneKey: string;
+  conversation: Conversation;
+  allConversations: Conversation[];
+  currentUserId: string;
+  currentProfile: UserProfile | null;
+  presenceByUserId: Record<string, UserPresence>;
+  presenceSynced: boolean;
+  friendships: FriendshipRecord[];
+  blockedUsers: BlockRecord[];
+  showReadReceipts: boolean;
+  sendOnEnter: boolean;
+  language: "vi" | "en";
+  mode: "split" | "floating";
+  isFocused?: boolean;
+  isMinimized?: boolean;
+  isDropHighlight?: boolean;
+  onFocusPane?: () => void;
+  onChangeConversation?: (conversationId: string) => void;
+  onPopOut?: () => void;
+  onDock?: () => void;
+  onFocusInMain?: () => void;
+  onToggleMinimize?: () => void;
+  onClose?: () => void;
+  onPaneDragStart?: (event: ReactDragEvent<HTMLElement>) => void;
+  onPaneDragOver?: (event: ReactDragEvent<HTMLElement>) => void;
+  onPaneDragLeave?: (event: ReactDragEvent<HTMLElement>) => void;
+  onPaneDrop?: (event: ReactDragEvent<HTMLElement>) => void;
+  onAcceptRequest: (conversationId: string) => Promise<{ error: string | null }>;
+  onSendFriendRequest: (targetUserId: string) => Promise<{ outcome?: string | null; error: string | null }>;
+  onRespondFriendRequest: (friendshipId: string, action: "accept" | "decline") => Promise<{ error: string | null }>;
+  onBlockUser: (targetUserId: string) => Promise<{ error: string | null }>;
+  onUnblockUser: (targetUserId: string) => Promise<{ error: string | null }>;
+  onOpenAttachment: (attachment: ChatAttachment) => void;
+  onMessageSent?: (conversationId: string, message: ChatMessage) => void;
+};
+
+function describePaneSendError(error: unknown): string {
+  const candidate = error as { code?: unknown; message?: unknown } | null;
+  if (typeof candidate?.message === "string" && candidate.message.includes("STRANGER_MESSAGE_LIMIT_REACHED")) {
+    return "Đã đạt giới hạn 3 tin nhắn khi chưa kết bạn. Hãy chờ đối phương trả lời hoặc chấp nhận kết bạn.";
+  }
+  if (candidate?.code === "42501" && typeof candidate?.message === "string" && candidate.message.includes("only accepts messages from friends")) {
+    return "Người này chỉ nhận tin nhắn từ bạn bè.";
+  }
+  return describeSupabaseError(error);
+}
+
+export function SplitChatPane({
+  paneKey,
+  conversation,
+  allConversations,
+  currentUserId,
+  currentProfile,
+  presenceByUserId,
+  presenceSynced,
+  friendships,
+  blockedUsers,
+  showReadReceipts,
+  sendOnEnter,
+  language,
+  mode,
+  isFocused = false,
+  isMinimized = false,
+  isDropHighlight = false,
+  onFocusPane,
+  onChangeConversation,
+  onPopOut,
+  onDock,
+  onFocusInMain,
+  onToggleMinimize,
+  onClose,
+  onPaneDragStart,
+  onPaneDragOver,
+  onPaneDragLeave,
+  onPaneDrop,
+  onAcceptRequest,
+  onSendFriendRequest,
+  onRespondFriendRequest,
+  onBlockUser,
+  onUnblockUser,
+  onOpenAttachment,
+  onMessageSent,
+}: SplitChatPaneProps) {
+  useAppSettings();
+  const client = useMemo(() => createClient(), []);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
+  const [sendError, setSendError] = useState<string | null>(null);
+  const [isSending, setIsSending] = useState(false);
+  const [isEmojiOpen, setIsEmojiOpen] = useState(false);
+  const [isSwitcherOpen, setIsSwitcherOpen] = useState(false);
+  const [isBusyAction, setIsBusyAction] = useState(false);
+  const [showJumpToLatest, setShowJumpToLatest] = useState(false);
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const shouldStickBottomRef = useRef(true);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const emojiPopoverRef = useRef<HTMLDivElement>(null);
+  const switcherRef = useRef<HTMLDivElement>(null);
+  const messagesRef = useRef<ChatMessage[]>([]);
+
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
+
+  const theme = conversation.preferences?.theme ?? "blue";
+  const displayName =
+    conversation.kind === "group"
+      ? (conversation.title ?? conversation.participant.display_name)
+      : (conversation.preferences?.nickname || conversation.participant.display_name);
+  const avatarUrl =
+    conversation.preferences?.avatar_url ??
+    conversation.avatar_url ??
+    conversation.participant.avatar_url;
+  const peerPresence =
+    conversation.kind === "direct"
+      ? getPresenceForUser(presenceByUserId, presenceSynced, conversation.participant.id)
+      : null;
+
+  const blockStatus = useMemo(
+    () =>
+      conversation.kind === "group"
+        ? "none"
+        : getDirectBlockStatus(blockedUsers, currentUserId, conversation.participant.id),
+    [blockedUsers, conversation.kind, conversation.participant.id, currentUserId],
+  );
+
+  const friendRelationship = useMemo(() => {
+    if (conversation.kind === "group") {
+      return { state: "none" as const, record: null };
+    }
+    return getFriendRelationship(friendships, currentUserId, conversation.participant.id);
+  }, [conversation.kind, conversation.participant.id, currentUserId, friendships]);
+
+  const isDirect = conversation.kind === "direct";
+  const isFriend = friendRelationship.state === "friends";
+  const isRequest = isDirect && conversation.inbox_status === "request" && !isFriend;
+  const isIncomingRequest =
+    isRequest &&
+    Boolean(conversation.request_initiator_id) &&
+    conversation.request_initiator_id !== currentUserId;
+  const isOutgoingRequest = isRequest && !isIncomingRequest;
+  const requestCount = conversation.request_message_count ?? 0;
+  const isLimitReached = isOutgoingRequest && requestCount >= 3;
+  const canCall =
+    !conversation.dissolved_at &&
+    blockStatus === "none" &&
+    (!isDirect || (isFriend && !isRequest));
+
+  const membersById = useMemo(() => {
+    const map = new Map<string, UserProfile>();
+    for (const member of conversation.members ?? []) {
+      map.set(member.id, member);
+    }
+    if (isDirect && conversation.participant) {
+      map.set(conversation.participant.id, conversation.participant);
+    }
+    return map;
+  }, [conversation.members, conversation.participant, isDirect]);
+
+  const syncReadState = useCallback(
+    (latestCreatedAt: string) => {
+      if (!client) return;
+      if (!showReadReceipts || isIncomingRequest) {
+        void markConversationLocalRead(client, conversation.id, currentUserId, latestCreatedAt);
+      } else {
+        void markConversationRead(client, conversation.id, currentUserId, latestCreatedAt);
+      }
+    },
+    [client, conversation.id, currentUserId, isIncomingRequest, showReadReceipts],
+  );
+
+  useEffect(() => {
+    if (!isEmojiOpen && !isSwitcherOpen) return;
+    function onPointerDown(event: PointerEvent) {
+      const target = event.target as Node;
+      if (isEmojiOpen && !emojiPopoverRef.current?.contains(target)) {
+        setIsEmojiOpen(false);
+      }
+      if (isSwitcherOpen && !switcherRef.current?.contains(target)) {
+        setIsSwitcherOpen(false);
+      }
+    }
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [isEmojiOpen, isSwitcherOpen]);
+
+  useEffect(() => {
+    if (!client) return;
+    let active = true;
+    shouldStickBottomRef.current = true;
+    queueMicrotask(() => {
+      if (!active) return;
+      setIsLoading(true);
+      setLoadError(null);
+      setSendError(null);
+      setMessages([]);
+      setShowJumpToLatest(false);
+    });
+
+    void (async () => {
+      const { messages: recent, error } = await fetchRecentMessages(
+        client,
+        conversation.id,
+        currentUserId,
+        conversation.clearedAt ?? null,
+      );
+      if (!active) return;
+      if (error) {
+        setLoadError("Không tải được lịch sử tin nhắn.");
+        setIsLoading(false);
+        return;
+      }
+      setMessages(recent);
+      setIsLoading(false);
+      void markMessagesDelivered(client, recent, conversation.id, currentUserId);
+      const last = recent[recent.length - 1];
+      if (last && !isMinimized) {
+        syncReadState(last.created_at);
+      }
+      window.requestAnimationFrame(() => scrollElementToLatest(scrollRef.current));
+    })();
+
+    const channel = client
+      .channel(`split-pane:${paneKey}:${conversation.id}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "messages",
+          filter: `conversation_id=eq.${conversation.id}`,
+        },
+        (payload) => {
+          if (!active) return;
+          const row = payload.new as Record<string, unknown>;
+          if (
+            typeof row.id !== "string" ||
+            row.conversation_id !== conversation.id ||
+            typeof row.body !== "string" ||
+            typeof row.created_at !== "string"
+          ) {
+            return;
+          }
+          if (conversation.clearedAt && Date.parse(row.created_at) <= Date.parse(conversation.clearedAt)) {
+            return;
+          }
+          const incoming: ChatMessage = {
+            id: row.id,
+            conversation_id: conversation.id,
+            sender_id: typeof row.sender_id === "string" ? row.sender_id : null,
+            client_message_id: typeof row.client_message_id === "string" ? row.client_message_id : null,
+            body: row.body,
+            created_at: row.created_at,
+            reply_to_message_id: typeof row.reply_to_message_id === "string" ? row.reply_to_message_id : null,
+            forwarded_from_message_id: typeof row.forwarded_from_message_id === "string" ? row.forwarded_from_message_id : null,
+            recalled_at: typeof row.recalled_at === "string" ? row.recalled_at : null,
+          };
+          setMessages((current) => mergeConversationMessages(current, [incoming], conversation.id));
+          if (incoming.sender_id && incoming.sender_id !== currentUserId) {
+            void markMessagesDelivered(client, [incoming], conversation.id, currentUserId);
+          }
+          if (!isMinimized) {
+            syncReadState(incoming.created_at);
+          }
+          if (shouldStickBottomRef.current) {
+            window.requestAnimationFrame(() => scrollElementToLatest(scrollRef.current));
+          } else {
+            setShowJumpToLatest(true);
+          }
+        },
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "messages",
+          filter: `conversation_id=eq.${conversation.id}`,
+        },
+        (payload) => {
+          if (!active) return;
+          const row = payload.new as Record<string, unknown>;
+          if (typeof row.id !== "string") return;
+          setMessages((current) =>
+            current.map((item) =>
+              item.id === row.id
+                ? {
+                    ...item,
+                    recalled_at: typeof row.recalled_at === "string" ? row.recalled_at : item.recalled_at,
+                    body: typeof row.body === "string" ? row.body : item.body,
+                  }
+                : item,
+            ),
+          );
+        },
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "message_hidden_for_users",
+          filter: `conversation_id=eq.${conversation.id}`,
+        },
+        (payload) => {
+          if (!active) return;
+          const row = payload.new as Record<string, unknown>;
+          if (row.user_id !== currentUserId || typeof row.message_id !== "string") return;
+          setMessages((current) => current.filter((item) => item.id !== row.message_id));
+        },
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "message_attachments",
+          filter: `conversation_id=eq.${conversation.id}`,
+        },
+        (payload) => {
+          if (!active) return;
+          const row = payload.new as Record<string, unknown>;
+          if (typeof row.message_id !== "string" || typeof row.id !== "string") return;
+          const targetId = row.message_id;
+          void fetchMessageAttachments(client, conversation.id, [targetId]).then((attMap) => {
+            if (!active) return;
+            const list = attMap.get(targetId);
+            if (!list?.length) return;
+            setMessages((current) =>
+              current.map((item) => (item.id === targetId ? { ...item, attachments: list } : item)),
+            );
+          });
+        },
+      )
+      .subscribe();
+
+    return () => {
+      active = false;
+      void client.removeChannel(channel);
+    };
+  }, [client, conversation.clearedAt, conversation.id, currentUserId, isMinimized, paneKey, syncReadState]);
+
+  async function sendTextMessage(event?: FormEvent) {
+    event?.preventDefault();
+    const body = draft.trim();
+    if (!body || !client || isSending || isLimitReached || blockStatus !== "none" || conversation.dissolved_at) {
+      return;
+    }
+
+    const clientMessageId = crypto.randomUUID();
+    const nowIso = new Date().toISOString();
+    const optimistic: ChatMessage = {
+      id: `local-${clientMessageId}`,
+      conversation_id: conversation.id,
+      sender_id: currentUserId,
+      client_message_id: clientMessageId,
+      body,
+      created_at: nowIso,
+      local_send_state: "sending",
+    };
+    setDraft("");
+    setSendError(null);
+    setIsEmojiOpen(false);
+    setIsSending(true);
+    shouldStickBottomRef.current = true;
+    setMessages((current) => mergeConversationMessages(current, [optimistic], conversation.id));
+    window.requestAnimationFrame(() => scrollElementToLatest(scrollRef.current));
+
+    try {
+      const { data, error } = await client
+        .from("messages")
+        .insert({
+          conversation_id: conversation.id,
+          sender_id: currentUserId,
+          client_message_id: clientMessageId,
+          body,
+        })
+        .select("id, conversation_id, sender_id, client_message_id, body, created_at, reply_to_message_id, forwarded_from_message_id, recalled_at")
+        .single();
+
+      if (error || !data) throw error ?? new Error("Không gửi được tin nhắn.");
+      const confirmed = data as unknown as ChatMessage;
+      setMessages((current) =>
+        mergeConversationMessages(
+          current.filter((item) => item.client_message_id !== clientMessageId),
+          [confirmed],
+          conversation.id,
+        ),
+      );
+      onMessageSent?.(conversation.id, confirmed);
+      void fetch("/api/push/send", {
+        method: "POST",
+        credentials: "include",
+        keepalive: true,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: "message",
+          conversationId: conversation.id,
+          preview: getMessagePreview(confirmed),
+        }),
+      }).catch(() => {});
+    } catch (err) {
+      setMessages((current) => current.filter((item) => item.client_message_id !== clientMessageId));
+      setDraft(body);
+      setSendError(describePaneSendError(err));
+    } finally {
+      setIsSending(false);
+    }
+  }
+
+  async function sendQuickFiles(files: File[]) {
+    if (!files.length || !client || isSending || isLimitReached || blockStatus !== "none" || conversation.dissolved_at) {
+      return;
+    }
+    const targetFiles = files.slice(0, 6);
+    setSendError(null);
+    setIsSending(true);
+
+    try {
+      const clientMessageId = crypto.randomUUID();
+      const attachmentsPayload: Array<{
+        id: string;
+        sort_order: number;
+        file_name: string;
+        file_size: number;
+        mime_type: string;
+        storage_path: string;
+        file_kind: string;
+      }> = [];
+
+      for (let index = 0; index < targetFiles.length; index += 1) {
+        let file = targetFiles[index];
+        let mimeType = resolveAttachmentMimeType(file);
+        const attachmentId = crypto.randomUUID();
+        const isVideo = isVideoUploadFile({ name: file.name, type: mimeType });
+
+        if (!isVideo && mimeType.startsWith("image/")) {
+          const compressed = await compressImageAttachmentFile(file, mimeType);
+          if (compressed.compressed) {
+            file = compressed.file;
+            mimeType = compressed.mimeType;
+          }
+        }
+        if (!isVideo && (file.size < 1 || file.size > MAX_ATTACHMENT_FILE_SIZE)) {
+          throw new Error(`${file.name}: dung lượng vượt quá ${formatFileSize(MAX_ATTACHMENT_FILE_SIZE)}.`);
+        }
+
+        let storagePath: string;
+        if (isVideo) {
+          storagePath = await uploadVideoToCloudinaryWithProgress({
+            file,
+            conversationId: conversation.id,
+            onProgress: () => {},
+          });
+        } else {
+          storagePath = `${conversation.id}/${currentUserId}/${clientMessageId}/${attachmentId}`;
+          await uploadChatAttachmentWithProgress({
+            client,
+            bucket: CHAT_ATTACHMENT_BUCKET,
+            storagePath,
+            file,
+            contentType: mimeType,
+          });
+        }
+
+        attachmentsPayload.push({
+          id: attachmentId,
+          sort_order: index,
+          file_name: file.name,
+          file_size: file.size,
+          mime_type: mimeType,
+          storage_path: storagePath,
+          file_kind: getAttachmentKind(mimeType),
+        });
+      }
+
+      const rpcResult = await client.rpc("create_message_with_attachments", {
+        p_conversation_id: conversation.id,
+        p_client_message_id: clientMessageId,
+        p_body: "",
+        p_attachments: attachmentsPayload,
+        p_reply_to_message_id: null,
+      });
+      if (rpcResult.error) throw rpcResult.error;
+      const result = rpcResult.data as { message?: ChatMessage; attachments?: ChatAttachment[] } | null;
+      if (result?.message) {
+        const confirmed: ChatMessage = {
+          ...result.message,
+          attachments: result.attachments ?? [],
+        };
+        setMessages((current) => mergeConversationMessages(current, [confirmed], conversation.id));
+        onMessageSent?.(conversation.id, confirmed);
+        window.requestAnimationFrame(() => scrollElementToLatest(scrollRef.current));
+      }
+    } catch (err) {
+      setSendError(describePaneSendError(err));
+    } finally {
+      setIsSending(false);
+    }
+  }
+
+  return (
+    <section
+      className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--chat-canvas)] ${
+        mode === "split"
+          ? `rounded-2xl border transition-colors ${
+              isDropHighlight
+                ? "border-[var(--accent)] ring-2 ring-[var(--accent)]/40"
+                : isFocused
+                  ? "border-[var(--accent)]/55"
+                  : "border-[var(--border-subtle)]"
+            }`
+          : "h-full w-full"
+      }`}
+      data-conversation-theme={theme}
+      onDragLeave={onPaneDragLeave}
+      onDragOver={onPaneDragOver}
+      onDrop={onPaneDrop}
+      onPointerDown={() => onFocusPane?.()}
+    >
+      <header
+        className={`relative z-20 flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 ${
+          mode === "floating" ? "cursor-grab select-none active:cursor-grabbing touch-none" : ""
+        }`}
+        data-floating-drag-handle={mode === "floating" ? "true" : undefined}
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          {mode === "split" ? (
+            <div
+              aria-label={translateCurrentUiText("Kéo để đổi vị trí màn hình")}
+              className="grid size-6 shrink-0 cursor-grab place-items-center rounded text-[var(--text-muted)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] active:cursor-grabbing"
+              draggable
+              onDragStart={onPaneDragStart}
+              title={translateCurrentUiText("Kéo để đổi vị trí màn hình")}
+            >
+              <Icon className="size-3.5" name="grip" />
+            </div>
+          ) : (
+            <span className="grid size-5 shrink-0 place-items-center text-[var(--text-muted)]">
+              <Icon className="size-3.5" name="grip" />
+            </span>
+          )}
+
+          <div className="relative" ref={switcherRef}>
+            <button
+              aria-expanded={isSwitcherOpen}
+              aria-label={translateCurrentUiText("Đổi cuộc trò chuyện")}
+              className="flex min-w-0 max-w-[11.5rem] items-center gap-2 rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+              onClick={(event) => {
+                event.stopPropagation();
+                if (onChangeConversation) setIsSwitcherOpen((open) => !open);
+              }}
+              type="button"
+            >
+              <span className="relative shrink-0">
+                <ConversationAvatar
+                  className="size-7 text-[10px]"
+                  isGroup={conversation.kind === "group"}
+                  memberCount={conversation.memberCount}
+                  members={conversation.members}
+                  profile={{ ...conversation.participant, display_name: displayName, avatar_url: avatarUrl }}
+                />
+                {isDirect && isPresenceVisibleStatus(peerPresence) ? (
+                  <span
+                    className={`absolute bottom-0 right-0 size-2 rounded-full border border-[var(--surface-panel)] ${
+                      peerPresence.status === "online" ? "bg-[var(--presence-color)]" : "bg-[var(--presence-away)]"
+                    }`}
+                  />
+                ) : null}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-xs font-semibold text-[var(--foreground)]">
+                  {displayName}
+                </span>
+                {isDirect && isPresenceVisibleStatus(peerPresence) ? (
+                  <PresenceLabel className="block truncate text-[10px] text-[var(--text-secondary)]" presence={peerPresence} />
+                ) : null}
+              </span>
+              {onChangeConversation ? (
+                <Icon className="size-3 shrink-0 rotate-90 text-[var(--text-muted)]" name="chevron" />
+              ) : null}
+            </button>
+
+            {isSwitcherOpen && onChangeConversation ? (
+              <div
+                className="absolute left-0 top-full z-40 mt-1 max-h-64 w-60 overflow-y-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-1 shadow-xl"
+                onPointerDown={(event) => event.stopPropagation()}
+              >
+                {allConversations.map((item) => {
+                  const itemName =
+                    item.kind === "group"
+                      ? (item.title ?? item.participant.display_name)
+                      : (item.preferences?.nickname || item.participant.display_name);
+                  return (
+                    <button
+                      className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors ${
+                        item.id === conversation.id
+                          ? "bg-[var(--active-surface)] font-semibold text-[var(--foreground)]"
+                          : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+                      }`}
+                      key={item.id}
+                      onClick={() => {
+                        setIsSwitcherOpen(false);
+                        onChangeConversation(item.id);
+                      }}
+                      type="button"
+                    >
+                      <ConversationAvatar
+                        className="size-6 shrink-0 text-[9px]"
+                        isGroup={item.kind === "group"}
+                        memberCount={item.memberCount}
+                        members={item.members}
+                        profile={{ ...item.participant, display_name: itemName }}
+                      />
+                      <span className="min-w-0 flex-1 truncate">{itemName}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-0.5" onPointerDown={(event) => event.stopPropagation()}>
+          {canCall ? (
+            <ConversationCall
+              conversationId={conversation.id}
+              currentUserId={currentUserId}
+              currentUserProfile={currentProfile}
+              isGroup={conversation.kind === "group"}
+              members={conversation.members}
+              participant={conversation.participant}
+            />
+          ) : null}
+          {onFocusInMain && mode === "floating" ? (
+            <button
+              aria-label={translateCurrentUiText("Mở ở khung chính")}
+              className="grid size-7 place-items-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)]"
+              onClick={onFocusInMain}
+              title={translateCurrentUiText("Mở ở khung chính")}
+              type="button"
+            >
+              <Icon className="size-3.5" name="maximize" />
+            </button>
+          ) : null}
+          {mode === "split" && onPopOut ? (
+            <button
+              aria-label={translateCurrentUiText("Tách thành cửa sổ nổi")}
+              className="grid size-7 place-items-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)]"
+              onClick={onPopOut}
+              title={translateCurrentUiText("Tách thành cửa sổ nổi")}
+              type="button"
+            >
+              <Icon className="size-3.5" name="popout" />
+            </button>
+          ) : null}
+          {mode === "floating" && onDock ? (
+            <button
+              aria-label={translateCurrentUiText("Gắn vào chia màn hình")}
+              className="grid size-7 place-items-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)]"
+              onClick={onDock}
+              title={translateCurrentUiText("Gắn vào chia màn hình")}
+              type="button"
+            >
+              <Icon className="size-3.5" name="columns-2" />
+            </button>
+          ) : null}
+          {mode === "floating" && onToggleMinimize ? (
+            <button
+              aria-label={translateCurrentUiText(isMinimized ? "Mở rộng cửa sổ" : "Thu gọn cửa sổ")}
+              className="grid size-7 place-items-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)]"
+              onClick={onToggleMinimize}
+              title={translateCurrentUiText(isMinimized ? "Mở rộng cửa sổ" : "Thu gọn cửa sổ")}
+              type="button"
+            >
+              <Icon className="size-3.5" name={isMinimized ? "maximize" : "minus"} />
+            </button>
+          ) : null}
+          {onClose ? (
+            <button
+              aria-label={translateCurrentUiText("Đóng cửa sổ")}
+              className="grid size-7 place-items-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--status-error)]/15 hover:text-[var(--status-error)]"
+              onClick={onClose}
+              title={translateCurrentUiText("Đóng")}
+              type="button"
+            >
+              <Icon className="size-3.5" name="close" />
+            </button>
+          ) : null}
+        </div>
+      </header>
+
+      {isMinimized ? null : (
+        <>
+          <div className="relative min-h-0 flex-1 overflow-hidden">
+            <div
+              className="chat-scrollbar flex h-full flex-col gap-1 overflow-y-auto px-3 py-3"
+              onScroll={(event) => {
+                const el = event.currentTarget;
+                const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+                const nearBottom = distance < 80;
+                shouldStickBottomRef.current = nearBottom;
+                setShowJumpToLatest(distance > 400);
+              }}
+              ref={scrollRef}
+            >
+              {isLoading ? (
+                <div className="my-auto text-center text-xs text-[var(--text-secondary)]">
+                  <LocalizedText text={"Đang tải lịch sử tin nhắn…"} />
+                </div>
+              ) : loadError ? (
+                <div className="my-auto text-center text-xs text-[var(--status-error)]">
+                  <LocalizedText text={loadError} />
+                </div>
+              ) : messages.length === 0 ? (
+                <div className="my-auto text-center text-xs text-[var(--text-secondary)]">
+                  <LocalizedText text={"Chưa có tin nhắn"} />
+                </div>
+              ) : (
+                messages.map((message, index) => {
+                  const isOwn = message.sender_id === currentUserId;
+                  const previous = messages[index - 1];
+                  const next = messages[index + 1];
+                  const timelineMarker = getMessageTimelineMarker(messages, index, language);
+                  const showSenderAvatar = !isOwn && (!next || !areMessagesInSameGroup(message, next));
+                  const isFirstInGroup = !previous || !areMessagesInSameGroup(previous, message);
+                  const isLastInGroup = !next || !areMessagesInSameGroup(message, next);
+                  const senderProfile =
+                    (message.sender_id ? membersById.get(message.sender_id) : null) ??
+                    conversation.participant;
+                  const attachments = message.attachments ?? [];
+                  const isRecalled = Boolean(message.recalled_at);
+                  const { folders, files: standalone } = groupFolderAttachments(attachments);
+                  const imageAttachments = standalone.filter((att) => att.file_kind === "image" && !att.recalled_at);
+                  const videoAttachments = standalone.filter((att) => isVideoAttachment(att));
+                  const otherFiles = standalone.filter(
+                    (att) => !isVideoAttachment(att) && (att.file_kind !== "image" || Boolean(att.recalled_at)),
+                  );
+
+                  if (isGroupDissolvedMessage(message)) {
+                    return (
+                      <div className="my-1 text-center text-[11px] text-[var(--text-secondary)]" key={message.client_message_id ?? message.id}>
+                        {timelineMarker ? <div className="mb-1 text-[10px] text-[var(--text-muted)]">{timelineMarker}</div> : null}
+                        <LocalizedText text={"Nhóm đã bị giải tán"} />
+                      </div>
+                    );
+                  }
+                  return (
+                    <div className="flex flex-col gap-0.5" key={message.client_message_id ?? message.id}>
+                      {timelineMarker ? (
+                        <div className="my-1.5 text-center text-[10px] font-medium text-[var(--text-muted)]">
+                          {timelineMarker}
+                        </div>
+                      ) : null}
+                      <div className={`flex items-end gap-1.5 ${isOwn ? "justify-end" : "justify-start"}`}>
+                        {!isOwn ? (
+                          showSenderAvatar ? (
+                            <ProfileAvatar className="size-6 shrink-0 text-[10px]" profile={senderProfile} />
+                          ) : (
+                            <span className="w-6 shrink-0" />
+                          )
+                        ) : null}
+
+                        <div className={`flex max-w-[82%] flex-col gap-1 ${isOwn ? "items-end" : "items-start"}`}>
+                          {!isRecalled && folders.length > 0
+                            ? folders.map(([folderName, folderFiles]) => (
+                                <FolderAttachmentView
+                                  attachments={folderFiles}
+                                  key={`${message.id}:f:${folderName}`}
+                                  onOpenImage={onOpenAttachment}
+                                />
+                              ))
+                            : null}
+                          {!isRecalled && imageAttachments.length > 1 ? (
+                            <ImageGrid
+                              attachments={imageAttachments}
+                              isPending={Boolean(message.local_send_state)}
+                              onOpenImage={onOpenAttachment}
+                            />
+                          ) : (
+                            !isRecalled &&
+                            imageAttachments.map((att) => (
+                              <ChatAttachmentView
+                                attachment={att}
+                                hideImageFileName
+                                isPending={Boolean(message.local_send_state)}
+                                key={att.id}
+                                onOpenImage={onOpenAttachment}
+                              />
+                            ))
+                          )}
+                          {!isRecalled &&
+                            videoAttachments.map((att) => (
+                              <ChatAttachmentView
+                                attachment={att}
+                                compact
+                                isPending={Boolean(message.local_send_state)}
+                                key={att.id}
+                                onOpenImage={onOpenAttachment}
+                              />
+                            ))}
+                          {!isRecalled &&
+                            otherFiles.map((att) => (
+                              <ChatAttachmentView
+                                attachment={att}
+                                compact
+                                isPending={Boolean(message.local_send_state)}
+                                key={att.id}
+                                onOpenImage={onOpenAttachment}
+                              />
+                            ))}
+
+                          {isRecalled || message.body.trim() ? (
+                            <div
+                              className={`flex items-end gap-1 rounded-2xl px-3 py-1.5 text-[13px] leading-[1.4] break-words ${
+                                isRecalled
+                                  ? "border border-[var(--border-subtle)] bg-[var(--surface-panel)] italic text-[var(--text-secondary)]"
+                                  : isOwn
+                                    ? `bg-[var(--message-outgoing)] text-white ${isFirstInGroup ? "rounded-tr-md" : ""} ${isLastInGroup ? "" : "rounded-br-md"}`
+                                    : `bg-[var(--message-incoming)] text-[var(--foreground)] ${isFirstInGroup ? "rounded-tl-md" : ""} ${isLastInGroup ? "" : "rounded-bl-md"}`
+                              }`}
+                              title={formatMessageTime(message.created_at, language)}
+                            >
+                              <span className="min-w-0 whitespace-pre-wrap">
+                                {isRecalled ? (
+                                  <LocalizedText text={"Tin nhắn đã được thu hồi"} />
+                                ) : (
+                                  <OpenMojiText text={message.body} />
+                                )}
+                              </span>
+                              {isOwn && !isRecalled && isLastInGroup ? (
+                                <MessageDeliveryIcon delivered={!message.local_send_state} />
+                              ) : null}
+                            </div>
+                          ) : null}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {showJumpToLatest ? (
+              <button
+                aria-label={translateCurrentUiText("Cuộn đến tin nhắn mới nhất")}
+                className="absolute bottom-2 left-1/2 z-10 grid size-8 -translate-x-1/2 place-items-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--foreground)] shadow-md hover:bg-[var(--surface-hover)]"
+                onClick={() => {
+                  shouldStickBottomRef.current = true;
+                  scrollElementToLatest(scrollRef.current);
+                  setShowJumpToLatest(false);
+                }}
+                type="button"
+              >
+                <Icon className="size-4" name="down" />
+              </button>
+            ) : null}
+          </div>
+
+          <div className="relative z-20 shrink-0 border-t border-[var(--border-subtle)] bg-[var(--surface-panel)] p-2">
+            {isIncomingRequest && blockStatus === "none" && !conversation.dissolved_at ? (
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-1.5 rounded-xl bg-[var(--surface-elevated)] px-2.5 py-2 text-[11px]">
+                <span className="text-[var(--text-secondary)]">
+                  <LocalizedText text={"Tin nhắn chờ"} />
+                </span>
+                <div className="flex flex-wrap gap-1">
+                  <button
+                    className="rounded-md bg-[var(--accent)] px-2 py-1 font-semibold text-white hover:bg-[var(--accent-strong)] disabled:opacity-60"
+                    disabled={isBusyAction}
+                    onClick={() => {
+                      if (isBusyAction) return;
+                      setIsBusyAction(true);
+                      void onAcceptRequest(conversation.id)
+                        .then((res) => { if (res.error) setSendError(res.error); })
+                        .finally(() => setIsBusyAction(false));
+                    }}
+                    type="button"
+                  >
+                    <LocalizedText text={"Chấp nhận"} />
+                  </button>
+                  {friendRelationship.state === "incoming_pending" && friendRelationship.record ? (
+                    <button
+                      className="rounded-md bg-[var(--surface-panel)] px-2 py-1 font-semibold text-[var(--foreground)] hover:bg-[var(--surface-hover)] disabled:opacity-60"
+                      disabled={isBusyAction}
+                      onClick={() => {
+                        const reqId = friendRelationship.record?.id;
+                        if (!reqId || isBusyAction) return;
+                        setIsBusyAction(true);
+                        void onRespondFriendRequest(reqId, "accept")
+                          .then((res) => { if (res.error) setSendError(res.error); })
+                          .finally(() => setIsBusyAction(false));
+                      }}
+                      type="button"
+                    >
+                      <LocalizedText text={"Kết bạn"} />
+                    </button>
+                  ) : null}
+                  <button
+                    className="rounded-md bg-[var(--status-error)]/15 px-2 py-1 font-semibold text-[var(--status-error)] hover:bg-[var(--status-error)]/25 disabled:opacity-60"
+                    disabled={isBusyAction}
+                    onClick={() => {
+                      if (isBusyAction) return;
+                      setIsBusyAction(true);
+                      void onBlockUser(conversation.participant.id)
+                        .then((res) => { if (res.error) setSendError(res.error); })
+                        .finally(() => setIsBusyAction(false));
+                    }}
+                    type="button"
+                  >
+                    <LocalizedText text={"Chặn"} />
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
+            {conversation.kind === "group" && conversation.dissolved_at ? (
+              <p className="py-1 text-center text-xs text-[var(--text-secondary)]">
+                <LocalizedText text={"Nhóm này đã bị giải tán"} />
+              </p>
+            ) : blockStatus !== "none" ? (
+              <div className="flex items-center justify-between gap-2 py-1 text-xs">
+                <span className="truncate text-[var(--text-secondary)]">
+                  <LocalizedText text={"Không thể nhắn tin cho cuộc trò chuyện này."} />
+                </span>
+                {blockStatus === "blocked_by_me" ? (
+                  <button
+                    className="shrink-0 rounded-lg bg-[var(--accent)] px-2.5 py-1 font-semibold text-white"
+                    disabled={isBusyAction}
+                    onClick={() => {
+                      if (isBusyAction) return;
+                      setIsBusyAction(true);
+                      void onUnblockUser(conversation.participant.id).finally(() => setIsBusyAction(false));
+                    }}
+                    type="button"
+                  >
+                    <LocalizedText text={"Bỏ chặn"} />
+                  </button>
+                ) : null}
+              </div>
+            ) : isLimitReached ? (
+              <div className="flex items-center justify-between gap-2 py-1 text-xs">
+                <span className="min-w-0 text-[var(--text-secondary)]">
+                  <LocalizedText text={"Đã đạt giới hạn 3 tin nhắn. Hãy chờ đối phương trả lời hoặc chấp nhận kết bạn."} />
+                </span>
+                {friendRelationship.state === "none" ? (
+                  <button
+                    className="shrink-0 rounded-lg bg-[var(--accent)] px-2.5 py-1 font-semibold text-white"
+                    disabled={isBusyAction}
+                    onClick={() => {
+                      if (isBusyAction) return;
+                      setIsBusyAction(true);
+                      void onSendFriendRequest(conversation.participant.id)
+                        .then((res) => { if (res.error) setSendError(res.error); })
+                        .finally(() => setIsBusyAction(false));
+                    }}
+                    type="button"
+                  >
+                    <LocalizedText text={"Kết bạn"} />
+                  </button>
+                ) : null}
+              </div>
+            ) : (
+              <>
+                {isOutgoingRequest ? (
+                  <p className="mb-1 text-center text-[10px] text-[var(--text-secondary)]">
+                    {`${translateCurrentUiText("Bạn có thể gửi tối đa 3 tin nhắn khi chưa kết bạn")} (${requestCount}/3)`}
+                  </p>
+                ) : null}
+                <form className="flex items-end gap-1.5" onSubmit={(e) => void sendTextMessage(e)}>
+                  <input
+                    className="hidden"
+                    multiple
+                    onChange={(event) => {
+                      const list = Array.from(event.target.files ?? []);
+                      event.target.value = "";
+                      if (list.length > 0) void sendQuickFiles(list);
+                    }}
+                    ref={fileInputRef}
+                    type="file"
+                  />
+                  <button
+                    aria-label={translateCurrentUiText("Đính kèm tệp")}
+                    className="grid size-8 shrink-0 place-items-center rounded-full text-[var(--composer-accent)] hover:bg-[var(--surface-elevated)]"
+                    disabled={isSending}
+                    onClick={() => fileInputRef.current?.click()}
+                    type="button"
+                  >
+                    <Icon className="size-4" name="paperclip-bold" />
+                  </button>
+
+                  <div className="relative flex min-h-9 min-w-0 flex-1 items-end rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-input)] px-2 py-0.5">
+                    {isEmojiOpen ? (
+                      <div
+                        className="absolute bottom-[calc(100%+0.5rem)] right-0 z-40 grid max-h-56 w-60 grid-cols-5 gap-1 overflow-y-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-1.5 shadow-xl"
+                        ref={emojiPopoverRef}
+                      >
+                        {EMOJI_CATALOG.map(({ emoji, name }) => (
+                          <button
+                            aria-label={`${translateCurrentUiText("Chèn")} ${name}`}
+                            className="grid size-8 place-items-center rounded-md hover:bg-white/10"
+                            key={emoji}
+                            onClick={() => setDraft((cur) => `${cur}${emoji}`)}
+                            type="button"
+                          >
+                            <ReactionEmoji emoji={emoji} size={22} />
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
+                    <OpenMojiComposerInput
+                      disabled={isSending}
+                      draft={draft}
+                      onDraftChange={setDraft}
+                      onDropFiles={(files) => void sendQuickFiles(files)}
+                      onEscape={() => setIsEmojiOpen(false)}
+                      onPasteFiles={(files) => void sendQuickFiles(files)}
+                      sendOnEnter={sendOnEnter}
+                    />
+                    <button
+                      aria-label={translateCurrentUiText("Chọn biểu tượng cảm xúc")}
+                      className="grid size-7 shrink-0 place-items-center rounded-full text-[var(--composer-accent)] hover:bg-[var(--surface-elevated)]"
+                      onClick={() => setIsEmojiOpen((open) => !open)}
+                      type="button"
+                    >
+                      <Icon className="size-4" name="smile" />
+                    </button>
+                  </div>
+
+                  {draft.trim() ? (
+                    <button
+                      aria-label={translateCurrentUiText("Gửi tin nhắn")}
+                      className="grid size-8 shrink-0 place-items-center rounded-full bg-[var(--accent-strong)] text-white hover:brightness-110 disabled:opacity-50"
+                      disabled={isSending}
+                      type="submit"
+                    >
+                      <Icon className="size-4" name="send" />
+                    </button>
+                  ) : null}
+                </form>
+                {sendError ? (
+                  <p className="mt-1 text-[11px] text-[var(--status-error)]" role="alert">
+                    <LocalizedText text={sendError} />
+                  </p>
+                ) : null}
+              </>
+            )}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+function getZoomScaleForElement(element: HTMLElement | null): number {
+  if (!element) return 1;
+  const scaledHost = element.closest<HTMLElement>(".chat-ui-scale");
+  const rawZoom = scaledHost ? Number.parseFloat(window.getComputedStyle(scaledHost).zoom || "1") : 1;
+  return Number.isFinite(rawZoom) && rawZoom > 0 ? rawZoom : 1;
+}
+
+export function FloatingChatWindowFrame({
+  x,
+  y,
+  width,
+  height,
+  minimized,
+  zIndex,
+  onBringToFront,
+  onMoveCommit,
+  onResizeCommit,
+  children,
+}: {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  minimized: boolean;
+  zIndex: number;
+  onBringToFront: () => void;
+  onMoveCommit: (x: number, y: number) => void;
+  onResizeCommit: (width: number, height: number) => void;
+  children: ReactNode;
+}) {
+  const frameRef = useRef<HTMLDivElement>(null);
+  const interactionRef = useRef<{
+    mode: "drag" | "resize";
+    pointerId: number;
+    startClientX: number;
+    startClientY: number;
+    startX: number;
+    startY: number;
+    startWidth: number;
+    startHeight: number;
+    curX: number;
+    curY: number;
+    curW: number;
+    curH: number;
+    scale: number;
+    maxW: number;
+    maxH: number;
+    rafId: number | null;
+  } | null>(null);
+  const [isInteracting, setIsInteracting] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (interactionRef.current?.rafId !== null && interactionRef.current?.rafId !== undefined) {
+        window.cancelAnimationFrame(interactionRef.current.rafId);
+      }
+    };
+  }, []);
+
+  const handleFramePointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLElement>) => {
+      onBringToFront();
+      if (event.button !== 0) return;
+      const target = event.target as HTMLElement | null;
+      if (!target?.closest("[data-floating-drag-handle='true']")) {
+        return;
+      }
+      if (target.closest("button, input, select, textarea, a")) {
+        return;
+      }
+      const el = frameRef.current;
+      if (!el) return;
+      event.preventDefault();
+
+      const scale = getZoomScaleForElement(el);
+      const maxW = window.innerWidth / scale;
+      const maxH = window.innerHeight / scale;
+
+      interactionRef.current = {
+        mode: "drag",
+        pointerId: event.pointerId,
+        startClientX: event.clientX,
+        startClientY: event.clientY,
+        startX: x,
+        startY: y,
+        startWidth: width,
+        startHeight: minimized ? 49 : height,
+        curX: x,
+        curY: y,
+        curW: width,
+        curH: minimized ? 49 : height,
+        scale,
+        maxW,
+        maxH,
+        rafId: null,
+      };
+      setIsInteracting(true);
+    },
+    [height, minimized, onBringToFront, width, x, y],
+  );
+
+  const handleResizePointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0 || minimized) return;
+      const el = frameRef.current;
+      if (!el) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onBringToFront();
+
+      const scale = getZoomScaleForElement(el);
+      const maxW = window.innerWidth / scale;
+      const maxH = window.innerHeight / scale;
+
+      interactionRef.current = {
+        mode: "resize",
+        pointerId: event.pointerId,
+        startClientX: event.clientX,
+        startClientY: event.clientY,
+        startX: x,
+        startY: y,
+        startWidth: width,
+        startHeight: height,
+        curX: x,
+        curY: y,
+        curW: width,
+        curH: height,
+        scale,
+        maxW,
+        maxH,
+        rafId: null,
+      };
+      setIsInteracting(true);
+    },
+    [height, minimized, onBringToFront, width, x, y],
+  );
+
+  useEffect(() => {
+    if (!isInteracting) return;
+
+    const handleMove = (event: PointerEvent) => {
+      const state = interactionRef.current;
+      const el = frameRef.current;
+      if (!state || !el || state.pointerId !== event.pointerId) return;
+
+      const dx = (event.clientX - state.startClientX) / state.scale;
+      const dy = (event.clientY - state.startClientY) / state.scale;
+
+      if (state.mode === "drag") {
+        const clampedX = Math.max(8, Math.min(Math.max(8, state.maxW - state.startWidth - 8), state.startX + dx));
+        const clampedY = Math.max(8, Math.min(Math.max(8, state.maxH - 56), state.startY + dy));
+        state.curX = clampedX;
+        state.curY = clampedY;
+      } else {
+        const maxPossibleW = Math.min(680, Math.max(310, state.maxW - state.startX - 8));
+        const maxPossibleH = Math.min(760, Math.max(340, state.maxH - state.startY - 8));
+        state.curW = Math.max(310, Math.min(maxPossibleW, state.startWidth + dx));
+        state.curH = Math.max(340, Math.min(maxPossibleH, state.startHeight + dy));
+      }
+
+      if (state.rafId === null) {
+        state.rafId = window.requestAnimationFrame(() => {
+          const activeState = interactionRef.current;
+          const activeEl = frameRef.current;
+          if (!activeState || !activeEl) return;
+          activeState.rafId = null;
+          if (activeState.mode === "drag") {
+            activeEl.style.transform = `translate3d(${Math.round(activeState.curX)}px, ${Math.round(activeState.curY)}px, 0)`;
+          } else {
+            activeEl.style.width = `${Math.round(activeState.curW)}px`;
+            activeEl.style.height = `${Math.round(activeState.curH)}px`;
+          }
+        });
+      }
+    };
+
+    const handleUp = (event: PointerEvent) => {
+      const state = interactionRef.current;
+      if (!state || state.pointerId !== event.pointerId) return;
+      if (state.rafId !== null) {
+        window.cancelAnimationFrame(state.rafId);
+      }
+      interactionRef.current = null;
+      setIsInteracting(false);
+
+      if (state.mode === "drag") {
+        // Gentle magnetic snap near viewport edges (within 14px)
+        let snapX = Math.round(state.curX);
+        let snapY = Math.round(state.curY);
+        const rightEdge = Math.max(8, Math.round(state.maxW - state.startWidth - 8));
+        if (Math.abs(snapX - 8) <= 14) snapX = 8;
+        else if (Math.abs(snapX - rightEdge) <= 14) snapX = rightEdge;
+        if (Math.abs(snapY - 8) <= 14) snapY = 8;
+        onMoveCommit(snapX, snapY);
+      } else {
+        onResizeCommit(Math.round(state.curW), Math.round(state.curH));
+      }
+    };
+
+    window.addEventListener("pointermove", handleMove);
+    window.addEventListener("pointerup", handleUp);
+    window.addEventListener("pointercancel", handleUp);
+    return () => {
+      window.removeEventListener("pointermove", handleMove);
+      window.removeEventListener("pointerup", handleUp);
+      window.removeEventListener("pointercancel", handleUp);
+    };
+  }, [isInteracting, onMoveCommit, onResizeCommit]);
+
+  return (
+    <div
+      className={`pointer-events-auto fixed left-0 top-0 hidden flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] shadow-2xl md:flex ${
+        isInteracting ? "select-none ring-2 ring-[var(--accent)]/60" : ""
+      }`}
+      onPointerDown={handleFramePointerDown}
+      ref={frameRef}
+      style={{
+        width,
+        height: minimized ? 49 : height,
+        zIndex,
+        transform: `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0)`,
+        willChange: isInteracting ? "transform, width, height" : "auto",
+      }}
+    >
+      {children}
+      {!minimized ? (
+        <div
+          aria-label={translateCurrentUiText("Kéo để đổi kích thước cửa sổ")}
+          className="absolute bottom-0 right-0 z-30 size-4 cursor-nwse-resize touch-none"
+          onPointerDown={handleResizePointerDown}
+          title={translateCurrentUiText("Kéo để đổi kích thước cửa sổ")}
+        >
+          <span className="pointer-events-none absolute bottom-1 right-1 block size-2 border-b-2 border-r-2 border-[var(--text-muted)]/60" />
+        </div>
+      ) : null}
+    </div>
+  );
+}

@@ -1,3 +1,6 @@
+"use client";
+
+import { useAppSettings } from "@/hooks/use-app-settings";
 import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
 
 export function MessageDeliveryIcon({
@@ -7,6 +10,7 @@ export function MessageDeliveryIcon({
   delivered: boolean;
   className?: string;
 }) {
+  useAppSettings();
   return (
     <svg
       aria-label={translateCurrentUiText(delivered ? "Đã nhận" : "Đã gửi")}

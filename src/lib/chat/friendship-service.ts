@@ -7,13 +7,6 @@ import type {
   UserProfile,
 } from "@/types/chat";
 
-export type TargetPrivacyHints = {
-  allows_friend_requests: boolean;
-  allows_stranger_messages: boolean;
-  are_friends: boolean;
-  is_blocked: boolean;
-};
-
 function isMissingFriendshipsInfra(error: { code?: string; message?: string } | null): boolean {
   if (!error) return false;
   return (
@@ -204,24 +197,6 @@ export async function unfriendUserAction(
 
   const parsed = (data ?? {}) as { friendship?: FriendshipRecord | null };
   return { friendship: parsed.friendship ?? null, error: null };
-}
-
-export async function fetchTargetPrivacyHints(
-  supabase: SupabaseBrowserClient,
-  targetUserId: string,
-): Promise<TargetPrivacyHints | null> {
-  const { data, error } = await supabase.rpc("get_target_privacy_hints", {
-    p_target_user_id: targetUserId,
-  });
-
-  if (error || !Array.isArray(data) || data.length === 0) return null;
-  const row = data[0] as Partial<TargetPrivacyHints>;
-  return {
-    allows_friend_requests: row.allows_friend_requests !== false,
-    allows_stranger_messages: row.allows_stranger_messages !== false,
-    are_friends: Boolean(row.are_friends),
-    is_blocked: Boolean(row.is_blocked),
-  };
 }
 
 export async function loadUserNotifications(

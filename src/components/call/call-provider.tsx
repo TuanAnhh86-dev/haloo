@@ -351,8 +351,12 @@ export function HalooCallProvider({
             target_conversation_id: conversationId,
           }),
         )
-          .then(({ data, error }) => error || data !== false)
-          .catch(() => true),
+          .then(({ data, error }) => {
+            if (!error) return data === true;
+            const isMissingRpc = error.code === "42883" || error.code === "PGRST202";
+            return isMissingRpc;
+          })
+          .catch(() => false),
       ]);
 
       if (blockedResult) {
@@ -847,6 +851,7 @@ export function HalooCallProvider({
       if (!active) return;
 
       // Subscribe to Postgres Changes on call_sessions for Dual-Channel ring & cancellation
+      // (RLS restricts delivered rows to caller/callee/group members cleanly, including callee_id IS NULL group calls)
       sessionChannel = supabase
         .channel(`user-call-sessions:${effectiveUserId}`)
         .on(
@@ -855,7 +860,6 @@ export function HalooCallProvider({
             event: "INSERT",
             schema: "public",
             table: "call_sessions",
-            filter: `callee_id=eq.${effectiveUserId}`,
           },
           (payload) => {
             void hydrateAndPresentCallSession(payload.new as CallSessionRow);
@@ -867,7 +871,6 @@ export function HalooCallProvider({
             event: "UPDATE",
             schema: "public",
             table: "call_sessions",
-            filter: `callee_id=eq.${effectiveUserId}`,
           },
           (payload) => {
             void hydrateAndPresentCallSession(payload.new as CallSessionRow);
@@ -1073,9 +1076,9 @@ export function HalooCallProvider({
       if (!callId || !effectiveUserId || !supabase) return;
       unlockCallAudioPlayback();
       pendingAutoAnswerCallIdsRef.current.add(callId);
-      dismissedCallIdsRef.current.add(callId);
 
       if (incomingInviteRef.current?.callId === callId) {
+        dismissedCallIdsRef.current.add(callId);
         acceptIncomingCall({ audioOnly: options?.audioOnly });
         return;
       }
@@ -1107,6 +1110,7 @@ export function HalooCallProvider({
         }
 
         if (!sessionRow) return;
+        dismissedCallIdsRef.current.add(callId);
         const row = sessionRow as CallSessionRow;
         if (row.status !== "ringing" && row.status !== "accepted") {
           showAlertBanner("Cuộc gọi đã kết thúc.");

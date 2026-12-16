@@ -755,6 +755,11 @@ button.motion-card {
   padding-bottom: 1.65rem;
 }
 
+[data-message-interaction][data-message-side="incoming"] [data-message-reaction-list] {
+  left: 0;
+  right: auto;
+}
+
 [data-tooltip]::after {
   position: absolute;
   z-index: 100;

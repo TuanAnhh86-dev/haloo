@@ -178,11 +178,11 @@ export function useOnlinePresence(
               : { ...current, [subjectUserId]: resolvedStatus },
           );
           if (entry.online_at) {
-            setLastSeenMap((current) =>
-              current[subjectUserId]
-                ? current
-                : { ...current, [subjectUserId]: entry.online_at },
-            );
+            setLastSeenMap((current) => {
+              const prev = current[subjectUserId];
+              if (prev && Date.parse(prev) >= Date.parse(entry.online_at)) return current;
+              return { ...current, [subjectUserId]: entry.online_at };
+            });
           }
         } else {
           setOnlineUsers((current) => {
@@ -209,11 +209,11 @@ export function useOnlinePresence(
                 : { ...current, [subjectUserId]: resolvedStatus },
             );
             if (entry.online_at) {
-              setLastSeenMap((current) =>
-                current[subjectUserId]
-                  ? current
-                  : { ...current, [subjectUserId]: entry.online_at },
-              );
+              setLastSeenMap((current) => {
+                const prev = current[subjectUserId];
+                if (prev && Date.parse(prev) >= Date.parse(entry.online_at)) return current;
+                return { ...current, [subjectUserId]: entry.online_at };
+              });
             }
           }
         })
@@ -221,6 +221,23 @@ export function useOnlinePresence(
           if (!active) return;
           if (!canShowActivity(subjectUserId)) {
             clearCachedPresence(subjectUserId);
+            return;
+          }
+          // Verify no other tab/device session for this user remains connected in presence state.
+          const remainingEntries = Object.values(
+            presenceChannel.presenceState<TrackedPresence>(),
+          )
+            .flat()
+            .filter((item) => item.user_id === subjectUserId);
+          if (remainingEntries.length > 0) {
+            const latestStatus = remainingEntries.some((item) => item.status === "online")
+              ? "online"
+              : "away";
+            setOnlineUsers((current) =>
+              current[subjectUserId] === latestStatus
+                ? current
+                : { ...current, [subjectUserId]: latestStatus },
+            );
             return;
           }
           setOnlineUsers((current) => {
@@ -347,7 +364,7 @@ export function useOnlinePresence(
               map[row.user_id] = row.last_seen;
             }
           }
-          setLastSeenMap((prev) => ({ ...map, ...prev }));
+          setLastSeenMap((prev) => ({ ...prev, ...map }));
           setLastSeenLoadedKey(observedUserIdsKey);
         }
       } catch {

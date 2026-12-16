@@ -488,6 +488,32 @@ export function useChatController(options?: {
     }
   }, []);
 
+  const closeActiveConversation = useCallback(() => {
+    activeIdRef.current = null;
+    loadedMessagesRef.current = null;
+    loadingOlderRef.current = false;
+    pendingPrependScrollRestoreRef.current = null;
+    setActiveId(null);
+    setIsThreadOpen(false);
+    setMessages([]);
+    setActiveMessageActionsId(null);
+    setReplyTargetState(null);
+    setSelectedForwardMessages([]);
+    setConversationPins([]);
+    setDeliveredMessageIds(new Set());
+    setMemberReadAtByUserId({});
+    setRecipientLastReadAt(null);
+    setMessageError(null);
+    setIsMessageLoadError(false);
+    setHasOlderMessages(false);
+    setIsLoadingOlderMessages(false);
+    setOlderMessagesError(null);
+    setShowJumpToLatest(false);
+    setDraftState("");
+    setIsEmojiPickerOpen(false);
+    setAttachmentNotice(null);
+  }, []);
+
   const savePendingMessage = useCallback((message: ChatMessage) => {
     const conversationMessages = pendingMessagesRef.current.get(message.conversation_id) ?? [];
     const nextMessages = conversationMessages.filter(
@@ -1033,7 +1059,6 @@ export function useChatController(options?: {
           if (
             typeof row.id !== "string" ||
             typeof row.conversation_id !== "string" ||
-            row.sender_id === userId ||
             (row.sender_id !== null && typeof row.sender_id !== "string") ||
             typeof row.body !== "string" ||
             typeof row.created_at !== "string" ||
@@ -1063,17 +1088,21 @@ export function useChatController(options?: {
           ) {
             return;
           }
-          unreadCountRevisionRef.current.set(
-            incomingMessage.conversation_id,
-            (unreadCountRevisionRef.current.get(incomingMessage.conversation_id) ?? 0) + 1,
-          );
+          const isIncomingFromOtherUser =
+            incomingMessage.sender_id !== null && incomingMessage.sender_id !== userId;
+          if (isIncomingFromOtherUser) {
+            unreadCountRevisionRef.current.set(
+              incomingMessage.conversation_id,
+              (unreadCountRevisionRef.current.get(incomingMessage.conversation_id) ?? 0) + 1,
+            );
 
-          void markMessagesDelivered(
-            client,
-            [incomingMessage],
-            incomingMessage.conversation_id,
-            userId,
-          );
+            void markMessagesDelivered(
+              client,
+              [incomingMessage],
+              incomingMessage.conversation_id,
+              userId,
+            );
+          }
           if (!existingConversation) {
             setConversationReloadAttempt((attempt) => attempt + 1);
           }
@@ -1092,8 +1121,6 @@ export function useChatController(options?: {
               existingConversation?.mutedUntil,
               existingConversation?.preferences?.muted,
             );
-          const isIncomingFromOtherUser =
-            incomingMessage.sender_id !== null && incomingMessage.sender_id !== userId;
           const isIncomingReq = isIncomingRequestConversation(existingConversation, userId);
           const allowsThisNotification =
             !isMuted &&
@@ -1906,8 +1933,33 @@ export function useChatController(options?: {
         (payload) => {
           const row = payload.new as Record<string, unknown>;
           if (row.user_id !== userId || typeof row.message_id !== "string") return;
-          setMessages((current) => current.filter((message) => message.id !== row.message_id));
-          loadedMessagesRef.current = (loadedMessagesRef.current ?? []).filter((message) => message.id !== row.message_id);
+          const hiddenMessageId = row.message_id;
+          const currentLoaded = loadedMessagesRef.current ?? [];
+          const removedMsg = currentLoaded.find((message) => message.id === hiddenMessageId);
+          const wasLatest = Boolean(
+            removedMsg &&
+              currentLoaded.length > 0 &&
+              currentLoaded[currentLoaded.length - 1]?.id === hiddenMessageId,
+          );
+          const remaining = currentLoaded.filter((message) => message.id !== hiddenMessageId);
+          loadedMessagesRef.current = remaining;
+          setMessages((current) => current.filter((message) => message.id !== hiddenMessageId));
+          setConversationPins((current) => current.filter((pin) => pin.message_id !== hiddenMessageId));
+          if (wasLatest) {
+            const newLatest = remaining[remaining.length - 1];
+            setConversations((current) =>
+              current.map((conversation) =>
+                conversation.id === conversationId
+                  ? {
+                      ...conversation,
+                      lastMessage: newLatest ? getMessagePreview(newLatest) : "Nhấn để chat",
+                      lastMessageAt: newLatest?.created_at ?? conversation.lastMessageAt,
+                      lastMessageSenderId: newLatest?.sender_id ?? null,
+                    }
+                  : conversation,
+              ),
+            );
+          }
         },
       )
       .on(
@@ -2575,6 +2627,9 @@ export function useChatController(options?: {
     const clientMessageId = message.client_message_id;
     if (!clientMessageId || finalizingMessageIdsRef.current.has(clientMessageId)) return;
     finalizingMessageIdsRef.current.add(clientMessageId);
+    const requestCountBeforeSave =
+      conversationsRef.current.find((conversation) => conversation.id === message.conversation_id)
+        ?.request_message_count ?? 0;
 
     try {
       const currentMessage =
@@ -2672,7 +2727,9 @@ export function useChatController(options?: {
         const nextRequestFields =
           existing.kind !== "group" && existing.inbox_status === "request"
             ? confirmedMessage.sender_id === existing.request_initiator_id
-              ? { request_message_count: (existing.request_message_count ?? 0) + 1 }
+              ? (existing.request_message_count ?? 0) <= requestCountBeforeSave
+                ? { request_message_count: requestCountBeforeSave + 1 }
+                : {}
               : { inbox_status: "normal" as const }
             : {};
         return [
@@ -2913,6 +2970,9 @@ export function useChatController(options?: {
       await persistPendingAttachmentMessage(message, client, requestStartedAt);
       return;
     }
+    const requestCountBeforeSave =
+      conversationsRef.current.find((conversation) => conversation.id === message.conversation_id)
+        ?.request_message_count ?? 0;
 
     let savedMessage: ChatMessage | null = null;
     let sendError: { code?: string; message?: string; details?: string | null; hint?: string | null } | null = null;
@@ -3007,7 +3067,9 @@ export function useChatController(options?: {
       const nextRequestFields =
         existing.kind !== "group" && existing.inbox_status === "request"
           ? confirmedMessage.sender_id === existing.request_initiator_id
-            ? { request_message_count: (existing.request_message_count ?? 0) + 1 }
+            ? (existing.request_message_count ?? 0) <= requestCountBeforeSave
+              ? { request_message_count: requestCountBeforeSave + 1 }
+              : {}
             : { inbox_status: "normal" as const }
           : {};
       return [
@@ -3369,8 +3431,28 @@ export function useChatController(options?: {
     if (!client) return;
     try {
       await hideMessageForUser(client, message.conversation_id, message.id, currentUserId);
+      const currentLoaded = loadedMessagesRef.current ?? [];
+      const wasLatest =
+        currentLoaded.length > 0 && currentLoaded[currentLoaded.length - 1]?.id === message.id;
+      const remaining = currentLoaded.filter((item) => item.id !== message.id);
+      loadedMessagesRef.current = remaining;
       setMessages((current) => current.filter((item) => item.id !== message.id));
-      loadedMessagesRef.current = (loadedMessagesRef.current ?? []).filter((item) => item.id !== message.id);
+      setConversationPins((current) => current.filter((pin) => pin.message_id !== message.id));
+      if (wasLatest) {
+        const newLatest = remaining[remaining.length - 1];
+        setConversations((current) =>
+          current.map((conversation) =>
+            conversation.id === message.conversation_id
+              ? {
+                  ...conversation,
+                  lastMessage: newLatest ? getMessagePreview(newLatest) : "Nhấn để chat",
+                  lastMessageAt: newLatest?.created_at ?? conversation.lastMessageAt,
+                  lastMessageSenderId: newLatest?.sender_id ?? null,
+                }
+              : conversation,
+          ),
+        );
+      }
     } catch (error) {
       setActionError(describeSupabaseError(error));
     }
@@ -4928,7 +5010,7 @@ export function useChatController(options?: {
     setReplyTarget: updateReplyTarget, setForwardTarget,
     setSearch, setConversationError, setSearchResults, setSearchError,
     setIsSearching, setDraft: updateDraft, draftsByConversation,
-    startNewConversation, openConversation, retryConversationLoad,
+    startNewConversation, openConversation, closeActiveConversation, retryConversationLoad,
     retryMessageLoad, loadOlderMessages, copyMessage, enqueueMessage, retryAttachmentUpload, retryStagedAttachment,
     openDirectConversation, queueSelectedFiles, sendFilesDirectly, sendEditedImage, sendVoiceMessage, removeSelectedFile, removeSelectedFolder, handleSend,
     reactToMessage, addReactionToMessage, updateQuickReactionEmojis, resetQuickReactionEmojis,

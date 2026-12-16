@@ -334,7 +334,7 @@ export async function uploadVideoToCloudinaryWithProgress({
   }
 
   onProgress(0);
-  const auth = await fetchCloudinarySignature(conversationId, signal);
+  let auth = await fetchCloudinarySignature(conversationId, signal);
   const endpoint = `https://api.cloudinary.com/v1_1/${encodeURIComponent(auth.cloudName)}/video/upload`;
 
   if (file.size <= CLOUDINARY_CHUNK_THRESHOLD_BYTES) {
@@ -375,6 +375,10 @@ export async function uploadVideoToCloudinaryWithProgress({
 
   let secureUrl: string | null = null;
   for (let start = 0; start < file.size; start += CLOUDINARY_CHUNK_SIZE_BYTES) {
+    // Refresh Cloudinary upload signature if slow upload exceeds 45 minutes (Cloudinary expiry = 60m).
+    if (Math.floor(Date.now() / 1000) - auth.timestamp > 45 * 60) {
+      auth = await fetchCloudinarySignature(conversationId, signal);
+    }
     const end = Math.min(start + CLOUDINARY_CHUNK_SIZE_BYTES, file.size);
     const chunkBlob = file.slice(start, end, file.type || "video/mp4");
     const contentRange = `bytes ${start}-${end - 1}/${file.size}`;

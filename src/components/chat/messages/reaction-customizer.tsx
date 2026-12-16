@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ReactionEmoji } from "@/components/chat/messages/reaction-emoji";
 import { EMOJI_CATALOG, searchEmojiCatalog } from "@/lib/chat/reaction-emoji-catalog";
+import { useAppSettings } from "@/hooks/use-app-settings";
 import { LocalizedText } from "@/components/common/localized-text";
 import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
 
@@ -22,6 +23,7 @@ export function ReactionCustomizer({
   layout?: "popover" | "page";
 }) {
   const [query, setQuery] = useState("");
+  useAppSettings();
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [shakingIndex, setShakingIndex] = useState<number | null>(null);
   const shakeTimeoutRef = useRef<number | null>(null);

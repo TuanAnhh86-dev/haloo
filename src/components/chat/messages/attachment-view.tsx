@@ -13,6 +13,7 @@ import {
 import { getCloudinaryVideoUrls, isCloudinaryVideoUrl } from "@/lib/chat/cloudinary";
 import { downloadFolderArchive } from "@/lib/chat/folder-archive";
 import { useAnimatedClose } from "@/hooks/use-animated-close";
+import { useAppSettings } from "@/hooks/use-app-settings";
 import { createClient } from "@/lib/supabase/client";
 import type { ChatAttachment } from "@/types/chat";
 import { LocalizedText } from "@/components/common/localized-text";
@@ -251,6 +252,7 @@ export function VideoAttachmentPlayer({
   onOpenModal?: () => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
+  useAppSettings();
   const videoRef = useRef<HTMLVideoElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   const volumeTrackRef = useRef<HTMLDivElement>(null);
@@ -796,12 +798,12 @@ export function VideoAttachmentPlayer({
               onClick={onDownload}
               type="button"
             >
-              Tải video xuống
+              {translateCurrentUiText("Tải video xuống")}
             </button>
           ) : null}
           {cloudinaryMedia.isCloudinary ? (
             <button
-              aria-label={`Thử phát lại video ${fileName}`}
+              aria-label={`${translateCurrentUiText("Thử lại")} ${fileName}`}
               className="rounded-lg bg-white/15 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
               onClick={() => {
                 setIsCloudinaryProcessing(true);
@@ -811,7 +813,7 @@ export function VideoAttachmentPlayer({
               }}
               type="button"
             >
-              Thử lại
+              {translateCurrentUiText("Thử lại")}
             </button>
           ) : null}
         </div>
@@ -839,12 +841,12 @@ export function VideoAttachmentPlayer({
               }}
               type="button"
             >
-              Tải video xuống
+              {translateCurrentUiText("Tải video xuống")}
             </button>
           ) : null}
           {cloudinaryMedia.isCloudinary ? (
             <button
-              aria-label={`Thử tối ưu và phát lại video ${fileName}`}
+              aria-label={`${translateCurrentUiText("Thử lại")} ${fileName}`}
               className="pointer-events-auto rounded-lg bg-white/15 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
               onClick={(event) => {
                 event.stopPropagation();
@@ -855,7 +857,7 @@ export function VideoAttachmentPlayer({
               }}
               type="button"
             >
-              Thử lại
+              {translateCurrentUiText("Thử lại")}
             </button>
           ) : null}
         </div>
@@ -1098,6 +1100,7 @@ export function ChatAttachmentView({
   onRetryAttachment?: (attachment: ChatAttachment) => void;
 }) {
   const previewRef = useRef<HTMLDivElement>(null);
+  useAppSettings();
   const audioRef = useRef<HTMLAudioElement>(null);
   const voiceTrackRef = useRef<HTMLDivElement>(null);
   const scrubPointerIdRef = useRef<number | null>(null);
@@ -1351,19 +1354,19 @@ export function ChatAttachmentView({
                   ? translateCurrentUiText("Không tải được ảnh")
                   : isLoading || isPreviewVisible
                     ? isPending ? translateCurrentUiText("Đang tải ảnh lên…") : translateCurrentUiText("Đang tải ảnh…")
-                    : "Ảnh sẽ tải khi hiển thị"}
+                    : translateCurrentUiText("Ảnh sẽ tải khi hiển thị")}
             </div>
           )}
           {canRetryFailedAttachment ? (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-black/65 p-2 text-center">
               <span className="text-xs font-medium text-white" title={attachment.local_error}><LocalizedText text={"Tải lên thất bại"} /></span>
               <button
-                aria-label={`Thử lại tải ${attachment.file_name}`}
+                aria-label={`${translateCurrentUiText("Thử lại")} ${attachment.file_name}`}
                 className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-neutral-900 shadow hover:bg-neutral-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
                 onClick={() => onRetryAttachment?.(attachment)}
                 type="button"
               >
-                Thử lại
+                {translateCurrentUiText("Thử lại")}
               </button>
             </div>
           ) : null}
@@ -1376,7 +1379,7 @@ export function ChatAttachmentView({
         <div className={`flex items-center justify-between gap-3 text-xs ${hideImageFileName ? "absolute bottom-1 right-1 rounded-full bg-black/65 p-0.5 text-white/90" : "px-2.5 py-1.5 text-[var(--text-secondary)]"}`}>
           {!hideImageFileName ? <span className="min-w-0 truncate">{attachment.file_name}</span> : null}
           <span className="flex shrink-0 items-center gap-2">
-            {downloadError ? <span className="text-[var(--status-error)]" role="alert">Lỗi tải</span> : null}
+            {downloadError ? <span className="text-[var(--status-error)]" role="alert">{translateCurrentUiText("Lỗi tải")}</span> : null}
             {isPending ? (
               <span className={attachment.local_send_state === "failed" ? "text-[var(--status-error)]" : undefined} title={attachment.local_error}>
                 {uploadStatus}
@@ -1384,12 +1387,12 @@ export function ChatAttachmentView({
             ) : null}
             {!hideImageFileName && canRetryFailedAttachment ? (
               <button
-                aria-label={`Thử lại tải ${attachment.file_name}`}
+                aria-label={`${translateCurrentUiText("Thử lại")} ${attachment.file_name}`}
                 className="rounded-full bg-[var(--surface-elevated)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--foreground)] hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                 onClick={() => onRetryAttachment?.(attachment)}
                 type="button"
               >
-                Thử lại
+                {translateCurrentUiText("Thử lại")}
               </button>
             ) : null}
             <button
@@ -1430,7 +1433,7 @@ export function ChatAttachmentView({
                 ? translateCurrentUiText("Không tải được video")
                 : isLoading || isPreviewVisible
                   ? isPending ? translateCurrentUiText("Đang tải video lên…") : translateCurrentUiText("Đang tải video…")
-                  : "Video sẽ tải khi hiển thị"}
+                  : translateCurrentUiText("Video sẽ tải khi hiển thị")}
           </div>
         )}
         {showUploadProgressBar ? (
@@ -1861,7 +1864,7 @@ export function ChatAttachmentView({
                       ? uploadStatus
                       : isLoading
                         ? translateCurrentUiText("Đang tải tin nhắn thoại…")
-                        : "Tin nhắn thoại sẽ tải khi hiển thị"}
+                        : translateCurrentUiText("Tin nhắn thoại sẽ tải khi hiển thị")}
               </span>
             </span>
             {deliveryStatus ? (
@@ -1902,16 +1905,16 @@ export function ChatAttachmentView({
       <span className="flex shrink-0 items-center gap-1">
         {canRetryFailedAttachment ? (
           <button
-            aria-label={`Thử lại tải ${attachment.file_name}`}
+            aria-label={`${translateCurrentUiText("Thử lại")} ${attachment.file_name}`}
             className="rounded-lg bg-[var(--surface-elevated)] px-2.5 py-1 text-xs font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
             onClick={() => onRetryAttachment?.(attachment)}
             type="button"
           >
-            Thử lại
+            {translateCurrentUiText("Thử lại")}
           </button>
         ) : (
           <button
-            aria-label={`Tải xuống ${attachment.file_name}`}
+            aria-label={`${translateCurrentUiText("Tải xuống")} ${attachment.file_name}`}
             className="grid size-9 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
             disabled={isDownloading || isPending || !attachment.storage_path}
             onClick={() => void downloadAttachment()}
@@ -1978,6 +1981,7 @@ export function FolderAttachmentView({
   onRetryAttachment?: (attachment: ChatAttachment) => void;
 }) {
   const [isExpanded, setIsExpanded] = useState(false);
+  useAppSettings();
   const [isDownloadingZip, setIsDownloadingZip] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const folderClickTimerRef = useRef<number | null>(null);
@@ -2084,11 +2088,11 @@ export function FolderAttachmentView({
       <div className="flex items-center justify-between gap-2 border-t border-[var(--border-subtle)] px-3 py-2">
         <span className="min-w-0 truncate text-[10px] text-[var(--text-secondary)]">
           {sendState === "sending"
-            ? `Đang gửi ${uploadedCount}/${attachments.length} tệp`
+            ? `${translateCurrentUiText("Đang gửi")} ${uploadedCount}/${attachments.length} ${translateCurrentUiText("tệp")}`
             : sendState === "failed"
               ? failedCount > 0
-                ? `Gửi thất bại · ${failedCount} tệp lỗi (nhấn Xem tệp để thử lại)`
-                : `Gửi thất bại · đã tải ${uploadedCount}/${attachments.length} tệp`
+                ? `${translateCurrentUiText("Gửi thất bại")} · ${failedCount} ${translateCurrentUiText("tệp lỗi")}`
+                : `${translateCurrentUiText("Gửi thất bại")} · ${uploadedCount}/${attachments.length} ${translateCurrentUiText("tệp")}`
               : translateCurrentUiText("Thư mục đã gửi")}
         </span>
         <button
@@ -2097,7 +2101,7 @@ export function FolderAttachmentView({
           onClick={() => void downloadZip()}
           type="button"
         >
-          {isDownloadingZip ? translateCurrentUiText("Đang nén…") : "Tải ZIP"}
+          {isDownloadingZip ? translateCurrentUiText("Đang nén…") : translateCurrentUiText("Tải ZIP")}
         </button>
       </div>
       {downloadError ? <p className="px-3 pb-2 text-xs text-[var(--status-error)]" role="alert"><LocalizedText text={downloadError ?? ""} /></p> : null}
@@ -2253,6 +2257,7 @@ export function AttachmentLightbox({
   onHideForMe?: (attachment: ChatAttachment) => Promise<void>;
 }) {
   const { isClosing, closeWithAnimation } = useAnimatedClose(onClose);
+  useAppSettings();
   const gallery = useMemo(
     () =>
       attachments.filter(
@@ -2849,7 +2854,7 @@ export function AttachmentLightbox({
       <header className="z-10 flex shrink-0 flex-wrap items-center justify-between gap-2.5 pb-3 text-sm text-white">
         <div className="min-w-0 flex-1 truncate text-sm">
           <span className="font-medium">
-            {isEditing ? `Chỉnh sửa · ${current.file_name}` : current.file_name}
+            {isEditing ? `${translateCurrentUiText("Chỉnh sửa")} · ${current.file_name}` : current.file_name}
           </span>
           {!isEditing && gallery.length > 1 ? (
             <span className="ml-2 text-white/70">· {resolvedIndex + 1}/{gallery.length}</span>
@@ -2857,7 +2862,7 @@ export function AttachmentLightbox({
         </div>
 
         {isEditing ? (
-          <div className="flex shrink-0 items-center gap-1.5 rounded-full border border-white/15 bg-[#202020] p-1">
+          <div className="flex max-w-full flex-wrap items-center justify-end gap-1 rounded-2xl border border-white/15 bg-[#202020] p-1">
             <EditorIconButton disabled={!undoStack.length} icon="undo" label={translateCurrentUiText("Hoàn tác (Ctrl+Z)")} onClick={undo} />
             <EditorIconButton disabled={!redoStack.length} icon="redo" label={translateCurrentUiText("Làm lại (Ctrl+Shift+Z)")} onClick={redo} />
             <EditorIconButton icon="replay" label={translateCurrentUiText("Khôi phục ảnh gốc")} onClick={restoreImage} />
@@ -3179,7 +3184,7 @@ export function AttachmentLightbox({
               <EditorIconButton
                 active={tool === "draw"}
                 icon="draw"
-                label="Vẽ tự do"
+                label={translateCurrentUiText("Vẽ tự do")}
                 onClick={() => {
                   if (textDraft) commitTextDraft();
                   setTool("draw");

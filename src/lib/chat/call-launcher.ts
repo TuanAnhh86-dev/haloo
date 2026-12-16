@@ -64,7 +64,9 @@ export async function startHalooCall({
       "can_start_conversation_call",
       { target_conversation_id: conversationId },
     );
-    if (!canStartError && canStartCall === false) {
+    const isMissingRpc =
+      canStartError?.code === "42883" || canStartError?.code === "PGRST202";
+    if (!isMissingRpc && (canStartError || canStartCall !== true)) {
       return;
     }
   } catch {

@@ -14,6 +14,7 @@ import {
   type StoredAuthAccount,
 } from "@/lib/auth/account-vault";
 import { createClient } from "@/lib/supabase/client";
+import { unsubscribeBrowserPushSubscription } from "@/lib/push/push-client";
 import type { UserPresence } from "@/lib/chat/presence";
 import type { UserProfile } from "@/types/chat";
 import { LocalizedText } from "@/components/common/localized-text";
@@ -87,6 +88,10 @@ export function AccountMenu({
     try {
       const { data: current } = await client.auth.getSession();
       if (current.session) rememberAuthSession(current.session);
+      await Promise.race([
+        unsubscribeBrowserPushSubscription().catch(() => {}),
+        new Promise((resolve) => window.setTimeout(resolve, 1000)),
+      ]);
       const { error: switchError } = await client.auth.setSession({
         access_token: account.accessToken,
         refresh_token: account.refreshToken,
@@ -114,6 +119,10 @@ export function AccountMenu({
       if (client) {
         const { data } = await client.auth.getUser();
         const userId = data.user?.id;
+        await Promise.race([
+          unsubscribeBrowserPushSubscription().catch(() => {}),
+          new Promise((resolve) => window.setTimeout(resolve, 1000)),
+        ]);
         const { error: signOutError } = await client.auth.signOut({ scope: "local" });
         if (signOutError) throw signOutError;
         if (userId) forgetAuthAccount(userId);

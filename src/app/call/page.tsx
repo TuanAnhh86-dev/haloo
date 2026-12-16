@@ -52,6 +52,20 @@ function StandaloneCallContent() {
         return;
       }
 
+      if (role === "caller") {
+        const { data: canStartCall, error: canStartError } = await supabase.rpc(
+          "can_start_conversation_call",
+          { target_conversation_id: conversationId },
+        );
+        const isMissingRpc =
+          canStartError?.code === "42883" || canStartError?.code === "PGRST202";
+        if (!active) return;
+        if (!isMissingRpc && (canStartError || canStartCall !== true)) {
+          setLoadError("Không thể thực hiện cuộc gọi trong cuộc trò chuyện này.");
+          return;
+        }
+      }
+
       const [selfRes, membersRes] = await Promise.all([
         supabase
           .from("profiles")
@@ -244,6 +258,7 @@ function StandaloneCallContent() {
       localStream={webrtc.localStream}
       networkMetrics={webrtc.networkMetrics}
       networkQuality={webrtc.networkQuality}
+      onDismissMinimized={webrtc.endCall}
       onEndCall={webrtc.endCall}
       onSelectCamera={webrtc.selectCamera}
       onSelectMicrophone={webrtc.selectMicrophone}

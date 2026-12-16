@@ -230,6 +230,7 @@ function DirectCallRouteContent() {
       localStream={webrtc.localStream}
       networkMetrics={webrtc.networkMetrics}
       networkQuality={webrtc.networkQuality}
+      onDismissMinimized={webrtc.endCall}
       onEndCall={webrtc.endCall}
       onSelectCamera={webrtc.selectCamera}
       onSelectMicrophone={webrtc.selectMicrophone}

@@ -6,11 +6,13 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "rea
 import { useCallback } from "react";
 import type {
   CSSProperties,
+  DragEvent as ReactDragEvent,
   KeyboardEvent as ReactKeyboardEvent,
   PointerEvent as ReactPointerEvent,
 } from "react";
 import { useChatController, type IncomingMessageNotification } from "@/hooks/chat/use-chat-controller";
 import { FriendRequestsPanel } from "@/components/chat/friend-requests-panel";
+import { FloatingChatWindowFrame, SplitChatPane } from "@/components/chat/split-chat-pane";
 import { isConversationMuted, playMessageNotificationChime } from "@/lib/chat/mute-and-notification";
 import { createClient } from "@/lib/supabase/client";
 import { startHalooCall, type CallMedia } from "@/lib/chat/call-launcher";
@@ -150,6 +152,17 @@ type VoicePreviewDraft = {
   isPlaying: boolean;
 };
 
+type FloatingChatWindowState = {
+  windowId: string;
+  conversationId: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  minimized: boolean;
+  zIndex: number;
+};
+
 function BulkActionButton({
   icon,
   label,
@@ -201,6 +214,7 @@ function MessageTimelineMarker({ label }: { label: string }) {
   hasDraft,
   peerPresence,
   onOpen,
+  onPopOut,
 }: {
   conversation: Conversation;
   active: boolean;
@@ -215,80 +229,103 @@ function MessageTimelineMarker({ label }: { label: string }) {
   hasDraft: boolean;
   peerPresence: UserPresence | null;
   onOpen: (id: string) => void;
+  onPopOut?: (id: string) => void;
 }) {
   useAppSettings();
   return (
-    <button
-      aria-pressed={active}
-      className={`motion-card flex min-h-[72px] w-full items-center gap-3 rounded-lg px-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)] ${
-        active ? "bg-[var(--active-surface)]" : "hover:bg-[var(--surface-elevated)]"
-      }`}
-      onClick={() => onOpen(conversation.id)}
-      type="button"
-    >
-      <span className="relative shrink-0">
-        <ConversationAvatar
-          className="size-12 text-sm"
-          isGroup={conversation.kind === "group"}
-          memberCount={conversation.memberCount}
-          members={conversation.members}
-          profile={{ ...conversation.participant, display_name: displayName, avatar_url: avatarUrl }}
-        />
-        {isPresenceVisibleStatus(peerPresence) ? (
-          <span
-            aria-label={formatPresenceLabel(peerPresence)}
-            className={`absolute bottom-0 right-0 size-[14.4px] rounded-full border-2 border-[var(--surface-panel)] ${
-              peerPresence.status === "online"
-                ? "bg-[var(--presence-color)]"
-                : "bg-[var(--presence-away)]"
-            }`}
-            title={formatPresenceLabel(peerPresence)}
+    <div className="group/conv-row relative flex min-w-0 items-center">
+      <button
+        aria-pressed={active}
+        className={`motion-card flex min-h-[72px] w-full items-center gap-3 rounded-lg px-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)] ${
+          active ? "bg-[var(--active-surface)]" : "hover:bg-[var(--surface-elevated)]"
+        }`}
+        draggable={Boolean(onPopOut)}
+        onClick={() => onOpen(conversation.id)}
+        onDragStart={(event) => {
+          event.dataTransfer.setData("application/x-haloo-conversation", conversation.id);
+          event.dataTransfer.effectAllowed = "copyMove";
+        }}
+        type="button"
+      >
+        <span className="relative shrink-0">
+          <ConversationAvatar
+            className="size-12 text-sm"
+            isGroup={conversation.kind === "group"}
+            memberCount={conversation.memberCount}
+            members={conversation.members}
+            profile={{ ...conversation.participant, display_name: displayName, avatar_url: avatarUrl }}
           />
-        ) : null}
-      </span>
-      <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1">
-        <span className="block min-w-0 truncate text-[15px] font-semibold leading-5 text-[var(--foreground)]">
-          {displayName}
-        </span>
-        <time
-          className="justify-self-end whitespace-nowrap text-xs leading-5 text-[var(--text-secondary)]"
-          dateTime={conversation.lastMessageAt ?? undefined}
-        >
-          {formatConversationTime(conversation.lastMessageAt)}
-        </time>
-        <span className="flex min-w-0 items-center gap-2">
-          <span
-            className={`block min-w-0 flex-1 truncate text-sm leading-5 ${
-              hasUnreadMessage && !(isOwnLastMessage && unreadMessageCount <= 3)
-                ? "text-[var(--foreground)]"
-                : "text-[var(--text-secondary)]"
-            }`}
-          >
-            <OpenMojiText text={previewText} />
-          </span>
-          {hasDraft ? <span className="shrink-0 text-[11px] font-medium text-red-400"><LocalizedText text={"Chưa gửi"} /></span> : null}
-          {!hasDraft && statusTag ? (
-            <span className="shrink-0 rounded-full bg-[var(--surface-elevated)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
-              <LocalizedText text={statusTag} />
-            </span>
-          ) : null}
-        </span>
-        <span className="flex min-h-5 items-center justify-end gap-2">
-          {isMuted ? (
-            <span aria-label={translateCurrentUiText("Đã tắt thông báo")} className="grid size-4 place-items-center text-[var(--text-muted)]" role="img" title={translateCurrentUiText("Đã tắt thông báo")}>
-              <Icon className="size-3.5" name="bell-off" />
-            </span>
-          ) : null}
-          {hasUnreadMessage ? (
+          {isPresenceVisibleStatus(peerPresence) ? (
             <span
-              aria-label={`${unreadMessageCount} ${translateCurrentUiText("tin nhắn mới")}`}
-              className="size-2 rounded-full bg-blue-500"
-              title={`${unreadMessageCount} ${translateCurrentUiText("tin nhắn mới")}`}
+              aria-label={formatPresenceLabel(peerPresence)}
+              className={`absolute bottom-0 right-0 size-[14.4px] rounded-full border-2 border-[var(--surface-panel)] ${
+                peerPresence.status === "online"
+                  ? "bg-[var(--presence-color)]"
+                  : "bg-[var(--presence-away)]"
+              }`}
+              title={formatPresenceLabel(peerPresence)}
             />
           ) : null}
         </span>
-      </span>
-    </button>
+        <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1">
+          <span className="block min-w-0 truncate text-[15px] font-semibold leading-5 text-[var(--foreground)]">
+            {displayName}
+          </span>
+          <time
+            className="justify-self-end whitespace-nowrap text-xs leading-5 text-[var(--text-secondary)]"
+            dateTime={conversation.lastMessageAt ?? undefined}
+          >
+            {formatConversationTime(conversation.lastMessageAt)}
+          </time>
+          <span className="flex min-w-0 items-center gap-2">
+            <span
+              className={`block min-w-0 flex-1 truncate text-sm leading-5 ${
+                hasUnreadMessage && !(isOwnLastMessage && unreadMessageCount <= 3)
+                  ? "text-[var(--foreground)]"
+                  : "text-[var(--text-secondary)]"
+              }`}
+            >
+              <OpenMojiText text={previewText} />
+            </span>
+            {hasDraft ? <span className="shrink-0 text-[11px] font-medium text-red-400"><LocalizedText text={"Chưa gửi"} /></span> : null}
+            {!hasDraft && statusTag ? (
+              <span className="shrink-0 rounded-full bg-[var(--surface-elevated)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
+                <LocalizedText text={statusTag} />
+              </span>
+            ) : null}
+          </span>
+          <span className="flex min-h-5 items-center justify-end gap-2">
+            {isMuted ? (
+              <span aria-label={translateCurrentUiText("Đã tắt thông báo")} className="grid size-4 place-items-center text-[var(--text-muted)]" role="img" title={translateCurrentUiText("Đã tắt thông báo")}>
+                <Icon className="size-3.5" name="bell-off" />
+              </span>
+            ) : null}
+            {hasUnreadMessage ? (
+              <span
+                aria-label={`${unreadMessageCount} ${translateCurrentUiText("tin nhắn mới")}`}
+                className="size-2 rounded-full bg-blue-500"
+                title={`${unreadMessageCount} ${translateCurrentUiText("tin nhắn mới")}`}
+              />
+            ) : null}
+          </span>
+        </span>
+      </button>
+      {onPopOut ? (
+        <button
+          aria-label={translateCurrentUiText("Tách thành cửa sổ nổi")}
+          className="absolute right-2 top-1/2 z-10 hidden size-7 -translate-y-1/2 place-items-center rounded-md border border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] opacity-0 shadow-sm transition-opacity hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] group-hover/conv-row:opacity-100 md:grid"
+          data-tooltip={translateCurrentUiText("Tách thành cửa sổ nổi")}
+          data-tooltip-pos="left"
+          onClick={(event) => {
+            event.stopPropagation();
+            onPopOut(conversation.id);
+          }}
+          type="button"
+        >
+          <Icon className="size-3.5" name="popout" />
+        </button>
+      ) : null}
+    </div>
   );
 }, (previous, next) => (
   previous.conversation === next.conversation &&
@@ -304,8 +341,81 @@ function MessageTimelineMarker({ label }: { label: string }) {
   previous.hasDraft === next.hasDraft &&
   previous.peerPresence?.status === next.peerPresence?.status &&
   previous.peerPresence?.lastSeen === next.peerPresence?.lastSeen &&
-  previous.onOpen === next.onOpen
+  previous.onOpen === next.onOpen &&
+  previous.onPopOut === next.onPopOut
 ));
+
+function EmptySplitSlotPane({
+  slotIndex,
+  allConversations,
+  isDropHighlight,
+  onSelectConversation,
+  onClosePane,
+  onDragOver,
+  onDragLeave,
+  onDrop,
+}: {
+  slotIndex: 1 | 2;
+  allConversations: Conversation[];
+  isDropHighlight: boolean;
+  onSelectConversation: (conversationId: string) => void;
+  onClosePane: () => void;
+  onDragOver: (event: ReactDragEvent<HTMLElement>) => void;
+  onDragLeave: (event: ReactDragEvent<HTMLElement>) => void;
+  onDrop: (event: ReactDragEvent<HTMLElement>) => void;
+}) {
+  useAppSettings();
+  return (
+    <section
+      className={`relative flex h-full min-h-0 min-w-0 flex-1 flex-col items-center justify-center rounded-xl border bg-[var(--surface-panel)] p-6 text-center transition-colors ${
+        isDropHighlight
+          ? "border-[var(--accent)] ring-2 ring-[var(--accent)]/40"
+          : "border-[var(--border-subtle)]"
+      }`}
+      onDragLeave={onDragLeave}
+      onDragOver={onDragOver}
+      onDrop={onDrop}
+    >
+      <div className="mb-3 grid size-11 place-items-center rounded-2xl bg-[var(--surface-elevated)] text-[var(--text-secondary)]">
+        <Icon className="size-5" name="chat" />
+      </div>
+      <p className="text-sm font-semibold text-[var(--foreground)]">
+        {`${translateCurrentUiText("Màn hình")} ${slotIndex + 1}`}
+      </p>
+      <p className="mt-1.5 max-w-[18rem] text-xs leading-5 text-[var(--text-secondary)]">
+        <LocalizedText text={"Chọn một đoạn chat hoặc kéo từ danh sách bên trái vào đây"} />
+      </p>
+      {allConversations.length > 0 ? (
+        <select
+          aria-label={translateCurrentUiText("Đổi cuộc trò chuyện")}
+          className="mt-4 h-9 max-w-[16rem] rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-input)] px-3 text-xs text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+          defaultValue=""
+          onChange={(event) => {
+            if (event.target.value) {
+              onSelectConversation(event.target.value);
+            }
+          }}
+        >
+          <option value="">{translateCurrentUiText("Đổi cuộc trò chuyện")}</option>
+          {allConversations.map((conv) => (
+            <option key={conv.id} value={conv.id}>
+              {conv.kind === "group"
+                ? conv.title ?? conv.participant.display_name
+                : conv.preferences?.nickname || conv.participant.display_name}
+            </option>
+          ))}
+        </select>
+      ) : null}
+      <button
+        className="mt-3 rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+        onClick={onClosePane}
+        type="button"
+      >
+        <LocalizedText text={"Đóng màn hình"} />
+      </button>
+    </section>
+  );
+}
 
 function VoiceRecordingWaveform({ stream }: { stream: MediaStream | null }) {
   const [levels, setLevels] = useState<number[]>(() => Array.from({ length: 26 }, () => 0.1));
@@ -412,6 +522,19 @@ export function ChatHome() {
   const [isLeaveDissolvedConfirmOpen, setIsLeaveDissolvedConfirmOpen] = useState(false);
   const [isLeavingDissolvedGroup, setIsLeavingDissolvedGroup] = useState(false);
   const [dissolvedLeaveError, setDissolvedLeaveError] = useState<string | null>(null);
+  const [layoutCount, setLayoutCount] = useState<1 | 2 | 3>(1);
+  const [splitSlots, setSplitSlots] = useState<[string | null, string | null]>([null, null]);
+  const [focusedSlotIndex, setFocusedSlotIndex] = useState<0 | 1 | 2>(0);
+  const [splitRatios, setSplitRatios] = useState<[number, number, number]>([1, 1, 1]);
+  const [dropTargetSlot, setDropTargetSlot] = useState<0 | 1 | 2 | null>(null);
+  const [isResizingSplitPane, setIsResizingSplitPane] = useState(false);
+  const [floatingWindows, setFloatingWindows] = useState<FloatingChatWindowState[]>([]);
+  const splitContainerRef = useRef<HTMLDivElement>(null);
+  const pane0Ref = useRef<HTMLDivElement>(null);
+  const pane1Ref = useRef<HTMLDivElement>(null);
+  const pane2Ref = useRef<HTMLDivElement>(null);
+  const nextFloatingZRef = useRef(10);
+  const splitResizeCleanupRef = useRef<(() => void) | null>(null);
   const pendingSearchTargetRef = useRef<{
     conversationId: string;
     messageId: string;
@@ -610,7 +733,7 @@ export function ChatHome() {
     selectedForwardMessages, selectMessageForForward, startForwardSelectedMessages,
     setShowJumpToLatest, setLightboxAttachment,
     setIsEmojiPickerOpen, setSearch, setConversationError, setSearchResults,
-    setSearchError,     setIsSearching, setDraft, draftsByConversation, openConversation,
+    setSearchError,     setIsSearching, setDraft, draftsByConversation, openConversation, closeActiveConversation,
     retryConversationLoad, retryMessageLoad, loadOlderMessages, copyMessage, enqueueMessage, retryAttachmentUpload, retryStagedAttachment,
     openDirectConversation, queueSelectedFiles, sendFilesDirectly, removeSelectedFile, removeSelectedFolder, handleSend,
     setReplyTarget, setForwardTarget, reactToMessage, addReactionToMessage, updateQuickReactionEmojis, resetQuickReactionEmojis,
@@ -620,7 +743,7 @@ export function ChatHome() {
     clearSelectedMessages, copySelectedMessages, saveMessageAttachments,
     saveSelectedFolders, recallSelectedMessages, deleteSelectedMessages,
     deleteGroup, leaveGroup,
-    activeBlockStatus, setConversationMute, clearConversation, blockUser, unblockUser,
+    blockedUsers, activeBlockStatus, setConversationMute, clearConversation, blockUser, unblockUser,
     friendships, friendProfilesById, isLoadingFriendships,
     activeFriendRelationship, sendFriendRequest, respondFriendRequest, cancelFriendRequest,
     unfriendUser, acceptRequestConversation, setConversationArchive, markNotificationsReadByKind,
@@ -1093,6 +1216,275 @@ export function ChatHome() {
     return chatConversations;
   }, [activeNavView, archivedConversations, chatConversations, requestConversations]);
 
+  const conversationsById = useMemo(() => {
+    const map = new Map<string, Conversation>();
+    for (const conv of conversations) {
+      map.set(conv.id, conv);
+    }
+    return map;
+  }, [conversations]);
+
+  const isActiveInRequestsBucket = useMemo(
+    () => Boolean(activeId && requestConversations.some((c) => c.id === activeId)),
+    [activeId, requestConversations],
+  );
+  const isActiveInArchivedBucket = useMemo(
+    () => Boolean(activeId && archivedConversations.some((c) => c.id === activeId)),
+    [activeId, archivedConversations],
+  );
+
+  const isDesktopFeatureIsolated = useMemo(() => {
+    if (layoutCount !== 1) return false;
+    if (activeNavView === "friends") return true;
+    if (activeNavView === "requests") return !isActiveInRequestsBucket;
+    if (activeNavView === "archived") return !isActiveInArchivedBucket;
+    return false;
+  }, [activeNavView, isActiveInArchivedBucket, isActiveInRequestsBucket, layoutCount]);
+
+  const resolvedSplitSlot1Conv = useMemo(
+    () => (splitSlots[0] ? conversationsById.get(splitSlots[0]) ?? null : null),
+    [conversationsById, splitSlots],
+  );
+  const resolvedSplitSlot2Conv = useMemo(
+    () => (splitSlots[1] ? conversationsById.get(splitSlots[1]) ?? null : null),
+    [conversationsById, splitSlots],
+  );
+
+  useEffect(() => () => {
+    splitResizeCleanupRef.current?.();
+  }, []);
+
+  const openFloatingWindow = useCallback((conversationId: string) => {
+    nextFloatingZRef.current += 1;
+    const zIndex = nextFloatingZRef.current;
+    setFloatingWindows((current) => {
+      const existing = current.find((item) => item.conversationId === conversationId);
+      if (existing) {
+        return current.map((item) =>
+          item.windowId === existing.windowId
+            ? { ...item, minimized: false, zIndex }
+            : item,
+        );
+      }
+      const offset = (current.length % 5) * 28;
+      const scale =
+        typeof window !== "undefined" && chatRootRef.current
+          ? Number.parseFloat(window.getComputedStyle(chatRootRef.current).zoom) || 1
+          : 1;
+      const maxX =
+        typeof window !== "undefined" ? Math.max(88, Math.floor(window.innerWidth / scale) - 420) : 520;
+      const maxY =
+        typeof window !== "undefined" ? Math.max(72, Math.floor(window.innerHeight / scale) - 560) : 200;
+      const nextWindow: FloatingChatWindowState = {
+        windowId: `win-${conversationId}-${Date.now()}`,
+        conversationId,
+        x: Math.min(maxX, 110 + offset),
+        y: Math.min(maxY, 82 + offset),
+        width: 380,
+        height: 520,
+        minimized: false,
+        zIndex,
+      };
+      return [...current.slice(-5), nextWindow];
+    });
+  }, []);
+
+  const bringFloatingWindowToFront = useCallback((windowId: string) => {
+    nextFloatingZRef.current += 1;
+    const zIndex = nextFloatingZRef.current;
+    setFloatingWindows((current) =>
+      current.map((item) => (item.windowId === windowId ? { ...item, zIndex } : item)),
+    );
+  }, []);
+
+  const handleChangeSplitLayout = useCallback(
+    (nextCount: 1 | 2 | 3) => {
+      setLayoutCount(nextCount);
+      if (nextCount === 1) {
+        setFocusedSlotIndex(0);
+        return;
+      }
+      setIsConversationDetailsOpen(false);
+      const pool = visibleSidebarConversations.length > 0 ? visibleSidebarConversations : chatConversations;
+      setSplitSlots((current) => {
+        const picked = new Set<string>();
+        if (activeId) picked.add(activeId);
+        let slot1 = current[0] && conversationsById.has(current[0]) ? current[0] : null;
+        if (!slot1) {
+          slot1 = pool.find((item) => !picked.has(item.id))?.id ?? null;
+        }
+        if (slot1) picked.add(slot1);
+        let slot2 = current[1] && conversationsById.has(current[1]) ? current[1] : null;
+        if (nextCount === 3 && !slot2) {
+          slot2 = pool.find((item) => !picked.has(item.id))?.id ?? null;
+        }
+        return [slot1, slot2];
+      });
+    },
+    [activeId, chatConversations, conversationsById, visibleSidebarConversations],
+  );
+
+  const handleSidebarOpenConversation = useCallback(
+    (conversationId: string) => {
+      const isMobile = typeof window !== "undefined" && window.innerWidth < 768;
+      if (!isMobile && layoutCount > 1 && focusedSlotIndex > 0) {
+        const targetIndex = (focusedSlotIndex - 1) as 0 | 1;
+        setSplitSlots((current) => {
+          const next: [string | null, string | null] = [current[0], current[1]];
+          next[targetIndex] = conversationId;
+          return next;
+        });
+        return;
+      }
+      openConversation(conversationId);
+    },
+    [focusedSlotIndex, layoutCount, openConversation],
+  );
+
+  const dockFloatingWindowToSplit = useCallback(
+    (windowId: string, conversationId: string) => {
+      setFloatingWindows((current) => current.filter((item) => item.windowId !== windowId));
+      setIsConversationDetailsOpen(false);
+      setLayoutCount((prev) => (prev === 1 ? 2 : prev));
+      setSplitSlots((current) => {
+        if (!current[0]) return [conversationId, current[1]];
+        if (current[0] === conversationId) return current;
+        return [conversationId, current[1]];
+      });
+      setFocusedSlotIndex(1);
+    },
+    [],
+  );
+
+  const focusFloatingWindowInMain = useCallback(
+    (windowId: string, conversationId: string) => {
+      setFloatingWindows((current) => current.filter((item) => item.windowId !== windowId));
+      if (activeNavView === "friends") setActiveNavView("chats");
+      openConversation(conversationId);
+      setFocusedSlotIndex(0);
+    },
+    [activeNavView, openConversation],
+  );
+
+  const handlePaneDrop = useCallback(
+    (targetSlot: 0 | 1 | 2, event: ReactDragEvent<HTMLElement>) => {
+      const sourceSlotRaw = event.dataTransfer.getData("application/x-haloo-pane-slot");
+      const draggedConvId = event.dataTransfer.getData("application/x-haloo-conversation");
+      if (!sourceSlotRaw && !draggedConvId) return;
+      event.preventDefault();
+      setDropTargetSlot(null);
+
+      if (sourceSlotRaw === "0" || sourceSlotRaw === "1" || sourceSlotRaw === "2") {
+        const sourceSlot = Number(sourceSlotRaw) as 0 | 1 | 2;
+        if (sourceSlot === targetSlot) return;
+        const slot0 = activeId;
+        const slot1 = splitSlots[0];
+        const slot2 = splitSlots[1];
+        const vals: [string | null, string | null, string | null] = [slot0, slot1, slot2];
+        const temp = vals[sourceSlot];
+        vals[sourceSlot] = vals[targetSlot];
+        vals[targetSlot] = temp;
+        if (vals[0]) {
+          if (vals[0] !== activeId) openConversation(vals[0]);
+        } else if (activeId) {
+          closeActiveConversation();
+        }
+        setSplitSlots([vals[1], vals[2]]);
+        setFocusedSlotIndex(targetSlot);
+        return;
+      }
+
+      if (draggedConvId) {
+        if (targetSlot === 0) {
+          if (activeNavView === "friends") setActiveNavView("chats");
+          openConversation(draggedConvId);
+        } else {
+          const idx = (targetSlot - 1) as 0 | 1;
+          setSplitSlots((current) => {
+            const next: [string | null, string | null] = [current[0], current[1]];
+            next[idx] = draggedConvId;
+            return next;
+          });
+        }
+        setFocusedSlotIndex(targetSlot);
+      }
+    },
+    [activeId, activeNavView, closeActiveConversation, openConversation, splitSlots],
+  );
+
+  const handleSplitDividerPointerDown = useCallback(
+    (dividerIndex: 0 | 1, event: ReactPointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0) return;
+      const leftEl = dividerIndex === 0 ? pane0Ref.current : pane1Ref.current;
+      const rightEl = dividerIndex === 0 ? pane1Ref.current : pane2Ref.current;
+      if (!leftEl || !rightEl) return;
+
+      event.preventDefault();
+      splitResizeCleanupRef.current?.();
+
+      const startClientX = event.clientX;
+      const startLeftPx = leftEl.getBoundingClientRect().width;
+      const startRightPx = rightEl.getBoundingClientRect().width;
+      const totalPairPx = startLeftPx + startRightPx;
+      if (totalPairPx <= 0) return;
+
+      const leftWeightStart = splitRatios[dividerIndex];
+      const rightWeightStart = splitRatios[dividerIndex + 1];
+      const totalWeight = leftWeightStart + rightWeightStart;
+      const minPanePx = 250;
+      const pointerId = event.pointerId;
+      let latestLeftWeight = leftWeightStart;
+      let latestRightWeight = rightWeightStart;
+      let rafId = 0;
+
+      setIsResizingSplitPane(true);
+
+      const onPointerMove = (moveEvent: PointerEvent) => {
+        if (moveEvent.pointerId !== pointerId) return;
+        const delta = moveEvent.clientX - startClientX;
+        const clampedLeft = Math.max(minPanePx, Math.min(totalPairPx - minPanePx, startLeftPx + delta));
+        const clampedRight = Math.max(minPanePx, totalPairPx - clampedLeft);
+        latestLeftWeight = (clampedLeft / totalPairPx) * totalWeight;
+        latestRightWeight = (clampedRight / totalPairPx) * totalWeight;
+        if (rafId) return;
+        rafId = window.requestAnimationFrame(() => {
+          rafId = 0;
+          leftEl.style.flex = `${latestLeftWeight.toFixed(4)} 1 0%`;
+          rightEl.style.flex = `${latestRightWeight.toFixed(4)} 1 0%`;
+        });
+      };
+
+      const finish = (upEvent: PointerEvent) => {
+        if (upEvent.pointerId !== pointerId) return;
+        cleanup();
+        setSplitRatios((current) => {
+          const next: [number, number, number] = [current[0], current[1], current[2]];
+          next[dividerIndex] = Number(latestLeftWeight.toFixed(4));
+          next[dividerIndex + 1] = Number(latestRightWeight.toFixed(4));
+          return next;
+        });
+      };
+
+      const cleanup = () => {
+        if (rafId) {
+          window.cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+        window.removeEventListener("pointermove", onPointerMove);
+        window.removeEventListener("pointerup", finish);
+        window.removeEventListener("pointercancel", finish);
+        setIsResizingSplitPane(false);
+        splitResizeCleanupRef.current = null;
+      };
+
+      splitResizeCleanupRef.current = cleanup;
+      window.addEventListener("pointermove", onPointerMove);
+      window.addEventListener("pointerup", finish);
+      window.addEventListener("pointercancel", finish);
+    },
+    [splitRatios],
+  );
+
   const isDirectConversation = activeConversationView?.kind === "direct";
   const activePeerIsFriend = activeFriendRelationship.state === "friends";
   const isActiveConversationRequest = Boolean(
@@ -1445,7 +1837,8 @@ export function ChatHome() {
             }
             isOwnLastMessage={isOwnLastMessage}
             key={conversation.id}
-            onOpen={stableUiActions.openConversation}
+            onOpen={handleSidebarOpenConversation}
+            onPopOut={openFloatingWindow}
             peerPresence={peerPresence}
             previewText={previewText}
             statusTag={isOutgoingWaitingRequest ? "Đang chờ phản hồi" : null}
@@ -1460,10 +1853,11 @@ export function ChatHome() {
       conversationOverrides,
       currentUserId,
       draftsByConversation,
+      handleSidebarOpenConversation,
       muteExpiryNow,
+      openFloatingWindow,
       presenceByUserId,
       presenceSynced,
-      stableUiActions,
       visibleSidebarConversations,
     ],
   );
@@ -2790,6 +3184,7 @@ export function ChatHome() {
               }`}
               onClick={() => {
                 setActiveNavView("friends");
+                setLayoutCount(1);
                 setIsSidebarCollapsed(false);
                 void markNotificationsReadByKind(["friend_request", "friend_accepted"]);
               }}
@@ -2838,16 +3233,18 @@ export function ChatHome() {
               >
                 <Icon className="size-[18px]" name="sidebar" />
               </button>
-              <button
-                aria-label={translateCurrentUiText("Tạo nhóm chat mới")}
-                className="relative grid size-9 place-items-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-                data-tooltip={translateCurrentUiText("Tạo nhóm mới")}
-                data-tooltip-pos="bottom"
-                onClick={() => setIsCreateGroupOpen(true)}
-                type="button"
-              >
-                <Icon className="size-[18px]" name="users" />
-              </button>
+              {activeNavView === "chats" ? (
+                <button
+                  aria-label={translateCurrentUiText("Tạo nhóm chat mới")}
+                  className="relative grid size-9 place-items-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                  data-tooltip={translateCurrentUiText("Tạo nhóm mới")}
+                  data-tooltip-pos="bottom"
+                  onClick={() => setIsCreateGroupOpen(true)}
+                  type="button"
+                >
+                  <Icon className="size-[18px]" name="users" />
+                </button>
+              ) : null}
             </div>
           </header>
 
@@ -2905,6 +3302,7 @@ export function ChatHome() {
                   onClick={() => {
                     setActiveNavView(tabItem.id);
                     if (tabItem.id === "friends") {
+                      setLayoutCount(1);
                       void markNotificationsReadByKind(["friend_request", "friend_accepted"]);
                     } else if (tabItem.id === "requests") {
                       void markNotificationsReadByKind(["message_request"]);
@@ -2928,12 +3326,18 @@ export function ChatHome() {
           </div>
 
           <div aria-busy={isLoadingConversations} className="chat-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-3 sm:px-2.5">
-            {normalizedSearch ? (
+            {normalizedSearch && activeNavView !== "friends" ? (
               <ConversationSearch
-                contacts={searchResults}
+                contacts={activeNavView === "chats" ? searchResults : []}
                 contactsError={searchError}
                 contactsLoading={isSearching}
-                conversations={conversations}
+                conversations={
+                  activeNavView === "requests"
+                    ? requestConversations
+                    : activeNavView === "archived"
+                      ? archivedConversations
+                      : conversations
+                }
                 currentProfile={currentProfile}
                 currentUserId={currentUserId}
                 friendships={friendships}
@@ -2961,6 +3365,20 @@ export function ChatHome() {
                   openConversation(conversationId);
                 }}
                 onOpenMessage={(conversationId, messageId) => {
+                  const targetConv = conversationsById.get(conversationId);
+                  if (targetConv?.archivedAt) {
+                    setActiveNavView("archived");
+                  } else if (
+                    targetConv?.kind === "direct" &&
+                    targetConv.inbox_status === "request" &&
+                    targetConv.request_initiator_id &&
+                    targetConv.request_initiator_id !== currentUserId &&
+                    !acceptedFriendIds.has(targetConv.participant.id)
+                  ) {
+                    setActiveNavView("requests");
+                  } else {
+                    setActiveNavView("chats");
+                  }
                   if (activeId === conversationId && !isLoadingMessages) {
                     setIsThreadOpen(true);
                     void navigateToMessage(messageId);
@@ -2976,20 +3394,85 @@ export function ChatHome() {
                 query={normalizedSearch}
               />
             ) : activeNavView === "friends" ? (
-              <FriendRequestsPanel
-                currentUserId={currentUserId}
-                friendships={friendships}
-                isLoading={isLoadingFriendships}
-                onCancelFriendRequest={cancelFriendRequest}
-                onOpenChat={(profile) => {
-                  setActiveNavView("chats");
-                  void openDirectConversation(profile);
-                }}
-                onRespondFriendRequest={respondFriendRequest}
-                onUnfriendUser={unfriendUser}
-                openingUserId={openingUserId}
-                profilesById={friendProfilesById}
-              />
+              <>
+                <div className="md:hidden">
+                  {normalizedSearch ? (
+                    <ConversationSearch
+                      contacts={searchResults}
+                      contactsError={searchError}
+                      contactsLoading={isSearching}
+                      conversations={[]}
+                      currentProfile={currentProfile}
+                      currentUserId={currentUserId}
+                      friendships={friendships}
+                      isUserLoading={isLoadingProfile}
+                      onCancelFriendRequest={cancelFriendRequest}
+                      onOpenContact={(profile) => {
+                        setActiveNavView("chats");
+                        void openDirectConversation(profile);
+                      }}
+                      onOpenConversation={(conversationId) => {
+                        setActiveNavView("chats");
+                        openConversation(conversationId);
+                      }}
+                      onOpenMessage={(conversationId, messageId) => {
+                        setActiveNavView("chats");
+                        pendingSearchTargetRef.current = { conversationId, messageId };
+                        openConversation(conversationId);
+                        shouldScrollToLatestRef.current = false;
+                      }}
+                      onRespondFriendRequest={respondFriendRequest}
+                      onSendFriendRequest={sendFriendRequest}
+                      openingUserId={openingUserId}
+                      query={normalizedSearch}
+                    />
+                  ) : (
+                    <FriendRequestsPanel
+                      currentUserId={currentUserId}
+                      friendships={friendships}
+                      isLoading={isLoadingFriendships}
+                      onCancelFriendRequest={cancelFriendRequest}
+                      onOpenChat={(profile) => {
+                        setActiveNavView("chats");
+                        void openDirectConversation(profile);
+                      }}
+                      onRespondFriendRequest={respondFriendRequest}
+                      onUnfriendUser={unfriendUser}
+                      openingUserId={openingUserId}
+                      profilesById={friendProfilesById}
+                    />
+                  )}
+                </div>
+                <div className="hidden flex-col gap-3 p-3 md:flex">
+                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)]/65 p-4">
+                    <div className="flex items-center gap-2.5 text-sm font-semibold text-[var(--foreground)]">
+                      <Icon className="size-4 text-[var(--accent)]" name="users" />
+                      <span><LocalizedText text={"Bạn bè & Lời mời kết bạn"} /></span>
+                    </div>
+                    <p className="mt-2 text-xs leading-5 text-[var(--text-secondary)]">
+                      <LocalizedText text={"Quản lý lời mời, tìm kiếm và danh sách bạn bè đang mở ở khung chính bên phải."} />
+                    </p>
+                    <div className="mt-3 grid grid-cols-2 gap-2 text-center">
+                      <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 py-2">
+                        <p className="text-base font-bold tabular-nums text-[var(--foreground)]">
+                          {incomingFriendRequestCount}
+                        </p>
+                        <p className="text-[11px] text-[var(--text-secondary)]">
+                          <LocalizedText text={"Lời mời đã nhận"} />
+                        </p>
+                      </div>
+                      <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 py-2">
+                        <p className="text-base font-bold tabular-nums text-[var(--foreground)]">
+                          {acceptedFriendIds.size}
+                        </p>
+                        <p className="text-[11px] text-[var(--text-secondary)]">
+                          <LocalizedText text={"Bạn bè"} />
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </>
             ) : (
               <>
                 <div className="mb-2 flex items-center justify-between px-3 pt-3">
@@ -3078,9 +3561,186 @@ export function ChatHome() {
           />
         </section>
 
-        <section
-          data-conversation-theme={activePreferences.theme}
-          className={`motion-mobile-panel ${isThreadOpen ? "motion-mobile-panel-visible" : "motion-mobile-panel-hidden"} relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--chat-canvas)]`}
+        <div
+          className={`motion-mobile-panel ${isThreadOpen ? "motion-mobile-panel-visible" : "motion-mobile-panel-hidden"} flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--chat-canvas)] ${isResizingSplitPane ? "select-none" : ""}`}
+        >
+          <div className="hidden h-9 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)]/95 px-3 text-xs md:flex">
+            <div className="flex min-w-0 items-center gap-2 text-[var(--text-secondary)]">
+              <span className="truncate font-semibold text-[var(--foreground)]">
+                <LocalizedText
+                  text={
+                    layoutCount === 2
+                      ? "2 màn hình"
+                      : layoutCount === 3
+                        ? "3 màn hình"
+                        : activeNavView === "friends"
+                          ? "Bạn bè & Lời mời kết bạn"
+                          : activeNavView === "requests"
+                            ? "Tin nhắn chờ"
+                            : activeNavView === "archived"
+                              ? "Lưu trữ"
+                              : "Đoạn chat"
+                  }
+                />
+              </span>
+              {layoutCount > 1 ? (
+                <span className="hidden truncate text-[11px] text-[var(--text-muted)] lg:inline">
+                  <LocalizedText text={"Kéo đoạn chat để chia hoặc thả vào màn hình"} />
+                </span>
+              ) : null}
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <div
+                aria-label={translateCurrentUiText("Chọn số màn hình")}
+                className="flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)]/70 p-0.5"
+                role="group"
+              >
+                {([
+                  { count: 1 as const, label: "1 màn hình", icon: "chat" as const },
+                  { count: 2 as const, label: "2 màn hình", icon: "columns-2" as const },
+                  { count: 3 as const, label: "3 màn hình", icon: "columns-3" as const },
+                ]).map((option) => (
+                  <button
+                    aria-label={translateCurrentUiText(option.label)}
+                    aria-pressed={layoutCount === option.count}
+                    className={`inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
+                      layoutCount === option.count
+                        ? "bg-[var(--active-surface)] text-[var(--foreground)] shadow-sm"
+                        : "text-[var(--text-secondary)] hover:text-[var(--foreground)]"
+                    }`}
+                    key={option.count}
+                    onClick={() => handleChangeSplitLayout(option.count)}
+                    title={translateCurrentUiText(option.label)}
+                    type="button"
+                  >
+                    <Icon className="size-3.5" name={option.icon} />
+                    <span>{option.count}</span>
+                  </button>
+                ))}
+              </div>
+              <button
+                aria-label={translateCurrentUiText("Cửa sổ nổi")}
+                className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-45"
+                disabled={!activeId && conversations.length === 0}
+                onClick={() => {
+                  const targetConvId =
+                    activeId ??
+                    visibleSidebarConversations[0]?.id ??
+                    chatConversations[0]?.id ??
+                    conversations[0]?.id;
+                  if (targetConvId) {
+                    openFloatingWindow(targetConvId);
+                  }
+                }}
+                title={translateCurrentUiText("Tách thành cửa sổ nổi")}
+                type="button"
+              >
+                <Icon className="size-3.5" name="popout" />
+                <span><LocalizedText text={"Cửa sổ nổi"} /></span>
+              </button>
+            </div>
+          </div>
+
+          <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+            <div
+              ref={splitContainerRef}
+              className={`flex min-h-0 min-w-0 flex-1 overflow-hidden ${layoutCount > 1 ? "md:bg-[var(--background)] md:p-2" : ""}`}
+            >
+              <div
+                ref={pane0Ref}
+                className={`relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${
+                  layoutCount > 1
+                    ? `md:min-w-[250px] md:rounded-xl md:border ${
+                        dropTargetSlot === 0
+                          ? "md:border-[var(--accent)] md:ring-2 md:ring-[var(--accent)]/40"
+                          : focusedSlotIndex === 0
+                            ? "md:border-[var(--accent)]/60"
+                            : "md:border-[var(--border-subtle)]"
+                      }`
+                    : ""
+                }`}
+                onDragLeave={() => setDropTargetSlot((prev) => (prev === 0 ? null : prev))}
+                onDragOver={(event) => {
+                  if (
+                    event.dataTransfer?.types?.includes("application/x-haloo-conversation") ||
+                    event.dataTransfer?.types?.includes("application/x-haloo-pane-slot")
+                  ) {
+                    event.preventDefault();
+                    setDropTargetSlot(0);
+                  }
+                }}
+                onDrop={(event) => handlePaneDrop(0, event)}
+                onPointerDown={() => {
+                  if (layoutCount > 1) setFocusedSlotIndex(0);
+                }}
+                style={layoutCount > 1 ? { flex: `${splitRatios[0]} 1 0%` } : undefined}
+              >
+                {layoutCount === 1 && activeNavView === "friends" ? (
+                  <div className="hidden min-h-0 flex-1 overflow-hidden md:flex">
+                    <FriendRequestsPanel
+                      currentUserId={currentUserId}
+                      friendships={friendships}
+                      isLoading={isLoadingFriendships}
+                      isSearching={isSearching}
+                      onCancelFriendRequest={cancelFriendRequest}
+                      onOpenChat={(profile) => {
+                        setActiveNavView("chats");
+                        void openDirectConversation(profile);
+                      }}
+                      onRespondFriendRequest={respondFriendRequest}
+                      onSearchQueryChange={(value) => {
+                        setSearch(value);
+                        setConversationError(null);
+                        if (Array.from(value.trim()).length < 2) {
+                          setSearchResults([]);
+                          setSearchError(null);
+                          setIsSearching(false);
+                        }
+                      }}
+                      onSendFriendRequest={sendFriendRequest}
+                      onUnfriendUser={unfriendUser}
+                      openingUserId={openingUserId}
+                      profilesById={friendProfilesById}
+                      searchError={searchError}
+                      searchQuery={search}
+                      searchResults={searchResults}
+                      variant="workspace"
+                    />
+                  </div>
+                ) : null}
+                {layoutCount === 1 &&
+                ((activeNavView === "requests" && !isActiveInRequestsBucket) ||
+                  (activeNavView === "archived" && !isActiveInArchivedBucket)) ? (
+                  <div className="hidden min-h-0 flex-1 flex-col items-center justify-center bg-[var(--chat-canvas)] p-8 text-center md:flex">
+                    <div className="mb-3 grid size-14 place-items-center rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)]">
+                      <Icon className="size-7" name={activeNavView === "requests" ? "inbox" : "archive"} />
+                    </div>
+                    <h2 className="text-base font-semibold text-[var(--foreground)]">
+                      <LocalizedText text={activeNavView === "requests" ? "Tin nhắn chờ" : "Lưu trữ"} />
+                    </h2>
+                    <p className="mt-1.5 max-w-sm text-xs leading-5 text-[var(--text-secondary)]">
+                      <LocalizedText
+                        text={
+                          activeNavView === "requests"
+                            ? "Chọn một tin nhắn chờ bên trái để xem nội dung. Trạng thái Đã xem được ẩn cho tới khi bạn trả lời hoặc chấp nhận."
+                            : "Chọn một đoạn chat đã lưu trữ bên trái để xem lại. Thông báo luôn được tắt tự động."
+                        }
+                      />
+                    </p>
+                    {activeConversationView ? (
+                      <button
+                        className="mt-4 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3.5 py-2 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                        onClick={() => setActiveNavView("chats")}
+                        type="button"
+                      >
+                        <LocalizedText text={"Quay lại cuộc trò chuyện đang mở"} />
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+                <section
+                  data-conversation-theme={activePreferences.theme}
+                  className={`${isDesktopFeatureIsolated ? "flex md:hidden" : "flex"} relative min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--chat-canvas)]`}
           onDragEnter={(event) => {
             if (!activeConversation || activeConversation.dissolved_at || activeBlockStatus !== "none") return;
             if (event.dataTransfer?.types?.includes("Files")) {
@@ -3133,6 +3793,23 @@ export function ChatHome() {
               >
                 <Icon className="size-5" name="back" />
               </button>
+              {layoutCount > 1 && activeConversationView ? (
+                <button
+                  aria-label={translateCurrentUiText("Kéo để đổi vị trí màn hình")}
+                  className="hidden size-7 shrink-0 cursor-grab place-items-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] active:cursor-grabbing md:grid"
+                  data-tooltip={translateCurrentUiText("Kéo để đổi vị trí màn hình")}
+                  data-tooltip-pos="bottom"
+                  draggable
+                  onDragStart={(event) => {
+                    event.dataTransfer.setData("application/x-haloo-pane-slot", "0");
+                    event.dataTransfer.setData("application/x-haloo-conversation", activeConversationView.id);
+                    event.dataTransfer.effectAllowed = "move";
+                  }}
+                  type="button"
+                >
+                  <Icon className="size-4" name="grip" />
+                </button>
+              ) : null}
               {activeConversation ? (
                 <span className="relative shrink-0">
                   <ConversationAvatar
@@ -3240,18 +3917,46 @@ export function ChatHome() {
                 )
               ) : null}
               {activeConversationView ? (
-                <button
-                  aria-expanded={isConversationDetailsOpen}
-                  aria-label={translateCurrentUiText("Thông tin đoạn chat")}
-                  className="relative grid size-9 shrink-0 place-items-center rounded-full text-[var(--call-info)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] md:size-11"
-                  data-tooltip={translateCurrentUiText("Thông tin đoạn chat")}
-                  data-tooltip-pos="bottom"
-                  data-tooltip-align="right"
-                  onClick={() => setIsConversationDetailsOpen((open) => !open)}
-                  type="button"
-                >
-                  <Icon className="size-5 [stroke-width:1.9] md:size-6" name="info" />
-                </button>
+                <>
+                  <button
+                    aria-expanded={isConversationDetailsOpen}
+                    aria-label={translateCurrentUiText("Thông tin đoạn chat")}
+                    className="relative grid size-9 shrink-0 place-items-center rounded-full text-[var(--call-info)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] md:size-11"
+                    data-tooltip={translateCurrentUiText("Thông tin đoạn chat")}
+                    data-tooltip-pos="bottom"
+                    data-tooltip-align="right"
+                    onClick={() => setIsConversationDetailsOpen((open) => !open)}
+                    type="button"
+                  >
+                    <Icon className="size-5 [stroke-width:1.9] md:size-6" name="info" />
+                  </button>
+                  <button
+                    aria-label={translateCurrentUiText("Tách thành cửa sổ nổi")}
+                    className="relative hidden size-9 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] md:grid"
+                    data-tooltip={translateCurrentUiText("Tách thành cửa sổ nổi")}
+                    data-tooltip-pos="bottom"
+                    data-tooltip-align="right"
+                    onClick={() => openFloatingWindow(activeConversationView.id)}
+                    type="button"
+                  >
+                    <Icon className="size-[18px]" name="popout" />
+                  </button>
+                  <button
+                    aria-label={translateCurrentUiText("Đóng đoạn chat")}
+                    className="relative hidden size-9 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] md:grid"
+                    data-tooltip={translateCurrentUiText("Đóng đoạn chat")}
+                    data-tooltip-pos="bottom"
+                    data-tooltip-align="right"
+                    onClick={() => {
+                      closeActiveConversation();
+                      setIsConversationDetailsOpen(false);
+                      setIsThreadOpen(false);
+                    }}
+                    type="button"
+                  >
+                    <Icon className="size-[18px]" name="close" />
+                  </button>
+                </>
               ) : null}
             </div>
           </header>
@@ -4410,8 +5115,212 @@ export function ChatHome() {
               </div>
             </div>
           ) : null}
-        </section>
-        {isConversationDetailsOpen && activeConversationView && currentUserId ? (
+                </section>
+              </div>
+              {layoutCount >= 2 ? (
+                <>
+                  <div
+                    aria-label={translateCurrentUiText("Điều chỉnh độ rộng khung chia")}
+                    aria-orientation="vertical"
+                    className="hidden w-2 shrink-0 cursor-col-resize items-center justify-center md:flex group"
+                    onPointerDown={(event) => handleSplitDividerPointerDown(0, event)}
+                    role="separator"
+                    tabIndex={0}
+                  >
+                    <span className="h-12 w-1 rounded-full bg-[var(--border-subtle)] transition-colors group-hover:bg-[var(--accent)]" />
+                  </div>
+                  <div
+                    ref={pane1Ref}
+                    className="hidden min-h-0 min-w-[250px] flex-1 flex-col overflow-hidden md:flex"
+                    onPointerDown={() => setFocusedSlotIndex(1)}
+                    style={{ flex: `${splitRatios[1]} 1 0%` }}
+                  >
+                    {resolvedSplitSlot1Conv && currentUserId ? (
+                      <SplitChatPane
+                        allConversations={conversations}
+                        blockedUsers={blockedUsers}
+                        conversation={resolvedSplitSlot1Conv}
+                        currentProfile={currentProfile}
+                        currentUserId={currentUserId}
+                        friendships={friendships}
+                        isDropHighlight={dropTargetSlot === 1}
+                        isFocused={focusedSlotIndex === 1}
+                        language={appSettings.language}
+                        mode="split"
+                        onAcceptRequest={acceptRequestConversation}
+                        onBlockUser={blockUser}
+                        onChangeConversation={(convId) =>
+                          setSplitSlots((current) => [convId, current[1]])
+                        }
+                        onClose={() => {
+                          setSplitSlots((current) => [current[1], null]);
+                          setLayoutCount((prev) => (prev === 3 ? 2 : 1));
+                          setFocusedSlotIndex(0);
+                        }}
+                        onFocusInMain={() => {
+                          openConversation(resolvedSplitSlot1Conv.id);
+                          setFocusedSlotIndex(0);
+                        }}
+                        onFocusPane={() => setFocusedSlotIndex(1)}
+                        onOpenAttachment={setLightboxAttachment}
+                        onPaneDragLeave={() => setDropTargetSlot((prev) => (prev === 1 ? null : prev))}
+                        onPaneDragOver={(event) => {
+                          if (
+                            event.dataTransfer?.types?.includes("application/x-haloo-conversation") ||
+                            event.dataTransfer?.types?.includes("application/x-haloo-pane-slot")
+                          ) {
+                            event.preventDefault();
+                            setDropTargetSlot(1);
+                          }
+                        }}
+                        onPaneDragStart={(event) => {
+                          event.dataTransfer.setData("application/x-haloo-pane-slot", "1");
+                          event.dataTransfer.setData("application/x-haloo-conversation", resolvedSplitSlot1Conv.id);
+                          event.dataTransfer.effectAllowed = "move";
+                        }}
+                        onPaneDrop={(event) => handlePaneDrop(1, event)}
+                        onPopOut={() => openFloatingWindow(resolvedSplitSlot1Conv.id)}
+                        onRespondFriendRequest={respondFriendRequest}
+                        onSendFriendRequest={sendFriendRequest}
+                        onUnblockUser={unblockUser}
+                        paneKey={`split-1-${resolvedSplitSlot1Conv.id}`}
+                        presenceByUserId={presenceByUserId}
+                        presenceSynced={presenceSynced}
+                        sendOnEnter={appSettings.sendOnEnter}
+                        showReadReceipts={appSettings.showReadReceipts}
+                      />
+                    ) : (
+                      <EmptySplitSlotPane
+                        allConversations={conversations}
+                        isDropHighlight={dropTargetSlot === 1}
+                        onClosePane={() => {
+                          setSplitSlots((current) => [current[1], null]);
+                          setLayoutCount((prev) => (prev === 3 ? 2 : 1));
+                          setFocusedSlotIndex(0);
+                        }}
+                        onDragLeave={() => setDropTargetSlot((prev) => (prev === 1 ? null : prev))}
+                        onDragOver={(event) => {
+                          if (
+                            event.dataTransfer?.types?.includes("application/x-haloo-conversation") ||
+                            event.dataTransfer?.types?.includes("application/x-haloo-pane-slot")
+                          ) {
+                            event.preventDefault();
+                            setDropTargetSlot(1);
+                          }
+                        }}
+                        onDrop={(event) => handlePaneDrop(1, event)}
+                        onSelectConversation={(convId) =>
+                          setSplitSlots((current) => [convId, current[1]])
+                        }
+                        slotIndex={1}
+                      />
+                    )}
+                  </div>
+                </>
+              ) : null}
+              {layoutCount === 3 ? (
+                <>
+                  <div
+                    aria-label={translateCurrentUiText("Điều chỉnh độ rộng khung chia")}
+                    aria-orientation="vertical"
+                    className="hidden w-2 shrink-0 cursor-col-resize items-center justify-center md:flex group"
+                    onPointerDown={(event) => handleSplitDividerPointerDown(1, event)}
+                    role="separator"
+                    tabIndex={0}
+                  >
+                    <span className="h-12 w-1 rounded-full bg-[var(--border-subtle)] transition-colors group-hover:bg-[var(--accent)]" />
+                  </div>
+                  <div
+                    ref={pane2Ref}
+                    className="hidden min-h-0 min-w-[250px] flex-1 flex-col overflow-hidden md:flex"
+                    onPointerDown={() => setFocusedSlotIndex(2)}
+                    style={{ flex: `${splitRatios[2]} 1 0%` }}
+                  >
+                    {resolvedSplitSlot2Conv && currentUserId ? (
+                      <SplitChatPane
+                        allConversations={conversations}
+                        blockedUsers={blockedUsers}
+                        conversation={resolvedSplitSlot2Conv}
+                        currentProfile={currentProfile}
+                        currentUserId={currentUserId}
+                        friendships={friendships}
+                        isDropHighlight={dropTargetSlot === 2}
+                        isFocused={focusedSlotIndex === 2}
+                        language={appSettings.language}
+                        mode="split"
+                        onAcceptRequest={acceptRequestConversation}
+                        onBlockUser={blockUser}
+                        onChangeConversation={(convId) =>
+                          setSplitSlots((current) => [current[0], convId])
+                        }
+                        onClose={() => {
+                          setSplitSlots((current) => [current[0], null]);
+                          setLayoutCount(2);
+                          setFocusedSlotIndex(1);
+                        }}
+                        onFocusInMain={() => {
+                          openConversation(resolvedSplitSlot2Conv.id);
+                          setFocusedSlotIndex(0);
+                        }}
+                        onFocusPane={() => setFocusedSlotIndex(2)}
+                        onOpenAttachment={setLightboxAttachment}
+                        onPaneDragLeave={() => setDropTargetSlot((prev) => (prev === 2 ? null : prev))}
+                        onPaneDragOver={(event) => {
+                          if (
+                            event.dataTransfer?.types?.includes("application/x-haloo-conversation") ||
+                            event.dataTransfer?.types?.includes("application/x-haloo-pane-slot")
+                          ) {
+                            event.preventDefault();
+                            setDropTargetSlot(2);
+                          }
+                        }}
+                        onPaneDragStart={(event) => {
+                          event.dataTransfer.setData("application/x-haloo-pane-slot", "2");
+                          event.dataTransfer.setData("application/x-haloo-conversation", resolvedSplitSlot2Conv.id);
+                          event.dataTransfer.effectAllowed = "move";
+                        }}
+                        onPaneDrop={(event) => handlePaneDrop(2, event)}
+                        onPopOut={() => openFloatingWindow(resolvedSplitSlot2Conv.id)}
+                        onRespondFriendRequest={respondFriendRequest}
+                        onSendFriendRequest={sendFriendRequest}
+                        onUnblockUser={unblockUser}
+                        paneKey={`split-2-${resolvedSplitSlot2Conv.id}`}
+                        presenceByUserId={presenceByUserId}
+                        presenceSynced={presenceSynced}
+                        sendOnEnter={appSettings.sendOnEnter}
+                        showReadReceipts={appSettings.showReadReceipts}
+                      />
+                    ) : (
+                      <EmptySplitSlotPane
+                        allConversations={conversations}
+                        isDropHighlight={dropTargetSlot === 2}
+                        onClosePane={() => {
+                          setSplitSlots((current) => [current[0], null]);
+                          setLayoutCount(2);
+                          setFocusedSlotIndex(1);
+                        }}
+                        onDragLeave={() => setDropTargetSlot((prev) => (prev === 2 ? null : prev))}
+                        onDragOver={(event) => {
+                          if (
+                            event.dataTransfer?.types?.includes("application/x-haloo-conversation") ||
+                            event.dataTransfer?.types?.includes("application/x-haloo-pane-slot")
+                          ) {
+                            event.preventDefault();
+                            setDropTargetSlot(2);
+                          }
+                        }}
+                        onDrop={(event) => handlePaneDrop(2, event)}
+                        onSelectConversation={(convId) =>
+                          setSplitSlots((current) => [current[0], convId])
+                        }
+                        slotIndex={2}
+                      />
+                    )}
+                  </div>
+                </>
+              ) : null}
+            </div>
+            {!isDesktopFeatureIsolated && isConversationDetailsOpen && activeConversationView && currentUserId ? (
           <ConversationDetailsPanel
             key={activeConversationView.id}
             conversation={activeConversationView}
@@ -4474,8 +5383,93 @@ export function ChatHome() {
             onOpenAttachment={setLightboxAttachment}
             onPreferencesChange={handlePreferencesChange}
           />
-        ) : null}
+            ) : null}
+          </div>
+        </div>
       </div>
+      {floatingWindows.length > 0 && currentUserId ? (
+        <div className="pointer-events-none fixed inset-0 z-40 isolate hidden md:block">
+          {floatingWindows.map((win) => {
+            const winConv = conversationsById.get(win.conversationId);
+            if (!winConv) return null;
+            return (
+              <FloatingChatWindowFrame
+                height={win.height}
+                key={win.windowId}
+                minimized={win.minimized}
+                onBringToFront={() => bringFloatingWindowToFront(win.windowId)}
+                onMoveCommit={(nextX, nextY) =>
+                  setFloatingWindows((current) =>
+                    current.map((item) =>
+                      item.windowId === win.windowId ? { ...item, x: nextX, y: nextY } : item,
+                    ),
+                  )
+                }
+                onResizeCommit={(nextWidth, nextHeight) =>
+                  setFloatingWindows((current) =>
+                    current.map((item) =>
+                      item.windowId === win.windowId
+                        ? { ...item, width: nextWidth, height: nextHeight }
+                        : item,
+                    ),
+                  )
+                }
+                width={win.width}
+                x={win.x}
+                y={win.y}
+                zIndex={win.zIndex}
+              >
+                <SplitChatPane
+                  allConversations={conversations}
+                  blockedUsers={blockedUsers}
+                  conversation={winConv}
+                  currentProfile={currentProfile}
+                  currentUserId={currentUserId}
+                  friendships={friendships}
+                  isMinimized={win.minimized}
+                  language={appSettings.language}
+                  mode="floating"
+                  onAcceptRequest={acceptRequestConversation}
+                  onBlockUser={blockUser}
+                  onChangeConversation={(nextConvId) =>
+                    setFloatingWindows((current) =>
+                      current.map((item) =>
+                        item.windowId === win.windowId ? { ...item, conversationId: nextConvId } : item,
+                      ),
+                    )
+                  }
+                  onClose={() =>
+                    setFloatingWindows((current) =>
+                      current.filter((item) => item.windowId !== win.windowId),
+                    )
+                  }
+                  onDock={() => dockFloatingWindowToSplit(win.windowId, winConv.id)}
+                  onFocusInMain={() => focusFloatingWindowInMain(win.windowId, winConv.id)}
+                  onOpenAttachment={setLightboxAttachment}
+                  onPopOut={() => openFloatingWindow(winConv.id)}
+                  onRespondFriendRequest={respondFriendRequest}
+                  onSendFriendRequest={sendFriendRequest}
+                  onToggleMinimize={() =>
+                    setFloatingWindows((current) =>
+                      current.map((item) =>
+                        item.windowId === win.windowId
+                          ? { ...item, minimized: !item.minimized }
+                          : item,
+                      ),
+                    )
+                  }
+                  onUnblockUser={unblockUser}
+                  paneKey={`float-${win.windowId}`}
+                  presenceByUserId={presenceByUserId}
+                  presenceSynced={presenceSynced}
+                  sendOnEnter={appSettings.sendOnEnter}
+                  showReadReceipts={appSettings.showReadReceipts}
+                />
+              </FloatingChatWindowFrame>
+            );
+          })}
+        </div>
+      ) : null}
       {lightboxAttachment ? (() => {
         const isStagedPreview = selectedAttachments.some((item) => item.id === lightboxAttachment.id);
         return (

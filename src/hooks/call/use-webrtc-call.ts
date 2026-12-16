@@ -189,6 +189,9 @@ export function useWebRtcCall({
   const selectedCameraIdRef = useRef<string>("");
   const videoInputDevicesRef = useRef<AudioDeviceOption[]>([]);
   const isSwitchingCameraRef = useRef<boolean>(false);
+  const isTogglingCameraRef = useRef<boolean>(false);
+  const isSwitchingMicRef = useRef<boolean>(false);
+  const isTogglingScreenShareRef = useRef<boolean>(false);
 
   const localMediaStateRef = useRef<PeerMediaState>({
     audioEnabled: true,
@@ -213,6 +216,8 @@ export function useWebRtcCall({
   const durationTimerRef = useRef<number | null>(null);
   const lockHeartbeatRef = useRef<number | null>(null);
   const statsTimerRef = useRef<number | null>(null);
+  const toastTimersRef = useRef<Set<number>>(new Set());
+  const finishTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     onFinishedRef.current = onFinished;
@@ -233,9 +238,11 @@ export function useWebRtcCall({
     (message: string, icon: IconName = "alert", isError = false) => {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       setToasts((prev) => [...prev.filter((t) => t.icon !== icon), { id, icon, message, isError }].slice(-3));
-      window.setTimeout(() => {
+      const timerId = window.setTimeout(() => {
+        toastTimersRef.current.delete(timerId);
         setToasts((prev) => prev.filter((item) => item.id !== id));
       }, 3600);
+      toastTimersRef.current.add(timerId);
     },
     [],
   );
@@ -308,6 +315,14 @@ export function useWebRtcCall({
       window.clearInterval(statsTimerRef.current);
       statsTimerRef.current = null;
     }
+    if (finishTimerRef.current !== null) {
+      window.clearTimeout(finishTimerRef.current);
+      finishTimerRef.current = null;
+    }
+    for (const toastTimerId of toastTimersRef.current) {
+      window.clearTimeout(toastTimerId);
+    }
+    toastTimersRef.current.clear();
     for (const peer of peersRef.current.values()) {
       clearPeerTimers(peer);
     }
@@ -588,7 +603,8 @@ export function useWebRtcCall({
         }
 
         if (options?.statusMessage) {
-          window.setTimeout(() => {
+          finishTimerRef.current = window.setTimeout(() => {
+            finishTimerRef.current = null;
             onFinishedRef.current({
               callId: active.callId,
               statusMessage: options.statusMessage,
@@ -887,8 +903,19 @@ export function useWebRtcCall({
 
           if (entry.iceRestartAttempts < MAX_ICE_RESTART_ATTEMPTS) {
             entry.iceRestartAttempts += 1;
-            setLifecycleStatus("reconnecting");
-            setStatusNotice("Đang kết nối lại...");
+            const hasAnotherConnectedPeer =
+              active.isGroup &&
+              Array.from(peersRef.current.values()).some(
+                (other) =>
+                  other.peerId !== peerId &&
+                  (other.pc.connectionState === "connected" ||
+                    other.pc.iceConnectionState === "connected" ||
+                    other.pc.iceConnectionState === "completed"),
+              );
+            if (!hasAnotherConnectedPeer) {
+              setLifecycleStatus("reconnecting");
+              setStatusNotice("Đang kết nối lại...");
+            }
             void triggerIceRestart(entry);
             entry.iceRestartTimer = window.setTimeout(scheduleAttempt, ICE_RESTART_RETRY_MS);
             return;
@@ -1056,36 +1083,44 @@ export function useWebRtcCall({
 
   const toggleCamera = useCallback(async () => {
     const stream = localStreamRef.current;
-    if (!stream) return;
+    if (!stream || isTogglingCameraRef.current) return;
 
-    if (!isCameraOff) {
-      // Truly release and stop video tracks so browser camera hardware LED turns off 100%.
-      for (const track of stream.getVideoTracks()) {
-        track.enabled = false;
-        track.stop();
-        stream.removeTrack(track);
-      }
-      setLocalStream(new MediaStream(stream.getTracks()));
-      if (!screenStreamRef.current) {
-        await syncTrackToPeers("video", null);
-      }
-      setIsCameraOff(true);
-      localMediaStateRef.current.videoEnabled = false;
-      broadcastMediaState();
-      return;
-    }
-
-    if (screenStreamRef.current) {
-      showToast("Hãy dừng chia sẻ màn hình trước khi bật camera.", "camera");
-      return;
-    }
-
+    isTogglingCameraRef.current = true;
     try {
+      if (!isCameraOff) {
+        // Truly release and stop video tracks so browser camera hardware LED turns off 100%.
+        for (const track of stream.getVideoTracks()) {
+          track.enabled = false;
+          track.stop();
+          stream.removeTrack(track);
+        }
+        setLocalStream(new MediaStream(stream.getTracks()));
+        if (!screenStreamRef.current) {
+          await syncTrackToPeers("video", null);
+        }
+        setIsCameraOff(true);
+        localMediaStateRef.current.videoEnabled = false;
+        broadcastMediaState();
+        return;
+      }
+
+      if (screenStreamRef.current) {
+        showToast("Hãy dừng chia sẻ màn hình trước khi bật camera.", "camera");
+        return;
+      }
+
       const camStream = await navigator.mediaDevices.getUserMedia({
         video: buildVideoConstraints(facingModeRef.current, selectedCameraIdRef.current || null),
       });
+      if (callEndedRef.current) {
+        stopMediaStreamTracks(camStream);
+        return;
+      }
       const camTrack = camStream.getVideoTracks()[0];
-      if (!camTrack) return;
+      if (!camTrack) {
+        stopMediaStreamTracks(camStream);
+        return;
+      }
 
       stream.addTrack(camTrack);
       setLocalStream(new MediaStream(stream.getTracks()));
@@ -1116,6 +1151,8 @@ export function useWebRtcCall({
         "video-off",
         true,
       );
+    } finally {
+      isTogglingCameraRef.current = false;
     }
   }, [
     broadcastMediaState,
@@ -1210,7 +1247,12 @@ export function useWebRtcCall({
         }
 
         const nextTrack = acquiredStream?.getVideoTracks()[0] ?? null;
+        if (callEndedRef.current) {
+          stopMediaStreamTracks(acquiredStream);
+          return;
+        }
         if (!nextTrack) {
+          stopMediaStreamTracks(acquiredStream);
           throw lastError ?? new DOMException("Unable to open camera", "NotFoundError");
         }
 
@@ -1290,20 +1332,28 @@ export function useWebRtcCall({
 
   const selectMicrophone = useCallback(
     async (deviceId: string) => {
-      if (!deviceId) return;
+      if (!deviceId || isSwitchingMicRef.current) return;
       selectedMicIdRef.current = deviceId;
       setSelectedMicId(deviceId);
 
       const stream = localStreamRef.current;
       if (!stream) return;
 
+      isSwitchingMicRef.current = true;
       try {
         const nextAudio = await navigator.mediaDevices.getUserMedia({
           audio: buildVoiceAudioConstraints(deviceId),
           video: false,
         });
+        if (callEndedRef.current) {
+          stopMediaStreamTracks(nextAudio);
+          return;
+        }
         const nextTrack = nextAudio.getAudioTracks()[0];
-        if (!nextTrack) return;
+        if (!nextTrack) {
+          stopMediaStreamTracks(nextAudio);
+          return;
+        }
 
         nextTrack.enabled = !isMicMuted;
         for (const oldTrack of stream.getAudioTracks()) {
@@ -1316,6 +1366,8 @@ export function useWebRtcCall({
         await syncTrackToPeers("audio", nextTrack);
       } catch (err) {
         showToast(getMicErrorMessage(err), "mic-off", true);
+      } finally {
+        isSwitchingMicRef.current = false;
       }
     },
     [isMicMuted, showToast, syncTrackToPeers],
@@ -1329,17 +1381,8 @@ export function useWebRtcCall({
     const screen = screenStreamRef.current;
     if (!screen) return;
 
-    for (const [peerId, audioSender] of screenAudioSendersRef.current.entries()) {
-      const peerEntry = peersRef.current.get(peerId);
-      if (peerEntry && peerEntry.pc.signalingState !== "closed") {
-        try {
-          peerEntry.pc.removeTrack(audioSender);
-        } catch {
-          // Ignore sender removal failures mid-teardown.
-        }
-      }
-    }
-    screenAudioSendersRef.current.clear();
+    const shouldRestoreCamera = wasCameraOnBeforeShareRef.current;
+    wasCameraOnBeforeShareRef.current = false;
 
     stopMediaStreamTracks(screen);
     screenStreamRef.current = null;
@@ -1347,45 +1390,71 @@ export function useWebRtcCall({
     setIsScreenSharing(false);
     localMediaStateRef.current.screenSharing = false;
 
+    const removeScreenAudioSenders = () => {
+      for (const [peerId, audioSender] of screenAudioSendersRef.current.entries()) {
+        const peerEntry = peersRef.current.get(peerId);
+        if (peerEntry && peerEntry.pc.signalingState !== "closed") {
+          try {
+            peerEntry.pc.removeTrack(audioSender);
+          } catch {
+            // Ignore sender removal failures mid-teardown.
+          }
+        }
+      }
+      screenAudioSendersRef.current.clear();
+    };
+
     const stream = localStreamRef.current;
-    if (wasCameraOnBeforeShareRef.current && stream) {
+    if (shouldRestoreCamera && stream) {
       try {
         const camStream = await navigator.mediaDevices.getUserMedia({
           video: buildVideoConstraints(facingModeRef.current, selectedCameraIdRef.current || null),
         });
+        if (callEndedRef.current) {
+          stopMediaStreamTracks(camStream);
+          removeScreenAudioSenders();
+          return;
+        }
         const camTrack = camStream.getVideoTracks()[0];
         if (camTrack) {
           stream.addTrack(camTrack);
           setLocalStream(new MediaStream(stream.getTracks()));
+          removeScreenAudioSenders();
           await syncTrackToPeers("video", camTrack, stream);
           setIsCameraOff(false);
           localMediaStateRef.current.videoEnabled = true;
+        } else {
+          stopMediaStreamTracks(camStream);
+          removeScreenAudioSenders();
         }
       } catch {
+        removeScreenAudioSenders();
         await syncTrackToPeers("video", null);
         setIsCameraOff(true);
         localMediaStateRef.current.videoEnabled = false;
       }
     } else {
+      removeScreenAudioSenders();
       await syncTrackToPeers("video", null);
     }
 
-    wasCameraOnBeforeShareRef.current = false;
     broadcastMediaState();
     showToast("Đã dừng chia sẻ màn hình.", "screen-share");
   }, [broadcastMediaState, showToast, syncTrackToPeers]);
 
   const toggleScreenShare = useCallback(async () => {
-    if (isScreenSharing) {
-      await stopScreenShare();
-      return;
-    }
-
-    if (!getCanShareScreen()) {
-      return;
-    }
-
+    if (isTogglingScreenShareRef.current) return;
+    isTogglingScreenShareRef.current = true;
     try {
+      if (isScreenSharing) {
+        await stopScreenShare();
+        return;
+      }
+
+      if (!getCanShareScreen()) {
+        return;
+      }
+
       let displayStream: MediaStream;
       try {
         displayStream = await navigator.mediaDevices.getDisplayMedia({
@@ -1401,6 +1470,11 @@ export function useWebRtcCall({
         displayStream = await navigator.mediaDevices.getDisplayMedia({
           video: true,
         });
+      }
+
+      if (callEndedRef.current) {
+        stopMediaStreamTracks(displayStream);
+        return;
       }
 
       const screenTrack = displayStream.getVideoTracks()[0];
@@ -1428,8 +1502,7 @@ export function useWebRtcCall({
       localMediaStateRef.current.screenSharing = true;
       localMediaStateRef.current.callType = "video";
 
-      await syncTrackToPeers("video", screenTrack, displayStream);
-
+      // Attach screen audio before syncing video so both tracks batch into one negotiation cycle.
       const screenAudioTrack = displayStream.getAudioTracks()[0] ?? null;
       if (screenAudioTrack) {
         for (const entry of peersRef.current.values()) {
@@ -1439,6 +1512,8 @@ export function useWebRtcCall({
           }
         }
       }
+
+      await syncTrackToPeers("video", screenTrack, displayStream);
 
       broadcastMediaState();
       showToast("Bạn đang chia sẻ màn hình.", "screen-share");
@@ -1453,6 +1528,8 @@ export function useWebRtcCall({
       if (!aborted) {
         showToast("Không thể bắt đầu chia sẻ màn hình.", "screen-share", true);
       }
+    } finally {
+      isTogglingScreenShareRef.current = false;
     }
   }, [
     broadcastMediaState,
@@ -1974,9 +2051,9 @@ export function useWebRtcCall({
 
         let upfrontOfferSdp: string | undefined = session.isReloadRecovery ? undefined : session.offerSdp;
         let upfrontOfferDescription: RTCSessionDescriptionInit | null = null;
-        if (directPeerId && !upfrontOfferSdp) {
+        if (directPeerId) {
           const entry = getOrCreatePeerConnection(directPeerId);
-          if (entry && entry.pc.signalingState === "stable") {
+          if (!upfrontOfferSdp && entry && entry.pc.signalingState === "stable") {
             entry.makingOffer = true;
             try {
               const offer = await createAndSetOptimizedLocalDescription(entry.pc, "offer");
@@ -2072,6 +2149,13 @@ export function useWebRtcCall({
             { onConflict: "id", ignoreDuplicates: true },
           );
           if (sessionInsertError) {
+            if (sessionInsertError.code === "42501") {
+              void endCallInternal("ended", {
+                notifyPeers: false,
+                statusMessage: "Không thể thực hiện cuộc gọi trong cuộc trò chuyện này.",
+              });
+              return;
+            }
             console.warn("[haloo:call] call_sessions upsert failed:", sessionInsertError.message);
           }
         }
@@ -2258,16 +2342,11 @@ export function useWebRtcCall({
     };
     window.addEventListener("beforeunload", handlePageHideOrReload);
     window.addEventListener("pagehide", handlePageHideOrReload);
-    const handleDeviceChange = () => {
-      void refreshAudioDevices();
-    };
-    navigator.mediaDevices?.addEventListener?.("devicechange", handleDeviceChange);
 
     return () => {
       cancelled = true;
       window.removeEventListener("beforeunload", handlePageHideOrReload);
       window.removeEventListener("pagehide", handlePageHideOrReload);
-      navigator.mediaDevices?.removeEventListener?.("devicechange", handleDeviceChange);
       teardownExternalResources();
     };
   }, [

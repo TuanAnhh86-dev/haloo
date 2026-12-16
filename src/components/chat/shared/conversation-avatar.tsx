@@ -1,4 +1,6 @@
 import { ProfileAvatar } from "@/components/chat/shared/user-avatar";
+import { useAppSettings } from "@/hooks/use-app-settings";
+import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
 import type { UserProfile } from "@/types/chat";
 
 function AvatarTile({
@@ -43,12 +45,13 @@ export function ConversationAvatar({
   memberCount?: number;
   className: string;
 }) {
+  useAppSettings();
   if (!isGroup || profile.avatar_url || members.length < 2) {
     return <ProfileAvatar className={className} profile={profile} />;
   }
 
   const effectiveCount = Math.max(memberCount, members.length);
-  const accessibleName = `${profile.display_name}, ${effectiveCount} thành viên`;
+  const accessibleName = `${profile.display_name}, ${effectiveCount} ${translateCurrentUiText("thành viên")}`;
 
   if (effectiveCount === 2) {
     const pair = members.slice(0, 2);
