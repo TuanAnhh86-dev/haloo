@@ -14,6 +14,7 @@ export type UserPrivacySettings = {
   language: PersistedLanguage;
   message_sound_enabled: boolean;
   browser_notifications_enabled: boolean;
+  show_message_preview: boolean;
   theme_preference: PersistedThemePreference;
 };
 
@@ -26,12 +27,13 @@ export const DEFAULT_USER_PRIVACY_SETTINGS: UserPrivacySettings = {
   language: "vi",
   message_sound_enabled: true,
   browser_notifications_enabled: false,
+  show_message_preview: true,
   theme_preference: "system",
 };
 
 const BASE_PRIVACY_COLUMNS =
   "show_read_receipts, direct_message_policy, call_policy, discoverable, discoverable_by_phone";
-const EXTENDED_PRIVACY_COLUMNS = `${BASE_PRIVACY_COLUMNS}, language, message_sound_enabled, browser_notifications_enabled, theme_preference`;
+const EXTENDED_PRIVACY_COLUMNS = `${BASE_PRIVACY_COLUMNS}, language, message_sound_enabled, browser_notifications_enabled, show_message_preview, theme_preference`;
 
 const BASE_KEYS = new Set<string>([
   "show_read_receipts",
@@ -89,6 +91,10 @@ export function normalizeUserPrivacySettings(
     typeof row?.browser_notifications_enabled === "boolean"
       ? row.browser_notifications_enabled
       : DEFAULT_USER_PRIVACY_SETTINGS.browser_notifications_enabled;
+  const showMessagePreview =
+    typeof row?.show_message_preview === "boolean"
+      ? row.show_message_preview
+      : DEFAULT_USER_PRIVACY_SETTINGS.show_message_preview;
   const themePreference: PersistedThemePreference =
     row?.theme_preference === "light" ||
     row?.theme_preference === "dark" ||
@@ -105,6 +111,7 @@ export function normalizeUserPrivacySettings(
     language,
     message_sound_enabled: messageSoundEnabled,
     browser_notifications_enabled: browserNotificationsEnabled,
+    show_message_preview: showMessagePreview,
     theme_preference: themePreference,
   };
 }

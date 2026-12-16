@@ -68,6 +68,7 @@ export type CallSignalPayload = {
   description?: RTCSessionDescriptionInit;
   offerSdp?: string;
   answerSdp?: string;
+  forceRenegotiate?: boolean;
   candidate?: RTCIceCandidateInit;
   reason?: "missed" | "rejected" | "busy" | "ended" | "cancelled";
   sentAt?: string;
@@ -98,6 +99,9 @@ export type ActiveCallSession = {
   initialCameraOff?: boolean;
   offerSdp?: string;
   callAcceptedImmediately?: boolean;
+  startedAtMs?: number;
+  connectedAtMs?: number | null;
+  isReloadRecovery?: boolean;
   isGroup: boolean;
   title: string;
   currentUserId: string;

@@ -670,6 +670,7 @@ export function useChatController(options?: {
           messageSoundEnabled: row.message_sound_enabled,
           browserNotificationsEnabled:
             row.browser_notifications_enabled && canEnableBrowserNotifications,
+          showMessagePreview: row.show_message_preview,
         });
         syncAppThemeFromRemote(row.theme_preference);
       } else {
@@ -701,7 +702,8 @@ export function useChatController(options?: {
           const hasExtended =
             typeof row.language === "string" ||
             typeof row.theme_preference === "string" ||
-            typeof row.message_sound_enabled === "boolean";
+            typeof row.message_sound_enabled === "boolean" ||
+            typeof row.show_message_preview === "boolean";
           applyPrivacySnapshot(normalizeUserPrivacySettings(row), hasExtended);
         },
       )

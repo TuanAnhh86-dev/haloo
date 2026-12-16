@@ -1,5 +1,5 @@
 import { createContext, useContext } from "react";
-import type { CallMedia } from "@/lib/call/call-types";
+import type { CallLifecycleStatus, CallMedia } from "@/lib/call/call-types";
 import type { Conversation, UserProfile } from "@/types/chat";
 import type { SupabaseBrowserClient } from "@/lib/supabase/client";
 
@@ -21,10 +21,25 @@ export type SyncedCallChatState = {
   conversations: Conversation[];
 };
 
+export type ActiveCallBannerState = {
+  callId: string;
+  conversationId: string;
+  title: string;
+  role: "caller" | "callee";
+  callType: CallMedia;
+  status: CallLifecycleStatus;
+  elapsedSeconds: number;
+  isIncomingPending: boolean;
+  isMinimized: boolean;
+};
+
 type CallContextValue = {
   startCall: (input: StartInAppCallInput) => Promise<void>;
   isInCall: boolean;
   activeCallConversationId: string | null;
+  activeCallBanner: ActiveCallBannerState | null;
+  returnToCall: () => void;
+  endOrDeclineCurrentCall: () => void;
   syncChatCallState: (state: SyncedCallChatState) => void;
 };
 

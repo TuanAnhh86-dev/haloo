@@ -95,6 +95,9 @@ const settingsTranslations = {
     soundTitle: "Âm thanh thông báo",
     soundDescription: "Phát âm thanh khi có tin nhắn mới ở cuộc trò chuyện khác.",
     soundLabel: "Phát âm thanh khi có tin nhắn và thông báo mới",
+    messagePreviewTitle: "Hiển thị nội dung tin nhắn",
+    messagePreviewLabel: "Xem trước nội dung tin nhắn khi có thông báo đến",
+    messagePreviewDescription: "Hiển thị nội dung tin nhắn ngay trên thông báo trình duyệt và thanh thông báo.",
     supabaseUnavailable: "Chưa kết nối được Supabase.",
     userUnavailable: "Không xác định được tài khoản hiện tại.",
     privacyMigration: "Cần áp dụng migration quyền riêng tư mới nhất trên Supabase.",
@@ -172,6 +175,9 @@ const settingsTranslations = {
     soundTitle: "Notification sound",
     soundDescription: "Play a sound when a new message arrives in another conversation.",
     soundLabel: "Play a sound for new messages and notifications",
+    messagePreviewTitle: "Message preview",
+    messagePreviewLabel: "Show message content in notifications",
+    messagePreviewDescription: "Show a preview of incoming messages directly inside browser and system notifications.",
     supabaseUnavailable: "Could not connect to Supabase.",
     userUnavailable: "Could not identify the current account.",
     privacyMigration: "Apply the latest privacy settings migration to Supabase.",
@@ -388,7 +394,12 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
           : describeSupabaseError(privacyResult.error));
       } else {
         setPrivacy(privacyResult.settings);
-        updateAppSettings({ showReadReceipts: privacyResult.settings.show_read_receipts });
+        updateAppSettings({
+          showReadReceipts: privacyResult.settings.show_read_receipts,
+          ...(privacyResult.hasExtendedPreferences
+            ? { showMessagePreview: privacyResult.settings.show_message_preview }
+            : {}),
+        });
       }
       if (activityStatusResult.error) {
         const error = activityStatusResult.error as { code?: string };
@@ -702,6 +713,21 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
           <p className="mt-4 text-xs leading-5 text-[var(--text-secondary)]" role="status">
             {notificationPermission === "unsupported" ? t("notificationUnsupported") : notificationPermission === "denied" ? t("notificationDenied") : settings.browserNotificationsEnabled && notificationPermission === "granted" ? t("notificationEnabled") : t("notificationPrompt")}
           </p>
+        </SettingCard>
+      </div>
+      <div>
+        <h4 className="mb-3 text-base font-semibold">{t("messagePreviewTitle")}</h4>
+        <SettingCard>
+          <SettingRow description={t("messagePreviewDescription")} title={t("messagePreviewLabel")}>
+            <SettingSwitch
+              checked={settings.showMessagePreview}
+              label={t("messagePreviewLabel")}
+              onChange={(checked) => {
+                updateAppSettings({ showMessagePreview: checked });
+                void syncExtendedPreference("show_message_preview", checked);
+              }}
+            />
+          </SettingRow>
         </SettingCard>
       </div>
       <div>

@@ -29,6 +29,7 @@ import { MessageForwardDialog } from "@/components/chat/messages/message-forward
 import { isEmojiOnlyText, OpenMojiComposerInput, OpenMojiText } from "@/components/chat/messages/openmoji-text";
 import { CreateGroupDialog } from "@/components/chat/create-group-dialog";
 import { useOptionalHalooCall } from "@/lib/call/call-context";
+import { formatCallTimer } from "@/lib/call/call-summary";
 import { ConversationCall } from "@/components/chat/conversation-call";
 import { ConversationDetailsPanel } from "@/components/chat/conversation-details-panel";
 import { BrandMark } from "@/components/brand/brand-mark";
@@ -478,7 +479,9 @@ export function ChatHome() {
     if (appSettings.messageSoundEnabled) playMessageNotificationChime();
     if (!appSettings.browserNotificationsEnabled) return;
 
-    const preview = translateCurrentUiText("Tin nhắn mới");
+    const preview = appSettings.showMessagePreview
+      ? (notification.preview?.trim() || translateCurrentUiText("Tin nhắn mới"))
+      : translateCurrentUiText("Tin nhắn mới");
 
     if (
       typeof document !== "undefined" &&
@@ -529,7 +532,7 @@ export function ChatHome() {
         setIncomingToast(null);
       }, 4500);
     }
-  }, [appSettings.browserNotificationsEnabled, appSettings.messageSoundEnabled]);
+  }, [appSettings.browserNotificationsEnabled, appSettings.messageSoundEnabled, appSettings.showMessagePreview]);
 
   const {
     currentUserId, currentProfile, isLoadingProfile, conversations, isLoadingConversations,
@@ -563,9 +566,77 @@ export function ChatHome() {
 
   const callContext = useOptionalHalooCall();
   const syncChatCallState = callContext?.syncChatCallState;
+  const activeCallBanner = callContext?.activeCallBanner ?? null;
+  const returnToCall = callContext?.returnToCall;
+  const endOrDeclineCurrentCall = callContext?.endOrDeclineCurrentCall;
   useEffect(() => {
     syncChatCallState?.({ currentUserId, currentProfile, conversations });
   }, [conversations, currentProfile, currentUserId, syncChatCallState]);
+
+  const renderReturnToCallBanner = (variant: "mobile-list" | "thread") => {
+    if (!activeCallBanner || !returnToCall) return null;
+    const isIncoming = activeCallBanner.isIncomingPending;
+    const statusLabel = isIncoming
+      ? activeCallBanner.callType === "video"
+        ? "Cuộc gọi video đến"
+        : "Cuộc gọi thoại đến"
+      : activeCallBanner.status === "connected"
+        ? null
+        : activeCallBanner.status === "reconnecting"
+          ? "Đang kết nối lại..."
+          : activeCallBanner.status === "connecting"
+            ? "Đang kết nối..."
+            : activeCallBanner.status === "ringing"
+              ? "Đang đổ chuông..."
+              : "Đang gọi...";
+    const endLabel = isIncoming ? "Từ chối" : "Kết thúc";
+
+    return (
+      <div
+        role="region"
+        aria-label={translateCurrentUiText("Nhấn để quay lại cuộc gọi")}
+        className={`flex shrink-0 items-center justify-between gap-2 border-b border-white/10 bg-[#167a42] py-2 text-white ${
+          variant === "mobile-list" ? "px-3" : "px-3 md:px-5"
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => returnToCall()}
+          className="flex min-w-0 flex-1 items-center gap-2 text-left transition hover:opacity-95 focus-visible:outline-2 focus-visible:outline-white"
+          title={translateCurrentUiText("Nhấn để quay lại cuộc gọi")}
+        >
+          <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[#7cf2a7]" aria-hidden="true" />
+          <Icon
+            name={activeCallBanner.callType === "video" ? "video" : "phone"}
+            className="h-4 w-4 shrink-0 text-white"
+          />
+          <span className="min-w-0 flex-1 truncate text-[13px] font-semibold leading-tight">
+            {activeCallBanner.title}
+          </span>
+          <span className="shrink-0 text-[12px] font-medium text-white/90 tabular-nums">
+            {statusLabel ? <LocalizedText text={statusLabel} /> : formatCallTimer(activeCallBanner.elapsedSeconds)}
+          </span>
+          <span className="hidden shrink-0 rounded-full bg-white/15 px-2 py-0.5 text-[11px] font-medium text-white sm:inline-block">
+            <LocalizedText text={"Nhấn để quay lại"} />
+          </span>
+          <span className="shrink-0 rounded-full bg-white/15 px-2 py-0.5 text-[11px] font-medium text-white sm:hidden">
+            <LocalizedText text={"Quay lại"} />
+          </span>
+        </button>
+        {endOrDeclineCurrentCall ? (
+          <button
+            type="button"
+            onClick={() => endOrDeclineCurrentCall()}
+            aria-label={translateCurrentUiText(isIncoming ? "Từ chối" : "Kết thúc cuộc gọi")}
+            title={translateCurrentUiText(isIncoming ? "Từ chối" : "Kết thúc cuộc gọi")}
+            className="shrink-0 rounded-full bg-[#dc2626] px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-[#ef4444] focus-visible:outline-2 focus-visible:outline-white"
+          >
+            <LocalizedText text={endLabel} />
+          </button>
+        ) : null}
+      </div>
+    );
+  };
 
   useEffect(() => {
     openConversationFromNotifRef.current = openConversation;
@@ -2451,6 +2522,9 @@ export function ChatHome() {
           className={`chat-conversation-sidebar motion-mobile-panel ${isThreadOpen ? "motion-mobile-panel-hidden" : "motion-mobile-panel-visible"} ${isSidebarCollapsed ? "md:hidden" : ""} relative flex w-full min-w-0 shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--surface-panel)] md:w-[260px]`}
           style={{ "--chat-sidebar-width": sidebarWidth ? `${sidebarWidth}px` : undefined } as CSSProperties}
         >
+          <div className="md:hidden">
+            {renderReturnToCallBanner("mobile-list")}
+          </div>
           <header className="flex h-[68px] shrink-0 items-center justify-between gap-3 px-4 sm:px-5">
             <h1 className="min-w-0 truncate text-xl font-bold tracking-tight text-[var(--foreground)]">
               <LocalizedText text={"Đoạn chat"} />
@@ -2657,6 +2731,7 @@ export function ChatHome() {
             setDragTargetZone(null);
           }}
         >
+          {renderReturnToCallBanner("thread")}
           <header className="relative z-40 flex h-[54px] shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 md:h-[88px] md:px-5">
             <div className="flex min-w-0 items-center gap-2 md:gap-3">
               <button

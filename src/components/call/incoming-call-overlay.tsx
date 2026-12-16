@@ -15,6 +15,7 @@ export function IncomingCallOverlay({
   onDecline,
   onAccept,
   onAcceptAudioOnly,
+  onMinimize,
 }: {
   callerId: string;
   callerName: string;
@@ -24,6 +25,7 @@ export function IncomingCallOverlay({
   onDecline: () => void;
   onAccept: () => void;
   onAcceptAudioOnly?: () => void;
+  onMinimize?: () => void;
 }) {
   const isVideo = callType === "video";
 
@@ -32,7 +34,7 @@ export function IncomingCallOverlay({
       aria-live="assertive"
       aria-modal="true"
       aria-label={translateCurrentUiText(isVideo ? "Cuộc gọi video đến" : "Cuộc gọi thoại đến")}
-      className="fixed inset-0 z-[9990] flex h-[100dvh] w-[100dvw] flex-col items-center justify-between overflow-hidden bg-[#131314] text-white"
+      className="fixed inset-0 z-[9995] flex h-[100dvh] w-[100dvw] flex-col items-center justify-between overflow-hidden bg-[#131314] text-white"
       style={{
         paddingTop: "max(3rem, env(safe-area-inset-top))",
         paddingBottom: "max(2.75rem, env(safe-area-inset-bottom))",
@@ -54,17 +56,29 @@ export function IncomingCallOverlay({
         className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#131314]/70 via-[#131314]/85 to-[#131314]"
       />
 
-      {/* Call type badge */}
-      <div className="relative z-10 flex items-center gap-2 rounded-full bg-[#202124]/85 px-4 py-1.5 text-xs font-medium text-white/85 backdrop-blur-md">
-        <Icon
-          className={`size-4 ${isVideo ? "text-[#8ab4f8]" : "text-[#81c995]"}`}
-          name={isVideo ? "video" : "phone"}
-        />
-        <span>
-          <LocalizedText
-            text={isVideo ? "Cuộc gọi video đến..." : "Cuộc gọi thoại đến..."}
+      {/* Call type badge & optional minimize-to-chat button */}
+      <div className="relative z-10 flex w-full items-center justify-center">
+        {onMinimize ? (
+          <button
+            aria-label={translateCurrentUiText("Thu nhỏ cuộc gọi")}
+            className="absolute left-0 grid size-10 place-items-center rounded-full bg-[#202124]/85 text-white/85 backdrop-blur-md transition-colors hover:bg-[#3c4043] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+            onClick={onMinimize}
+            type="button"
+          >
+            <Icon className="size-4" name="minimize" />
+          </button>
+        ) : null}
+        <div className="flex items-center gap-2 rounded-full bg-[#202124]/85 px-4 py-1.5 text-xs font-medium text-white/85 backdrop-blur-md">
+          <Icon
+            className={`size-4 ${isVideo ? "text-[#8ab4f8]" : "text-[#81c995]"}`}
+            name={isVideo ? "video" : "phone"}
           />
-        </span>
+          <span>
+            <LocalizedText
+              text={isVideo ? "Cuộc gọi video đến..." : "Cuộc gọi thoại đến..."}
+            />
+          </span>
+        </div>
       </div>
 
       {/* Caller identity center stage */}

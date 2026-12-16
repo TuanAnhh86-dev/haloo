@@ -15,6 +15,7 @@ import {
 import {
   HalooCallContext,
   registerInAppCallLauncher,
+  type ActiveCallBannerState,
   type StartInAppCallInput,
   type SyncedCallChatState,
 } from "@/lib/call/call-context";
@@ -28,10 +29,13 @@ import {
 } from "@/lib/call/call-types";
 import {
   acquireCallSignalChannel,
+  clearCallRecoverySnapshot,
   ensureRealtimeAuth,
   getCallTabId,
   isAnotherTabInActiveCall,
+  loadCallRecoverySnapshot,
   publishCrossTabCallEvent,
+  saveCallRecoverySnapshot,
   sendOneOffBroadcast,
   subscribeCrossTabCallEvents,
 } from "@/lib/call/realtime-helpers";
@@ -107,6 +111,7 @@ export function HalooCallProvider({
   const [activeSession, setActiveSession] = useState<ActiveCallSession | null>(null);
   const [incomingInvite, setIncomingInvite] = useState<IncomingCallInvite | null>(null);
   const [isMinimized, setIsMinimized] = useState(false);
+  const [isIncomingMinimized, setIsIncomingMinimized] = useState(false);
   const [callBannerAlert, setCallBannerAlert] = useState<string | null>(null);
 
   const activeSessionRef = useRef<ActiveCallSession | null>(null);
@@ -114,6 +119,8 @@ export function HalooCallProvider({
   const conversationsRef = useRef<Conversation[]>(effectiveConversations);
   const effectiveProfileRef = useRef<UserProfile | null>(effectiveProfile);
   const appSettingsRef = useRef(appSettings);
+  const restoredUserIdRef = useRef<string | null>(null);
+  const connectedAtMsRef = useRef<number | null>(null);
 
   const dismissedCallIdsRef = useRef<Set<string>>(new Set());
   const stopIncomingRingRef = useRef<(() => void) | null>(null);
@@ -241,6 +248,7 @@ export function HalooCallProvider({
   }, []);
 
   const clearIncomingState = useCallback(() => {
+    const prevCallId = incomingInviteRef.current?.callId ?? null;
     if (stopIncomingRingRef.current) {
       stopIncomingRingRef.current();
       stopIncomingRingRef.current = null;
@@ -258,6 +266,16 @@ export function HalooCallProvider({
       }
       incomingNotifRef.current = null;
     }
+    if (prevCallId && typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+      void navigator.serviceWorker
+        .getRegistration()
+        .then((reg) => reg?.getNotifications({ tag: `call-${prevCallId}` }))
+        .then((notifications) => {
+          notifications?.forEach((n) => n.close());
+        })
+        .catch(() => {});
+    }
+    setIsIncomingMinimized(false);
     setIncomingInvite(null);
   }, []);
 
@@ -308,14 +326,6 @@ export function HalooCallProvider({
         return;
       }
 
-      if (!isGroup && participant.id !== callerUserId) {
-        const blocked = await isBlockedBetweenUsers(client, callerUserId, participant.id);
-        if (blocked) {
-          showAlertBanner("Không thể gọi vì hai tài khoản đang chặn nhau.");
-          return;
-        }
-      }
-
       if (isGroup) {
         const uniqueMemberIds = new Set(members.map((m) => m.id).concat(callerUserId));
         if (uniqueMemberIds.size > MAX_GROUP_CALL_PARTICIPANTS) {
@@ -326,18 +336,28 @@ export function HalooCallProvider({
         }
       }
 
-      try {
-        const { data: allowed, error } = await client.rpc("can_start_conversation_call", {
-          target_conversation_id: conversationId,
-        });
-        if (!error && allowed === false) {
-          showAlertBanner(
-            "Người nhận hiện không cho phép nhận cuộc gọi từ bạn hoặc đã bật giới hạn quyền riêng tư.",
-          );
-          return;
-        }
-      } catch {
-        // Backward compatible if RPC hasn't rolled out yet.
+      const [blockedResult, allowedResult] = await Promise.all([
+        !isGroup && participant.id !== callerUserId
+          ? isBlockedBetweenUsers(client, callerUserId, participant.id).catch(() => false)
+          : Promise.resolve(false),
+        Promise.resolve(
+          client.rpc("can_start_conversation_call", {
+            target_conversation_id: conversationId,
+          }),
+        )
+          .then(({ data, error }) => error || data !== false)
+          .catch(() => true),
+      ]);
+
+      if (blockedResult) {
+        showAlertBanner("Không thể gọi vì hai tài khoản đang chặn nhau.");
+        return;
+      }
+      if (!allowedResult) {
+        showAlertBanner(
+          "Người nhận hiện không cho phép nhận cuộc gọi từ bạn hoặc đã bật giới hạn quyền riêng tư.",
+        );
+        return;
       }
 
       const participantsMap = new Map<string, CallParticipantInfo>();
@@ -376,6 +396,7 @@ export function HalooCallProvider({
         clearIncomingState();
       }
 
+      connectedAtMsRef.current = null;
       setIsMinimized(false);
       setActiveSession({
         callId: createCallId(),
@@ -383,6 +404,8 @@ export function HalooCallProvider({
         role: "caller",
         callType: resolvedCallType,
         media: resolvedCallType,
+        startedAtMs: Date.now(),
+        connectedAtMs: null,
         isGroup,
         title,
         currentUserId: callerUserId,
@@ -453,6 +476,7 @@ export function HalooCallProvider({
       }
 
       clearIncomingState();
+      setIsIncomingMinimized(false);
       setIncomingInvite(nextInvite);
 
       // Acknowledge ringing immediately so caller updates from "Đang gọi..." -> "Đang đổ chuông..."
@@ -484,34 +508,73 @@ export function HalooCallProvider({
         }
       }, CALL_RING_TIMEOUT_MS + 3000);
 
-      // Local fallback browser Notification if Web Push isn't active and tab is hidden
+      // Show prominent OS/browser heads-up notification whenever tab is backgrounded/unfocused
+      // (both desktop and mobile, using ServiceWorker showNotification with accept/decline actions).
       if (
         typeof document !== "undefined" &&
-        document.hidden &&
-        appSettingsRef.current.browserNotificationsEnabled &&
+        (document.hidden || !document.hasFocus()) &&
         "Notification" in window &&
-        Notification.permission === "granted" &&
-        !("serviceWorker" in navigator)
+        Notification.permission === "granted"
       ) {
-        try {
-          const notif = new Notification(nextInvite.title, {
-            body: translateCurrentUiText(
-              nextInvite.media === "video"
-                ? "Cuộc gọi video đến qua Haloo"
-                : "Cuộc gọi thoại đến qua Haloo",
-            ),
-            icon: nextInvite.callerAvatar ?? undefined,
-            tag: `call-${nextInvite.callId}`,
-            requireInteraction: true,
-          });
-          notif.onclick = () => {
-            window.focus();
-            notif.close();
-          };
-          incomingNotifRef.current = notif;
-        } catch {
-          // Ignore Notification errors on restricted platforms.
-        }
+        const notifBody = translateCurrentUiText(
+          nextInvite.media === "video"
+            ? "Cuộc gọi video đến..."
+            : "Cuộc gọi thoại đến...",
+        );
+        const callUrl = `/call/${encodeURIComponent(nextInvite.callId)}?autoAnswer=1`;
+
+        void (async () => {
+          if ("serviceWorker" in navigator) {
+            try {
+              const registration = await navigator.serviceWorker.getRegistration();
+              if (registration) {
+                const swOptions: NotificationOptions & {
+                  renotify?: boolean;
+                  vibrate?: number[];
+                  actions?: Array<{ action: string; title: string }>;
+                } = {
+                  body: notifBody,
+                  icon: nextInvite.callerAvatar || "/logo-transparent.png",
+                  badge: "/logo-transparent.png",
+                  tag: `call-${nextInvite.callId}`,
+                  requireInteraction: true,
+                  renotify: true,
+                  vibrate: [500, 300, 500, 300, 500, 300, 500],
+                  actions: [
+                    { action: "accept", title: translateCurrentUiText("Nghe máy") },
+                    { action: "decline", title: translateCurrentUiText("Từ chối") },
+                  ],
+                  data: {
+                    type: "call-invite",
+                    callId: nextInvite.callId,
+                    conversationId: nextInvite.conversationId,
+                    callType: nextInvite.callType,
+                    url: callUrl,
+                  },
+                };
+                await registration.showNotification(nextInvite.title, swOptions);
+                return;
+              }
+            } catch {
+              // Fall back to classic Notification API if SW notification fails.
+            }
+          }
+          try {
+            const notif = new Notification(nextInvite.title, {
+              body: notifBody,
+              icon: nextInvite.callerAvatar || "/logo-transparent.png",
+              tag: `call-${nextInvite.callId}`,
+              requireInteraction: true,
+            });
+            notif.onclick = () => {
+              window.focus();
+              notif.close();
+            };
+            incomingNotifRef.current = notif;
+          } catch {
+            // Ignore Notification errors on restricted platforms.
+          }
+        })();
       }
     },
     [clearIncomingState, effectiveUserId, supabase],
@@ -531,7 +594,7 @@ export function HalooCallProvider({
       }
 
       const ageMs = Date.now() - Date.parse(row.created_at);
-      if (!Number.isFinite(ageMs) || ageMs > CALL_RING_TIMEOUT_MS + 3000) return;
+      if (!Number.isFinite(ageMs) || ageMs > CALL_RING_TIMEOUT_MS + 10_000) return;
 
       if (dismissedCallIdsRef.current.has(row.id)) return;
       if (incomingInviteRef.current?.callId === row.id) return;
@@ -689,7 +752,7 @@ export function HalooCallProvider({
     if (typeof window !== "undefined" && window.location.pathname.startsWith("/call")) return;
     if (activeSessionRef.current || incomingInviteRef.current) return;
 
-    const cutoffIso = new Date(Date.now() - CALL_RING_TIMEOUT_MS).toISOString();
+    const cutoffIso = new Date(Date.now() - (CALL_RING_TIMEOUT_MS + 10_000)).toISOString();
     const { data: rows } = await supabase
       .from("call_sessions")
       .select("id, conversation_id, caller_id, callee_id, call_type, status, offer_sdp, created_at")
@@ -715,41 +778,54 @@ export function HalooCallProvider({
       void checkPendingRingingSessions();
     };
     window.addEventListener("online", handleVisibilityOrOnline);
+    window.addEventListener("focus", handleVisibilityOrOnline);
     document.addEventListener("visibilitychange", handleVisibilityOrOnline);
 
-    // Subscribe to Postgres Changes on call_sessions for Dual-Channel ring & cancellation
-    const sessionChannel = supabase
-      .channel(`user-call-sessions:${effectiveUserId}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "INSERT",
-          schema: "public",
-          table: "call_sessions",
-          filter: `callee_id=eq.${effectiveUserId}`,
-        },
-        (payload) => {
-          void hydrateAndPresentCallSession(payload.new as CallSessionRow);
-        },
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "UPDATE",
-          schema: "public",
-          table: "call_sessions",
-          filter: `callee_id=eq.${effectiveUserId}`,
-        },
-        (payload) => {
-          void hydrateAndPresentCallSession(payload.new as CallSessionRow);
-        },
-      )
-      .subscribe();
+    let active = true;
+    let sessionChannel: ReturnType<SupabaseBrowserClient["channel"]> | null = null;
+
+    void (async () => {
+      await ensureRealtimeAuth(supabase);
+      if (!active) return;
+
+      // Subscribe to Postgres Changes on call_sessions for Dual-Channel ring & cancellation
+      sessionChannel = supabase
+        .channel(`user-call-sessions:${effectiveUserId}`)
+        .on(
+          "postgres_changes",
+          {
+            event: "INSERT",
+            schema: "public",
+            table: "call_sessions",
+            filter: `callee_id=eq.${effectiveUserId}`,
+          },
+          (payload) => {
+            void hydrateAndPresentCallSession(payload.new as CallSessionRow);
+          },
+        )
+        .on(
+          "postgres_changes",
+          {
+            event: "UPDATE",
+            schema: "public",
+            table: "call_sessions",
+            filter: `callee_id=eq.${effectiveUserId}`,
+          },
+          (payload) => {
+            void hydrateAndPresentCallSession(payload.new as CallSessionRow);
+          },
+        )
+        .subscribe();
+    })();
 
     return () => {
+      active = false;
       window.removeEventListener("online", handleVisibilityOrOnline);
+      window.removeEventListener("focus", handleVisibilityOrOnline);
       document.removeEventListener("visibilitychange", handleVisibilityOrOnline);
-      void supabase.removeChannel(sessionChannel).catch(() => {});
+      if (sessionChannel) {
+        void supabase.removeChannel(sessionChannel).catch(() => {});
+      }
     };
   }, [checkPendingRingingSessions, effectiveUserId, hydrateAndPresentCallSession, supabase]);
 
@@ -842,6 +918,7 @@ export function HalooCallProvider({
     if (!invite || !effectiveUserId) return;
 
     dismissedCallIdsRef.current.add(invite.callId);
+    clearCallRecoverySnapshot(effectiveUserId, invite.callId);
     clearIncomingState();
     publishCrossTabCallEvent({
       type: "call-dismiss-ring",
@@ -907,6 +984,7 @@ export function HalooCallProvider({
         });
       }
 
+      connectedAtMsRef.current = null;
       setIsMinimized(false);
       setActiveSession({
         callId: invite.callId,
@@ -917,6 +995,8 @@ export function HalooCallProvider({
         initialCameraOff: Boolean(options?.audioOnly),
         offerSdp: invite.offerSdp,
         callAcceptedImmediately: true,
+        startedAtMs: invite.receivedAt,
+        connectedAtMs: null,
         isGroup: invite.isGroup,
         title: invite.title,
         currentUserId: effectiveUserId,
@@ -1009,14 +1089,18 @@ export function HalooCallProvider({
   }, [acceptIncomingCall, clearIncomingState, effectiveUserId, showAlertBanner, supabase]);
 
   const handleCallFinished = useCallback(
-    ({ statusMessage }: { callId: string; statusMessage?: string }) => {
+    ({ callId, statusMessage }: { callId: string; statusMessage?: string }) => {
+      if (effectiveUserId) {
+        clearCallRecoverySnapshot(effectiveUserId, callId);
+      }
+      connectedAtMsRef.current = null;
       setActiveSession(null);
       setIsMinimized(false);
       if (statusMessage) {
         showAlertBanner(statusMessage);
       }
     },
-    [showAlertBanner],
+    [effectiveUserId, showAlertBanner],
   );
 
   const webrtc = useWebRtcCall({
@@ -1025,14 +1109,191 @@ export function HalooCallProvider({
     onFinished: handleCallFinished,
   });
 
+  // Restore ongoing / ringing call after a page reload instead of turning it into a missed call
+  useEffect(() => {
+    if (!effectiveUserId || !supabase) return;
+    if (typeof window !== "undefined" && window.location.pathname.startsWith("/call")) {
+      restoredUserIdRef.current = effectiveUserId;
+      return;
+    }
+    if (restoredUserIdRef.current === effectiveUserId) return;
+    restoredUserIdRef.current = effectiveUserId;
+
+    const snapshot = loadCallRecoverySnapshot(effectiveUserId);
+    if (!snapshot) return;
+
+    let active = true;
+    void (async () => {
+      const { data: row } = await supabase
+        .from("call_sessions")
+        .select("id, conversation_id, caller_id, callee_id, call_type, status, offer_sdp, created_at")
+        .eq("id", snapshot.callId)
+        .maybeSingle();
+
+      if (!active) return;
+      if (!row || (row.status !== "ringing" && row.status !== "accepted")) {
+        clearCallRecoverySnapshot(effectiveUserId, snapshot.callId);
+        return;
+      }
+
+      if (snapshot.kind === "active" && snapshot.session && !activeSessionRef.current) {
+        if (incomingInviteRef.current?.callId === snapshot.callId) {
+          clearIncomingState();
+        }
+        dismissedCallIdsRef.current.add(snapshot.callId);
+        connectedAtMsRef.current = snapshot.connectedAtMs;
+        // Recover call silently in minimized bar + PiP mode so user sees "Nhấn để quay lại cuộc gọi"
+        setIsMinimized(true);
+        setActiveSession({
+          ...snapshot.session,
+          offerSdp: (row.offer_sdp as string | null) ?? snapshot.session.offerSdp,
+          connectedAtMs: snapshot.connectedAtMs,
+          callAcceptedImmediately: true,
+          isReloadRecovery: true,
+        });
+      } else if (
+        snapshot.kind === "incoming" &&
+        snapshot.invite &&
+        row.status === "ringing" &&
+        !activeSessionRef.current &&
+        !incomingInviteRef.current
+      ) {
+        presentIncomingInvite({
+          ...snapshot.invite,
+          offerSdp: (row.offer_sdp as string | null) ?? snapshot.invite.offerSdp,
+        });
+        if (snapshot.isMinimized) {
+          setIsIncomingMinimized(true);
+        }
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [clearIncomingState, effectiveUserId, presentIncomingInvite, supabase]);
+
+  // Persist active/incoming call state into sessionStorage so reloads preserve the call cleanly
+  useEffect(() => {
+    if (!effectiveUserId || restoredUserIdRef.current !== effectiveUserId) return;
+    if (typeof window !== "undefined" && window.location.pathname.startsWith("/call")) return;
+
+    if (activeSession) {
+      if (webrtc.status === "connected" && connectedAtMsRef.current === null) {
+        connectedAtMsRef.current =
+          activeSession.connectedAtMs ??
+          Date.now() - Math.max(0, webrtc.elapsedSeconds) * 1000;
+      }
+      saveCallRecoverySnapshot({
+        userId: effectiveUserId,
+        callId: activeSession.callId,
+        kind: "active",
+        session: {
+          ...activeSession,
+          connectedAtMs: connectedAtMsRef.current ?? activeSession.connectedAtMs ?? null,
+        },
+        isMinimized,
+        hasConnected: Boolean(connectedAtMsRef.current || webrtc.status === "connected"),
+        connectedAtMs: connectedAtMsRef.current ?? activeSession.connectedAtMs ?? null,
+        savedAtMs: Date.now(),
+      });
+    } else if (incomingInvite) {
+      saveCallRecoverySnapshot({
+        userId: effectiveUserId,
+        callId: incomingInvite.callId,
+        kind: "incoming",
+        invite: incomingInvite,
+        isMinimized: isIncomingMinimized,
+        hasConnected: false,
+        connectedAtMs: null,
+        savedAtMs: Date.now(),
+      });
+    }
+  }, [
+    activeSession,
+    effectiveUserId,
+    incomingInvite,
+    isIncomingMinimized,
+    isMinimized,
+    webrtc.elapsedSeconds,
+    webrtc.status,
+  ]);
+
+  const returnToCall = useCallback(() => {
+    if (incomingInviteRef.current) {
+      setIsIncomingMinimized(false);
+    }
+    if (activeSessionRef.current) {
+      setIsMinimized(false);
+    }
+  }, []);
+
+  const endOrDeclineCurrentCall = useCallback(() => {
+    if (incomingInviteRef.current) {
+      void declineIncomingCall();
+      return;
+    }
+    if (activeSessionRef.current) {
+      webrtc.endCall();
+    }
+  }, [declineIncomingCall, webrtc]);
+
+  const activeCallBanner = useMemo<ActiveCallBannerState | null>(() => {
+    if (activeSession && isMinimized) {
+      return {
+        callId: activeSession.callId,
+        conversationId: activeSession.conversationId,
+        title: activeSession.title,
+        role: activeSession.role,
+        callType: webrtc.effectiveCallType,
+        status: webrtc.status,
+        elapsedSeconds: webrtc.elapsedSeconds,
+        isIncomingPending: false,
+        isMinimized: true,
+      };
+    }
+    if (incomingInvite && isIncomingMinimized) {
+      return {
+        callId: incomingInvite.callId,
+        conversationId: incomingInvite.conversationId,
+        title: incomingInvite.title,
+        role: "callee",
+        callType: incomingInvite.callType,
+        status: "ringing",
+        elapsedSeconds: 0,
+        isIncomingPending: true,
+        isMinimized: true,
+      };
+    }
+    return null;
+  }, [
+    activeSession,
+    incomingInvite,
+    isIncomingMinimized,
+    isMinimized,
+    webrtc.effectiveCallType,
+    webrtc.elapsedSeconds,
+    webrtc.status,
+  ]);
+
   const contextValue = useMemo(
     () => ({
       startCall,
       isInCall: Boolean(activeSession),
       activeCallConversationId: activeSession?.conversationId ?? null,
+      activeCallBanner,
+      returnToCall,
+      endOrDeclineCurrentCall,
       syncChatCallState,
     }),
-    [activeSession, startCall, syncChatCallState],
+    [
+      activeCallBanner,
+      activeSession,
+      endOrDeclineCurrentCall,
+      returnToCall,
+      startCall,
+      syncChatCallState,
+    ],
   );
 
   return (
@@ -1062,7 +1323,7 @@ export function HalooCallProvider({
       ) : null}
 
       {/* Fullscreen Google Meet / Phone-style Incoming Call Overlay */}
-      {incomingInvite ? (
+      {incomingInvite && !isIncomingMinimized ? (
         <IncomingCallOverlay
           callType={incomingInvite.callType}
           callerAvatar={incomingInvite.callerAvatar}
@@ -1075,6 +1336,7 @@ export function HalooCallProvider({
               : undefined
           }
           onDecline={() => void declineIncomingCall()}
+          onMinimize={() => setIsIncomingMinimized(true)}
           title={incomingInvite.title}
         />
       ) : null}

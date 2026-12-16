@@ -1,4 +1,5 @@
 import type { SupabaseBrowserClient } from "@/lib/supabase/client";
+import type { ActiveCallSession, IncomingCallInvite } from "@/lib/call/call-types";
 
 type RealtimeBroadcastChannel = ReturnType<SupabaseBrowserClient["channel"]>;
 
@@ -361,4 +362,81 @@ export function subscribeCrossTabCallEvents(
   return () => {
     bc?.close();
   };
+}
+
+export type StoredCallRecoverySnapshot = {
+  userId: string;
+  callId: string;
+  kind: "active" | "incoming";
+  session?: ActiveCallSession;
+  invite?: IncomingCallInvite;
+  isMinimized: boolean;
+  hasConnected: boolean;
+  connectedAtMs: number | null;
+  savedAtMs: number;
+};
+
+const CALL_RECOVERY_KEY_PREFIX = "haloo.call-recovery.v1:";
+
+export function saveCallRecoverySnapshot(snapshot: StoredCallRecoverySnapshot): void {
+  if (typeof window === "undefined" || !snapshot.userId || !snapshot.callId) return;
+  try {
+    window.sessionStorage.setItem(
+      `${CALL_RECOVERY_KEY_PREFIX}${snapshot.userId}`,
+      JSON.stringify(snapshot),
+    );
+  } catch {
+    // Ignore storage quota / private mode restrictions.
+  }
+}
+
+export function loadCallRecoverySnapshot(userId: string): StoredCallRecoverySnapshot | null {
+  if (typeof window === "undefined" || !userId) return null;
+  try {
+    const raw = window.sessionStorage.getItem(`${CALL_RECOVERY_KEY_PREFIX}${userId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredCallRecoverySnapshot>;
+    if (!parsed || parsed.userId !== userId || !parsed.callId) return null;
+    const ageMs = typeof parsed.savedAtMs === "number" ? Date.now() - parsed.savedAtMs : Number.POSITIVE_INFINITY;
+    const maxAgeMs = parsed.hasConnected ? 12 * 60 * 60 * 1000 : 60 * 1000;
+    if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs > maxAgeMs) {
+      window.sessionStorage.removeItem(`${CALL_RECOVERY_KEY_PREFIX}${userId}`);
+      return null;
+    }
+    return parsed as StoredCallRecoverySnapshot;
+  } catch {
+    return null;
+  }
+}
+
+export function markCallRecoveryConnected(
+  userId: string,
+  callId: string,
+  connectedAtMs: number,
+): void {
+  if (typeof window === "undefined" || !userId || !callId) return;
+  const existing = loadCallRecoverySnapshot(userId);
+  if (!existing || existing.callId !== callId) return;
+  saveCallRecoverySnapshot({
+    ...existing,
+    hasConnected: true,
+    connectedAtMs: existing.connectedAtMs ?? connectedAtMs,
+    session: existing.session
+      ? { ...existing.session, connectedAtMs: existing.session.connectedAtMs ?? connectedAtMs }
+      : undefined,
+    savedAtMs: Date.now(),
+  });
+}
+
+export function clearCallRecoverySnapshot(userId: string, callId?: string): void {
+  if (typeof window === "undefined" || !userId) return;
+  try {
+    if (callId) {
+      const existing = loadCallRecoverySnapshot(userId);
+      if (existing && existing.callId !== callId) return;
+    }
+    window.sessionStorage.removeItem(`${CALL_RECOVERY_KEY_PREFIX}${userId}`);
+  } catch {
+    // Ignore storage errors.
+  }
 }

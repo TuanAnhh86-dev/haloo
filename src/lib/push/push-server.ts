@@ -60,6 +60,7 @@ type PushTargetRow = {
   endpoint: string;
   p256dh: string;
   auth: string;
+  show_message_preview?: boolean | null;
 };
 
 export async function dispatchConversationWebPush({
@@ -94,12 +95,15 @@ export async function dispatchConversationWebPush({
   }
 
   const targets = data as PushTargetRow[];
-  const serializedPayload = JSON.stringify(payload);
   let sent = 0;
   let failed = 0;
 
   await Promise.allSettled(
     targets.map(async (target) => {
+      const recipientPayload =
+        !isCall && payload.type === "message" && target.show_message_preview === false
+          ? { ...payload, body: "Tin nhắn mới" }
+          : payload;
       try {
         await sendNotification(
           {
@@ -109,7 +113,7 @@ export async function dispatchConversationWebPush({
               auth: target.auth,
             },
           },
-          serializedPayload,
+          JSON.stringify(recipientPayload),
           {
             TTL: ttl,
             urgency,

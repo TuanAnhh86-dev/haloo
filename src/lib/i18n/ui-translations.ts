@@ -717,6 +717,11 @@ const englishUiText: Record<string, string> = {
   "Bật tiếng loa": "Unmute speaker",
   "Chọn đầu ra âm thanh": "Select audio output",
   "Xong": "Done",
+  "Chia sẻ màn hình chỉ hỗ trợ trên trình duyệt máy tính.": "Screen sharing is only supported on desktop browsers.",
+  "Nhấn để quay lại cuộc gọi": "Tap to return to call",
+  "Nhấn để quay lại": "Tap to return",
+  "Quay lại": "Return",
+  "Kết thúc": "End",
 };
 
 export function translateUiText(text: string, language: UiLanguage) {

@@ -7,6 +7,7 @@ export type AppSettings = {
   messageFontSize: MessageFontSize;
   language: "vi" | "en";
   showReadReceipts: boolean;
+  showMessagePreview: boolean;
 };
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
@@ -16,6 +17,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   messageFontSize: "medium",
   language: "vi",
   showReadReceipts: true,
+  showMessagePreview: true,
 };
 
 const STORAGE_KEY = "haloo.app-settings.v1";
@@ -43,6 +45,9 @@ function normalizeSettings(value: unknown): AppSettings {
     showReadReceipts: typeof candidate.showReadReceipts === "boolean"
       ? candidate.showReadReceipts
       : DEFAULT_APP_SETTINGS.showReadReceipts,
+    showMessagePreview: typeof candidate.showMessagePreview === "boolean"
+      ? candidate.showMessagePreview
+      : DEFAULT_APP_SETTINGS.showMessagePreview,
   };
 }
 
