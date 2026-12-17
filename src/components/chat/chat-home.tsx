@@ -14,7 +14,7 @@ import { useChatController, type IncomingMessageNotification } from "@/hooks/cha
 import { useVoiceRecorder } from "@/hooks/chat/use-voice-recorder";
 import { ChatComposer } from "@/components/chat/shared/chat-composer";
 import { FriendRequestsPanel } from "@/components/chat/friend-requests-panel";
-import { FloatingChatWindowFrame, SplitChatPane } from "@/components/chat/split-chat-pane";
+import { SplitChatPane } from "@/components/chat/split-chat-pane";
 import { isConversationMuted, playMessageNotificationChime } from "@/lib/chat/mute-and-notification";
 import { createClient } from "@/lib/supabase/client";
 import { startHalooCall, type CallMedia } from "@/lib/chat/call-launcher";
@@ -143,18 +143,9 @@ const DEFAULT_CONVERSATION_PREFERENCES: ConversationPreferences = {
 
 const CHAT_SIDEBAR_WIDTH_STORAGE_KEY = "haloo.chat.sidebar-width";
 
-type FloatingChatWindowState = {
-  windowId: string;
-  conversationId: string;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  minimized: boolean;
-  zIndex: number;
-  unreadCount: number;
-  flashKey: number;
-};
+type SplitDragTarget =
+  | { kind: "split-side"; side: "left" | "right" | "middle" }
+  | { kind: "replace-slot"; slot: 0 | 1 | 2 };
 
 type ConversationDragState = {
   conversationId: string;
@@ -163,25 +154,8 @@ type ConversationDragState = {
   avatarUrl: string | null;
   clientX: number;
   clientY: number;
-  hoveredSplitSlot: 0 | 1 | 2 | null;
-  overFloatZone: boolean;
+  target: SplitDragTarget | null;
 };
-
-function enforceMaxExpandedWindows(
-  windows: FloatingChatWindowState[],
-  pinnedWindowId: string,
-): FloatingChatWindowState[] {
-  const expanded = windows.filter((item) => !item.minimized);
-  if (expanded.length <= 3) return windows;
-  const toMinimize = expanded
-    .filter((item) => item.windowId !== pinnedWindowId)
-    .sort((a, b) => a.zIndex - b.zIndex)
-    .slice(0, expanded.length - 3);
-  const toMinimizeIds = new Set(toMinimize.map((item) => item.windowId));
-  return windows.map((item) =>
-    toMinimizeIds.has(item.windowId) ? { ...item, minimized: true } : item,
-  );
-}
 
 function BulkActionButton({
   icon,
@@ -246,8 +220,7 @@ function MessageTimelineMarker({
   hasDraft,
   peerPresence,
   onOpen,
-  onPopOut,
-  onDragFloatArm,
+  onDragSplitArm,
 }: {
   conversation: Conversation;
   active: boolean;
@@ -262,8 +235,7 @@ function MessageTimelineMarker({
   hasDraft: boolean;
   peerPresence: UserPresence | null;
   onOpen: (id: string) => void;
-  onPopOut?: (id: string) => void;
-  onDragFloatArm?: (
+  onDragSplitArm?: (
     conversation: Conversation,
     displayName: string,
     avatarUrl: string | null,
@@ -279,7 +251,7 @@ function MessageTimelineMarker({
           active ? "bg-[var(--active-surface)]" : "hover:bg-[var(--surface-elevated)]"
         }`}
         onClick={() => onOpen(conversation.id)}
-        onPointerDown={(event) => onDragFloatArm?.(conversation, displayName, avatarUrl, event)}
+        onPointerDown={(event) => onDragSplitArm?.(conversation, displayName, avatarUrl, event)}
         type="button"
       >
         <span className="relative shrink-0">
@@ -345,22 +317,6 @@ function MessageTimelineMarker({
           </span>
         </span>
       </button>
-      {onPopOut ? (
-        <button
-          aria-label={translateCurrentUiText("Tách thành cửa sổ nổi")}
-          className="absolute right-2 top-1/2 z-10 hidden size-7 -translate-y-1/2 place-items-center rounded-md border border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] opacity-0 shadow-sm transition-opacity hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] group-hover/conv-row:opacity-100 md:grid"
-          data-no-row-drag="true"
-          data-tooltip={translateCurrentUiText("Tách thành cửa sổ nổi")}
-          data-tooltip-pos="left"
-          onClick={(event) => {
-            event.stopPropagation();
-            onPopOut(conversation.id);
-          }}
-          type="button"
-        >
-          <Icon className="size-3.5" name="popout" />
-        </button>
-      ) : null}
     </div>
   );
 }, (previous, next) => (
@@ -378,8 +334,7 @@ function MessageTimelineMarker({
   previous.peerPresence?.status === next.peerPresence?.status &&
   previous.peerPresence?.lastSeen === next.peerPresence?.lastSeen &&
   previous.onOpen === next.onOpen &&
-  previous.onPopOut === next.onPopOut &&
-  previous.onDragFloatArm === next.onDragFloatArm
+  previous.onDragSplitArm === next.onDragSplitArm
 ));
 
 function EmptySplitSlotPane({
@@ -482,14 +437,14 @@ export function ChatHome() {
   const [splitRatios, setSplitRatios] = useState<[number, number, number]>([1, 1, 1]);
   const [dropTargetSlot, setDropTargetSlot] = useState<0 | 1 | 2 | null>(null);
   const [isResizingSplitPane, setIsResizingSplitPane] = useState(false);
-  const [floatingWindows, setFloatingWindows] = useState<FloatingChatWindowState[]>([]);
   const [conversationDrag, setConversationDrag] = useState<ConversationDragState | null>(null);
   const splitContainerRef = useRef<HTMLDivElement>(null);
   const pane0Ref = useRef<HTMLDivElement>(null);
   const pane1Ref = useRef<HTMLDivElement>(null);
   const pane2Ref = useRef<HTMLDivElement>(null);
-  const nextFloatingZRef = useRef(10);
   const layoutCountRef = useRef(layoutCount);
+  const activeIdRef = useRef<string | null>(null);
+  const splitSlotsRef = useRef<[string | null, string | null]>(splitSlots);
   const splitResizeCleanupRef = useRef<(() => void) | null>(null);
   const conversationDragArmRef = useRef<{
     pointerId: number;
@@ -710,6 +665,14 @@ export function ChatHome() {
   useEffect(() => {
     layoutCountRef.current = layoutCount;
   }, [layoutCount]);
+
+  useEffect(() => {
+    activeIdRef.current = activeId;
+  }, [activeId]);
+
+  useEffect(() => {
+    splitSlotsRef.current = splitSlots;
+  }, [splitSlots]);
 
   useEffect(() => {
     latestConversationDragRef.current = conversationDrag;
@@ -1222,118 +1185,18 @@ export function ChatHome() {
     dragCleanupRef.current?.();
   }, []);
 
-  const openFloatingWindow = useCallback(
-    (conversationId: string, dropPoint?: { clientX: number; clientY: number }) => {
-      nextFloatingZRef.current += 1;
-      const zIndex = nextFloatingZRef.current;
-      setFloatingWindows((current) => {
-        const existing = current.find((item) => item.conversationId === conversationId);
-        if (existing) {
-          const updated = current.map((item) =>
-            item.windowId === existing.windowId
-              ? {
-                  ...item,
-                  minimized: false,
-                  unreadCount: 0,
-                  zIndex,
-                  flashKey: item.flashKey + 1,
-                }
-              : item,
-          );
-          return enforceMaxExpandedWindows(updated, existing.windowId);
-        }
-
-        const scale =
-          typeof window !== "undefined" && chatRootRef.current
-            ? Number.parseFloat(window.getComputedStyle(chatRootRef.current).zoom) || 1
-            : 1;
-        const maxW = typeof window !== "undefined" ? window.innerWidth / scale : 1200;
-        const maxH = typeof window !== "undefined" ? window.innerHeight / scale : 800;
-        const isNarrowViewport = maxW < 640;
-        const targetWidth = isNarrowViewport
-          ? Math.min(352, Math.max(272, Math.floor(maxW - 16)))
-          : Math.min(380, Math.max(320, Math.floor(maxW - 16)));
-        const targetHeight = isNarrowViewport
-          ? Math.min(460, Math.max(280, Math.floor(maxH - 24)))
-          : Math.min(520, Math.max(420, Math.floor(maxH - 24)));
-
-        const maxX = Math.max(8, Math.floor(maxW - targetWidth - 8));
-        const maxY = Math.max(8, Math.floor(maxH - targetHeight - 12));
-        const offset = (current.length % 5) * 28;
-        const rawX = dropPoint
-          ? Math.round(dropPoint.clientX / scale - targetWidth / 2)
-          : isNarrowViewport
-            ? Math.round((maxW - targetWidth) / 2)
-            : 110 + offset;
-        const rawY = dropPoint
-          ? Math.round(dropPoint.clientY / scale - 24)
-          : isNarrowViewport
-            ? Math.round((maxH - targetHeight) / 2)
-            : 82 + offset;
-
-        const nextWindow: FloatingChatWindowState = {
-          windowId: `win-${conversationId}-${Date.now()}`,
-          conversationId,
-          x: Math.max(8, Math.min(maxX, rawX)),
-          y: Math.max(8, Math.min(maxY, rawY)),
-          width: targetWidth,
-          height: targetHeight,
-          minimized: false,
-          zIndex,
-          unreadCount: 0,
-          flashKey: 0,
-        };
-        return enforceMaxExpandedWindows([...current, nextWindow], nextWindow.windowId);
-      });
-    },
-    [],
-  );
-
-  const bringFloatingWindowToFront = useCallback((windowId: string) => {
-    nextFloatingZRef.current += 1;
-    const zIndex = nextFloatingZRef.current;
-    setFloatingWindows((current) =>
-      current.map((item) =>
-        item.windowId === windowId ? { ...item, zIndex, unreadCount: 0 } : item,
-      ),
-    );
-  }, []);
-
-  const restoreFloatingBubble = useCallback((windowId: string) => {
-    nextFloatingZRef.current += 1;
-    const zIndex = nextFloatingZRef.current;
-    setFloatingWindows((current) => {
-      const updated = current.map((item) =>
-        item.windowId === windowId
-          ? { ...item, minimized: false, unreadCount: 0, zIndex }
-          : item,
-      );
-      return enforceMaxExpandedWindows(updated, windowId);
-    });
-  }, []);
-
-  const handleFloatingWindowUnread = useCallback((conversationId: string) => {
-    setFloatingWindows((current) =>
-      current.map((item) =>
-        item.conversationId === conversationId && item.minimized
-          ? { ...item, unreadCount: item.unreadCount + 1 }
-          : item,
-      ),
-    );
-  }, []);
-
   const latestDragActionsRef = useRef({
     activeNavView,
     openConversation,
-    openFloatingWindow,
+    closeActiveConversation,
   });
   useEffect(() => {
     latestDragActionsRef.current = {
       activeNavView,
       openConversation,
-      openFloatingWindow,
+      closeActiveConversation,
     };
-  }, [activeNavView, openConversation, openFloatingWindow]);
+  }, [activeNavView, closeActiveConversation, openConversation]);
 
   const armConversationDrag = useCallback(
     (
@@ -1343,6 +1206,9 @@ export function ChatHome() {
       event: ReactPointerEvent<HTMLButtonElement>,
     ) => {
       if (event.pointerType === "mouse" && event.button !== 0) return;
+      if (typeof window === "undefined" || !window.matchMedia("(min-width: 768px)").matches) {
+        return;
+      }
       if ((event.target as HTMLElement | null)?.closest("[data-no-row-drag='true']")) return;
 
       dragCleanupRef.current?.();
@@ -1360,37 +1226,53 @@ export function ChatHome() {
       };
       conversationDragArmRef.current = gesture;
 
-      const evaluateDropTarget = (clientX: number, clientY: number) => {
+      const evaluateSplitTarget = (clientX: number, clientY: number): SplitDragTarget | null => {
+        const container = splitContainerRef.current;
+        if (!container) return null;
+        const rect = container.getBoundingClientRect();
+        if (
+          rect.width <= 0 ||
+          clientX < rect.left ||
+          clientX > rect.right ||
+          clientY < rect.top ||
+          clientY > rect.bottom
+        ) {
+          return null;
+        }
+
         const elements = document.elementsFromPoint(clientX, clientY);
         for (const element of elements) {
-          if ((element as HTMLElement).closest?.("[data-float-priority-zone='true']")) {
-            return { hoveredSplitSlot: null as 0 | 1 | 2 | null, overFloatZone: true };
-          }
-        }
-        if (layoutCountRef.current > 1) {
-          for (const element of elements) {
-            const slotEl = (element as HTMLElement).closest?.<HTMLElement>("[data-split-drop-slot]");
-            if (slotEl) {
-              const rawSlot = slotEl.dataset.splitDropSlot;
-              if (rawSlot === "0" || rawSlot === "1" || rawSlot === "2") {
-                return { hoveredSplitSlot: Number(rawSlot) as 0 | 1 | 2, overFloatZone: false };
-              }
+          const replaceEl = (element as HTMLElement).closest?.<HTMLElement>("[data-split-replace-slot]");
+          if (replaceEl) {
+            const rawSlot = replaceEl.dataset.splitReplaceSlot;
+            if (rawSlot === "0" || rawSlot === "1" || rawSlot === "2") {
+              return { kind: "replace-slot", slot: Number(rawSlot) as 0 | 1 | 2 };
             }
           }
         }
-        for (const element of elements) {
-          if ((element as HTMLElement).closest?.("[data-float-drop-zone='true']")) {
-            return { hoveredSplitSlot: null as 0 | 1 | 2 | null, overFloatZone: true };
+
+        const relX = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+        const curLayout = layoutCountRef.current;
+        if (curLayout === 1) {
+          if (!activeIdRef.current) {
+            return { kind: "replace-slot", slot: 0 };
           }
+          return { kind: "split-side", side: relX < 0.5 ? "left" : "right" };
         }
-        return { hoveredSplitSlot: null as 0 | 1 | 2 | null, overFloatZone: false };
+        if (curLayout === 2) {
+          if (relX < 0.34) return { kind: "split-side", side: "left" };
+          if (relX <= 0.66) return { kind: "split-side", side: "middle" };
+          return { kind: "split-side", side: "right" };
+        }
+        if (relX < 0.333) return { kind: "replace-slot", slot: 0 };
+        if (relX <= 0.667) return { kind: "replace-slot", slot: 1 };
+        return { kind: "replace-slot", slot: 2 };
       };
 
       const activateDrag = (curX: number, curY: number) => {
         if (gesture.active || conversationDragArmRef.current !== gesture) return;
         gesture.active = true;
         suppressRowClickUntilRef.current = Date.now() + 450;
-        const target = evaluateDropTarget(curX, curY);
         setConversationDrag({
           conversationId: conversation.id,
           conversation,
@@ -1398,8 +1280,7 @@ export function ChatHome() {
           avatarUrl,
           clientX: curX,
           clientY: curY,
-          hoveredSplitSlot: target.hoveredSplitSlot,
-          overFloatZone: target.overFloatZone,
+          target: evaluateSplitTarget(curX, curY),
         });
       };
 
@@ -1449,16 +1330,13 @@ export function ChatHome() {
 
         if (!gesture.active) {
           if (gesture.pointerType === "touch") {
-            if (distance > 8) {
-              cleanup();
-            }
+            if (distance > 8) cleanup();
           } else if (distance > 6) {
             activateDrag(moveEvent.clientX, moveEvent.clientY);
           }
           return;
         }
 
-        const target = evaluateDropTarget(moveEvent.clientX, moveEvent.clientY);
         setConversationDrag({
           conversationId: conversation.id,
           conversation,
@@ -1466,8 +1344,7 @@ export function ChatHome() {
           avatarUrl,
           clientX: moveEvent.clientX,
           clientY: moveEvent.clientY,
-          hoveredSplitSlot: target.hoveredSplitSlot,
-          overFloatZone: target.overFloatZone,
+          target: evaluateSplitTarget(moveEvent.clientX, moveEvent.clientY),
         });
       };
 
@@ -1477,32 +1354,86 @@ export function ChatHome() {
         }
         const wasActive = gesture.active;
         const finalTarget = wasActive
-          ? evaluateDropTarget(upEvent.clientX, upEvent.clientY)
-          : latestConversationDragRef.current;
+          ? evaluateSplitTarget(upEvent.clientX, upEvent.clientY)
+          : latestConversationDragRef.current?.target ?? null;
         cleanup();
         if (!wasActive || !finalTarget) return;
 
         suppressRowClickUntilRef.current = Date.now() + 300;
         const actions = latestDragActionsRef.current;
-        if (finalTarget.hoveredSplitSlot !== null) {
-          const slot = finalTarget.hoveredSplitSlot;
+        if (actions.activeNavView === "friends") setActiveNavView("chats");
+        setIsConversationDetailsOpen(false);
+
+        const curLayout = layoutCountRef.current;
+        const existingMain = activeIdRef.current;
+        const [slot1, slot2] = splitSlotsRef.current;
+
+        if (finalTarget.kind === "replace-slot") {
+          const slot = finalTarget.slot;
           if (slot === 0) {
-            if (actions.activeNavView === "friends") setActiveNavView("chats");
             actions.openConversation(conversation.id);
+          } else if (slot === 1) {
+            setSplitSlots([conversation.id, slot2]);
           } else {
-            const idx = (slot - 1) as 0 | 1;
-            setSplitSlots((current) => {
-              const next: [string | null, string | null] = [current[0], current[1]];
-              next[idx] = conversation.id;
-              return next;
-            });
+            setSplitSlots([slot1, conversation.id]);
           }
           setFocusedSlotIndex(slot);
-        } else if (finalTarget.overFloatZone) {
-          actions.openFloatingWindow(conversation.id, {
-            clientX: upEvent.clientX,
-            clientY: upEvent.clientY,
-          });
+          return;
+        }
+
+        const side = finalTarget.side;
+        if (curLayout === 1) {
+          if (!existingMain || existingMain === conversation.id) {
+            actions.openConversation(conversation.id);
+            setFocusedSlotIndex(0);
+            return;
+          }
+          setSplitRatios([1, 1, 1]);
+          if (side === "left") {
+            actions.openConversation(conversation.id);
+            setLayoutCount(2);
+            setSplitSlots([existingMain, null]);
+            setFocusedSlotIndex(0);
+          } else {
+            setLayoutCount(2);
+            setSplitSlots([conversation.id, null]);
+            setFocusedSlotIndex(1);
+          }
+          return;
+        }
+
+        if (curLayout === 2) {
+          const first = existingMain;
+          const second = slot1;
+          if (conversation.id === first || conversation.id === second) {
+            const other = conversation.id === first ? second : first;
+            if (!other) return;
+            if (side === "left") {
+              actions.openConversation(conversation.id);
+              setSplitSlots([other, slot2]);
+              setFocusedSlotIndex(0);
+            } else {
+              actions.openConversation(other);
+              setSplitSlots([conversation.id, slot2]);
+              setFocusedSlotIndex(1);
+            }
+            return;
+          }
+          setSplitRatios([1, 1, 1]);
+          if (side === "left") {
+            actions.openConversation(conversation.id);
+            setLayoutCount(3);
+            setSplitSlots([first, second]);
+            setFocusedSlotIndex(0);
+          } else if (side === "middle") {
+            setLayoutCount(3);
+            setSplitSlots([conversation.id, second]);
+            setFocusedSlotIndex(1);
+          } else {
+            setLayoutCount(3);
+            setSplitSlots([second, conversation.id]);
+            setFocusedSlotIndex(2);
+          }
         }
       };
 
@@ -1565,31 +1496,6 @@ export function ChatHome() {
       openConversation(conversationId);
     },
     [focusedSlotIndex, layoutCount, openConversation],
-  );
-
-  const dockFloatingWindowToSplit = useCallback(
-    (windowId: string, conversationId: string) => {
-      setFloatingWindows((current) => current.filter((item) => item.windowId !== windowId));
-      setIsConversationDetailsOpen(false);
-      setLayoutCount((prev) => (prev === 1 ? 2 : prev));
-      setSplitSlots((current) => {
-        if (!current[0]) return [conversationId, current[1]];
-        if (current[0] === conversationId) return current;
-        return [conversationId, current[1]];
-      });
-      setFocusedSlotIndex(1);
-    },
-    [],
-  );
-
-  const focusFloatingWindowInMain = useCallback(
-    (windowId: string, conversationId: string) => {
-      setFloatingWindows((current) => current.filter((item) => item.windowId !== windowId));
-      if (activeNavView === "friends") setActiveNavView("chats");
-      openConversation(conversationId);
-      setFocusedSlotIndex(0);
-    },
-    [activeNavView, openConversation],
   );
 
   const handlePaneDrop = useCallback(
@@ -1657,7 +1563,7 @@ export function ChatHome() {
       const leftWeightStart = splitRatios[dividerIndex];
       const rightWeightStart = splitRatios[dividerIndex + 1];
       const totalWeight = leftWeightStart + rightWeightStart;
-      const minPanePx = 250;
+      const minPanePx = 205;
       const pointerId = event.pointerId;
       let latestLeftWeight = leftWeightStart;
       let latestRightWeight = rightWeightStart;
@@ -2035,9 +1941,8 @@ export function ChatHome() {
             }
             isOwnLastMessage={isOwnLastMessage}
             key={conversation.id}
-            onDragFloatArm={armConversationDrag}
+            onDragSplitArm={armConversationDrag}
             onOpen={handleSidebarOpenConversation}
-            onPopOut={openFloatingWindow}
             peerPresence={peerPresence}
             previewText={previewText}
             statusTag={isOutgoingWaitingRequest ? "Đang chờ phản hồi" : null}
@@ -2055,7 +1960,6 @@ export function ChatHome() {
       draftsByConversation,
       handleSidebarOpenConversation,
       muteExpiryNow,
-      openFloatingWindow,
       presenceByUserId,
       presenceSynced,
       visibleSidebarConversations,
@@ -3468,7 +3372,6 @@ export function ChatHome() {
 
         <div
           className={`motion-mobile-panel ${isThreadOpen ? "motion-mobile-panel-visible" : "motion-mobile-panel-hidden"} relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--chat-canvas)] ${isResizingSplitPane ? "select-none" : ""}`}
-          data-float-drop-zone="true"
         >
           <div className="hidden h-9 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)]/95 px-3 text-xs md:flex">
             <div className="flex min-w-0 items-center gap-2 text-[var(--text-secondary)]">
@@ -3524,44 +3427,25 @@ export function ChatHome() {
                   </button>
                 ))}
               </div>
-              <button
-                aria-label={translateCurrentUiText("Cửa sổ nổi")}
-                className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-45"
-                disabled={!activeId && conversations.length === 0}
-                onClick={() => {
-                  const targetConvId =
-                    activeId ??
-                    visibleSidebarConversations[0]?.id ??
-                    chatConversations[0]?.id ??
-                    conversations[0]?.id;
-                  if (targetConvId) {
-                    openFloatingWindow(targetConvId);
-                  }
-                }}
-                title={translateCurrentUiText("Tách thành cửa sổ nổi")}
-                type="button"
-              >
-                <Icon className="size-3.5" name="popout" />
-                <span><LocalizedText text={"Cửa sổ nổi"} /></span>
-              </button>
             </div>
           </div>
 
           <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
             <div
               ref={splitContainerRef}
-              className={`flex min-h-0 min-w-0 flex-1 overflow-hidden ${layoutCount > 1 ? "md:bg-[var(--background)] md:p-2" : ""}`}
+              className={`relative flex min-h-0 min-w-0 flex-1 overflow-hidden transition-[padding,background-color] duration-200 ${layoutCount > 1 ? "md:bg-[var(--background)] md:p-2" : ""}`}
             >
               <div
                 ref={pane0Ref}
                 data-split-drop-slot="0"
-                className={`relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${
+                className={`relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden transition-[border-color,box-shadow] duration-200 ${
                   layoutCount > 1
-                    ? `md:min-w-[250px] md:rounded-xl md:border ${
-                        dropTargetSlot === 0 || conversationDrag?.hoveredSplitSlot === 0
+                    ? `animate-split-pane-enter md:min-w-[205px] md:rounded-2xl md:border ${
+                        dropTargetSlot === 0 ||
+                        (conversationDrag?.target?.kind === "replace-slot" && conversationDrag.target.slot === 0)
                           ? "md:border-[var(--accent)] md:ring-2 md:ring-[var(--accent)]/40"
                           : focusedSlotIndex === 0
-                            ? "md:border-[var(--accent)]/60"
+                            ? "md:border-[var(--accent)]/55"
                             : "md:border-[var(--border-subtle)]"
                       }`
                     : ""
@@ -3680,8 +3564,12 @@ export function ChatHome() {
             setDragTargetZone(null);
           }}
         >
-          <header className="chat-header-shell relative z-40 flex h-[54px] shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 md:h-[88px] md:px-5">
-            <div className="flex min-w-0 flex-1 items-center gap-2 md:gap-3">
+          <header
+            className={`chat-header-shell relative z-40 flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] ${
+              layoutCount > 1 ? "h-[52px] gap-1 px-2" : "chat-header-bar gap-2"
+            }`}
+          >
+            <div className={`flex min-w-0 flex-1 items-center ${layoutCount > 1 ? "gap-1.5" : "gap-2 md:gap-3"}`}>
               <button
                 aria-label={translateCurrentUiText("Quay lại danh sách")}
                 className="grid size-9 shrink-0 place-items-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] md:hidden"
@@ -3694,7 +3582,7 @@ export function ChatHome() {
               {layoutCount > 1 && activeConversationView ? (
                 <button
                   aria-label={translateCurrentUiText("Kéo để đổi vị trí màn hình")}
-                  className="hidden size-7 shrink-0 cursor-grab place-items-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] active:cursor-grabbing md:grid"
+                  className="hidden size-6 shrink-0 cursor-grab place-items-center rounded text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] active:cursor-grabbing md:grid"
                   data-tooltip={translateCurrentUiText("Kéo để đổi vị trí màn hình")}
                   data-tooltip-pos="bottom"
                   draggable
@@ -3705,13 +3593,13 @@ export function ChatHome() {
                   }}
                   type="button"
                 >
-                  <Icon className="size-4" name="grip" />
+                  <Icon className="size-3.5" name="grip" />
                 </button>
               ) : null}
               {activeConversation ? (
                 <span className="relative shrink-0">
                   <ConversationAvatar
-                    className="size-[34px] text-xs md:size-11 md:text-sm"
+                    className={layoutCount > 1 ? "size-7 text-[10px]" : "chat-header-avatar"}
                     isGroup={activeConversationView!.kind === "group"}
                     memberCount={activeConversationView!.memberCount}
                     members={activeConversationView!.members}
@@ -3720,7 +3608,7 @@ export function ChatHome() {
                   {activeConversationView?.kind !== "group" && isPresenceVisibleStatus(activePeerPresence) ? (
                     <span
                       aria-hidden="true"
-                      className={`absolute bottom-0 right-0 size-3 rounded-full border-2 border-[var(--surface-panel)] md:size-[14.4px] ${
+                      className={`chat-header-presence-dot absolute bottom-0 right-0 rounded-full border-2 border-[var(--surface-panel)] ${
                         activePeerPresence.status === "online"
                           ? "bg-[var(--presence-color)]"
                           : "bg-[var(--presence-away)]"
@@ -3729,17 +3617,17 @@ export function ChatHome() {
                   ) : null}
                 </span>
               ) : (
-                <span className="grid size-[34px] shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)] text-[var(--text-secondary)] md:size-11">
-                  <Icon className="size-4 md:size-5" name="chat" />
+                <span className={`grid shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)] text-[var(--text-secondary)] ${layoutCount > 1 ? "size-7" : "chat-header-avatar"}`}>
+                  <Icon className="size-4" name="chat" />
                 </span>
               )}
               <span className="flex min-w-0 flex-1 flex-col justify-center">
-                <span className="block truncate text-[15px] font-semibold leading-tight text-[var(--foreground)] md:text-lg md:leading-snug">
+                <span className={`block truncate font-semibold text-[var(--foreground)] ${layoutCount > 1 ? "text-xs leading-tight" : "chat-header-title"}`}>
                   {activeConversationView?.participant.display_name ?? translateCurrentUiText("Cuộc trò chuyện")}
                 </span>
                 {activeConversationView?.kind !== "group" && isPresenceVisibleStatus(activePeerPresence) ? (
                   <PresenceLabel
-                    className={`mt-0.5 block truncate text-[11px] leading-tight ${
+                    className={`mt-0.5 block truncate text-[10px] leading-tight ${
                       activePeerPresence.status === "recent"
                         ? "text-[var(--presence-away-text)]"
                         : "text-[var(--text-secondary)]"
@@ -3750,7 +3638,7 @@ export function ChatHome() {
                 ) : null}
               </span>
             </div>
-            <div className="flex shrink-0 items-center gap-0.5 md:gap-2">
+            <div className={`flex shrink-0 items-center ${layoutCount > 1 ? "gap-0.5" : "gap-0.5 sm:gap-1"}`}>
               {canCallActiveConversation && activeConversationView && currentUserId ? (
                 <ConversationCall
                   conversationId={activeConversationView.id}
@@ -3829,40 +3717,38 @@ export function ChatHome() {
                   <button
                     aria-expanded={isConversationDetailsOpen}
                     aria-label={translateCurrentUiText("Thông tin đoạn chat")}
-                    className="relative grid size-9 shrink-0 place-items-center rounded-full text-[var(--call-info)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] md:size-11"
+                    className="chat-header-icon-btn relative grid shrink-0 place-items-center rounded-full text-[var(--call-info)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                     data-tooltip={translateCurrentUiText("Thông tin đoạn chat")}
                     data-tooltip-pos="bottom"
                     data-tooltip-align="right"
                     onClick={() => setIsConversationDetailsOpen((open) => !open)}
                     type="button"
                   >
-                    <Icon className="size-5 [stroke-width:1.9] md:size-6" name="info" />
-                  </button>
-                  <button
-                    aria-label={translateCurrentUiText("Tách thành cửa sổ nổi")}
-                    className="relative grid size-9 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] md:size-10"
-                    data-tooltip={translateCurrentUiText("Tách thành cửa sổ nổi")}
-                    data-tooltip-pos="bottom"
-                    data-tooltip-align="right"
-                    onClick={() => openFloatingWindow(activeConversationView.id)}
-                    type="button"
-                  >
-                    <Icon className="size-[18px]" name="popout" />
+                    <Icon className="chat-header-icon-svg [stroke-width:1.9]" name="info" />
                   </button>
                   <button
                     aria-label={translateCurrentUiText("Đóng đoạn chat")}
-                    className="relative hidden size-9 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] md:grid"
+                    className="chat-header-icon-btn relative hidden shrink-0 place-items-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] md:grid"
                     data-tooltip={translateCurrentUiText("Đóng đoạn chat")}
                     data-tooltip-pos="bottom"
                     data-tooltip-align="right"
                     onClick={() => {
-                      closeActiveConversation();
+                      if (layoutCount > 1) {
+                        const nextMain = splitSlots[0];
+                        if (nextMain) openConversation(nextMain);
+                        else closeActiveConversation();
+                        setSplitSlots([splitSlots[1], null]);
+                        setLayoutCount((prev) => (prev === 3 ? 2 : 1));
+                        setFocusedSlotIndex(0);
+                      } else {
+                        closeActiveConversation();
+                      }
                       setIsConversationDetailsOpen(false);
                       setIsThreadOpen(false);
                     }}
                     type="button"
                   >
-                    <Icon className="size-[18px]" name="close" />
+                    <Icon className="chat-header-icon-svg" name="close" />
                   </button>
                 </>
               ) : null}
@@ -4705,8 +4591,10 @@ export function ChatHome() {
                   <div
                     ref={pane1Ref}
                     data-split-drop-slot="1"
-                    className={`hidden min-h-0 min-w-[250px] flex-1 flex-col overflow-hidden md:flex ${
-                      conversationDrag?.hoveredSplitSlot === 1 ? "rounded-xl ring-2 ring-[var(--accent)]/60" : ""
+                    className={`hidden min-h-0 min-w-[205px] flex-1 flex-col overflow-hidden transition-all duration-200 md:flex ${
+                      conversationDrag?.target?.kind === "replace-slot" && conversationDrag.target.slot === 1
+                        ? "rounded-2xl ring-2 ring-[var(--accent)]/60"
+                        : ""
                     }`}
                     onPointerDown={() => setFocusedSlotIndex(1)}
                     style={{ flex: `${splitRatios[1]} 1 0%` }}
@@ -4719,7 +4607,11 @@ export function ChatHome() {
                         currentProfile={currentProfile}
                         currentUserId={currentUserId}
                         friendships={friendships}
-                        isDropHighlight={dropTargetSlot === 1 || conversationDrag?.hoveredSplitSlot === 1}
+                        isDropHighlight={
+                          dropTargetSlot === 1 ||
+                          (conversationDrag?.target?.kind === "replace-slot" &&
+                            conversationDrag.target.slot === 1)
+                        }
                         isFocused={focusedSlotIndex === 1}
                         language={appSettings.language}
                         mode="split"
@@ -4755,7 +4647,6 @@ export function ChatHome() {
                           event.dataTransfer.effectAllowed = "move";
                         }}
                         onPaneDrop={(event) => handlePaneDrop(1, event)}
-                        onPopOut={() => openFloatingWindow(resolvedSplitSlot1Conv.id)}
                         onRespondFriendRequest={respondFriendRequest}
                         onSendFriendRequest={sendFriendRequest}
                         onUnblockUser={unblockUser}
@@ -4809,8 +4700,10 @@ export function ChatHome() {
                   <div
                     ref={pane2Ref}
                     data-split-drop-slot="2"
-                    className={`hidden min-h-0 min-w-[250px] flex-1 flex-col overflow-hidden md:flex ${
-                      conversationDrag?.hoveredSplitSlot === 2 ? "rounded-xl ring-2 ring-[var(--accent)]/60" : ""
+                    className={`hidden min-h-0 min-w-[205px] flex-1 flex-col overflow-hidden transition-all duration-200 md:flex ${
+                      conversationDrag?.target?.kind === "replace-slot" && conversationDrag.target.slot === 2
+                        ? "rounded-2xl ring-2 ring-[var(--accent)]/60"
+                        : ""
                     }`}
                     onPointerDown={() => setFocusedSlotIndex(2)}
                     style={{ flex: `${splitRatios[2]} 1 0%` }}
@@ -4823,7 +4716,11 @@ export function ChatHome() {
                         currentProfile={currentProfile}
                         currentUserId={currentUserId}
                         friendships={friendships}
-                        isDropHighlight={dropTargetSlot === 2 || conversationDrag?.hoveredSplitSlot === 2}
+                        isDropHighlight={
+                          dropTargetSlot === 2 ||
+                          (conversationDrag?.target?.kind === "replace-slot" &&
+                            conversationDrag.target.slot === 2)
+                        }
                         isFocused={focusedSlotIndex === 2}
                         language={appSettings.language}
                         mode="split"
@@ -4859,7 +4756,6 @@ export function ChatHome() {
                           event.dataTransfer.effectAllowed = "move";
                         }}
                         onPaneDrop={(event) => handlePaneDrop(2, event)}
-                        onPopOut={() => openFloatingWindow(resolvedSplitSlot2Conv.id)}
                         onRespondFriendRequest={respondFriendRequest}
                         onSendFriendRequest={sendFriendRequest}
                         onUnblockUser={unblockUser}
@@ -4897,6 +4793,145 @@ export function ChatHome() {
                     )}
                   </div>
                 </>
+              ) : null}
+              {conversationDrag ? (
+                <div className="pointer-events-none absolute inset-2 z-[70] hidden md:flex flex-col gap-2">
+                  {layoutCount === 1 && !activeId ? (
+                    <div
+                      className={`flex flex-1 flex-col items-center justify-center rounded-2xl border-2 border-dashed transition-all duration-200 backdrop-blur-[2px] ${
+                        conversationDrag.target?.kind === "replace-slot"
+                          ? "scale-[1.005] border-[var(--accent)] bg-[var(--accent)]/12 text-[var(--foreground)] shadow-xl"
+                          : "border-[var(--border-strong)] bg-[var(--surface-panel)]/55 text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      <Icon className="mb-2 size-7 text-[var(--accent)]" name="chat" />
+                      <span className="text-sm font-semibold">
+                        <LocalizedText text="Mở đoạn chat" />
+                      </span>
+                    </div>
+                  ) : layoutCount === 1 ? (
+                    <div className="relative grid flex-1 grid-cols-2 gap-3">
+                      <div
+                        className={`flex flex-col items-center justify-center rounded-2xl border-2 border-dashed transition-all duration-200 ease-out backdrop-blur-[2px] ${
+                          conversationDrag.target?.kind === "split-side" &&
+                          conversationDrag.target.side === "left"
+                            ? "scale-[1.01] border-[var(--accent)] bg-[var(--accent)]/14 text-[var(--foreground)] shadow-xl ring-2 ring-[var(--accent)]/30"
+                            : "border-[var(--border-strong)]/80 bg-[var(--surface-panel)]/55 text-[var(--text-secondary)]"
+                        }`}
+                      >
+                        <Icon className="mb-2 size-6 text-[var(--accent)]" name="columns-2" />
+                        <span className="text-sm font-semibold">
+                          <LocalizedText text="Chia bên trái" />
+                        </span>
+                      </div>
+                      <div
+                        className={`flex flex-col items-center justify-center rounded-2xl border-2 border-dashed transition-all duration-200 ease-out backdrop-blur-[2px] ${
+                          conversationDrag.target?.kind === "split-side" &&
+                          conversationDrag.target.side === "right"
+                            ? "scale-[1.01] border-[var(--accent)] bg-[var(--accent)]/14 text-[var(--foreground)] shadow-xl ring-2 ring-[var(--accent)]/30"
+                            : "border-[var(--border-strong)]/80 bg-[var(--surface-panel)]/55 text-[var(--text-secondary)]"
+                        }`}
+                      >
+                        <Icon className="mb-2 size-6 text-[var(--accent)]" name="columns-2" />
+                        <span className="text-sm font-semibold">
+                          <LocalizedText text="Chia bên phải" />
+                        </span>
+                      </div>
+                      <div
+                        className={`pointer-events-auto absolute left-1/2 top-3 -translate-x-1/2 rounded-full border px-3.5 py-1.5 text-xs font-semibold shadow-lg backdrop-blur-md transition-all duration-150 ${
+                          conversationDrag.target?.kind === "replace-slot"
+                            ? "scale-105 border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-foreground)]"
+                            : "border-[var(--border-subtle)] bg-[var(--surface-panel)]/95 text-[var(--text-secondary)]"
+                        }`}
+                        data-split-replace-slot="0"
+                      >
+                        <LocalizedText text="Thay thế khung hiện tại" />
+                      </div>
+                    </div>
+                  ) : layoutCount === 2 ? (
+                    <div className="relative grid flex-1 grid-cols-3 gap-2.5">
+                      {(
+                        [
+                          { side: "left" as const, label: "Thêm bên trái (3 ô)" },
+                          { side: "middle" as const, label: "Chèn vào giữa (3 ô)" },
+                          { side: "right" as const, label: "Thêm bên phải (3 ô)" },
+                        ]
+                      ).map((zone) => {
+                        const isActive =
+                          conversationDrag.target?.kind === "split-side" &&
+                          conversationDrag.target.side === zone.side;
+                        return (
+                          <div
+                            className={`flex flex-col items-center justify-center rounded-2xl border-2 border-dashed px-2 text-center transition-all duration-200 ease-out backdrop-blur-[2px] ${
+                              isActive
+                                ? "scale-[1.015] border-[var(--accent)] bg-[var(--accent)]/16 text-[var(--foreground)] shadow-xl ring-2 ring-[var(--accent)]/35"
+                                : "border-[var(--border-strong)]/75 bg-[var(--surface-panel)]/50 text-[var(--text-secondary)]"
+                            }`}
+                            key={zone.side}
+                          >
+                            <Icon className="mb-1.5 size-6 text-[var(--accent)]" name="columns-3" />
+                            <span className="text-xs font-semibold sm:text-sm">
+                              <LocalizedText text={zone.label} />
+                            </span>
+                          </div>
+                        );
+                      })}
+                      <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center gap-3">
+                        <div
+                          className={`pointer-events-auto rounded-full border px-3 py-1 text-xs font-semibold shadow-md backdrop-blur-md transition-all duration-150 ${
+                            conversationDrag.target?.kind === "replace-slot" &&
+                            conversationDrag.target.slot === 0
+                              ? "scale-105 border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-foreground)]"
+                              : "border-[var(--border-subtle)] bg-[var(--surface-panel)]/95 text-[var(--text-secondary)]"
+                          }`}
+                          data-split-replace-slot="0"
+                        >
+                          <LocalizedText text="Thay thế Ô 1" />
+                        </div>
+                        <div
+                          className={`pointer-events-auto rounded-full border px-3 py-1 text-xs font-semibold shadow-md backdrop-blur-md transition-all duration-150 ${
+                            conversationDrag.target?.kind === "replace-slot" &&
+                            conversationDrag.target.slot === 1
+                              ? "scale-105 border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-foreground)]"
+                              : "border-[var(--border-subtle)] bg-[var(--surface-panel)]/95 text-[var(--text-secondary)]"
+                          }`}
+                          data-split-replace-slot="1"
+                        >
+                          <LocalizedText text="Thay thế Ô 2" />
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="grid flex-1 grid-cols-3 gap-2.5">
+                      {(
+                        [
+                          { slot: 0 as const, label: "Thay thế Ô 1" },
+                          { slot: 1 as const, label: "Thay thế Ô 2" },
+                          { slot: 2 as const, label: "Thay thế Ô 3" },
+                        ]
+                      ).map((zone) => {
+                        const isActive =
+                          conversationDrag.target?.kind === "replace-slot" &&
+                          conversationDrag.target.slot === zone.slot;
+                        return (
+                          <div
+                            className={`flex flex-col items-center justify-center rounded-2xl border-2 border-dashed px-2 text-center transition-all duration-200 ease-out backdrop-blur-[2px] ${
+                              isActive
+                                ? "scale-[1.015] border-[var(--accent)] bg-[var(--accent)]/16 text-[var(--foreground)] shadow-xl ring-2 ring-[var(--accent)]/35"
+                                : "border-[var(--border-strong)]/75 bg-[var(--surface-panel)]/50 text-[var(--text-secondary)]"
+                            }`}
+                            key={zone.slot}
+                          >
+                            <Icon className="mb-1.5 size-6 text-[var(--accent)]" name="columns-3" />
+                            <span className="text-xs font-semibold sm:text-sm">
+                              <LocalizedText text={zone.label} />
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
               ) : null}
             </div>
             {!isDesktopFeatureIsolated && isConversationDetailsOpen && activeConversationView && currentUserId ? (
@@ -4966,233 +5001,56 @@ export function ChatHome() {
           </div>
         </div>
       </div>
-      {floatingWindows.length > 0 && currentUserId ? (
-        <div className="pointer-events-none fixed inset-0 z-40 isolate">
-          {floatingWindows.map((win) => {
-            const baseWinConv = conversationsById.get(win.conversationId);
-            if (!baseWinConv) return null;
-            const winOverride = conversationOverrides[win.conversationId];
-            const winConv = winOverride ? { ...baseWinConv, ...winOverride } : baseWinConv;
-            return (
-              <FloatingChatWindowFrame
-                flashKey={win.flashKey}
-                height={win.height}
-                key={win.windowId}
-                minimized={win.minimized}
-                onBringToFront={() => bringFloatingWindowToFront(win.windowId)}
-                onMoveCommit={(nextX, nextY) =>
-                  setFloatingWindows((current) =>
-                    current.map((item) =>
-                      item.windowId === win.windowId ? { ...item, x: nextX, y: nextY } : item,
-                    ),
-                  )
-                }
-                onResizeCommit={(nextWidth, nextHeight) =>
-                  setFloatingWindows((current) =>
-                    current.map((item) =>
-                      item.windowId === win.windowId
-                        ? { ...item, width: nextWidth, height: nextHeight }
-                        : item,
-                    ),
-                  )
-                }
-                width={win.width}
-                x={win.x}
-                y={win.y}
-                zIndex={win.zIndex}
-              >
-                <SplitChatPane
-                  allConversations={conversations}
-                  blockedUsers={blockedUsers}
-                  conversation={winConv}
-                  currentProfile={currentProfile}
-                  currentUserId={currentUserId}
-                  friendships={friendships}
-                  isMinimized={win.minimized}
-                  language={appSettings.language}
-                  mode="floating"
-                  onAcceptRequest={acceptRequestConversation}
-                  onBlockUser={blockUser}
-                  onChangeConversation={(nextConvId) =>
-                    setFloatingWindows((current) =>
-                      current.map((item) =>
-                        item.windowId === win.windowId
-                          ? { ...item, conversationId: nextConvId, unreadCount: 0 }
-                          : item,
-                      ),
-                    )
-                  }
-                  onClose={() =>
-                    setFloatingWindows((current) =>
-                      current.filter((item) => item.windowId !== win.windowId),
-                    )
-                  }
-                  onDock={() => dockFloatingWindowToSplit(win.windowId, winConv.id)}
-                  onFocusInMain={() => focusFloatingWindowInMain(win.windowId, winConv.id)}
-                  onIncomingUnread={handleFloatingWindowUnread}
-                  onOpenAttachment={setLightboxAttachment}
-                  onPopOut={() => openFloatingWindow(winConv.id)}
-                  onRespondFriendRequest={respondFriendRequest}
-                  onSendFriendRequest={sendFriendRequest}
-                  onToggleMinimize={() => {
-                    nextFloatingZRef.current += 1;
-                    const nextZ = nextFloatingZRef.current;
-                    setFloatingWindows((current) => {
-                      const updated = current.map((item) =>
-                        item.windowId === win.windowId
-                          ? {
-                              ...item,
-                              minimized: !item.minimized,
-                              unreadCount: item.minimized ? 0 : item.unreadCount,
-                              zIndex: item.minimized ? nextZ : item.zIndex,
-                            }
-                          : item,
-                      );
-                      return !win.minimized
-                        ? updated
-                        : enforceMaxExpandedWindows(updated, win.windowId);
-                    });
-                  }}
-                  onUnblockUser={unblockUser}
-                  paneKey={`float-${win.windowId}`}
-                  presenceByUserId={presenceByUserId}
-                  presenceSynced={presenceSynced}
-                  sendOnEnter={appSettings.sendOnEnter}
-                  showReadReceipts={appSettings.showReadReceipts}
-                />
-              </FloatingChatWindowFrame>
-            );
-          })}
-        </div>
-      ) : null}
-      {floatingWindows.some((win) => win.minimized) && currentUserId ? (
-        <div
-          aria-label={translateCurrentUiText("Cửa sổ nổi")}
-          className="pointer-events-none fixed right-3 z-[65] flex flex-col-reverse items-end gap-2.5 sm:right-5"
-          style={{ bottom: "max(1rem, env(safe-area-inset-bottom))" }}
-        >
-          {floatingWindows
-            .filter((win) => win.minimized)
-            .map((win) => {
-              const baseWinConv = conversationsById.get(win.conversationId);
-              if (!baseWinConv) return null;
-              const winOverride = conversationOverrides[win.conversationId];
-              const winConv = winOverride ? { ...baseWinConv, ...winOverride } : baseWinConv;
-              const bubblePrefs = winConv.preferences;
-              const bubbleName =
-                winConv.kind === "group"
-                  ? (winConv.title ?? winConv.participant.display_name)
-                  : (bubblePrefs?.nickname || winConv.participant.display_name);
-              const bubbleAvatar =
-                bubblePrefs?.avatar_url ?? winConv.avatar_url ?? winConv.participant.avatar_url;
-              const bubblePresence =
-                winConv.kind === "direct"
-                  ? getPresenceForUser(presenceByUserId, presenceSynced, winConv.participant.id)
-                  : null;
-              return (
-                <div className="pointer-events-auto group/bubble relative" key={`bubble-${win.windowId}`}>
-                  <button
-                    aria-label={`${translateCurrentUiText("Mở lại cửa sổ chat")}: ${bubbleName}`}
-                    className="relative grid size-12 place-items-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-panel)] shadow-2xl transition-transform hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-13"
-                    data-tooltip={bubbleName}
-                    data-tooltip-pos="left"
-                    onClick={() => restoreFloatingBubble(win.windowId)}
-                    type="button"
-                  >
-                    <ConversationAvatar
-                      className="size-11 text-xs sm:size-12"
-                      isGroup={winConv.kind === "group"}
-                      memberCount={winConv.memberCount}
-                      members={winConv.members}
-                      profile={{ ...winConv.participant, display_name: bubbleName, avatar_url: bubbleAvatar }}
-                    />
-                    {winConv.kind === "direct" && isPresenceVisibleStatus(bubblePresence) ? (
-                      <span
-                        aria-hidden="true"
-                        className={`absolute bottom-0 right-0 size-3 rounded-full border-2 border-[var(--surface-panel)] ${
-                          bubblePresence.status === "online"
-                            ? "bg-[var(--presence-color)]"
-                            : "bg-[var(--presence-away)]"
-                        }`}
-                      />
-                    ) : null}
-                    {win.unreadCount > 0 ? (
-                      <span className="absolute -left-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--status-error-solid)] px-1 text-[10px] font-bold leading-none text-white shadow-md">
-                        {win.unreadCount > 99 ? "99+" : win.unreadCount}
-                      </span>
-                    ) : null}
-                  </button>
-                  <button
-                    aria-label={`${translateCurrentUiText("Đóng cửa sổ nổi")}: ${bubbleName}`}
-                    className="absolute -right-1 -top-1 grid size-5 place-items-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-secondary)] opacity-100 shadow-md transition-opacity hover:bg-[var(--status-error)] hover:text-white focus-visible:opacity-100 md:opacity-0 md:group-hover/bubble:opacity-100"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      setFloatingWindows((current) =>
-                        current.filter((item) => item.windowId !== win.windowId),
-                      );
-                    }}
-                    type="button"
-                  >
-                    <Icon className="size-3" name="close" />
-                  </button>
-                </div>
-              );
-            })}
-        </div>
-      ) : null}
       {conversationDrag ? (
-        <div className="pointer-events-none fixed inset-0 z-[75]">
-          <div className="flex justify-center px-4 pt-3">
-            <div
-              className={`pointer-events-auto flex items-center gap-2 rounded-2xl border-2 border-dashed px-4 py-2.5 text-xs font-semibold shadow-2xl backdrop-blur-md transition-all sm:text-sm ${
-                conversationDrag.overFloatZone
-                  ? "scale-[1.03] border-[var(--accent)] bg-[var(--surface-panel)] text-[var(--foreground)] ring-4 ring-[var(--accent)]/20"
-                  : "border-[var(--border-strong)] bg-[var(--surface-panel)]/92 text-[var(--text-secondary)]"
-              }`}
-              data-float-drop-zone="true"
-              data-float-priority-zone="true"
-            >
-              <Icon className="size-4 shrink-0 text-[var(--accent)]" name="popout" />
-              <span>
-                <LocalizedText
-                  text={
-                    conversationDrag.hoveredSplitSlot !== null
-                      ? "Thả vào ô màn hình để thay đổi đoạn chat"
-                      : "Thả để tách thành Cửa sổ nổi"
-                  }
-                />
-              </span>
-            </div>
-          </div>
-          {layoutCount === 1 && conversationDrag.overFloatZone ? (
-            <div className="pointer-events-none fixed inset-y-4 right-4 left-[min(42vw,24rem)] hidden rounded-2xl border-2 border-dashed border-[var(--accent)]/60 bg-[var(--accent)]/5 md:block" />
-          ) : null}
-          <div
-            className="pointer-events-none fixed left-0 top-0 z-[80] flex max-w-[230px] items-center gap-2.5 rounded-2xl border border-[var(--accent)]/65 bg-[var(--surface-panel)]/95 px-3 py-2 shadow-2xl backdrop-blur-md"
-            style={{
-              transform: `translate3d(${Math.round(conversationDrag.clientX + 14)}px, ${Math.round(conversationDrag.clientY + 14)}px, 0)`,
+        <div
+          className="pointer-events-none fixed left-0 top-0 z-[80] hidden max-w-[240px] items-center gap-2.5 rounded-2xl border border-[var(--accent)]/65 bg-[var(--surface-panel)]/95 px-3 py-2 shadow-2xl backdrop-blur-md transition-[border-color] duration-150 md:flex"
+          style={{
+            transform: `translate3d(${Math.round(conversationDrag.clientX + 14)}px, ${Math.round(conversationDrag.clientY + 14)}px, 0)`,
+          }}
+        >
+          <ConversationAvatar
+            className="size-8 shrink-0 text-[11px]"
+            isGroup={conversationDrag.conversation.kind === "group"}
+            memberCount={conversationDrag.conversation.memberCount}
+            members={conversationDrag.conversation.members}
+            profile={{
+              ...conversationDrag.conversation.participant,
+              display_name: conversationDrag.displayName,
+              avatar_url: conversationDrag.avatarUrl,
             }}
-          >
-            <ConversationAvatar
-              className="size-8 shrink-0 text-[11px]"
-              isGroup={conversationDrag.conversation.kind === "group"}
-              memberCount={conversationDrag.conversation.memberCount}
-              members={conversationDrag.conversation.members}
-              profile={{
-                ...conversationDrag.conversation.participant,
-                display_name: conversationDrag.displayName,
-                avatar_url: conversationDrag.avatarUrl,
-              }}
-            />
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-xs font-semibold text-[var(--foreground)]">
-                {conversationDrag.displayName}
-              </span>
-              <span className="block truncate text-[10px] text-[var(--accent)]">
-                <LocalizedText text="Cửa sổ nổi" />
-              </span>
+          />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-xs font-semibold text-[var(--foreground)]">
+              {conversationDrag.displayName}
             </span>
-          </div>
+            <span className="block truncate text-[10px] font-medium text-[var(--accent)]">
+              <LocalizedText
+                text={
+                  !conversationDrag.target
+                    ? "Thả để mở phân trang"
+                    : conversationDrag.target.kind === "replace-slot"
+                      ? conversationDrag.target.slot === 0 && layoutCount === 1
+                        ? activeId
+                          ? "Thay thế khung hiện tại"
+                          : "Mở đoạn chat"
+                        : conversationDrag.target.slot === 0
+                          ? "Thay thế Ô 1"
+                          : conversationDrag.target.slot === 1
+                            ? "Thay thế Ô 2"
+                            : "Thay thế Ô 3"
+                      : layoutCount === 1
+                        ? conversationDrag.target.side === "left"
+                          ? "Chia bên trái"
+                          : "Chia bên phải"
+                        : conversationDrag.target.side === "left"
+                          ? "Thêm bên trái (3 ô)"
+                          : conversationDrag.target.side === "middle"
+                            ? "Chèn vào giữa (3 ô)"
+                            : "Thêm bên phải (3 ô)"
+                }
+              />
+            </span>
+          </span>
         </div>
       ) : null}
       {lightboxAttachment ? (() => {

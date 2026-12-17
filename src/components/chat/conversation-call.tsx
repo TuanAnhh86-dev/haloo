@@ -72,26 +72,26 @@ export function ConversationCall({
   );
 
   return (
-    <div className="flex shrink-0 items-center gap-0.5 md:gap-2">
+    <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
       <button
         aria-label={translateCurrentUiText("Bắt đầu gọi thoại")}
-        className="relative grid size-9 shrink-0 place-items-center rounded-full text-[var(--call-phone)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] md:size-11"
+        className="chat-header-icon-btn relative grid shrink-0 place-items-center rounded-full text-[var(--call-phone)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
         data-tooltip={translateCurrentUiText("Bắt đầu gọi thoại")}
         data-tooltip-pos="bottom"
         onClick={() => void startCall("audio")}
         type="button"
       >
-        <Icon className="size-5 [stroke-width:1.9] md:size-6" name="phone" />
+        <Icon className="chat-header-icon-svg [stroke-width:1.9]" name="phone" />
       </button>
       <button
         aria-label={translateCurrentUiText("Bắt đầu gọi video")}
-        className="relative grid size-9 shrink-0 place-items-center rounded-full text-[var(--call-video)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] md:size-11"
+        className="chat-header-icon-btn relative grid shrink-0 place-items-center rounded-full text-[var(--call-video)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
         data-tooltip={translateCurrentUiText("Bắt đầu gọi video")}
         data-tooltip-pos="bottom"
         onClick={() => void startCall("video")}
         type="button"
       >
-        <Icon className="size-5 [stroke-width:1.9] md:size-6" name="video" />
+        <Icon className="chat-header-icon-svg [stroke-width:1.9]" name="video" />
       </button>
     </div>
   );

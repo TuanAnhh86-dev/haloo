@@ -917,6 +917,17 @@ const englishUiText: Record<string, string> = {
   "Thả vào ô màn hình để thay đổi đoạn chat": "Drop onto a screen slot to switch chat",
   "Mở lại cửa sổ chat": "Reopen chat window",
   "Đóng cửa sổ nổi": "Close floating window",
+  "Chia bên trái": "Split left",
+  "Chia bên phải": "Split right",
+  "Thêm bên trái (3 ô)": "Add left (3 panes)",
+  "Chèn vào giữa (3 ô)": "Insert middle (3 panes)",
+  "Thêm bên phải (3 ô)": "Add right (3 panes)",
+  "Thay thế khung hiện tại": "Replace current pane",
+  "Thay thế Ô 1": "Replace Pane 1",
+  "Thay thế Ô 2": "Replace Pane 2",
+  "Thay thế Ô 3": "Replace Pane 3",
+  "Thả để mở phân trang": "Drop to open in split pane",
+  "Mở đoạn chat": "Open chat",
 };
 
 export function translateUiText(text: string, language: UiLanguage) {

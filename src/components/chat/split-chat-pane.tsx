@@ -87,10 +87,7 @@ type SplitChatPaneProps = {
   isDropHighlight?: boolean;
   onFocusPane?: () => void;
   onChangeConversation?: (conversationId: string) => void;
-  onPopOut?: () => void;
-  onDock?: () => void;
   onFocusInMain?: () => void;
-  onToggleMinimize?: () => void;
   onClose?: () => void;
   onPaneDragStart?: (event: ReactDragEvent<HTMLElement>) => void;
   onPaneDragOver?: (event: ReactDragEvent<HTMLElement>) => void;
@@ -136,10 +133,7 @@ export function SplitChatPane({
   isDropHighlight = false,
   onFocusPane,
   onChangeConversation,
-  onPopOut,
-  onDock,
   onFocusInMain,
-  onToggleMinimize,
   onClose,
   onPaneDragStart,
   onPaneDragOver,
@@ -633,7 +627,7 @@ export function SplitChatPane({
     <section
       className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--chat-canvas)] ${
         mode === "split"
-          ? `rounded-2xl border transition-colors ${
+          ? `animate-split-pane-enter rounded-2xl border transition-all duration-200 ${
               isDropHighlight
                 ? "border-[var(--accent)] ring-2 ring-[var(--accent)]/40"
                 : isFocused
@@ -649,12 +643,12 @@ export function SplitChatPane({
       onPointerDown={() => onFocusPane?.()}
     >
       <header
-        className={`chat-header-shell relative z-20 flex h-12 shrink-0 items-center justify-between gap-1.5 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2 ${
+        className={`chat-header-shell relative z-20 flex h-[52px] shrink-0 items-center justify-between gap-1 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2 ${
           mode === "floating" ? "cursor-grab select-none active:cursor-grabbing touch-none" : ""
         }`}
         data-floating-drag-handle={mode === "floating" ? "true" : undefined}
       >
-        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+        <div className="flex min-w-0 flex-1 items-center gap-1">
           {mode === "split" ? (
             <div
               aria-label={translateCurrentUiText("Kéo để đổi vị trí màn hình")}
@@ -675,7 +669,7 @@ export function SplitChatPane({
             <button
               aria-expanded={isSwitcherOpen}
               aria-label={translateCurrentUiText("Đổi cuộc trò chuyện")}
-              className="flex w-full min-w-0 items-center gap-2 rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+              className="flex w-full min-w-0 items-center gap-1.5 rounded-lg px-1 py-1 text-left transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
               onClick={(event) => {
                 event.stopPropagation();
                 if (onChangeConversation) setIsSwitcherOpen((open) => !open);
@@ -817,7 +811,7 @@ export function SplitChatPane({
           {onFocusInMain && mode === "floating" ? (
             <button
               aria-label={translateCurrentUiText("Mở ở khung chính")}
-              className="grid size-7 place-items-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)]"
+              className="chat-header-icon-btn grid place-items-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)]"
               onClick={onFocusInMain}
               title={translateCurrentUiText("Mở ở khung chính")}
               type="button"
@@ -825,43 +819,10 @@ export function SplitChatPane({
               <Icon className="size-3.5" name="maximize" />
             </button>
           ) : null}
-          {mode === "split" && onPopOut ? (
-            <button
-              aria-label={translateCurrentUiText("Tách thành cửa sổ nổi")}
-              className="grid size-7 place-items-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)]"
-              onClick={onPopOut}
-              title={translateCurrentUiText("Tách thành cửa sổ nổi")}
-              type="button"
-            >
-              <Icon className="size-3.5" name="popout" />
-            </button>
-          ) : null}
-          {mode === "floating" && onDock ? (
-            <button
-              aria-label={translateCurrentUiText("Gắn vào chia màn hình")}
-              className="grid size-7 place-items-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)]"
-              onClick={onDock}
-              title={translateCurrentUiText("Gắn vào chia màn hình")}
-              type="button"
-            >
-              <Icon className="size-3.5" name="columns-2" />
-            </button>
-          ) : null}
-          {mode === "floating" && onToggleMinimize ? (
-            <button
-              aria-label={translateCurrentUiText(isMinimized ? "Mở rộng cửa sổ" : "Thu gọn cửa sổ")}
-              className="grid size-7 place-items-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)]"
-              onClick={onToggleMinimize}
-              title={translateCurrentUiText(isMinimized ? "Mở rộng cửa sổ" : "Thu gọn cửa sổ")}
-              type="button"
-            >
-              <Icon className="size-3.5" name={isMinimized ? "maximize" : "minus"} />
-            </button>
-          ) : null}
           {onClose ? (
             <button
               aria-label={translateCurrentUiText("Đóng cửa sổ")}
-              className="grid size-7 place-items-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--status-error)]/15 hover:text-[var(--status-error)]"
+              className="chat-header-icon-btn grid place-items-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--status-error)]/15 hover:text-[var(--status-error)]"
               onClick={onClose}
               title={translateCurrentUiText("Đóng")}
               type="button"
@@ -1142,12 +1103,12 @@ export function SplitChatPane({
             <ChatComposer
               activeVoicePreview={voiceRecorder.activeVoicePreview}
               className="relative z-20 border-t border-[var(--border-subtle)]"
-              compactEmojiGrid={mode === "floating"}
+              compactEmojiGrid
               conversationId={conversation.id}
               disabled={isSending}
               draft={draft}
               errorText={sendError}
-              innerClassName="!px-2 !py-1.5"
+              innerClassName=""
               isRecordingVoice={voiceRecorder.isRecordingVoice}
               isStartingVoiceRecording={voiceRecorder.isStartingVoiceRecording}
               onDiscardCurrentRecording={voiceRecorder.discardCurrentRecording}

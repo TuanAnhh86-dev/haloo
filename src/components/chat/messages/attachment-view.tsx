@@ -631,7 +631,7 @@ export function VideoAttachmentPlayer({
 
   return (
     <div
-      className={`group/video relative flex w-full items-center justify-center overflow-hidden bg-black select-none ${
+      className={`chat-video-player group/video relative flex w-full min-w-0 items-center justify-center overflow-hidden bg-black select-none ${
         isFullscreen ? "h-full w-full" : isModal ? "min-h-56" : compact ? "min-h-28" : "min-h-44"
       }`}
       data-video-player="true"
@@ -936,7 +936,7 @@ export function VideoAttachmentPlayer({
         </div>
       ) : null}
       <div
-        className={`absolute inset-x-0 bottom-0 bg-black/65 px-3 py-2 transition-opacity duration-150 ${
+        className={`chat-video-controls absolute inset-x-0 bottom-0 bg-black/65 transition-opacity duration-150 ${
           !isPlaying || !hasLoadedData || isScrubbing || isAdjustingVolume || playbackError || hasUndecodableVideo
             ? "opacity-100"
             : "opacity-90 sm:opacity-0 sm:group-hover/video:opacity-100 sm:group-focus-within/video:opacity-100"
@@ -977,18 +977,18 @@ export function VideoAttachmentPlayer({
             ) : null}
           </div>
         </div>
-        <div className="mt-0.5 flex items-center justify-between gap-2 text-xs text-white">
-          <div className="flex min-w-0 items-center gap-1.5">
+        <div className="mt-0.5 flex min-w-0 items-center justify-between gap-1.5 text-xs text-white">
+          <div className="flex min-w-0 items-center gap-1">
             <button
               aria-label={isPlaying ? `Tạm dừng ${fileName}` : `Phát ${fileName}`}
-              className="grid size-7 shrink-0 place-items-center rounded-full hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              className="chat-video-btn grid shrink-0 place-items-center rounded-full hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
               data-static-button="true"
               onClick={togglePlay}
               type="button"
             >
-              <Icon className="size-4" name={isPlaying ? "pause" : "play"} />
+              <Icon className="size-3.5 sm:size-4" name={isPlaying ? "pause" : "play"} />
             </button>
-            <span className="shrink-0 tabular-nums text-[11px] font-medium text-white/95">
+            <span className="chat-video-time truncate tabular-nums font-medium text-white/95">
               {playbackError
                 ? translateCurrentUiText("Lỗi phát video")
                 : `${formatMediaDuration(displayTime)} / ${formatMediaDuration(resolvedDuration)}`}
@@ -997,12 +997,12 @@ export function VideoAttachmentPlayer({
           <div className="flex shrink-0 items-center gap-1">
             <button
               aria-label={translateCurrentUiText(isMuted || volume === 0 ? "Bật âm thanh" : "Tắt âm thanh")}
-              className="grid size-7 shrink-0 place-items-center rounded-full hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              className="chat-video-btn grid shrink-0 place-items-center rounded-full hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
               data-static-button="true"
               onClick={toggleMute}
               type="button"
             >
-              <Icon className="size-4" name={isMuted || volume === 0 ? "volume-off" : "volume"} />
+              <Icon className="size-3.5 sm:size-4" name={isMuted || volume === 0 ? "volume-off" : "volume"} />
             </button>
             <div
               aria-label={translateCurrentUiText("Âm lượng video")}
@@ -1010,7 +1010,7 @@ export function VideoAttachmentPlayer({
               aria-valuemin={0}
               aria-valuenow={effectiveVolumePercent}
               aria-valuetext={`${effectiveVolumePercent}%`}
-              className="group/vol flex h-6 w-14 sm:w-16 shrink-0 cursor-pointer touch-none items-center px-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              className="chat-video-volume-slider group/vol h-6 w-14 shrink-0 cursor-pointer touch-none items-center px-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
               onKeyDown={handleVolumeKeyDown}
               onPointerCancel={handleVolumePointerEnd}
               onPointerDown={handleVolumePointerDown}
@@ -1037,12 +1037,12 @@ export function VideoAttachmentPlayer({
             </div>
             <button
               aria-label={translateCurrentUiText(isFullscreen ? "Thu nhỏ video" : "Phóng to toàn màn hình")}
-              className="grid size-7 shrink-0 place-items-center rounded-full hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              className="chat-video-btn grid shrink-0 place-items-center rounded-full hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
               data-static-button="true"
               onClick={toggleFullscreen}
               type="button"
             >
-              <Icon className="size-4" name={isFullscreen ? "minimize" : "maximize"} />
+              <Icon className="size-3.5 sm:size-4" name={isFullscreen ? "minimize" : "maximize"} />
             </button>
           </div>
         </div>
@@ -1796,7 +1796,7 @@ export function ChatAttachmentView({
                   ? `${formatMediaDuration(audioCurrentTime)} / ${formatMediaDuration(audioDuration)}`
                   : translateCurrentUiText("Đang tải thời lượng")
               }
-              className={`group/wave touch-none flex h-7 ${fillWidth ? "min-w-0 flex-1" : compact ? "min-w-[74px] flex-1" : "min-w-[96px] sm:min-w-[132px]"} cursor-pointer items-center justify-between gap-[2px] rounded-full px-1 py-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/85`}
+              className="group/wave touch-none flex h-7 min-w-0 flex-1 cursor-pointer items-center justify-between gap-[1.5px] overflow-hidden rounded-full px-1 py-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/85"
               onKeyDown={(event) => {
                 const audio = audioRef.current;
                 const total = audioDuration > 0 ? audioDuration : (Number.isFinite(audio?.duration) ? (audio?.duration ?? 0) : 0);
@@ -1861,7 +1861,7 @@ export function ChatAttachmentView({
                 const isActiveHead = index === activeBarIndex;
                 return (
                   <span
-                    className={`w-[2.5px] sm:w-[3px] shrink-0 rounded-full transition-[background-color,transform] duration-100 ${
+                    className={`min-w-[1.5px] max-w-[3px] flex-1 rounded-full transition-[background-color,transform] duration-100 ${
                       isActiveHead
                         ? isScrubbingAudio
                           ? "bg-[var(--bubble-sent-text)] scale-y-125"
@@ -1879,7 +1879,7 @@ export function ChatAttachmentView({
             <span
               aria-label={hasAudioMetadata ? undefined : "Đang tải thời lượng"}
               aria-live={audioPlaybackError || !hasAudioMetadata ? "polite" : "off"}
-              className={`min-w-[2.45rem] shrink-0 text-right font-sans text-[13px] font-semibold tabular-nums tracking-tight text-[var(--bubble-sent-text)] ${audioPlaybackError ? "text-red-200" : ""}`}
+              className={`shrink-0 whitespace-nowrap pl-0.5 text-right font-sans text-xs font-semibold tabular-nums tracking-tight text-[var(--bubble-sent-text)] sm:text-[13px] ${audioPlaybackError ? "text-red-200" : ""}`}
               role={
                 audioPlaybackError
                   ? "alert"
