@@ -68,11 +68,24 @@ import { LocalizedText } from "@/components/common/localized-text";
 import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
 
 function canSelectForBulkActions(message: ChatMessage) {
-  if (message.local_send_state || message.recalled_at || isGroupDissolvedMessage(message)) return false;
+  if (
+    message.local_send_state ||
+    message.recalled_at ||
+    message.is_view_once ||
+    (message.is_spoiler && !message.spoiler_revealed) ||
+    isGroupDissolvedMessage(message)
+  ) {
+    return false;
+  }
   return Boolean(message.body?.trim()) || Boolean(message.attachments?.length);
 }
 
 function getReplyPreviewText(message: ChatMessage): string {
+  if (message.recalled_at) return translateCurrentUiText("Tin nhắn đã được thu hồi");
+  if (message.is_view_once) return translateCurrentUiText("Tin nhắn đọc 1 lần");
+  if (message.is_spoiler && !message.spoiler_revealed) {
+    return translateCurrentUiText("Tin nhắn che mờ");
+  }
   if (message.body?.trim()) return message.body;
   const attachments = message.attachments ?? [];
   if (attachments.length === 0) return translateCurrentUiText("Tệp đính kèm");

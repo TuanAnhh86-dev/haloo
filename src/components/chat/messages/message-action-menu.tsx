@@ -93,8 +93,11 @@ export function MessageActionMenu({
   const isFolderMessage = Boolean(message.attachments?.some((attachment) => attachment.folder_name));
   const imageCount = message.attachments?.filter((attachment) => attachment.file_kind === "image").length ?? 0;
   const isAttachmentScope = scope === "attachment";
-  const supportsSave = supportsSaveOverride ?? (isFolderMessage || imageCount > 0);
-  const supportsCopy = supportsCopyOverride ?? (!supportsSave && Boolean(message.body));
+  const isHiddenSecret = Boolean(message.is_view_once || (message.is_spoiler && !message.spoiler_revealed));
+  const supportsSave = !isHiddenSecret && (supportsSaveOverride ?? (isFolderMessage || imageCount > 0));
+  const supportsCopy = !isHiddenSecret && (supportsCopyOverride ?? (!supportsSave && Boolean(message.body)));
+  const supportsPin = !message.is_view_once;
+  const supportsForward = !message.is_view_once;
   const saveLabel =
     saveLabelOverride ??
     (isFolderMessage && imageCount > 0
@@ -313,15 +316,17 @@ export function MessageActionMenu({
               {supportsCopy ? <Action label={translateCurrentUiText("Sao chép")} onClick={() => { setPickerOpen(false); onCopy(); }} /> : null}
               {supportsSave ? <Action label={saveLabel} onClick={() => { setPickerOpen(false); onSave(); }} /> : null}
               {canSelectForBulk ? <Action label="Chọn nhiều tin nhắn" onClick={() => { setPickerOpen(false); onSelectForForward(); }} /> : null}
-              <Action disabled={isPinned && !canUnpin} label={isPinned ? canUnpin ? "Bỏ ghim" : "Đã ghim bởi thành viên khác" : "Ghim tin nhắn"} onClick={() => { setPickerOpen(false); onPin(); }} />
+              {supportsPin ? <Action disabled={isPinned && !canUnpin} label={isPinned ? canUnpin ? "Bỏ ghim" : "Đã ghim bởi thành viên khác" : "Ghim tin nhắn"} onClick={() => { setPickerOpen(false); onPin(); }} /> : null}
               {isOwn ? <Action label="Thu hồi" onClick={() => { setPickerOpen(false); onRecall(); }} /> : null}
               <Action label={resolvedDeleteLabel} onClick={() => { setPickerOpen(false); onDelete(); }} />
             </div>
           ) : null}
         </div>
-        <ActionButton label="Chuyển tiếp" onClick={onForward}>
-          <Icon className="size-[18px]" name="forward" />
-        </ActionButton>
+        {supportsForward ? (
+          <ActionButton label="Chuyển tiếp" onClick={onForward}>
+            <Icon className="size-[18px]" name="forward" />
+          </ActionButton>
+        ) : null}
         {canReact ? (
           <button
             data-message-quick-reaction="true"

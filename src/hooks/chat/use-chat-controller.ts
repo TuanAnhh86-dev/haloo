@@ -4414,21 +4414,24 @@ export function useChatController(options?: {
     });
   }
 
-  function isStrangerSendBlocked(conversation: Conversation | undefined | null): string | null {
-    if (!conversation || conversation.kind === "group" || !currentUserId) return null;
-    const isFriends =
-      getFriendRelationship(friendships, currentUserId, conversation.participant.id).state ===
-      "friends";
-    if (isFriends) return null;
-    if (
-      conversation.inbox_status === "request" &&
-      (!conversation.request_initiator_id || conversation.request_initiator_id === currentUserId) &&
-      (conversation.request_message_count ?? 0) >= 3
-    ) {
-      return "Đã đạt giới hạn 3 tin nhắn khi chưa kết bạn. Hãy chờ đối phương trả lời hoặc chấp nhận kết bạn.";
-    }
-    return null;
-  }
+  const isStrangerSendBlocked = useCallback(
+    (conversation: Conversation | undefined | null): string | null => {
+      if (!conversation || conversation.kind === "group" || !currentUserId) return null;
+      const isFriends =
+        getFriendRelationship(friendships, currentUserId, conversation.participant.id).state ===
+        "friends";
+      if (isFriends) return null;
+      if (
+        conversation.inbox_status === "request" &&
+        (!conversation.request_initiator_id || conversation.request_initiator_id === currentUserId) &&
+        (conversation.request_message_count ?? 0) >= 3
+      ) {
+        return "Đã đạt giới hạn 3 tin nhắn khi chưa kết bạn. Hãy chờ đối phương trả lời hoặc chấp nhận kết bạn.";
+      }
+      return null;
+    },
+    [currentUserId, friendships],
+  );
 
   function queueSelectedFiles(
     fileList: FileList | (File | DroppedAttachmentItem)[] | null,
@@ -5347,41 +5350,54 @@ export function useChatController(options?: {
     if (!currentUserId) return;
     const client = createClient();
     if (!client) return;
+    const pendingItems = scheduledMessages.filter((item) => item.status === "pending");
+    if (pendingItems.length === 0) return;
 
-    const runDispatchCheck = () => {
-      void dispatchDueScheduledMessagesClient(null).then((dispatched) => {
-        if (dispatched > 0) {
-          void fetchPendingScheduledMessages(client, currentUserId).then((items) => {
-            setScheduledMessages(items);
-          });
-        }
-      });
+    let active = true;
+    let timeoutId: number | null = null;
+
+    const runDispatch = async () => {
+      const dispatched = await dispatchDueScheduledMessagesClient(null);
+      if (!active) return;
+      if (dispatched > 0) {
+        const items = await fetchPendingScheduledMessages(client, currentUserId);
+        if (active) setScheduledMessages(items);
+        return;
+      }
+      scheduleNextTick();
     };
 
-    const dueItems = scheduledMessages.filter((item) => item.status === "pending");
-    if (dueItems.some((item) => Date.parse(item.scheduled_for) <= Date.now())) {
-      runDispatchCheck();
-    }
-
-    const nextDueMs = dueItems
-      .map((item) => Date.parse(item.scheduled_for) - Date.now())
-      .filter((ms) => Number.isFinite(ms))
-      .sort((a, b) => a - b)[0];
-
-    let timeoutId: number | null = null;
-    if (typeof nextDueMs === "number") {
-      const waitMs = Math.max(250, Math.min(nextDueMs + 400, 60_000));
-      timeoutId = window.setTimeout(runDispatchCheck, waitMs);
-    }
-    const intervalId = window.setInterval(() => {
-      if (scheduledMessages.length > 0 || activeIdRef.current) {
-        void dispatchDueScheduledMessagesClient(null);
+    const scheduleNextTick = () => {
+      if (!active) return;
+      const earliestMs = pendingItems
+        .map((item) => Date.parse(item.scheduled_for) - Date.now())
+        .filter((ms) => Number.isFinite(ms))
+        .sort((a, b) => a - b)[0];
+      if (typeof earliestMs !== "number") return;
+      if (earliestMs <= 0) {
+        void runDispatch();
+        return;
       }
-    }, 30_000);
+      const waitMs = Math.min(earliestMs + 250, 60_000);
+      timeoutId = window.setTimeout(() => {
+        if (!active) return;
+        const remainingMs = pendingItems
+          .map((item) => Date.parse(item.scheduled_for) - Date.now())
+          .filter((ms) => Number.isFinite(ms))
+          .sort((a, b) => a - b)[0];
+        if (typeof remainingMs === "number" && remainingMs <= 0) {
+          void runDispatch();
+        } else {
+          scheduleNextTick();
+        }
+      }, waitMs);
+    };
+
+    scheduleNextTick();
 
     return () => {
+      active = false;
       if (timeoutId !== null) window.clearTimeout(timeoutId);
-      window.clearInterval(intervalId);
     };
   }, [currentUserId, scheduledMessages]);
 
@@ -5436,6 +5452,21 @@ export function useChatController(options?: {
       },
     ) => {
       if (!currentUserId) return { error: "Cần đăng nhập lại." };
+      const targetConversation = conversationsRef.current.find((item) => item.id === conversationId);
+      if (targetConversation?.dissolved_at) {
+        return { error: "Nhóm đã bị giải tán, không thể hẹn giờ gửi." };
+      }
+      if (
+        targetConversation &&
+        targetConversation.kind !== "group" &&
+        getDirectBlockStatus(blockedUsers, currentUserId, targetConversation.participant.id) !== "none"
+      ) {
+        return { error: "Cuộc trò chuyện đang bị chặn, không thể hẹn giờ gửi." };
+      }
+      const strangerLimitMsg = isStrangerSendBlocked(targetConversation);
+      if (strangerLimitMsg) {
+        return { error: strangerLimitMsg };
+      }
       const client = createClient();
       if (!client) return { error: SUPABASE_CONFIG_ERROR };
       const res = await createScheduledMessage(client, {
@@ -5457,7 +5488,7 @@ export function useChatController(options?: {
       }
       return { error: res.error };
     },
-    [currentUserId, replyTarget?.id],
+    [blockedUsers, currentUserId, isStrangerSendBlocked, replyTarget?.id],
   );
 
   const updateScheduledMessage = useCallback(

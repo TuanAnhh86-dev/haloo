@@ -58,6 +58,7 @@ import { isVideoUploadFile, uploadVideoToCloudinaryWithProgress } from "@/lib/ch
 import { getFriendRelationship } from "@/lib/chat/friendship-service";
 import { compressImageAttachmentFile } from "@/lib/chat/image-compression";
 import {
+  attachMessageFiles,
   fetchMessageAttachments,
   fetchRecentMessages,
   markConversationLocalRead,
@@ -416,6 +417,16 @@ export function SplitChatPane({
             }
           }
           setMessages((current) => mergeConversationMessages(current, [incoming], conversation.id));
+          if (incoming.sender_id && incoming.sender_id !== currentUserId) {
+            void attachMessageFiles(client, conversation.id, [incoming], currentUserId)
+              .then(([resolved]) => {
+                if (!active || !resolved) return;
+                setMessages((current) =>
+                  mergeConversationMessages(current, [resolved], conversation.id),
+                );
+              })
+              .catch(() => {});
+          }
           if (incoming.sender_id && incoming.sender_id !== currentUserId) {
             void markMessagesDelivered(client, [incoming], conversation.id, currentUserId);
             if (isMinimizedRef.current) {
