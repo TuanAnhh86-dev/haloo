@@ -183,7 +183,7 @@ export function FriendRequestsPanel({
           </div>
 
           {onSearchQueryChange ? (
-            <div className="flex h-9 w-full max-w-xs items-center gap-2 rounded-full bg-[var(--surface-input)] px-3.5 sm:w-72">
+            <div className="flex h-9 w-full max-w-xs items-center gap-2 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-input)] px-3.5 transition-colors focus-within:border-[var(--border-strong)] sm:w-72">
               <Icon className="size-4 shrink-0 text-[var(--text-muted)]" name="search" />
               <input
                 aria-label={translateCurrentUiText("Tìm thêm bạn bè")}

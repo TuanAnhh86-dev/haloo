@@ -1,4 +1,4 @@
--- 1. Hydrate Google OAuth full_name / name and avatar_url / picture in profile trigger.
+/* -- 1. Hydrate Google OAuth full_name / name and avatar_url / picture in profile trigger.
 -- 2. Add per-conversation background wallpaper column `wallpaper_path` to conversation_preferences.
 
 create or replace function private.handle_new_auth_user()
@@ -76,3 +76,4 @@ alter table public.conversation_preferences
   add column if not exists wallpaper_path text;
 
 notify pgrst, 'reload schema';
+ */

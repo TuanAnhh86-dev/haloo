@@ -19,14 +19,15 @@ import {
   isVideoAttachment,
 } from "@/components/chat/messages/attachment-view";
 import { MessageDeliveryIcon } from "@/components/chat/messages/message-status";
-import { OpenMojiComposerInput, OpenMojiText } from "@/components/chat/messages/openmoji-text";
-import { ReactionEmoji } from "@/components/chat/messages/reaction-emoji";
+import { OpenMojiText } from "@/components/chat/messages/openmoji-text";
+import { ChatComposer } from "@/components/chat/shared/chat-composer";
 import { Icon } from "@/components/chat/shared/chat-icons";
 import { ConversationAvatar } from "@/components/chat/shared/conversation-avatar";
 import { PresenceLabel } from "@/components/chat/shared/presence-label";
 import { ProfileAvatar } from "@/components/chat/shared/user-avatar";
 import { LocalizedText } from "@/components/common/localized-text";
 import { useAppSettings } from "@/hooks/use-app-settings";
+import { useVoiceRecorder } from "@/hooks/chat/use-voice-recorder";
 import type { BlockRecord } from "@/lib/chat/block-service";
 import { getDirectBlockStatus } from "@/lib/chat/block-service";
 import {
@@ -56,7 +57,6 @@ import {
   markMessagesDelivered,
 } from "@/lib/chat/message-service";
 import { getPresenceForUser, isPresenceVisibleStatus, type UserPresence } from "@/lib/chat/presence";
-import { EMOJI_CATALOG } from "@/lib/chat/reaction-emoji-catalog";
 import { uploadChatAttachmentWithProgress } from "@/lib/chat/resumable-upload";
 import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
 import { createClient } from "@/lib/supabase/client";
@@ -103,6 +103,7 @@ type SplitChatPaneProps = {
   onUnblockUser: (targetUserId: string) => Promise<{ error: string | null }>;
   onOpenAttachment: (attachment: ChatAttachment) => void;
   onMessageSent?: (conversationId: string, message: ChatMessage) => void;
+  onIncomingUnread?: (conversationId: string) => void;
 };
 
 function describePaneSendError(error: unknown): string {
@@ -151,6 +152,7 @@ export function SplitChatPane({
   onUnblockUser,
   onOpenAttachment,
   onMessageSent,
+  onIncomingUnread,
 }: SplitChatPaneProps) {
   useAppSettings();
   const client = useMemo(() => createClient(), []);
@@ -160,21 +162,28 @@ export function SplitChatPane({
   const [draft, setDraft] = useState("");
   const [sendError, setSendError] = useState<string | null>(null);
   const [isSending, setIsSending] = useState(false);
-  const [isEmojiOpen, setIsEmojiOpen] = useState(false);
   const [isSwitcherOpen, setIsSwitcherOpen] = useState(false);
   const [isBusyAction, setIsBusyAction] = useState(false);
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const shouldStickBottomRef = useRef(true);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const emojiPopoverRef = useRef<HTMLDivElement>(null);
   const switcherRef = useRef<HTMLDivElement>(null);
   const messagesRef = useRef<ChatMessage[]>([]);
+  const isMinimizedRef = useRef(isMinimized);
+  const onIncomingUnreadRef = useRef(onIncomingUnread);
 
   useEffect(() => {
     messagesRef.current = messages;
   }, [messages]);
+
+  useEffect(() => {
+    isMinimizedRef.current = isMinimized;
+  }, [isMinimized]);
+
+  useEffect(() => {
+    onIncomingUnreadRef.current = onIncomingUnread;
+  }, [onIncomingUnread]);
 
   const theme = conversation.preferences?.theme ?? "blue";
   const wallpaperUrl = conversation.preferences?.wallpaper_url ?? null;
@@ -245,19 +254,16 @@ export function SplitChatPane({
   );
 
   useEffect(() => {
-    if (!isEmojiOpen && !isSwitcherOpen) return;
+    if (!isSwitcherOpen) return;
     function onPointerDown(event: PointerEvent) {
       const target = event.target as Node;
-      if (isEmojiOpen && !emojiPopoverRef.current?.contains(target)) {
-        setIsEmojiOpen(false);
-      }
       if (isSwitcherOpen && !switcherRef.current?.contains(target)) {
         setIsSwitcherOpen(false);
       }
     }
     document.addEventListener("pointerdown", onPointerDown);
     return () => document.removeEventListener("pointerdown", onPointerDown);
-  }, [isEmojiOpen, isSwitcherOpen]);
+  }, [isSwitcherOpen]);
 
   useEffect(() => {
     if (!client) return;
@@ -289,7 +295,7 @@ export function SplitChatPane({
       setIsLoading(false);
       void markMessagesDelivered(client, recent, conversation.id, currentUserId);
       const last = recent[recent.length - 1];
-      if (last && !isMinimized) {
+      if (last && !isMinimizedRef.current) {
         syncReadState(last.created_at);
       }
       window.requestAnimationFrame(() => scrollElementToLatest(scrollRef.current));
@@ -333,8 +339,11 @@ export function SplitChatPane({
           setMessages((current) => mergeConversationMessages(current, [incoming], conversation.id));
           if (incoming.sender_id && incoming.sender_id !== currentUserId) {
             void markMessagesDelivered(client, [incoming], conversation.id, currentUserId);
+            if (isMinimizedRef.current) {
+              onIncomingUnreadRef.current?.(conversation.id);
+            }
           }
-          if (!isMinimized) {
+          if (!isMinimizedRef.current) {
             syncReadState(incoming.created_at);
           }
           if (shouldStickBottomRef.current) {
@@ -413,7 +422,16 @@ export function SplitChatPane({
       active = false;
       void client.removeChannel(channel);
     };
-  }, [client, conversation.clearedAt, conversation.id, currentUserId, isMinimized, paneKey, syncReadState]);
+  }, [client, conversation.clearedAt, conversation.id, currentUserId, paneKey, syncReadState]);
+
+  useEffect(() => {
+    if (isMinimized) return;
+    const latest = messagesRef.current[messagesRef.current.length - 1];
+    if (latest) {
+      syncReadState(latest.created_at);
+    }
+    window.requestAnimationFrame(() => scrollElementToLatest(scrollRef.current));
+  }, [isMinimized, syncReadState]);
 
   async function sendTextMessage(event?: FormEvent) {
     event?.preventDefault();
@@ -435,7 +453,6 @@ export function SplitChatPane({
     };
     setDraft("");
     setSendError(null);
-    setIsEmojiOpen(false);
     setIsSending(true);
     shouldStickBottomRef.current = true;
     setMessages((current) => mergeConversationMessages(current, [optimistic], conversation.id));
@@ -483,11 +500,16 @@ export function SplitChatPane({
     }
   }
 
-  async function sendQuickFiles(files: File[]) {
-    if (!files.length || !client || isSending || isLimitReached || blockStatus !== "none" || conversation.dissolved_at) {
-      return;
+  async function sendQuickFiles(
+    inputFiles: FileList | File[],
+    isFolder = false,
+    durationSeconds?: number,
+  ): Promise<string | null> {
+    const rawFiles = Array.from(inputFiles ?? []);
+    if (!rawFiles.length || !client || isSending || isLimitReached || blockStatus !== "none" || conversation.dissolved_at) {
+      return null;
     }
-    const targetFiles = files.slice(0, 6);
+    const targetFiles = isFolder ? rawFiles.slice(0, 20) : rawFiles.slice(0, 6);
     setSendError(null);
     setIsSending(true);
 
@@ -501,15 +523,28 @@ export function SplitChatPane({
         mime_type: string;
         storage_path: string;
         file_kind: string;
+        folder_name: string | null;
+        relative_path: string | null;
       }> = [];
 
       for (let index = 0; index < targetFiles.length; index += 1) {
         let file = targetFiles[index];
         let mimeType = resolveAttachmentMimeType(file);
         const attachmentId = crypto.randomUUID();
-        const isVideo = isVideoUploadFile({ name: file.name, type: mimeType });
+        const isVoiceFile =
+          typeof durationSeconds === "number" ||
+          mimeType.startsWith("audio/") ||
+          file.name.toLowerCase().startsWith("tin-nhan-thoai-");
+        const isVideo = !isVoiceFile && isVideoUploadFile({ name: file.name, type: mimeType });
 
-        if (!isVideo && mimeType.startsWith("image/")) {
+        const relativeFilePath = isFolder
+          ? ((file as File & { webkitRelativePath?: string }).webkitRelativePath ?? "")
+          : "";
+        const pathParts = relativeFilePath.split("/").filter(Boolean);
+        const folderName = pathParts.length > 1 ? pathParts[0] : null;
+        const relativePath = pathParts.length > 1 ? pathParts.slice(1).join("/") : null;
+
+        if (!isVideo && !isVoiceFile && mimeType.startsWith("image/")) {
           const compressed = await compressImageAttachmentFile(file, mimeType);
           if (compressed.compressed) {
             file = compressed.file;
@@ -546,16 +581,28 @@ export function SplitChatPane({
           mime_type: mimeType,
           storage_path: storagePath,
           file_kind: getAttachmentKind(mimeType),
+          folder_name: folderName,
+          relative_path: relativePath,
         });
       }
 
-      const rpcResult = await client.rpc("create_message_with_attachments", {
-        p_conversation_id: conversation.id,
-        p_client_message_id: clientMessageId,
-        p_body: "",
-        p_attachments: attachmentsPayload,
-        p_reply_to_message_id: null,
-      });
+      const rpcResult =
+        typeof durationSeconds === "number"
+          ? await client.rpc("create_voice_message_with_duration", {
+              p_conversation_id: conversation.id,
+              p_client_message_id: clientMessageId,
+              p_body: "",
+              p_attachments: attachmentsPayload,
+              p_reply_to_message_id: null,
+              p_audio_duration_seconds: durationSeconds,
+            })
+          : await client.rpc("create_message_with_attachments", {
+              p_conversation_id: conversation.id,
+              p_client_message_id: clientMessageId,
+              p_body: "",
+              p_attachments: attachmentsPayload,
+              p_reply_to_message_id: null,
+            });
       if (rpcResult.error) throw rpcResult.error;
       const result = rpcResult.data as { message?: ChatMessage; attachments?: ChatAttachment[] } | null;
       if (result?.message) {
@@ -567,12 +614,20 @@ export function SplitChatPane({
         onMessageSent?.(conversation.id, confirmed);
         window.requestAnimationFrame(() => scrollElementToLatest(scrollRef.current));
       }
+      return null;
     } catch (err) {
-      setSendError(describePaneSendError(err));
+      const msg = describePaneSendError(err);
+      setSendError(msg);
+      return msg;
     } finally {
       setIsSending(false);
     }
   }
+
+  const voiceRecorder = useVoiceRecorder({
+    conversationId: conversation.id,
+    onSendVoice: (file, durationSeconds) => sendQuickFiles([file], false, durationSeconds),
+  });
 
   return (
     <section
@@ -594,12 +649,12 @@ export function SplitChatPane({
       onPointerDown={() => onFocusPane?.()}
     >
       <header
-        className={`relative z-20 flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 ${
+        className={`chat-header-shell relative z-20 flex h-12 shrink-0 items-center justify-between gap-1.5 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2 ${
           mode === "floating" ? "cursor-grab select-none active:cursor-grabbing touch-none" : ""
         }`}
         data-floating-drag-handle={mode === "floating" ? "true" : undefined}
       >
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
           {mode === "split" ? (
             <div
               aria-label={translateCurrentUiText("Kéo để đổi vị trí màn hình")}
@@ -616,11 +671,11 @@ export function SplitChatPane({
             </span>
           )}
 
-          <div className="relative" ref={switcherRef}>
+          <div className="relative min-w-0 flex-1" ref={switcherRef}>
             <button
               aria-expanded={isSwitcherOpen}
               aria-label={translateCurrentUiText("Đổi cuộc trò chuyện")}
-              className="flex min-w-0 max-w-[11.5rem] items-center gap-2 rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+              className="flex w-full min-w-0 items-center gap-2 rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
               onClick={(event) => {
                 event.stopPropagation();
                 if (onChangeConversation) setIsSwitcherOpen((open) => !open);
@@ -697,6 +752,58 @@ export function SplitChatPane({
         </div>
 
         <div className="flex shrink-0 items-center gap-0.5" onPointerDown={(event) => event.stopPropagation()}>
+          {isDirect && blockStatus === "none" && !isFriend ? (
+            friendRelationship.state === "incoming_pending" && friendRelationship.record ? (
+              <button
+                aria-label={translateCurrentUiText("Chấp nhận kết bạn")}
+                className="relative inline-flex h-7 shrink-0 items-center gap-1 rounded-full bg-[var(--accent)] px-2 text-[11px] font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)] disabled:opacity-50"
+                data-tooltip={translateCurrentUiText("Chấp nhận kết bạn")}
+                disabled={isBusyAction}
+                onClick={() => {
+                  const reqId = friendRelationship.record?.id;
+                  if (!reqId || isBusyAction) return;
+                  setIsBusyAction(true);
+                  void onRespondFriendRequest(reqId, "accept")
+                    .then((res) => { if (res.error) setSendError(res.error); })
+                    .finally(() => setIsBusyAction(false));
+                }}
+                title={translateCurrentUiText("Chấp nhận kết bạn")}
+                type="button"
+              >
+                <Icon className="size-3.5 shrink-0" name="user-check" />
+                <span className="chat-header-action-label"><LocalizedText text="Chấp nhận kết bạn" /></span>
+              </button>
+            ) : friendRelationship.state === "outgoing_pending" ? (
+              <span
+                aria-label={translateCurrentUiText("Đã gửi lời mời")}
+                className="relative inline-flex h-7 shrink-0 items-center gap-1 rounded-full bg-[var(--surface-elevated)] px-2 text-[11px] font-medium text-[var(--text-secondary)]"
+                data-tooltip={translateCurrentUiText("Đã gửi lời mời")}
+                title={translateCurrentUiText("Đã gửi lời mời")}
+              >
+                <Icon className="size-3.5 shrink-0" name="user-check" />
+                <span className="chat-header-action-label"><LocalizedText text="Đã gửi lời mời" /></span>
+              </span>
+            ) : (
+              <button
+                aria-label={translateCurrentUiText("Kết bạn")}
+                className="relative inline-flex h-7 shrink-0 items-center gap-1 rounded-full bg-[var(--surface-elevated)] px-2 text-[11px] font-semibold text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-50"
+                data-tooltip={translateCurrentUiText("Kết bạn")}
+                disabled={isBusyAction}
+                onClick={() => {
+                  if (isBusyAction) return;
+                  setIsBusyAction(true);
+                  void onSendFriendRequest(conversation.participant.id)
+                    .then((res) => { if (res.error) setSendError(res.error); })
+                    .finally(() => setIsBusyAction(false));
+                }}
+                title={translateCurrentUiText("Kết bạn")}
+                type="button"
+              >
+                <Icon className="size-3.5 shrink-0" name="user-plus" />
+                <span className="chat-header-action-label"><LocalizedText text="Kết bạn" /></span>
+              </button>
+            )
+          ) : null}
           {canCall ? (
             <ConversationCall
               conversationId={conversation.id}
@@ -860,7 +967,7 @@ export function SplitChatPane({
                     );
                   }
                   return (
-                    <div className="flex flex-col gap-0.5" key={message.client_message_id ?? message.id}>
+                    <div className="flex min-w-0 flex-col gap-0.5" key={message.client_message_id ?? message.id}>
                       {timelineMarker ? (
                         <div className="my-1.5 flex justify-center text-[10px] font-medium">
                           <span
@@ -874,7 +981,7 @@ export function SplitChatPane({
                           </span>
                         </div>
                       ) : null}
-                      <div className={`flex items-end gap-1.5 ${isOwn ? "justify-end" : "justify-start"}`}>
+                      <div className={`flex min-w-0 items-end gap-1.5 ${isOwn ? "justify-end" : "justify-start"}`}>
                         {!isOwn ? (
                           showSenderAvatar ? (
                             <ProfileAvatar className="size-6 shrink-0 text-[10px]" profile={senderProfile} />
@@ -883,7 +990,7 @@ export function SplitChatPane({
                           )
                         ) : null}
 
-                        <div className={`flex max-w-[82%] flex-col gap-1 ${isOwn ? "items-end" : "items-start"}`}>
+                        <div className={`flex min-w-0 max-w-[85%] flex-col gap-1 ${isOwn ? "items-end" : "items-start"}`}>
                           {!isRecalled && folders.length > 0
                             ? folders.map(([folderName, folderFiles]) => (
                                 <FolderAttachmentView
@@ -934,7 +1041,7 @@ export function SplitChatPane({
 
                           {isRecalled || message.body.trim() ? (
                             <div
-                              className={`flex items-end gap-1 rounded-[18px] px-3 py-1.5 text-[13px] leading-[1.4] break-words ${
+                              className={`flex min-w-0 max-w-full items-end gap-1 overflow-hidden rounded-[18px] px-3 py-1.5 text-[13px] leading-[1.4] break-words ${
                                 isRecalled
                                   ? "border border-[var(--border-subtle)] bg-[var(--surface-panel)] italic text-[var(--text-secondary)]"
                                   : isOwn
@@ -943,7 +1050,7 @@ export function SplitChatPane({
                               }`}
                               title={formatMessageTime(message.created_at, language)}
                             >
-                              <span className="min-w-0 whitespace-pre-wrap">
+                              <span className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">
                                 {isRecalled ? (
                                   <LocalizedText text={"Tin nhắn đã được thu hồi"} />
                                 ) : (
@@ -979,67 +1086,14 @@ export function SplitChatPane({
             ) : null}
           </div>
 
-          <div className="relative z-20 shrink-0 border-t border-[var(--border-subtle)] bg-[var(--surface-panel)] p-2">
-            {isIncomingRequest && blockStatus === "none" && !conversation.dissolved_at ? (
-              <div className="mb-2 flex flex-wrap items-center justify-between gap-1.5 rounded-xl bg-[var(--surface-elevated)] px-2.5 py-2 text-[11px]">
-                <span className="text-[var(--text-secondary)]">
-                  <LocalizedText text={"Tin nhắn chờ"} />
-                </span>
-                <div className="flex flex-wrap gap-1">
-                  <button
-                    className="rounded-md bg-[var(--accent)] px-2 py-1 font-semibold text-[var(--accent-foreground)] hover:bg-[var(--accent-strong)] disabled:opacity-60"
-                    disabled={isBusyAction}
-                    onClick={() => {
-                      if (isBusyAction) return;
-                      setIsBusyAction(true);
-                      void onAcceptRequest(conversation.id)
-                        .then((res) => { if (res.error) setSendError(res.error); })
-                        .finally(() => setIsBusyAction(false));
-                    }}
-                    type="button"
-                  >
-                    <LocalizedText text={"Chấp nhận"} />
-                  </button>
-                  {friendRelationship.state === "incoming_pending" && friendRelationship.record ? (
-                    <button
-                      className="rounded-md bg-[var(--surface-panel)] px-2 py-1 font-semibold text-[var(--foreground)] hover:bg-[var(--surface-hover)] disabled:opacity-60"
-                      disabled={isBusyAction}
-                      onClick={() => {
-                        const reqId = friendRelationship.record?.id;
-                        if (!reqId || isBusyAction) return;
-                        setIsBusyAction(true);
-                        void onRespondFriendRequest(reqId, "accept")
-                          .then((res) => { if (res.error) setSendError(res.error); })
-                          .finally(() => setIsBusyAction(false));
-                      }}
-                      type="button"
-                    >
-                      <LocalizedText text={"Kết bạn"} />
-                    </button>
-                  ) : null}
-                  <button
-                    className="rounded-md bg-[var(--status-error)]/15 px-2 py-1 font-semibold text-[var(--status-error)] hover:bg-[var(--status-error)]/25 disabled:opacity-60"
-                    disabled={isBusyAction}
-                    onClick={() => {
-                      if (isBusyAction) return;
-                      setIsBusyAction(true);
-                      void onBlockUser(conversation.participant.id)
-                        .then((res) => { if (res.error) setSendError(res.error); })
-                        .finally(() => setIsBusyAction(false));
-                    }}
-                    type="button"
-                  >
-                    <LocalizedText text={"Chặn"} />
-                  </button>
-                </div>
-              </div>
-            ) : null}
-
-            {conversation.kind === "group" && conversation.dissolved_at ? (
+          {conversation.kind === "group" && conversation.dissolved_at ? (
+            <div className="relative z-20 shrink-0 border-t border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 py-2">
               <p className="py-1 text-center text-xs text-[var(--text-secondary)]">
                 <LocalizedText text={"Nhóm này đã bị giải tán"} />
               </p>
-            ) : blockStatus !== "none" ? (
+            </div>
+          ) : blockStatus !== "none" ? (
+            <div className="relative z-20 shrink-0 border-t border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 py-2">
               <div className="flex items-center justify-between gap-2 py-1 text-xs">
                 <span className="truncate text-[var(--text-secondary)]">
                   <LocalizedText text={"Không thể nhắn tin cho cuộc trò chuyện này."} />
@@ -1059,7 +1113,9 @@ export function SplitChatPane({
                   </button>
                 ) : null}
               </div>
-            ) : isLimitReached ? (
+            </div>
+          ) : isLimitReached ? (
+            <div className="relative z-20 shrink-0 border-t border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 py-2">
               <div className="flex items-center justify-between gap-2 py-1 text-xs">
                 <span className="min-w-0 text-[var(--text-secondary)]">
                   <LocalizedText text={"Đã đạt giới hạn 3 tin nhắn. Hãy chờ đối phương trả lời hoặc chấp nhận kết bạn."} />
@@ -1081,92 +1137,99 @@ export function SplitChatPane({
                   </button>
                 ) : null}
               </div>
-            ) : (
-              <>
-                {isOutgoingRequest ? (
-                  <p className="mb-1 text-center text-[10px] text-[var(--text-secondary)]">
-                    {`${translateCurrentUiText("Bạn có thể gửi tối đa 3 tin nhắn khi chưa kết bạn")} (${requestCount}/3)`}
-                  </p>
-                ) : null}
-                <form className="flex items-end gap-1.5" onSubmit={(e) => void sendTextMessage(e)}>
-                  <input
-                    className="hidden"
-                    multiple
-                    onChange={(event) => {
-                      const list = Array.from(event.target.files ?? []);
-                      event.target.value = "";
-                      if (list.length > 0) void sendQuickFiles(list);
-                    }}
-                    ref={fileInputRef}
-                    type="file"
-                  />
-                  <button
-                    aria-label={translateCurrentUiText("Đính kèm tệp")}
-                    className="grid size-8 shrink-0 place-items-center rounded-full text-[var(--composer-accent)] hover:bg-[var(--surface-elevated)]"
-                    disabled={isSending}
-                    onClick={() => fileInputRef.current?.click()}
-                    type="button"
-                  >
-                    <Icon className="size-4" name="paperclip-bold" />
-                  </button>
-
-                  <div className="relative flex min-h-9 min-w-0 flex-1 items-end rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-input)] px-2 py-0.5">
-                    {isEmojiOpen ? (
-                      <div
-                        className="absolute bottom-[calc(100%+0.5rem)] right-0 z-40 grid max-h-56 w-60 grid-cols-5 gap-1 overflow-y-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-1.5 shadow-xl"
-                        ref={emojiPopoverRef}
-                      >
-                        {EMOJI_CATALOG.map(({ emoji, name }) => (
+            </div>
+          ) : (
+            <ChatComposer
+              activeVoicePreview={voiceRecorder.activeVoicePreview}
+              className="relative z-20 border-t border-[var(--border-subtle)]"
+              compactEmojiGrid={mode === "floating"}
+              conversationId={conversation.id}
+              disabled={isSending}
+              draft={draft}
+              errorText={sendError}
+              innerClassName="!px-2 !py-1.5"
+              isRecordingVoice={voiceRecorder.isRecordingVoice}
+              isStartingVoiceRecording={voiceRecorder.isStartingVoiceRecording}
+              onDiscardCurrentRecording={voiceRecorder.discardCurrentRecording}
+              onDiscardVoicePreview={voiceRecorder.discardVoicePreview}
+              onDraftChange={setDraft}
+              onSelectFiles={(files, isFolder) => void sendQuickFiles(files, Boolean(isFolder))}
+              onSendCurrentRecording={voiceRecorder.sendCurrentRecording}
+              onSendVoicePreview={() => void voiceRecorder.sendVoicePreview()}
+              onSubmit={(event) => void sendTextMessage(event)}
+              onToggleVoiceRecording={() => void voiceRecorder.toggleVoiceRecording()}
+              onUpdateVoicePreview={voiceRecorder.updateVoicePreview}
+              sendOnEnter={sendOnEnter}
+              setVoiceError={voiceRecorder.setVoiceError}
+              topSlot={
+                <>
+                  {isIncomingRequest && blockStatus === "none" && !conversation.dissolved_at ? (
+                    <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5 rounded-xl bg-[var(--surface-elevated)] px-2.5 py-2 text-[11px]">
+                      <span className="text-[var(--text-secondary)]">
+                        <LocalizedText text={"Tin nhắn chờ"} />
+                      </span>
+                      <div className="flex flex-wrap gap-1">
+                        <button
+                          className="rounded-md bg-[var(--accent)] px-2 py-1 font-semibold text-[var(--accent-foreground)] hover:bg-[var(--accent-strong)] disabled:opacity-60"
+                          disabled={isBusyAction}
+                          onClick={() => {
+                            if (isBusyAction) return;
+                            setIsBusyAction(true);
+                            void onAcceptRequest(conversation.id)
+                              .then((res) => { if (res.error) setSendError(res.error); })
+                              .finally(() => setIsBusyAction(false));
+                          }}
+                          type="button"
+                        >
+                          <LocalizedText text={"Chấp nhận"} />
+                        </button>
+                        {friendRelationship.state === "incoming_pending" && friendRelationship.record ? (
                           <button
-                            aria-label={`${translateCurrentUiText("Chèn")} ${name}`}
-                            className="grid size-8 place-items-center rounded-md hover:bg-[var(--surface-hover)]"
-                            key={emoji}
-                            onClick={() => setDraft((cur) => `${cur}${emoji}`)}
+                            className="rounded-md bg-[var(--surface-panel)] px-2 py-1 font-semibold text-[var(--foreground)] hover:bg-[var(--surface-hover)] disabled:opacity-60"
+                            disabled={isBusyAction}
+                            onClick={() => {
+                              const reqId = friendRelationship.record?.id;
+                              if (!reqId || isBusyAction) return;
+                              setIsBusyAction(true);
+                              void onRespondFriendRequest(reqId, "accept")
+                                .then((res) => { if (res.error) setSendError(res.error); })
+                                .finally(() => setIsBusyAction(false));
+                            }}
                             type="button"
                           >
-                            <ReactionEmoji emoji={emoji} size={22} />
+                            <LocalizedText text={"Kết bạn"} />
                           </button>
-                        ))}
+                        ) : null}
+                        <button
+                          className="rounded-md bg-[var(--status-error)]/15 px-2 py-1 font-semibold text-[var(--status-error)] hover:bg-[var(--status-error)]/25 disabled:opacity-60"
+                          disabled={isBusyAction}
+                          onClick={() => {
+                            if (isBusyAction) return;
+                            setIsBusyAction(true);
+                            void onBlockUser(conversation.participant.id)
+                              .then((res) => { if (res.error) setSendError(res.error); })
+                              .finally(() => setIsBusyAction(false));
+                          }}
+                          type="button"
+                        >
+                          <LocalizedText text={"Chặn"} />
+                        </button>
                       </div>
-                    ) : null}
-                    <OpenMojiComposerInput
-                      disabled={isSending}
-                      draft={draft}
-                      onDraftChange={setDraft}
-                      onDropFiles={(files) => void sendQuickFiles(files)}
-                      onEscape={() => setIsEmojiOpen(false)}
-                      onPasteFiles={(files) => void sendQuickFiles(files)}
-                      sendOnEnter={sendOnEnter}
-                    />
-                    <button
-                      aria-label={translateCurrentUiText("Chọn biểu tượng cảm xúc")}
-                      className="grid size-7 shrink-0 place-items-center rounded-full text-[var(--composer-accent)] hover:bg-[var(--surface-elevated)]"
-                      onClick={() => setIsEmojiOpen((open) => !open)}
-                      type="button"
-                    >
-                      <Icon className="size-4" name="smile" />
-                    </button>
-                  </div>
-
-                  {draft.trim() ? (
-                    <button
-                      aria-label={translateCurrentUiText("Gửi tin nhắn")}
-                      className="grid size-8 shrink-0 place-items-center rounded-full bg-[var(--composer-accent)] text-[var(--bubble-sent-text)] hover:bg-[var(--composer-accent-hover)] disabled:opacity-50"
-                      disabled={isSending}
-                      type="submit"
-                    >
-                      <Icon className="size-4" name="send" />
-                    </button>
+                    </div>
                   ) : null}
-                </form>
-                {sendError ? (
-                  <p className="mt-1 text-[11px] text-[var(--status-error)]" role="alert">
-                    <LocalizedText text={sendError} />
-                  </p>
-                ) : null}
-              </>
-            )}
-          </div>
+                  {isOutgoingRequest ? (
+                    <p className="mb-1 text-center text-[10px] text-[var(--text-secondary)]">
+                      {`${translateCurrentUiText("Bạn có thể gửi tối đa 3 tin nhắn khi chưa kết bạn")} (${requestCount}/3)`}
+                    </p>
+                  ) : null}
+                </>
+              }
+              voiceError={voiceRecorder.voiceError}
+              voicePreviewAudioRef={voiceRecorder.voicePreviewAudioRef}
+              voiceRecordingSeconds={voiceRecorder.voiceRecordingSeconds}
+              voiceStream={voiceRecorder.voiceStream}
+            />
+          )}
         </>
       )}
     </section>
@@ -1186,6 +1249,7 @@ export function FloatingChatWindowFrame({
   height,
   minimized,
   zIndex,
+  flashKey = 0,
   onBringToFront,
   onMoveCommit,
   onResizeCommit,
@@ -1197,6 +1261,7 @@ export function FloatingChatWindowFrame({
   height: number;
   minimized: boolean;
   zIndex: number;
+  flashKey?: number;
   onBringToFront: () => void;
   onMoveCommit: (x: number, y: number) => void;
   onResizeCommit: (width: number, height: number) => void;
@@ -1222,6 +1287,36 @@ export function FloatingChatWindowFrame({
     rafId: number | null;
   } | null>(null);
   const [isInteracting, setIsInteracting] = useState(false);
+  const [viewportBounds, setViewportBounds] = useState<{ maxW: number; maxH: number } | null>(null);
+
+  useEffect(() => {
+    const updateBounds = () => {
+      const scale = getZoomScaleForElement(frameRef.current);
+      setViewportBounds({
+        maxW: window.innerWidth / scale,
+        maxH: window.innerHeight / scale,
+      });
+    };
+    const rafId = window.requestAnimationFrame(updateBounds);
+    window.addEventListener("resize", updateBounds);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener("resize", updateBounds);
+    };
+  }, []);
+
+  const renderedWidth = viewportBounds
+    ? Math.min(width, Math.max(272, Math.floor(viewportBounds.maxW - 16)))
+    : width;
+  const renderedHeight = viewportBounds
+    ? Math.min(height, Math.max(280, Math.floor(viewportBounds.maxH - 16)))
+    : height;
+  const clampedX = viewportBounds
+    ? Math.max(8, Math.min(x, Math.max(8, viewportBounds.maxW - renderedWidth - 8)))
+    : Math.max(8, x);
+  const clampedY = viewportBounds
+    ? Math.max(8, Math.min(y, Math.max(8, viewportBounds.maxH - 56)))
+    : Math.max(8, y);
 
   useEffect(() => {
     return () => {
@@ -1234,7 +1329,7 @@ export function FloatingChatWindowFrame({
   const handleFramePointerDown = useCallback(
     (event: ReactPointerEvent<HTMLElement>) => {
       onBringToFront();
-      if (event.button !== 0) return;
+      if (event.pointerType === "mouse" && event.button !== 0) return;
       const target = event.target as HTMLElement | null;
       if (!target?.closest("[data-floating-drag-handle='true']")) {
         return;
@@ -1249,20 +1344,23 @@ export function FloatingChatWindowFrame({
       const scale = getZoomScaleForElement(el);
       const maxW = window.innerWidth / scale;
       const maxH = window.innerHeight / scale;
+      const curRenderedW = Math.min(width, Math.max(272, maxW - 16));
+      const curClampedX = Math.max(8, Math.min(x, Math.max(8, maxW - curRenderedW - 8)));
+      const curClampedY = Math.max(8, Math.min(y, Math.max(8, maxH - 56)));
 
       interactionRef.current = {
         mode: "drag",
         pointerId: event.pointerId,
         startClientX: event.clientX,
         startClientY: event.clientY,
-        startX: x,
-        startY: y,
-        startWidth: width,
-        startHeight: minimized ? 49 : height,
-        curX: x,
-        curY: y,
-        curW: width,
-        curH: minimized ? 49 : height,
+        startX: curClampedX,
+        startY: curClampedY,
+        startWidth: curRenderedW,
+        startHeight: height,
+        curX: curClampedX,
+        curY: curClampedY,
+        curW: curRenderedW,
+        curH: height,
         scale,
         maxW,
         maxH,
@@ -1270,12 +1368,12 @@ export function FloatingChatWindowFrame({
       };
       setIsInteracting(true);
     },
-    [height, minimized, onBringToFront, width, x, y],
+    [height, onBringToFront, width, x, y],
   );
 
   const handleResizePointerDown = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
-      if (event.button !== 0 || minimized) return;
+      if ((event.pointerType === "mouse" && event.button !== 0) || minimized) return;
       const el = frameRef.current;
       if (!el) return;
       event.preventDefault();
@@ -1285,20 +1383,24 @@ export function FloatingChatWindowFrame({
       const scale = getZoomScaleForElement(el);
       const maxW = window.innerWidth / scale;
       const maxH = window.innerHeight / scale;
+      const curRenderedW = Math.min(width, Math.max(272, maxW - 16));
+      const curRenderedH = Math.min(height, Math.max(280, maxH - 16));
+      const curClampedX = Math.max(8, Math.min(x, Math.max(8, maxW - curRenderedW - 8)));
+      const curClampedY = Math.max(8, Math.min(y, Math.max(8, maxH - 56)));
 
       interactionRef.current = {
         mode: "resize",
         pointerId: event.pointerId,
         startClientX: event.clientX,
         startClientY: event.clientY,
-        startX: x,
-        startY: y,
-        startWidth: width,
-        startHeight: height,
-        curX: x,
-        curY: y,
-        curW: width,
-        curH: height,
+        startX: curClampedX,
+        startY: curClampedY,
+        startWidth: curRenderedW,
+        startHeight: curRenderedH,
+        curX: curClampedX,
+        curY: curClampedY,
+        curW: curRenderedW,
+        curH: curRenderedH,
         scale,
         maxW,
         maxH,
@@ -1311,6 +1413,28 @@ export function FloatingChatWindowFrame({
 
   useEffect(() => {
     if (!isInteracting) return;
+
+    const commitAndCleanup = () => {
+      const state = interactionRef.current;
+      if (!state) return;
+      if (state.rafId !== null) {
+        window.cancelAnimationFrame(state.rafId);
+      }
+      interactionRef.current = null;
+      setIsInteracting(false);
+
+      if (state.mode === "drag") {
+        let snapX = Math.round(state.curX);
+        let snapY = Math.round(state.curY);
+        const rightEdge = Math.max(8, Math.round(state.maxW - state.startWidth - 8));
+        if (Math.abs(snapX - 8) <= 14) snapX = 8;
+        else if (Math.abs(snapX - rightEdge) <= 14) snapX = rightEdge;
+        if (Math.abs(snapY - 8) <= 14) snapY = 8;
+        onMoveCommit(snapX, snapY);
+      } else {
+        onResizeCommit(Math.round(state.curW), Math.round(state.curH));
+      }
+    };
 
     const handleMove = (event: PointerEvent) => {
       const state = interactionRef.current;
@@ -1326,10 +1450,12 @@ export function FloatingChatWindowFrame({
         state.curX = clampedX;
         state.curY = clampedY;
       } else {
-        const maxPossibleW = Math.min(680, Math.max(310, state.maxW - state.startX - 8));
-        const maxPossibleH = Math.min(760, Math.max(340, state.maxH - state.startY - 8));
-        state.curW = Math.max(310, Math.min(maxPossibleW, state.startWidth + dx));
-        state.curH = Math.max(340, Math.min(maxPossibleH, state.startHeight + dy));
+        const minW = Math.min(320, Math.max(272, state.maxW - 16));
+        const minH = Math.min(420, Math.max(280, state.maxH - 16));
+        const maxPossibleW = Math.min(680, Math.max(minW, state.maxW - state.startX - 8));
+        const maxPossibleH = Math.min(760, Math.max(minH, state.maxH - state.startY - 8));
+        state.curW = Math.max(minW, Math.min(maxPossibleW, state.startWidth + dx));
+        state.curH = Math.max(minH, Math.min(maxPossibleH, state.startHeight + dy));
       }
 
       if (state.rafId === null) {
@@ -1351,60 +1477,56 @@ export function FloatingChatWindowFrame({
     const handleUp = (event: PointerEvent) => {
       const state = interactionRef.current;
       if (!state || state.pointerId !== event.pointerId) return;
-      if (state.rafId !== null) {
-        window.cancelAnimationFrame(state.rafId);
-      }
-      interactionRef.current = null;
-      setIsInteracting(false);
+      commitAndCleanup();
+    };
 
-      if (state.mode === "drag") {
-        // Gentle magnetic snap near viewport edges (within 14px)
-        let snapX = Math.round(state.curX);
-        let snapY = Math.round(state.curY);
-        const rightEdge = Math.max(8, Math.round(state.maxW - state.startWidth - 8));
-        if (Math.abs(snapX - 8) <= 14) snapX = 8;
-        else if (Math.abs(snapX - rightEdge) <= 14) snapX = rightEdge;
-        if (Math.abs(snapY - 8) <= 14) snapY = 8;
-        onMoveCommit(snapX, snapY);
-      } else {
-        onResizeCommit(Math.round(state.curW), Math.round(state.curH));
-      }
+    const handleBlur = () => {
+      commitAndCleanup();
     };
 
     window.addEventListener("pointermove", handleMove);
     window.addEventListener("pointerup", handleUp);
     window.addEventListener("pointercancel", handleUp);
+    window.addEventListener("blur", handleBlur);
     return () => {
       window.removeEventListener("pointermove", handleMove);
       window.removeEventListener("pointerup", handleUp);
       window.removeEventListener("pointercancel", handleUp);
+      window.removeEventListener("blur", handleBlur);
     };
   }, [isInteracting, onMoveCommit, onResizeCommit]);
 
   return (
     <div
-      className={`pointer-events-auto fixed left-0 top-0 hidden flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] shadow-2xl md:flex ${
-        isInteracting ? "select-none ring-2 ring-[var(--accent)]/60" : ""
-      }`}
+      className={`pointer-events-auto fixed left-0 top-0 flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] shadow-2xl ${
+        minimized ? "hidden" : "flex"
+      } ${isInteracting ? "select-none ring-2 ring-[var(--accent)]/60" : ""}`}
       onPointerDown={handleFramePointerDown}
       ref={frameRef}
       style={{
-        width,
-        height: minimized ? 49 : height,
+        width: renderedWidth,
+        height: renderedHeight,
         zIndex,
-        transform: `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0)`,
+        transform: `translate3d(${Math.round(clampedX)}px, ${Math.round(clampedY)}px, 0)`,
         willChange: isInteracting ? "transform, width, height" : "auto",
       }}
     >
+      {flashKey > 0 ? (
+        <div
+          aria-hidden="true"
+          className="animate-floating-flash pointer-events-none absolute inset-0 z-50 rounded-2xl"
+          key={flashKey}
+        />
+      ) : null}
       {children}
       {!minimized ? (
         <div
           aria-label={translateCurrentUiText("Kéo để đổi kích thước cửa sổ")}
-          className="absolute bottom-0 right-0 z-30 size-4 cursor-nwse-resize touch-none"
+          className="absolute bottom-0 right-0 z-30 size-6 cursor-nwse-resize touch-none"
           onPointerDown={handleResizePointerDown}
           title={translateCurrentUiText("Kéo để đổi kích thước cửa sổ")}
         >
-          <span className="pointer-events-none absolute bottom-1 right-1 block size-2 border-b-2 border-r-2 border-[var(--text-muted)]/60" />
+          <span className="pointer-events-none absolute bottom-1.5 right-1.5 block size-2.5 border-b-2 border-r-2 border-[var(--text-muted)]/60" />
         </div>
       ) : null}
     </div>

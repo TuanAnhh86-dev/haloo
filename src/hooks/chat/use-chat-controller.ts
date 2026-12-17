@@ -2013,6 +2013,7 @@ export function useChatController(options?: {
           const isValidFileKind =
             row.file_kind === "image" ||
             row.file_kind === "video" ||
+            row.file_kind === "audio" ||
             row.file_kind === "document" ||
             row.file_kind === "file";
           if (

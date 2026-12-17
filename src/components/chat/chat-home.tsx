@@ -11,6 +11,8 @@ import type {
   PointerEvent as ReactPointerEvent,
 } from "react";
 import { useChatController, type IncomingMessageNotification } from "@/hooks/chat/use-chat-controller";
+import { useVoiceRecorder } from "@/hooks/chat/use-voice-recorder";
+import { ChatComposer } from "@/components/chat/shared/chat-composer";
 import { FriendRequestsPanel } from "@/components/chat/friend-requests-panel";
 import { FloatingChatWindowFrame, SplitChatPane } from "@/components/chat/split-chat-pane";
 import { isConversationMuted, playMessageNotificationChime } from "@/lib/chat/mute-and-notification";
@@ -20,15 +22,13 @@ import { Icon } from "@/components/chat/shared/chat-icons";
 import { ProfileAvatar } from "@/components/chat/shared/user-avatar";
 import { ConversationAvatar } from "@/components/chat/shared/conversation-avatar";
 import { ConversationSearch } from "@/components/chat/conversation-search";
-import { AttachmentFileBadge, ChatAttachmentView, AttachmentLightbox, FolderAttachmentView, ImageGrid, SelectedVideoAttachment, downloadChatAttachment, isVideoAttachment } from "@/components/chat/messages/attachment-view";
+import { AttachmentFileBadge, ChatAttachmentView, AttachmentLightbox, FolderAttachmentView, ImageGrid, SelectedVideoAttachment, downloadChatAttachment, isAudioAttachment, isVideoAttachment } from "@/components/chat/messages/attachment-view";
 import { MessageDeliveryIcon } from "@/components/chat/messages/message-status";
 import { MessageActionMenu } from "@/components/chat/messages/message-action-menu";
 import { MessageReactionList } from "@/components/chat/messages/message-reaction-list";
-import { ReactionEmoji } from "@/components/chat/messages/reaction-emoji";
-import { EMOJI_CATALOG } from "@/lib/chat/reaction-emoji-catalog";
 import { SelectedImageAttachment } from "@/components/chat/messages/selected-image-attachment";
 import { MessageForwardDialog } from "@/components/chat/messages/message-forward-dialog";
-import { isEmojiOnlyText, OpenMojiComposerInput, OpenMojiText } from "@/components/chat/messages/openmoji-text";
+import { isEmojiOnlyText, OpenMojiText } from "@/components/chat/messages/openmoji-text";
 import { CreateGroupDialog } from "@/components/chat/create-group-dialog";
 import { useOptionalHalooCall } from "@/lib/call/call-context";
 import { formatCallTimer } from "@/lib/call/call-summary";
@@ -47,7 +47,6 @@ import {
   extractFilesFromDataTransfer,
   formatConversationTime,
   formatFileSize,
-  formatMediaDuration,
   formatMessageTime,
   getMessageTimelineMarker,
   groupFolderAttachments,
@@ -67,10 +66,7 @@ function getReplyPreviewText(message: ChatMessage): string {
   const attachments = message.attachments ?? [];
   if (attachments.length === 0) return translateCurrentUiText("Tệp đính kèm");
   const first = attachments[0];
-  const isVoice =
-    first.mime_type.startsWith("audio/") ||
-    first.file_name.toLowerCase().startsWith("tin-nhan-thoai-");
-  if (isVoice) {
+  if (isAudioAttachment(first)) {
     return translateCurrentUiText("Tin nhắn thoại");
   }
   return first.file_name || translateCurrentUiText("Tệp đính kèm");
@@ -147,14 +143,6 @@ const DEFAULT_CONVERSATION_PREFERENCES: ConversationPreferences = {
 
 const CHAT_SIDEBAR_WIDTH_STORAGE_KEY = "haloo.chat.sidebar-width";
 
-type VoicePreviewDraft = {
-  file: File;
-  url: string;
-  duration: number;
-  currentTime: number;
-  isPlaying: boolean;
-};
-
 type FloatingChatWindowState = {
   windowId: string;
   conversationId: string;
@@ -164,7 +152,36 @@ type FloatingChatWindowState = {
   height: number;
   minimized: boolean;
   zIndex: number;
+  unreadCount: number;
+  flashKey: number;
 };
+
+type ConversationDragState = {
+  conversationId: string;
+  conversation: Conversation;
+  displayName: string;
+  avatarUrl: string | null;
+  clientX: number;
+  clientY: number;
+  hoveredSplitSlot: 0 | 1 | 2 | null;
+  overFloatZone: boolean;
+};
+
+function enforceMaxExpandedWindows(
+  windows: FloatingChatWindowState[],
+  pinnedWindowId: string,
+): FloatingChatWindowState[] {
+  const expanded = windows.filter((item) => !item.minimized);
+  if (expanded.length <= 3) return windows;
+  const toMinimize = expanded
+    .filter((item) => item.windowId !== pinnedWindowId)
+    .sort((a, b) => a.zIndex - b.zIndex)
+    .slice(0, expanded.length - 3);
+  const toMinimizeIds = new Set(toMinimize.map((item) => item.windowId));
+  return windows.map((item) =>
+    toMinimizeIds.has(item.windowId) ? { ...item, minimized: true } : item,
+  );
+}
 
 function BulkActionButton({
   icon,
@@ -230,6 +247,7 @@ function MessageTimelineMarker({
   peerPresence,
   onOpen,
   onPopOut,
+  onDragFloatArm,
 }: {
   conversation: Conversation;
   active: boolean;
@@ -245,6 +263,12 @@ function MessageTimelineMarker({
   peerPresence: UserPresence | null;
   onOpen: (id: string) => void;
   onPopOut?: (id: string) => void;
+  onDragFloatArm?: (
+    conversation: Conversation,
+    displayName: string,
+    avatarUrl: string | null,
+    event: ReactPointerEvent<HTMLButtonElement>,
+  ) => void;
 }) {
   useAppSettings();
   return (
@@ -254,12 +278,8 @@ function MessageTimelineMarker({
         className={`motion-card flex min-h-[72px] w-full items-center gap-3 rounded-lg px-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)] ${
           active ? "bg-[var(--active-surface)]" : "hover:bg-[var(--surface-elevated)]"
         }`}
-        draggable={Boolean(onPopOut)}
         onClick={() => onOpen(conversation.id)}
-        onDragStart={(event) => {
-          event.dataTransfer.setData("application/x-haloo-conversation", conversation.id);
-          event.dataTransfer.effectAllowed = "copyMove";
-        }}
+        onPointerDown={(event) => onDragFloatArm?.(conversation, displayName, avatarUrl, event)}
         type="button"
       >
         <span className="relative shrink-0">
@@ -329,6 +349,7 @@ function MessageTimelineMarker({
         <button
           aria-label={translateCurrentUiText("Tách thành cửa sổ nổi")}
           className="absolute right-2 top-1/2 z-10 hidden size-7 -translate-y-1/2 place-items-center rounded-md border border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] opacity-0 shadow-sm transition-opacity hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] group-hover/conv-row:opacity-100 md:grid"
+          data-no-row-drag="true"
           data-tooltip={translateCurrentUiText("Tách thành cửa sổ nổi")}
           data-tooltip-pos="left"
           onClick={(event) => {
@@ -357,7 +378,8 @@ function MessageTimelineMarker({
   previous.peerPresence?.status === next.peerPresence?.status &&
   previous.peerPresence?.lastSeen === next.peerPresence?.lastSeen &&
   previous.onOpen === next.onOpen &&
-  previous.onPopOut === next.onPopOut
+  previous.onPopOut === next.onPopOut &&
+  previous.onDragFloatArm === next.onDragFloatArm
 ));
 
 function EmptySplitSlotPane({
@@ -432,89 +454,6 @@ function EmptySplitSlotPane({
   );
 }
 
-function VoiceRecordingWaveform({ stream }: { stream: MediaStream | null }) {
-  const [levels, setLevels] = useState<number[]>(() => Array.from({ length: 26 }, () => 0.1));
-
-  useEffect(() => {
-    if (!stream) return;
-    let audioContext: AudioContext | null = null;
-    let animationFrameId: number | null = null;
-
-    try {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return;
-      audioContext = new AudioCtx();
-      if (audioContext.state === "suspended") {
-        void audioContext.resume();
-      }
-      const source = audioContext.createMediaStreamSource(stream);
-      const analyser = audioContext.createAnalyser();
-      analyser.fftSize = 64;
-      analyser.smoothingTimeConstant = 0.4;
-      source.connect(analyser);
-
-      const bufferLength = analyser.frequencyBinCount;
-      const dataArray = new Uint8Array(bufferLength);
-      const barCount = 26;
-      const minimumUpdateInterval = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 240 : 80;
-      let lastUpdateAt = 0;
-
-      const renderFrame = (now: number) => {
-        analyser.getByteFrequencyData(dataArray);
-        if (now - lastUpdateAt >= minimumUpdateInterval) {
-          lastUpdateAt = now;
-          let total = 0;
-          for (let i = 0; i < bufferLength; i++) total += dataArray[i];
-          const avg = total / bufferLength / 255;
-          const nextLevels = Array.from({ length: barCount }, (_, i) => {
-            const distFromCenter = Math.abs(i - (barCount - 1) / 2) / ((barCount - 1) / 2);
-            const centerWeight = Math.max(0, 1 - distFromCenter * 1.15);
-            const binIndex = Math.floor((i / barCount) * bufferLength);
-            const raw = (dataArray[binIndex] || 0) / 255;
-            const level = Math.max(0.1, (raw * 0.75 + avg * 0.25) * centerWeight * 1.6);
-            return Math.min(1, level);
-          });
-          setLevels(nextLevels);
-        }
-        animationFrameId = requestAnimationFrame(renderFrame);
-      };
-
-      animationFrameId = requestAnimationFrame(renderFrame);
-    } catch {
-      // AudioContext unavailable
-    }
-
-    return () => {
-      if (animationFrameId !== null) cancelAnimationFrame(animationFrameId);
-      if (audioContext && audioContext.state !== "closed") {
-        void audioContext.close().catch(() => {});
-      }
-    };
-  }, [stream]);
-
-  return (
-    <div className="flex h-8 flex-1 items-center justify-center gap-[3px] overflow-hidden px-1">
-      {levels.map((level, index) => {
-        const isDot = level <= 0.18;
-        const height = isDot ? 3.5 : Math.max(4, Math.round(level * 22));
-        return (
-          <span
-            className={`shrink-0 rounded-full transition-all duration-75 ${
-              isDot ? "size-1 sm:size-1.5 bg-[var(--text-muted)]/45" : "w-1 bg-[var(--accent)]"
-            }`}
-            key={index}
-            style={{
-              height: isDot ? undefined : `${height}px`,
-            }}
-          />
-        );
-      })}
-    </div>
-  );
-}
-
 export function ChatHome() {
   const router = useRouter();
   const appSettings = useAppSettings();
@@ -544,12 +483,28 @@ export function ChatHome() {
   const [dropTargetSlot, setDropTargetSlot] = useState<0 | 1 | 2 | null>(null);
   const [isResizingSplitPane, setIsResizingSplitPane] = useState(false);
   const [floatingWindows, setFloatingWindows] = useState<FloatingChatWindowState[]>([]);
+  const [conversationDrag, setConversationDrag] = useState<ConversationDragState | null>(null);
   const splitContainerRef = useRef<HTMLDivElement>(null);
   const pane0Ref = useRef<HTMLDivElement>(null);
   const pane1Ref = useRef<HTMLDivElement>(null);
   const pane2Ref = useRef<HTMLDivElement>(null);
   const nextFloatingZRef = useRef(10);
+  const layoutCountRef = useRef(layoutCount);
   const splitResizeCleanupRef = useRef<(() => void) | null>(null);
+  const conversationDragArmRef = useRef<{
+    pointerId: number;
+    pointerType: string;
+    startX: number;
+    startY: number;
+    conversation: Conversation;
+    displayName: string;
+    avatarUrl: string | null;
+    active: boolean;
+    timerId: number | null;
+  } | null>(null);
+  const latestConversationDragRef = useRef<ConversationDragState | null>(null);
+  const suppressRowClickUntilRef = useRef(0);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
   const pendingSearchTargetRef = useRef<{
     conversationId: string;
     messageId: string;
@@ -571,28 +526,8 @@ export function ChatHome() {
   } | null>(null);
   const conversationSidebarRef = useRef<HTMLElement>(null);
   const sidebarResizePointerRef = useRef<number | null>(null);
-  const emojiPickerRef = useRef<HTMLDivElement>(null);
-  const emojiPickerButtonRef = useRef<HTMLButtonElement>(null);
-  const voiceRecorderRef = useRef<MediaRecorder | null>(null);
-  const voiceStreamRef = useRef<MediaStream | null>(null);
-  const voiceChunksRef = useRef<Blob[]>([]);
-  const voiceStartedAtRef = useRef<number | null>(null);
-  const voicePreviewAudioRef = useRef<HTMLAudioElement>(null);
-  const voicePreviewUrlsRef = useRef(new Map<string, string>());
-  const shouldSendOnRecordStopRef = useRef(false);
-  const shouldDiscardVoiceRef = useRef(false);
-  const isMountedRef = useRef(true);
-  const [isRecordingVoice, setIsRecordingVoice] = useState(false);
-  const [isStartingVoiceRecording, setIsStartingVoiceRecording] = useState(false);
-  const [voiceRecordingSeconds, setVoiceRecordingSeconds] = useState(0);
-  const [voicePreviewsByConversation, setVoicePreviewsByConversation] = useState<
-    Record<string, VoicePreviewDraft>
-  >({});
-  const [voiceError, setVoiceError] = useState<string | null>(null);
   const initialLoadedMessageIdsRef = useRef<Set<string>>(new Set());
   const conversationForInitialIdsRef = useRef<string | null>(null);
-  const [isAttachmentMenuOpen, setIsAttachmentMenuOpen] = useState(false);
-  const attachmentMenuRef = useRef<HTMLDivElement>(null);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [dragTargetZone, setDragTargetZone] = useState<"direct" | "composer" | null>(null);
   const dragCounterRef = useRef(0);
@@ -736,10 +671,10 @@ export function ChatHome() {
     conversationListError, activeId, isThreadOpen, messages, activeMessageActionsId,
     copyStatus, isLoadingMessages, messageError, isMessageLoadError,
     hasOlderMessages, isLoadingOlderMessages, olderMessagesError, deliveredMessageIds,
-    seenUserIdsByMessageId, draft, attachmentNotice, lightboxAttachment, isEmojiPickerOpen,
+    seenUserIdsByMessageId, draft, attachmentNotice, lightboxAttachment,
     pendingSendCount, search, searchResults,
     isSearching, searchError, openingUserId, conversationError, searchInputRef,
-    messageInputRef, mediaFileInputRef, documentFileInputRef, folderFileInputRef, messagesEndRef,
+    messageInputRef, messagesEndRef,
     messagesScrollRef, shouldScrollToLatestRef, loadingOlderRef,
     showJumpToLatest, activeConversation, normalizedSearch,
     selectedAttachments, setIsThreadOpen, setActiveMessageActionsId,
@@ -747,8 +682,8 @@ export function ChatHome() {
     conversationPins, replyTarget, forwardTarget, actionError, highlightedMessageId,
     selectedForwardMessages, selectMessageForForward, startForwardSelectedMessages,
     setShowJumpToLatest, setLightboxAttachment,
-    setIsEmojiPickerOpen, setSearch, setConversationError, setSearchResults,
-    setSearchError,     setIsSearching, setDraft, draftsByConversation, openConversation, closeActiveConversation,
+    setSearch, setConversationError, setSearchResults,
+    setSearchError, setIsSearching, setDraft, draftsByConversation, openConversation, closeActiveConversation,
     retryConversationLoad, retryMessageLoad, loadOlderMessages, copyMessage, enqueueMessage, retryAttachmentUpload, retryStagedAttachment,
     openDirectConversation, queueSelectedFiles, sendFilesDirectly, removeSelectedFile, removeSelectedFolder, handleSend,
     setReplyTarget, setForwardTarget, reactToMessage, addReactionToMessage, updateQuickReactionEmojis, resetQuickReactionEmojis,
@@ -766,6 +701,19 @@ export function ChatHome() {
     onIncomingMessageNotification: handleIncomingMessageNotification,
     onIncomingUserNotification: handleIncomingUserNotification,
   });
+
+  const voiceRecorder = useVoiceRecorder({
+    conversationId: activeId,
+    onSendVoice: (file, durationSeconds) => sendVoiceMessage(file, durationSeconds),
+  });
+
+  useEffect(() => {
+    layoutCountRef.current = layoutCount;
+  }, [layoutCount]);
+
+  useEffect(() => {
+    latestConversationDragRef.current = conversationDrag;
+  }, [conversationDrag]);
 
   const callContext = useOptionalHalooCall();
   const syncChatCallState = callContext?.syncChatCallState;
@@ -1271,50 +1219,308 @@ export function ChatHome() {
 
   useEffect(() => () => {
     splitResizeCleanupRef.current?.();
+    dragCleanupRef.current?.();
   }, []);
 
-  const openFloatingWindow = useCallback((conversationId: string) => {
-    nextFloatingZRef.current += 1;
-    const zIndex = nextFloatingZRef.current;
-    setFloatingWindows((current) => {
-      const existing = current.find((item) => item.conversationId === conversationId);
-      if (existing) {
-        return current.map((item) =>
-          item.windowId === existing.windowId
-            ? { ...item, minimized: false, zIndex }
-            : item,
-        );
-      }
-      const offset = (current.length % 5) * 28;
-      const scale =
-        typeof window !== "undefined" && chatRootRef.current
-          ? Number.parseFloat(window.getComputedStyle(chatRootRef.current).zoom) || 1
-          : 1;
-      const maxX =
-        typeof window !== "undefined" ? Math.max(88, Math.floor(window.innerWidth / scale) - 420) : 520;
-      const maxY =
-        typeof window !== "undefined" ? Math.max(72, Math.floor(window.innerHeight / scale) - 560) : 200;
-      const nextWindow: FloatingChatWindowState = {
-        windowId: `win-${conversationId}-${Date.now()}`,
-        conversationId,
-        x: Math.min(maxX, 110 + offset),
-        y: Math.min(maxY, 82 + offset),
-        width: 380,
-        height: 520,
-        minimized: false,
-        zIndex,
-      };
-      return [...current.slice(-5), nextWindow];
-    });
-  }, []);
+  const openFloatingWindow = useCallback(
+    (conversationId: string, dropPoint?: { clientX: number; clientY: number }) => {
+      nextFloatingZRef.current += 1;
+      const zIndex = nextFloatingZRef.current;
+      setFloatingWindows((current) => {
+        const existing = current.find((item) => item.conversationId === conversationId);
+        if (existing) {
+          const updated = current.map((item) =>
+            item.windowId === existing.windowId
+              ? {
+                  ...item,
+                  minimized: false,
+                  unreadCount: 0,
+                  zIndex,
+                  flashKey: item.flashKey + 1,
+                }
+              : item,
+          );
+          return enforceMaxExpandedWindows(updated, existing.windowId);
+        }
+
+        const scale =
+          typeof window !== "undefined" && chatRootRef.current
+            ? Number.parseFloat(window.getComputedStyle(chatRootRef.current).zoom) || 1
+            : 1;
+        const maxW = typeof window !== "undefined" ? window.innerWidth / scale : 1200;
+        const maxH = typeof window !== "undefined" ? window.innerHeight / scale : 800;
+        const isNarrowViewport = maxW < 640;
+        const targetWidth = isNarrowViewport
+          ? Math.min(352, Math.max(272, Math.floor(maxW - 16)))
+          : Math.min(380, Math.max(320, Math.floor(maxW - 16)));
+        const targetHeight = isNarrowViewport
+          ? Math.min(460, Math.max(280, Math.floor(maxH - 24)))
+          : Math.min(520, Math.max(420, Math.floor(maxH - 24)));
+
+        const maxX = Math.max(8, Math.floor(maxW - targetWidth - 8));
+        const maxY = Math.max(8, Math.floor(maxH - targetHeight - 12));
+        const offset = (current.length % 5) * 28;
+        const rawX = dropPoint
+          ? Math.round(dropPoint.clientX / scale - targetWidth / 2)
+          : isNarrowViewport
+            ? Math.round((maxW - targetWidth) / 2)
+            : 110 + offset;
+        const rawY = dropPoint
+          ? Math.round(dropPoint.clientY / scale - 24)
+          : isNarrowViewport
+            ? Math.round((maxH - targetHeight) / 2)
+            : 82 + offset;
+
+        const nextWindow: FloatingChatWindowState = {
+          windowId: `win-${conversationId}-${Date.now()}`,
+          conversationId,
+          x: Math.max(8, Math.min(maxX, rawX)),
+          y: Math.max(8, Math.min(maxY, rawY)),
+          width: targetWidth,
+          height: targetHeight,
+          minimized: false,
+          zIndex,
+          unreadCount: 0,
+          flashKey: 0,
+        };
+        return enforceMaxExpandedWindows([...current, nextWindow], nextWindow.windowId);
+      });
+    },
+    [],
+  );
 
   const bringFloatingWindowToFront = useCallback((windowId: string) => {
     nextFloatingZRef.current += 1;
     const zIndex = nextFloatingZRef.current;
     setFloatingWindows((current) =>
-      current.map((item) => (item.windowId === windowId ? { ...item, zIndex } : item)),
+      current.map((item) =>
+        item.windowId === windowId ? { ...item, zIndex, unreadCount: 0 } : item,
+      ),
     );
   }, []);
+
+  const restoreFloatingBubble = useCallback((windowId: string) => {
+    nextFloatingZRef.current += 1;
+    const zIndex = nextFloatingZRef.current;
+    setFloatingWindows((current) => {
+      const updated = current.map((item) =>
+        item.windowId === windowId
+          ? { ...item, minimized: false, unreadCount: 0, zIndex }
+          : item,
+      );
+      return enforceMaxExpandedWindows(updated, windowId);
+    });
+  }, []);
+
+  const handleFloatingWindowUnread = useCallback((conversationId: string) => {
+    setFloatingWindows((current) =>
+      current.map((item) =>
+        item.conversationId === conversationId && item.minimized
+          ? { ...item, unreadCount: item.unreadCount + 1 }
+          : item,
+      ),
+    );
+  }, []);
+
+  const latestDragActionsRef = useRef({
+    activeNavView,
+    openConversation,
+    openFloatingWindow,
+  });
+  useEffect(() => {
+    latestDragActionsRef.current = {
+      activeNavView,
+      openConversation,
+      openFloatingWindow,
+    };
+  }, [activeNavView, openConversation, openFloatingWindow]);
+
+  const armConversationDrag = useCallback(
+    (
+      conversation: Conversation,
+      displayName: string,
+      avatarUrl: string | null,
+      event: ReactPointerEvent<HTMLButtonElement>,
+    ) => {
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      if ((event.target as HTMLElement | null)?.closest("[data-no-row-drag='true']")) return;
+
+      dragCleanupRef.current?.();
+
+      const gesture = {
+        pointerId: event.pointerId,
+        pointerType: event.pointerType,
+        startX: event.clientX,
+        startY: event.clientY,
+        conversation,
+        displayName,
+        avatarUrl,
+        active: false,
+        timerId: null as number | null,
+      };
+      conversationDragArmRef.current = gesture;
+
+      const evaluateDropTarget = (clientX: number, clientY: number) => {
+        const elements = document.elementsFromPoint(clientX, clientY);
+        for (const element of elements) {
+          if ((element as HTMLElement).closest?.("[data-float-priority-zone='true']")) {
+            return { hoveredSplitSlot: null as 0 | 1 | 2 | null, overFloatZone: true };
+          }
+        }
+        if (layoutCountRef.current > 1) {
+          for (const element of elements) {
+            const slotEl = (element as HTMLElement).closest?.<HTMLElement>("[data-split-drop-slot]");
+            if (slotEl) {
+              const rawSlot = slotEl.dataset.splitDropSlot;
+              if (rawSlot === "0" || rawSlot === "1" || rawSlot === "2") {
+                return { hoveredSplitSlot: Number(rawSlot) as 0 | 1 | 2, overFloatZone: false };
+              }
+            }
+          }
+        }
+        for (const element of elements) {
+          if ((element as HTMLElement).closest?.("[data-float-drop-zone='true']")) {
+            return { hoveredSplitSlot: null as 0 | 1 | 2 | null, overFloatZone: true };
+          }
+        }
+        return { hoveredSplitSlot: null as 0 | 1 | 2 | null, overFloatZone: false };
+      };
+
+      const activateDrag = (curX: number, curY: number) => {
+        if (gesture.active || conversationDragArmRef.current !== gesture) return;
+        gesture.active = true;
+        suppressRowClickUntilRef.current = Date.now() + 450;
+        const target = evaluateDropTarget(curX, curY);
+        setConversationDrag({
+          conversationId: conversation.id,
+          conversation,
+          displayName,
+          avatarUrl,
+          clientX: curX,
+          clientY: curY,
+          hoveredSplitSlot: target.hoveredSplitSlot,
+          overFloatZone: target.overFloatZone,
+        });
+      };
+
+      if (event.pointerType === "touch") {
+        gesture.timerId = window.setTimeout(() => {
+          if (conversationDragArmRef.current !== gesture) return;
+          try {
+            navigator.vibrate?.(12);
+          } catch {
+            // Ignore vibration unavailable
+          }
+          activateDrag(gesture.startX, gesture.startY);
+        }, 260);
+      }
+
+      const cleanup = () => {
+        if (gesture.timerId !== null) {
+          window.clearTimeout(gesture.timerId);
+          gesture.timerId = null;
+        }
+        if (conversationDragArmRef.current === gesture) {
+          conversationDragArmRef.current = null;
+        }
+        dragCleanupRef.current = null;
+        setConversationDrag(null);
+        window.removeEventListener("pointermove", onPointerMove);
+        window.removeEventListener("pointerup", onPointerUp);
+        window.removeEventListener("pointercancel", onCancelOrBlur);
+        window.removeEventListener("touchmove", onTouchMove);
+        window.removeEventListener("blur", onCancelOrBlur);
+      };
+
+      const onTouchMove = (touchEvent: TouchEvent) => {
+        if (conversationDragArmRef.current !== gesture) return;
+        if (gesture.active && touchEvent.cancelable) {
+          touchEvent.preventDefault();
+        }
+      };
+
+      const onPointerMove = (moveEvent: PointerEvent) => {
+        if (conversationDragArmRef.current !== gesture || moveEvent.pointerId !== gesture.pointerId) {
+          return;
+        }
+        const dx = moveEvent.clientX - gesture.startX;
+        const dy = moveEvent.clientY - gesture.startY;
+        const distance = Math.hypot(dx, dy);
+
+        if (!gesture.active) {
+          if (gesture.pointerType === "touch") {
+            if (distance > 8) {
+              cleanup();
+            }
+          } else if (distance > 6) {
+            activateDrag(moveEvent.clientX, moveEvent.clientY);
+          }
+          return;
+        }
+
+        const target = evaluateDropTarget(moveEvent.clientX, moveEvent.clientY);
+        setConversationDrag({
+          conversationId: conversation.id,
+          conversation,
+          displayName,
+          avatarUrl,
+          clientX: moveEvent.clientX,
+          clientY: moveEvent.clientY,
+          hoveredSplitSlot: target.hoveredSplitSlot,
+          overFloatZone: target.overFloatZone,
+        });
+      };
+
+      const onPointerUp = (upEvent: PointerEvent) => {
+        if (conversationDragArmRef.current !== gesture || upEvent.pointerId !== gesture.pointerId) {
+          return;
+        }
+        const wasActive = gesture.active;
+        const finalTarget = wasActive
+          ? evaluateDropTarget(upEvent.clientX, upEvent.clientY)
+          : latestConversationDragRef.current;
+        cleanup();
+        if (!wasActive || !finalTarget) return;
+
+        suppressRowClickUntilRef.current = Date.now() + 300;
+        const actions = latestDragActionsRef.current;
+        if (finalTarget.hoveredSplitSlot !== null) {
+          const slot = finalTarget.hoveredSplitSlot;
+          if (slot === 0) {
+            if (actions.activeNavView === "friends") setActiveNavView("chats");
+            actions.openConversation(conversation.id);
+          } else {
+            const idx = (slot - 1) as 0 | 1;
+            setSplitSlots((current) => {
+              const next: [string | null, string | null] = [current[0], current[1]];
+              next[idx] = conversation.id;
+              return next;
+            });
+          }
+          setFocusedSlotIndex(slot);
+        } else if (finalTarget.overFloatZone) {
+          actions.openFloatingWindow(conversation.id, {
+            clientX: upEvent.clientX,
+            clientY: upEvent.clientY,
+          });
+        }
+      };
+
+      const onCancelOrBlur = () => {
+        if (conversationDragArmRef.current === gesture) {
+          cleanup();
+        }
+      };
+
+      dragCleanupRef.current = cleanup;
+      window.addEventListener("pointermove", onPointerMove);
+      window.addEventListener("pointerup", onPointerUp);
+      window.addEventListener("pointercancel", onCancelOrBlur);
+      window.addEventListener("touchmove", onTouchMove, { passive: false });
+      window.addEventListener("blur", onCancelOrBlur);
+    },
+    [],
+  );
 
   const handleChangeSplitLayout = useCallback(
     (nextCount: 1 | 2 | 3) => {
@@ -1345,6 +1551,7 @@ export function ChatHome() {
 
   const handleSidebarOpenConversation = useCallback(
     (conversationId: string) => {
+      if (Date.now() < suppressRowClickUntilRef.current) return;
       const isMobile = typeof window !== "undefined" && window.innerWidth < 768;
       if (!isMobile && layoutCount > 1 && focusedSlotIndex > 0) {
         const targetIndex = (focusedSlotIndex - 1) as 0 | 1;
@@ -1578,7 +1785,6 @@ export function ChatHome() {
   }, [activeId]);
   const { folders: selectedFolders, files: selectedStandaloneFiles } =
     groupFolderAttachments(selectedAttachments);
-  const activeVoicePreview = activeId ? voicePreviewsByConversation[activeId] ?? null : null;
   const draftUrls = useMemo(() => {
     const matches = draft.match(/(https?:\/\/[^\s<>"{}|\\^`[\]]+|www\.[^\s<>"{}|\\^`[\]]+)/gi);
     return matches ? Array.from(new Set(matches)) : [];
@@ -1655,8 +1861,6 @@ export function ChatHome() {
   );
   const isPinnedPanelOpen = expandedPinnedConversationId === activeId;
   const latestUiActionsRef = useRef({
-    draft,
-    setDraft,
     openConversation,
     enqueueMessage,
     retryAttachmentUpload,
@@ -1683,8 +1887,6 @@ export function ChatHome() {
   });
   useEffect(() => {
     latestUiActionsRef.current = {
-      draft,
-      setDraft,
       openConversation,
       enqueueMessage,
       retryAttachmentUpload,
@@ -1710,8 +1912,6 @@ export function ChatHome() {
       buildSingleAttachmentForwardTarget,
     };
   }, [
-    draft,
-    setDraft,
     openConversation,
     enqueueMessage,
     retryAttachmentUpload,
@@ -1738,11 +1938,6 @@ export function ChatHome() {
 
   const stableUiActions = useMemo(
     () => ({
-      insertDraftEmoji: (emoji: string) => {
-        const { draft: currentDraft, setDraft: applyDraft } = latestUiActionsRef.current;
-        applyDraft(`${currentDraft}${emoji}`);
-        messageInputRef.current?.focus({ preventScroll: true });
-      },
       openConversation: (id: string) => latestUiActionsRef.current.openConversation(id),
       enqueueMessage: (message: ChatMessage) => latestUiActionsRef.current.enqueueMessage(message),
       retryAttachmentUpload: (message: ChatMessage, attachmentId: string) =>
@@ -1785,23 +1980,7 @@ export function ChatHome() {
         parentMessage?: ChatMessage,
       ) => latestUiActionsRef.current.buildSingleAttachmentForwardTarget(attachment, parentMessage),
     }),
-    [messageInputRef],
-  );
-
-  const renderedEmojiCatalogButtons = useMemo(
-    () =>
-      EMOJI_CATALOG.map(({ emoji, name }) => (
-        <button
-          aria-label={`Chèn ${name}`}
-          className="grid size-9 place-items-center rounded-lg transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] sm:size-10"
-          key={emoji}
-          onClick={() => stableUiActions.insertDraftEmoji(emoji)}
-          type="button"
-        >
-          <ReactionEmoji emoji={emoji} size={27} />
-        </button>
-      )),
-    [stableUiActions],
+    [],
   );
 
   const renderedSidebarConversations = useMemo(
@@ -1856,6 +2035,7 @@ export function ChatHome() {
             }
             isOwnLastMessage={isOwnLastMessage}
             key={conversation.id}
+            onDragFloatArm={armConversationDrag}
             onOpen={handleSidebarOpenConversation}
             onPopOut={openFloatingWindow}
             peerPresence={peerPresence}
@@ -1869,6 +2049,7 @@ export function ChatHome() {
       acceptedFriendIds,
       activeId,
       appSettings.language,
+      armConversationDrag,
       conversationOverrides,
       currentUserId,
       draftsByConversation,
@@ -1947,18 +2128,18 @@ export function ChatHome() {
         const { folders, files } = groupFolderAttachments(message.attachments ?? []);
         const images = files.filter((attachment) => attachment.file_kind === "image");
         const otherFiles = files.filter((attachment) => attachment.file_kind !== "image");
-        const hasAudioAttachment = files.some((attachment) => attachment.mime_type.startsWith("audio/"));
+        const hasAudioAttachment = files.some((attachment) => isAudioAttachment(attachment));
         const hasNonAudioAttachment =
           folders.length > 0 ||
           images.length > 0 ||
-          otherFiles.some((attachment) => !attachment.mime_type.startsWith("audio/"));
+          otherFiles.some((attachment) => !isAudioAttachment(attachment));
         const nextHasNonAudioAttachment = Boolean(
           nextMessage &&
             nextMessage.sender_id === currentUserId &&
             !nextMessage.local_send_state &&
             !nextMessage.recalled_at &&
             (nextMessage.attachments ?? []).some(
-              (attachment) => !attachment.mime_type.startsWith("audio/"),
+              (attachment) => !isAudioAttachment(attachment),
             ) &&
             getLocalDateKey(message.created_at) === getLocalDateKey(nextMessage.created_at),
         );
@@ -2204,7 +2385,7 @@ export function ChatHome() {
                 <div className="relative w-fit min-w-0 max-w-full">
                 <div
                   data-message-bubble="true"
-                  className={`${isAttachmentOnly || isCallLog ? "bg-transparent p-0" : isEmojiOnlyMessage ? `bg-transparent py-1.5 text-[var(--foreground)] md:py-2.5 ${isOwnMessage ? "pl-3 pr-0 md:pl-4" : "px-3 md:px-4"}` : "px-3.5 py-2 text-[var(--foreground)] md:px-4 md:py-2.5"} ${
+                  className={`${isAttachmentOnly || isCallLog ? "bg-transparent p-0" : isEmojiOnlyMessage ? `bg-transparent py-1.5 text-[var(--foreground)] md:py-2.5 ${isOwnMessage ? "pl-3 pr-0 md:pl-4" : "px-3 md:px-4"}` : "min-w-0 max-w-full overflow-hidden px-3.5 py-2 text-[var(--foreground)] md:px-4 md:py-2.5"} ${
                     isAttachmentOnly || isEmojiOnlyMessage || isCallLog ? "" :
                     isOwnMessage
                       ? `rounded-[18px] bg-[var(--message-outgoing)] text-[var(--bubble-sent-text)] ${
@@ -2279,7 +2460,7 @@ export function ChatHome() {
                   {otherFiles.length ? (
                     <div className={`flex w-full min-w-0 flex-col gap-1.5 ${isOwnMessage ? "items-end" : "items-start"}`}>
                       {otherFiles.map((attachment) => {
-                        const isAudioAttachmentItem = attachment.mime_type.startsWith("audio/");
+                        const isAudioAttachmentItem = isAudioAttachment(attachment);
                         const isPerItemActionable =
                           !isAudioAttachmentItem &&
                           !attachment.recalled_at &&
@@ -2727,34 +2908,6 @@ export function ChatHome() {
   }, [getSidebarResizeBounds, sidebarWidth]);
 
   useEffect(() => {
-    if (!isEmojiPickerOpen) return;
-
-    function closePickerOnOutsideClick(event: PointerEvent) {
-      const target = event.target as Node;
-      if (
-        !emojiPickerRef.current?.contains(target) &&
-        !emojiPickerButtonRef.current?.contains(target)
-      ) {
-        setIsEmojiPickerOpen(false);
-      }
-    }
-
-    document.addEventListener("pointerdown", closePickerOnOutsideClick);
-    return () => document.removeEventListener("pointerdown", closePickerOnOutsideClick);
-  }, [isEmojiPickerOpen, setIsEmojiPickerOpen]);
-
-  useEffect(() => {
-    if (!isAttachmentMenuOpen) return;
-    function closeAttachmentMenuOnOutsideClick(event: PointerEvent) {
-      if (!attachmentMenuRef.current?.contains(event.target as Node)) {
-        setIsAttachmentMenuOpen(false);
-      }
-    }
-    document.addEventListener("pointerdown", closeAttachmentMenuOnOutsideClick);
-    return () => document.removeEventListener("pointerdown", closeAttachmentMenuOnOutsideClick);
-  }, [isAttachmentMenuOpen]);
-
-  useEffect(() => {
     if (!isLeaveDissolvedConfirmOpen) return;
     function closeOnEscape(event: KeyboardEvent) {
       if (event.key === "Escape" && !isLeavingDissolvedGroup) {
@@ -2765,43 +2918,6 @@ export function ChatHome() {
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [isLeaveDissolvedConfirmOpen, isLeavingDissolvedGroup]);
-
-  useEffect(() => {
-    isMountedRef.current = true;
-    return () => {
-      isMountedRef.current = false;
-      if (voiceRecorderRef.current?.state === "recording") voiceRecorderRef.current.stop();
-      voiceStreamRef.current?.getTracks().forEach((track) => track.stop());
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!isRecordingVoice) return;
-    const updateDuration = () => {
-      if (voiceStartedAtRef.current !== null) {
-        setVoiceRecordingSeconds(Math.floor((Date.now() - voiceStartedAtRef.current) / 1000));
-      }
-    };
-    const intervalId = window.setInterval(updateDuration, 250);
-    return () => window.clearInterval(intervalId);
-  }, [isRecordingVoice]);
-
-  useEffect(() => {
-    const nextUrls = new Map(
-      Object.entries(voicePreviewsByConversation).map(([conversationId, preview]) => [
-        conversationId,
-        preview.url,
-      ]),
-    );
-    for (const [conversationId, url] of voicePreviewUrlsRef.current) {
-      if (nextUrls.get(conversationId) !== url) URL.revokeObjectURL(url);
-    }
-    voicePreviewUrlsRef.current = nextUrls;
-  }, [voicePreviewsByConversation]);
-
-  useEffect(() => {
-    voicePreviewAudioRef.current?.pause();
-  }, [activeId]);
 
   useEffect(() => {
     if (!isDraggingOver) return;
@@ -2817,230 +2933,6 @@ export function ChatHome() {
       window.removeEventListener("drop", handleDragEnd);
     };
   }, [isDraggingOver]);
-
-  useEffect(() => {
-    if (!isRecordingVoice) return;
-    function handleKeyDownWhileRecording(event: globalThis.KeyboardEvent) {
-      if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
-        event.preventDefault();
-        sendCurrentRecording();
-      } else if (event.key === "Escape") {
-        event.preventDefault();
-        discardCurrentRecording();
-      }
-    }
-    window.addEventListener("keydown", handleKeyDownWhileRecording, true);
-    return () => window.removeEventListener("keydown", handleKeyDownWhileRecording, true);
-  }, [isRecordingVoice]);
-
-  useEffect(() => () => {
-    for (const url of voicePreviewUrlsRef.current.values()) URL.revokeObjectURL(url);
-  }, []);
-
-  function updateVoicePreview(
-    conversationId: string,
-    update: (preview: VoicePreviewDraft) => VoicePreviewDraft,
-  ) {
-    setVoicePreviewsByConversation((current) => {
-      const preview = current[conversationId];
-      return preview
-        ? { ...current, [conversationId]: update(preview) }
-        : current;
-    });
-  }
-
-  function sendCurrentRecording() {
-    const recorder = voiceRecorderRef.current;
-    if (recorder?.state !== "recording") return;
-    shouldDiscardVoiceRef.current = false;
-    shouldSendOnRecordStopRef.current = true;
-    recorder.stop();
-  }
-
-  function discardCurrentRecording() {
-    shouldDiscardVoiceRef.current = true;
-    shouldSendOnRecordStopRef.current = false;
-    const recorder = voiceRecorderRef.current;
-    if (recorder?.state === "recording") {
-      try {
-        recorder.stop();
-      } catch {
-        // ignore
-      }
-    }
-    voiceStreamRef.current?.getTracks().forEach((track) => track.stop());
-    voiceStreamRef.current = null;
-    voiceRecorderRef.current = null;
-    voiceChunksRef.current = [];
-    voiceStartedAtRef.current = null;
-    setIsRecordingVoice(false);
-    setVoiceRecordingSeconds(0);
-    setVoiceError(null);
-  }
-
-  function sendVoicePreview() {
-    if (!activeId || !activeVoicePreview) return;
-    const sendError = sendVoiceMessage(activeVoicePreview.file, activeVoicePreview.duration);
-    if (sendError) {
-      setVoiceError(sendError);
-      return;
-    }
-    voicePreviewAudioRef.current?.pause();
-    setVoicePreviewsByConversation((current) => {
-      const next = { ...current };
-      delete next[activeId];
-      return next;
-    });
-    setVoiceError(null);
-  }
-
-  function discardVoicePreview() {
-    if (!activeId) return;
-    voicePreviewAudioRef.current?.pause();
-    setVoicePreviewsByConversation((current) => {
-      const next = { ...current };
-      delete next[activeId];
-      return next;
-    });
-    setVoiceError(null);
-  }
-
-  async function toggleVoiceRecording() {
-    const activeRecorder = voiceRecorderRef.current;
-    if (activeRecorder?.state === "recording") {
-      shouldSendOnRecordStopRef.current = false;
-      activeRecorder.stop();
-      return;
-    }
-
-    setVoiceError(null);
-    shouldDiscardVoiceRef.current = false;
-    setIsStartingVoiceRecording(true);
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-      setVoiceError("Trình duyệt này chưa hỗ trợ ghi âm.");
-      setIsStartingVoiceRecording(false);
-      return;
-    }
-
-    let stream: MediaStream | null = null;
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const preferredMimeType = [
-        "audio/webm;codecs=opus",
-        "audio/webm",
-        "audio/mp4",
-        "audio/ogg;codecs=opus",
-        "audio/ogg",
-        "audio/wav",
-      ].find((candidate) => MediaRecorder.isTypeSupported(candidate));
-      const recorder = new MediaRecorder(
-        stream,
-        preferredMimeType ? { mimeType: preferredMimeType } : undefined,
-      );
-      const rawMime = recorder.mimeType || preferredMimeType || "audio/webm";
-      const mimeType = rawMime.split(";")[0].toLowerCase();
-      if (!["audio/webm", "audio/ogg", "audio/mp4", "audio/wav", "audio/mpeg"].includes(mimeType)) {
-        throw new Error("Trình duyệt không cung cấp định dạng ghi âm được hỗ trợ.");
-      }
-
-      voiceStreamRef.current = stream;
-      voiceRecorderRef.current = recorder;
-      voiceChunksRef.current = [];
-      shouldSendOnRecordStopRef.current = false;
-      voiceStartedAtRef.current = Date.now();
-      setVoiceRecordingSeconds(0);
-      recorder.ondataavailable = (event) => {
-        if (event.data.size > 0) voiceChunksRef.current.push(event.data);
-      };
-      recorder.onerror = () => {
-        voiceStreamRef.current?.getTracks().forEach((track) => track.stop());
-        voiceStreamRef.current = null;
-        voiceRecorderRef.current = null;
-        voiceStartedAtRef.current = null;
-        shouldSendOnRecordStopRef.current = false;
-        if (isMountedRef.current) {
-          setIsRecordingVoice(false);
-          setVoiceError("Không thể ghi âm. Hãy thử lại.");
-        }
-      };
-      recorder.onstop = () => {
-        stream?.getTracks().forEach((track) => track.stop());
-        voiceStreamRef.current = null;
-        voiceRecorderRef.current = null;
-        if (!isMountedRef.current) return;
-        setIsRecordingVoice(false);
-        if (shouldDiscardVoiceRef.current) {
-          shouldDiscardVoiceRef.current = false;
-          shouldSendOnRecordStopRef.current = false;
-          voiceChunksRef.current = [];
-          voiceStartedAtRef.current = null;
-          return;
-        }
-        const duration = voiceStartedAtRef.current === null
-          ? 0
-          : Math.max(1, Math.round((Date.now() - voiceStartedAtRef.current) / 1000));
-        voiceStartedAtRef.current = null;
-        const recording = new Blob(voiceChunksRef.current, { type: mimeType });
-        voiceChunksRef.current = [];
-        const shouldSend = shouldSendOnRecordStopRef.current;
-        shouldSendOnRecordStopRef.current = false;
-        if (recording.size === 0) {
-          if (shouldSend) setVoiceError("Chưa ghi được âm thanh. Hãy thử lại.");
-          return;
-        }
-        const extensionByMimeType: Record<string, string> = {
-          "audio/webm": "webm",
-          "audio/ogg": "ogg",
-          "audio/mp4": "m4a",
-          "audio/wav": "wav",
-          "audio/mpeg": "mp3",
-        };
-        const extension = extensionByMimeType[mimeType] ?? "webm";
-        const file = new File([recording], `tin-nhan-thoai-${Date.now()}.${extension}`, {
-          type: mimeType,
-        });
-
-        if (shouldSend) {
-          const sendError = sendVoiceMessage(file, duration);
-          if (sendError) setVoiceError(sendError);
-          return;
-        }
-
-        if (activeId) {
-          setVoicePreviewsByConversation((current) => ({
-            ...current,
-            [activeId]: {
-              file,
-              url: URL.createObjectURL(recording),
-              duration,
-              currentTime: 0,
-              isPlaying: false,
-            },
-          }));
-        }
-      };
-      recorder.start(100);
-      setIsRecordingVoice(true);
-    } catch (error) {
-      stream?.getTracks().forEach((track) => track.stop());
-      const denied = error instanceof DOMException &&
-        (error.name === "NotAllowedError" || error.name === "PermissionDeniedError");
-      setVoiceError(
-        denied
-          ? "Cần cho phép truy cập micrô để ghi âm."
-          : error instanceof Error
-            ? error.message
-            : String(error),
-      );
-      if (voiceRecorderRef.current?.state !== "recording") {
-        voiceRecorderRef.current = null;
-        voiceStreamRef.current = null;
-        voiceChunksRef.current = [];
-      }
-    } finally {
-      if (isMountedRef.current) setIsStartingVoiceRecording(false);
-    }
-  }
 
   useEffect(() => {
     const scrollContainer = messagesScrollRef.current;
@@ -3274,7 +3166,7 @@ export function ChatHome() {
               <input
                 ref={searchInputRef}
                 aria-label={translateCurrentUiText("Tìm liên hệ, nhóm, tin nhắn hoặc tệp")}
-                className="min-w-0 flex-1 bg-transparent text-sm text-[var(--foreground)] placeholder:text-[var(--text-muted)]"
+                className="min-w-0 flex-1 bg-transparent text-sm text-[var(--foreground)] outline-none placeholder:text-[var(--text-muted)]"
                 onChange={(event) => {
                   const value = event.target.value;
                   setSearch(value);
@@ -3575,7 +3467,8 @@ export function ChatHome() {
         </section>
 
         <div
-          className={`motion-mobile-panel ${isThreadOpen ? "motion-mobile-panel-visible" : "motion-mobile-panel-hidden"} flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--chat-canvas)] ${isResizingSplitPane ? "select-none" : ""}`}
+          className={`motion-mobile-panel ${isThreadOpen ? "motion-mobile-panel-visible" : "motion-mobile-panel-hidden"} relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--chat-canvas)] ${isResizingSplitPane ? "select-none" : ""}`}
+          data-float-drop-zone="true"
         >
           <div className="hidden h-9 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)]/95 px-3 text-xs md:flex">
             <div className="flex min-w-0 items-center gap-2 text-[var(--text-secondary)]">
@@ -3661,10 +3554,11 @@ export function ChatHome() {
             >
               <div
                 ref={pane0Ref}
+                data-split-drop-slot="0"
                 className={`relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${
                   layoutCount > 1
                     ? `md:min-w-[250px] md:rounded-xl md:border ${
-                        dropTargetSlot === 0
+                        dropTargetSlot === 0 || conversationDrag?.hoveredSplitSlot === 0
                           ? "md:border-[var(--accent)] md:ring-2 md:ring-[var(--accent)]/40"
                           : focusedSlotIndex === 0
                             ? "md:border-[var(--accent)]/60"
@@ -3786,8 +3680,8 @@ export function ChatHome() {
             setDragTargetZone(null);
           }}
         >
-          <header className="relative z-40 flex h-[54px] shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 md:h-[88px] md:px-5">
-            <div className="flex min-w-0 items-center gap-2 md:gap-3">
+          <header className="chat-header-shell relative z-40 flex h-[54px] shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 md:h-[88px] md:px-5">
+            <div className="flex min-w-0 flex-1 items-center gap-2 md:gap-3">
               <button
                 aria-label={translateCurrentUiText("Quay lại danh sách")}
                 className="grid size-9 shrink-0 place-items-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] md:hidden"
@@ -3839,7 +3733,7 @@ export function ChatHome() {
                   <Icon className="size-4 md:size-5" name="chat" />
                 </span>
               )}
-              <span className="flex min-w-0 flex-col justify-center">
+              <span className="flex min-w-0 flex-1 flex-col justify-center">
                 <span className="block truncate text-[15px] font-semibold leading-tight text-[var(--foreground)] md:text-lg md:leading-snug">
                   {activeConversationView?.participant.display_name ?? translateCurrentUiText("Cuộc trò chuyện")}
                 </span>
@@ -3869,7 +3763,10 @@ export function ChatHome() {
               ) : activeConversationView?.kind === "direct" && activeBlockStatus === "none" ? (
                 activeFriendRelationship.state === "incoming_pending" && activeFriendRelationship.record ? (
                   <button
-                    className="mr-1 inline-flex min-h-8 items-center gap-1.5 rounded-full bg-[var(--accent)] px-3 text-xs font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
+                    aria-label={translateCurrentUiText("Chấp nhận kết bạn")}
+                    className="relative mr-1 inline-flex min-h-8 items-center gap-1.5 rounded-full bg-[var(--accent)] px-2.5 text-xs font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60 sm:px-3"
+                    data-tooltip={translateCurrentUiText("Chấp nhận kết bạn")}
+                    data-tooltip-pos="bottom"
                     disabled={isBusyFriendHeaderAction}
                     onClick={() => {
                       const requestId = activeFriendRelationship.record?.id;
@@ -3879,14 +3776,18 @@ export function ChatHome() {
                         .then((res) => { if (res.error) setConversationError(res.error); })
                         .finally(() => setIsBusyFriendHeaderAction(false));
                     }}
+                    title={translateCurrentUiText("Chấp nhận kết bạn")}
                     type="button"
                   >
-                    <Icon className="size-3.5" name="user-check" />
-                    <span><LocalizedText text={"Chấp nhận kết bạn"} /></span>
+                    <Icon className="size-3.5 shrink-0" name="user-check" />
+                    <span className="chat-header-action-label"><LocalizedText text={"Chấp nhận kết bạn"} /></span>
                   </button>
                 ) : activeFriendRelationship.state === "outgoing_pending" ? (
                   <button
-                    className="mr-1 inline-flex min-h-8 items-center gap-1.5 rounded-full bg-[var(--surface-elevated)] px-3 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
+                    aria-label={translateCurrentUiText("Hủy lời mời kết bạn")}
+                    className="relative mr-1 inline-flex min-h-8 items-center gap-1.5 rounded-full bg-[var(--surface-elevated)] px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60 sm:px-3"
+                    data-tooltip={translateCurrentUiText("Đã gửi lời mời")}
+                    data-tooltip-pos="bottom"
                     disabled={isBusyFriendHeaderAction}
                     onClick={() => {
                       if (isBusyFriendHeaderAction) return;
@@ -3898,12 +3799,15 @@ export function ChatHome() {
                     title={translateCurrentUiText("Hủy lời mời kết bạn")}
                     type="button"
                   >
-                    <Icon className="size-3.5" name="user-check" />
-                    <span className="hidden sm:inline"><LocalizedText text={"Đã gửi lời mời"} /></span>
+                    <Icon className="size-3.5 shrink-0" name="user-check" />
+                    <span className="chat-header-action-label"><LocalizedText text={"Đã gửi lời mời"} /></span>
                   </button>
                 ) : (
                   <button
-                    className="mr-1 inline-flex min-h-8 items-center gap-1.5 rounded-full bg-[var(--surface-elevated)] px-3 text-xs font-semibold text-[var(--accent)] transition-colors hover:bg-[var(--accent)]/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
+                    aria-label={translateCurrentUiText("Kết bạn")}
+                    className="relative mr-1 inline-flex min-h-8 items-center gap-1.5 rounded-full bg-[var(--surface-elevated)] px-2.5 text-xs font-semibold text-[var(--accent)] transition-colors hover:bg-[var(--accent)]/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60 sm:px-3"
+                    data-tooltip={translateCurrentUiText("Kết bạn")}
+                    data-tooltip-pos="bottom"
                     disabled={isBusyFriendHeaderAction}
                     onClick={() => {
                       if (isBusyFriendHeaderAction) return;
@@ -3915,8 +3819,8 @@ export function ChatHome() {
                     title={translateCurrentUiText("Kết bạn")}
                     type="button"
                   >
-                    <Icon className="size-3.5" name="user-plus" />
-                    <span className="hidden sm:inline"><LocalizedText text={"Kết bạn"} /></span>
+                    <Icon className="size-3.5 shrink-0" name="user-plus" />
+                    <span className="chat-header-action-label"><LocalizedText text={"Kết bạn"} /></span>
                   </button>
                 )
               ) : null}
@@ -3936,7 +3840,7 @@ export function ChatHome() {
                   </button>
                   <button
                     aria-label={translateCurrentUiText("Tách thành cửa sổ nổi")}
-                    className="relative hidden size-9 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] md:grid"
+                    className="relative grid size-9 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] md:size-10"
                     data-tooltip={translateCurrentUiText("Tách thành cửa sổ nổi")}
                     data-tooltip-pos="bottom"
                     data-tooltip-align="right"
@@ -4464,444 +4368,157 @@ export function ChatHome() {
                 })}
               </div>
             ) : null}
-            <form
-              className="flex min-w-0 shrink-0 flex-col gap-2"
-              onSubmit={(event) => {
-                if (isRecordingVoice) {
-                  event.preventDefault();
-                  sendCurrentRecording();
-                  return;
-                }
-                if (activeVoicePreview) {
-                  event.preventDefault();
-                  sendVoicePreview();
-                  return;
-                }
-                handleSend(event);
-              }}
-            >
-              <input
-                accept="image/*,video/*,.mp4,.mov,.m4v,.webm,.3gp,.mkv,.ts,.mts"
-                className="sr-only"
-                multiple
-                onChange={(event) => {
-                  queueSelectedFiles(event.currentTarget.files);
-                  event.currentTarget.value = "";
-                }}
-                ref={mediaFileInputRef}
-                tabIndex={-1}
-                type="file"
-              />
-              <input
-                accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.rtf,.zip,.rar,.7z,.tar,.gz,.json,.xml,.html,.css,.js,.ts,.php,.py,.c,.cpp,.h,.java,.sh,.bat,.md,.sql,.mp4,.mov,.webm,.mkv,.m4v,application/*,text/*,video/*"
-                aria-label={translateCurrentUiText("Đính kèm tệp tài liệu và dữ liệu")}
-                className="sr-only"
-                multiple
-                onChange={(event) => {
-                  queueSelectedFiles(event.currentTarget.files);
-                  event.currentTarget.value = "";
-                }}
-                ref={documentFileInputRef}
-                tabIndex={-1}
-                type="file"
-              />
-              <input
-                aria-label={translateCurrentUiText("Chọn thư mục cần gửi")}
-                className="sr-only"
-                multiple
-                onChange={(event) => {
-                  queueSelectedFiles(event.currentTarget.files, true);
-                  event.currentTarget.value = "";
-                }}
-                ref={(input) => {
-                  folderFileInputRef.current = input;
-                  input?.setAttribute("webkitdirectory", "");
-                  input?.setAttribute("directory", "");
-                }}
-                tabIndex={-1}
-                type="file"
-              />
-              {isRecordingVoice ? (
-                <div className="voice-composer flex h-[58px] w-full min-w-0 items-center justify-between gap-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-input)] px-1.5 py-1.5 text-[var(--foreground)]">
-                  <button
-                    aria-label={translateCurrentUiText("Hủy ghi âm")}
-                    className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--status-error)]/15 text-[var(--status-error)] transition-colors hover:bg-[var(--status-error)]/25 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-10"
-                    onClick={discardCurrentRecording}
-                    title={translateCurrentUiText("Hủy ghi âm")}
-                    type="button"
-                  >
-                    <Icon className="size-5" name="trash" />
-                  </button>
-
-                  <span className="hidden shrink-0 items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] sm:flex">
-                    <span aria-hidden="true" className="voice-recording-dot size-2 rounded-full bg-[var(--status-error)]" />
-                    <LocalizedText text={"Đang ghi"} /></span>
-                  <VoiceRecordingWaveform stream={voiceStreamRef.current} />
-
-                  <span aria-label={translateCurrentUiText("Thời lượng ghi âm")} aria-live="off" className="shrink-0 rounded-lg bg-[var(--surface-elevated)] px-2 py-1 font-mono text-sm font-semibold tabular-nums text-[var(--foreground)] sm:text-[15px]">
-                    {formatMediaDuration(voiceRecordingSeconds)}
-                  </span>
-
-                  <button
-                    aria-label={translateCurrentUiText("Dừng ghi âm để nghe lại")}
-                    className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--composer-accent)] text-[var(--bubble-sent-text)] transition-colors hover:bg-[var(--composer-accent-hover)] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-10"
-                    data-tooltip={translateCurrentUiText("Dừng và nghe lại")}
-                    onClick={() => void toggleVoiceRecording()}
-                    title={translateCurrentUiText("Dừng và nghe lại")}
-                    type="button"
-                  >
-                    <span aria-hidden="true" className="size-3 rounded-[2px] bg-current" />
-                  </button>
-                </div>
-              ) : (
+            <ChatComposer
+              activeVoicePreview={voiceRecorder.activeVoicePreview}
+              bottomSlot={
                 <>
-              {activeVoicePreview ? (
-                <div className="voice-composer flex h-[58px] w-full min-w-0 items-center justify-between gap-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-input)] px-1.5 py-1.5 text-[var(--foreground)]">
-                  <button
-                    aria-label={translateCurrentUiText("Hủy bản ghi âm")}
-                    className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--status-error)]/15 text-[var(--status-error)] transition-colors hover:bg-[var(--status-error)]/25 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-10"
-                    onClick={discardVoicePreview}
-                    title={translateCurrentUiText("Hủy bản ghi âm")}
-                    type="button"
-                  >
-                    <Icon className="size-5" name="trash" />
-                  </button>
-
-                  <button
-                    aria-label={activeVoicePreview.isPlaying ? "Tạm dừng nghe thử" : "Nghe lại tin nhắn thoại"}
-                    className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)] text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-10"
-                    onClick={() => {
-                      const audio = voicePreviewAudioRef.current;
-                      if (!audio) return;
-                      if (activeVoicePreview.isPlaying) {
-                        audio.pause();
-                        return;
-                      }
-                      const maxDuration = activeVoicePreview.duration || audio.duration || 0;
-                      if (audio.ended || (maxDuration > 0 && audio.currentTime >= maxDuration - 0.2)) {
-                        try {
-                          audio.currentTime = 0;
-                        } catch {
-                          audio.load();
-                        }
-                      }
-                      void audio.play().catch(() => setVoiceError("Không phát được bản ghi. Hãy thử ghi âm lại."));
-                    }}
-                    title={activeVoicePreview.isPlaying ? "Tạm dừng nghe thử" : "Nghe lại"}
-                    type="button"
-                  >
-                    <Icon className="size-[18px]" name={activeVoicePreview.isPlaying ? "pause" : "replay"} />
-                  </button>
-
-                  <audio
-                    aria-label={translateCurrentUiText("Nghe thử tin nhắn thoại")}
-                    className="sr-only"
-                    onDurationChange={(event) => {
-                      const duration = event.currentTarget?.duration ?? voicePreviewAudioRef.current?.duration ?? 0;
-                      if (Number.isFinite(duration) && duration > 0 && activeId) {
-                        updateVoicePreview(activeId, (preview) => ({ ...preview, duration }));
-                      }
-                    }}
-                    onEnded={() => {
-                      if (activeId) {
-                        updateVoicePreview(activeId, (preview) => ({
-                          ...preview,
-                          isPlaying: false,
-                          currentTime: 0,
-                        }));
-                      }
-                    }}
-                    onPause={() => {
-                      if (activeId) {
-                        updateVoicePreview(activeId, (preview) => ({ ...preview, isPlaying: false }));
-                      }
-                    }}
-                    onPlay={() => {
-                      if (activeId) {
-                        updateVoicePreview(activeId, (preview) => ({ ...preview, isPlaying: true }));
-                      }
-                    }}
-                    onLoadedMetadata={(event) => {
-                      const audio = event.currentTarget;
-                      if (!audio || !activeId) return;
-                      const d = audio.duration;
-                      if (Number.isFinite(d) && d > 0) {
-                        updateVoicePreview(activeId, (preview) => ({
-                          ...preview,
-                          duration: preview.duration || d,
-                        }));
-                      }
-                    }}
-                    onTimeUpdate={(event) => {
-                      const audio = voicePreviewAudioRef.current;
-                      const currentTime = event.currentTarget?.currentTime ?? audio?.currentTime ?? 0;
-                      if (activeId) {
-                        updateVoicePreview(activeId, (preview) => ({
-                          ...preview,
-                          currentTime,
-                          duration: preview.duration || (audio?.duration && Number.isFinite(audio.duration) ? audio.duration : preview.duration),
-                        }));
-                      }
-                    }}
-                    preload="auto"
-                    ref={voicePreviewAudioRef}
-                    src={activeVoicePreview.url}
-                  />
-
-                  <div
-                    aria-label={translateCurrentUiText("Tiến trình nghe thử")}
-                    aria-valuemax={Math.round(activeVoicePreview.duration || 1)}
-                    aria-valuemin={0}
-                    aria-valuenow={Math.round(activeVoicePreview.currentTime)}
-                    className="relative flex h-2 flex-1 cursor-pointer items-center overflow-hidden rounded-full bg-[var(--border-subtle)]"
-                    onClick={(event) => {
-                      const audio = voicePreviewAudioRef.current;
-                      if (!audio) return;
-                      const rect = event.currentTarget.getBoundingClientRect();
-                      const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
-                      const total = activeVoicePreview.duration || audio.duration || 0;
-                      if (total > 0) {
-                        const target = ratio * total;
-                        try { audio.currentTime = target; } catch { /* ignore */ }
-                      }
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-                      event.preventDefault();
-                      const audio = voicePreviewAudioRef.current;
-                      if (!audio) return;
-                      const total = activeVoicePreview.duration || audio.duration || 0;
-                      if (total <= 0) return;
-                      const change = event.key === "ArrowLeft" ? -3 : 3;
-                      const nextTime = Math.max(0, Math.min(total, activeVoicePreview.currentTime + change));
-                      try { audio.currentTime = nextTime; } catch { /* Ignore seek errors */ }
-                      if (activeId) updateVoicePreview(activeId, (preview) => ({ ...preview, currentTime: nextTime }));
-                    }}
-                    role="slider"
-                    tabIndex={0}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="h-full bg-[var(--accent)] transition-[width] duration-75"
-                      style={{
-                        width: `${Math.min(1, activeVoicePreview.currentTime / Math.max(activeVoicePreview.duration, 1)) * 100}%`,
-                      }}
-                    />
-                  </div>
-
-                  <span aria-live="polite" className="shrink-0 font-mono text-sm font-semibold tabular-nums text-[var(--foreground)] px-1.5 sm:text-[15px]">
-                    {formatMediaDuration(activeVoicePreview.isPlaying
-                      ? activeVoicePreview.currentTime
-                      : activeVoicePreview.duration)}
-                  </span>
-
-                  <button
-                    aria-label={translateCurrentUiText("Gửi tin nhắn thoại")}
-                    className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--composer-accent)] text-[var(--bubble-sent-text)] transition-colors hover:bg-[var(--composer-accent-hover)] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-10"
-                    disabled={!activeConversation}
-                    onClick={sendVoicePreview}
-                    title={translateCurrentUiText("Gửi tin nhắn thoại")}
-                    type="button"
-                  >
-                    <svg className="size-4.5 sm:size-5 fill-current -rotate-12 translate-x-0.5" viewBox="0 0 24 24">
-                      <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" />
-                    </svg>
-                  </button>
-                </div>
-              ) : null}
-              {!activeVoicePreview ? (
-              <div className="flex min-w-0 items-center gap-1 md:items-end md:gap-2">
-              <div className="flex shrink-0 items-center gap-0 md:gap-0.5">
-                <button
-                  aria-label={translateCurrentUiText("Chọn ảnh hoặc video")}
-                  className="relative grid size-8 place-items-center rounded-full text-[var(--composer-accent)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--composer-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] md:size-10"
-                  data-tooltip={translateCurrentUiText("Đính kèm ảnh hoặc video")}
-                  disabled={!activeConversation}
-                  onClick={() => {
-                    setIsAttachmentMenuOpen(false);
-                    mediaFileInputRef.current?.click();
-                  }}
-                  type="button"
-                >
-                  <Icon className="size-[18px] md:size-[23px]" name="image-stack" />
-                </button>
-                <div className="relative">
-                  <button
-                    aria-expanded={isAttachmentMenuOpen}
-                    aria-haspopup="menu"
-                    aria-label={translateCurrentUiText("Đính kèm tệp hoặc thư mục")}
-                    className="relative grid size-8 place-items-center rounded-full text-[var(--composer-accent)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--composer-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] md:size-10"
-                    data-tooltip={translateCurrentUiText("Đính kèm tệp")}
-                    disabled={!activeConversation}
-                    onClick={() => {
-                      setIsAttachmentMenuOpen((open) => !open);
-                    }}
-                    type="button"
-                  >
-                    <Icon className="size-[18px] md:size-[23px]" name="paperclip-bold" />
-                  </button>
-                  {isAttachmentMenuOpen ? (
-                    <div
-                      ref={attachmentMenuRef}
-                      className="absolute bottom-[calc(100%+0.65rem)] left-0 z-30 flex w-60 flex-col gap-1 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-1.5 shadow-2xl"
-                      role="menu"
-                    >
-                      <button
-                        className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)]"
-                        onClick={() => {
-                          setIsAttachmentMenuOpen(false);
-                          documentFileInputRef.current?.click();
-                        }}
-                        role="menuitem"
-                        type="button"
-                      >
-                        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-[var(--accent)]/15 text-[var(--accent)]">
-                          <Icon className="size-4" name="file" />
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <span className="block font-medium"><LocalizedText text={"Đính kèm tệp"} /></span>
-                          <span className="block truncate text-[11px] text-[var(--text-secondary)]">Doc, Excel, PDF, ZIP...</span>
+                  {selectedAttachments.length > 0 ? (
+                    <div aria-label={translateCurrentUiText("Tệp chờ gửi")} className="mt-2 max-h-56 shrink-0 space-y-2 overflow-y-auto" role="list">
+                      {selectedFolders.map(([folderName, folderFiles]) => (
+                        <section
+                          aria-label={`Thư mục ${folderName} đã chọn`}
+                          className="overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)]"
+                          key={`selected-folder:${folderName}`}
+                        >
+                          <header className="flex items-center gap-2 px-3 py-2">
+                            <span className="attachment-folder-badge grid size-7 shrink-0 place-items-center rounded-md">
+                              <Icon className="size-4" name="folder" />
+                            </span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-xs font-semibold text-[var(--foreground)]">{folderName}</span>
+                              <span className="block text-[10px] text-[var(--text-secondary)]">
+                                {folderFiles.length} tệp · {formatFileSize(folderFiles.reduce((total, item) => total + item.file_size, 0))}
+                              </span>
+                            </span>
+                            <button
+                              aria-label={`Bỏ thư mục ${folderName}`}
+                              className="min-h-8 rounded-md px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                              onClick={() => removeSelectedFolder(folderName)}
+                              type="button"
+                            >
+                              Hủy
+                            </button>
+                          </header>
+                          <div className="max-h-36 space-y-1 overflow-y-auto border-t border-[var(--border-subtle)] px-3 py-2">
+                            {folderFiles.map((attachment) => (
+                              <div className="flex min-w-0 items-center gap-2 text-[10px]" key={attachment.id}>
+                                <AttachmentFileBadge
+                                  className="size-6 rounded text-[8px]"
+                                  fileName={attachment.file_name}
+                                  mimeType={attachment.mime_type}
+                                />
+                                <span className="min-w-0 flex-1 truncate text-[var(--foreground)]" title={attachment.relative_path ?? attachment.file_name}>
+                                  {attachment.relative_path ?? attachment.file_name}
+                                </span>
+                                <span
+                                  className={`shrink-0 ${attachment.local_send_state === "failed" ? "text-[var(--status-error)]" : "text-[var(--text-secondary)]"}`}
+                                  title={attachment.local_error}
+                                >
+                                  {getSelectedAttachmentStatus(attachment)}
+                                </span>
+                                {attachment.local_send_state === "failed" ? (
+                                  <button
+                                    aria-label={`Thử lại tải ${attachment.relative_path ?? attachment.file_name}`}
+                                    className="shrink-0 rounded bg-[var(--surface-hover)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--foreground)] hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                                    onClick={() => retryStagedAttachment(attachment.id)}
+                                    type="button"
+                                  >
+                                    Thử lại
+                                  </button>
+                                ) : null}
+                                <button
+                                  aria-label={`Bỏ ${attachment.relative_path ?? attachment.file_name}`}
+                                  className="grid size-7 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                                  onClick={() => removeSelectedFile(attachment.id)}
+                                  type="button"
+                                >
+                                  <LocalizedText text={"×"} /></button>
+                              </div>
+                            ))}
+                          </div>
+                        </section>
+                      ))}
+                      {selectedStandaloneFiles.some((attachment) => attachment.file_kind === "image") ? (
+                        <section
+                          aria-label={translateCurrentUiText("Ảnh đã chọn")}
+                          className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-2.5"
+                          role="listitem"
+                        >
+                          <header className="mb-2 flex items-center gap-2 px-0.5">
+                            <Icon className="size-4 text-[var(--text-secondary)]" name="image" />
+                            <span className="min-w-0 flex-1 text-xs font-medium text-[var(--foreground)]">
+                              {selectedStandaloneFiles.filter((attachment) => attachment.file_kind === "image").length} <LocalizedText text={"ảnh đã chọn"} /></span>
+                          </header>
+                          <div className="grid max-h-56 grid-cols-3 gap-2 overflow-y-auto sm:grid-cols-4">
+                            {selectedStandaloneFiles.filter((attachment) => attachment.file_kind === "image").map((attachment) => (
+                              <SelectedImageAttachment
+                                attachment={attachment}
+                                key={attachment.id}
+                                onRemove={() => removeSelectedFile(attachment.id)}
+                                onRetry={() => retryStagedAttachment(attachment.id)}
+                              />
+                            ))}
+                          </div>
+                        </section>
+                      ) : null}
+                      {selectedStandaloneFiles.some((attachment) => (
+                        isVideoAttachment(attachment) && attachment.local_file !== voiceRecorder.activeVoicePreview?.file
+                      )) ? (
+                        <div className="flex flex-wrap gap-2">
+                          {selectedStandaloneFiles
+                            .filter((attachment) => isVideoAttachment(attachment) && attachment.local_file !== voiceRecorder.activeVoicePreview?.file)
+                            .map((attachment) => (
+                              <SelectedVideoAttachment
+                                attachment={attachment}
+                                key={attachment.id}
+                                onOpenPreview={setLightboxAttachment}
+                                onRemove={() => removeSelectedFile(attachment.id)}
+                                onRetry={() => retryStagedAttachment(attachment.id)}
+                                statusLabel={getSelectedAttachmentStatus(attachment)}
+                              />
+                            ))}
                         </div>
-                      </button>
-                      <button
-                        className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)]"
-                        onClick={() => {
-                          setIsAttachmentMenuOpen(false);
-                          folderFileInputRef.current?.click();
-                        }}
-                        role="menuitem"
-                        type="button"
-                      >
-                        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-[var(--accent)]/15 text-[var(--accent)]">
-                          <Icon className="size-4" name="folder" />
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <span className="block font-medium"><LocalizedText text={"Gửi thư mục"} /></span>
-                          <span className="block truncate text-[11px] text-[var(--text-secondary)]"><LocalizedText text={"Tải lên cả thư mục"} /></span>
-                        </div>
-                      </button>
-                    </div>
-                  ) : null}
-                </div>
-                <button
-                  aria-label={translateCurrentUiText(isRecordingVoice ? "Dừng ghi âm" : isStartingVoiceRecording ? "Đang bật micrô" : "Ghi âm tin nhắn thoại")}
-                  className="relative grid size-8 place-items-center rounded-full text-[var(--composer-accent)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--composer-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] md:size-10"
-                  data-tooltip={translateCurrentUiText(isRecordingVoice ? "Dừng ghi âm" : isStartingVoiceRecording ? "Đang bật micrô" : "Ghi âm tin nhắn thoại")}
-                  disabled={isStartingVoiceRecording || Boolean(activeVoicePreview) || (!activeConversation && !isRecordingVoice)}
-                  onClick={() => {
-                    setIsAttachmentMenuOpen(false);
-                    void toggleVoiceRecording();
-                  }}
-                  type="button"
-                >
-                  <Icon className="size-[18px] md:size-[23px]" name="composer-mic" />
-                </button>
-              </div>
-              <div className="relative flex min-h-9 min-w-0 flex-1 items-end rounded-full border border-[var(--border-subtle)] bg-[var(--surface-input)] px-1 py-0.5 md:min-h-[50px] md:px-2 md:py-1">
-                {isEmojiPickerOpen ? (
-                  <div
-                    ref={emojiPickerRef}
-                    aria-label={translateCurrentUiText("Chọn biểu tượng cảm xúc")}
-                    className="absolute bottom-[calc(100%+0.65rem)] right-0 z-40 grid max-h-[min(22rem,50dvh)] w-[min(19rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] grid-cols-5 gap-1 overflow-y-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-2 shadow-2xl sm:grid-cols-6"
-                    role="dialog"
-                  >
-                    {renderedEmojiCatalogButtons}
-                  </div>
-                ) : null}
-                <button
-                  ref={emojiPickerButtonRef}
-                  aria-expanded={isEmojiPickerOpen}
-                  aria-label={translateCurrentUiText("Chọn biểu tượng cảm xúc")}
-                  className="relative order-2 grid size-8 shrink-0 place-items-center rounded-full text-[var(--composer-accent)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--composer-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] md:mb-0.5 md:size-9"
-                  data-tooltip={translateCurrentUiText("Chọn biểu tượng cảm xúc")}
-                  disabled={!activeConversation}
-                  onClick={() => {
-                    setIsAttachmentMenuOpen(false);
-                    setIsEmojiPickerOpen((open) => !open);
-                  }}
-                  type="button"
-                >
-                  <Icon className="size-[18px] md:size-[21px]" name="smile" />
-                </button>
-                <OpenMojiComposerInput
-                  ref={messageInputRef}
-                  disabled={!activeConversation}
-                  draft={draft}
-                  sendOnEnter={appSettings.sendOnEnter}
-                  onDraftChange={setDraft}
-                  onDropFiles={(files) => queueSelectedFiles(files)}
-                  onEscape={() => {
-                    setIsEmojiPickerOpen(false);
-                    setIsAttachmentMenuOpen(false);
-                  }}
-                  onPasteFiles={(files) => queueSelectedFiles(files)}
-                />
-                {draft.trim() || selectedAttachments.length > 0 ? (
-                  <button
-                    aria-label={translateCurrentUiText("Gửi tin nhắn")}
-                    className="relative order-3 grid size-8 shrink-0 place-items-center rounded-full bg-[var(--composer-accent)] text-[var(--bubble-sent-text)] transition-colors hover:bg-[var(--composer-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-not-allowed disabled:bg-[var(--surface-elevated)] disabled:text-[var(--text-muted)] md:mb-0.5 md:size-10"
-                    data-tooltip={translateCurrentUiText("Gửi tin nhắn")}
-                    disabled={!activeConversation}
-                    onMouseDown={(event) => event.preventDefault()}
-                    type="submit"
-                  >
-                    <Icon className="size-[15px] md:size-[17px]" name="send" />
-                  </button>
-                ) : null}
-              </div>
-              </div>
-              ) : null}
-                </>
-              )}
-            </form>
-            {selectedAttachments.length > 0 ? (
-              <div aria-label={translateCurrentUiText("Tệp chờ gửi")} className="mt-2 max-h-56 shrink-0 space-y-2 overflow-y-auto" role="list">
-                {selectedFolders.map(([folderName, folderFiles]) => (
-                  <section
-                    aria-label={`Thư mục ${folderName} đã chọn`}
-                    className="overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)]"
-                    key={`selected-folder:${folderName}`}
-                  >
-                    <header className="flex items-center gap-2 px-3 py-2">
-                      <span className="attachment-folder-badge grid size-7 shrink-0 place-items-center rounded-md">
-                        <Icon className="size-4" name="folder" />
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-xs font-semibold text-[var(--foreground)]">{folderName}</span>
-                        <span className="block text-[10px] text-[var(--text-secondary)]">
-                          {folderFiles.length} tệp · {formatFileSize(folderFiles.reduce((total, item) => total + item.file_size, 0))}
-                        </span>
-                      </span>
-                      <button
-                        aria-label={`Bỏ thư mục ${folderName}`}
-                        className="min-h-8 rounded-md px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-                        onClick={() => removeSelectedFolder(folderName)}
-                        type="button"
-                      >
-                        Hủy
-                      </button>
-                    </header>
-                    <div className="max-h-36 space-y-1 overflow-y-auto border-t border-[var(--border-subtle)] px-3 py-2">
-                      {folderFiles.map((attachment) => (
-                        <div className="flex min-w-0 items-center gap-2 text-[10px]" key={attachment.id}>
+                      ) : null}
+                      {selectedStandaloneFiles.filter((attachment) => (
+                        attachment.file_kind !== "image" &&
+                        !isVideoAttachment(attachment) &&
+                        attachment.local_file !== voiceRecorder.activeVoicePreview?.file
+                      )).map((attachment) => (
+                        <div
+                          className="flex min-w-0 max-w-full items-center gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-3 py-2"
+                          key={attachment.id}
+                          role="listitem"
+                        >
                           <AttachmentFileBadge
-                            className="size-6 rounded text-[8px]"
+                            className="size-9 rounded-md text-[10px]"
                             fileName={attachment.file_name}
                             mimeType={attachment.mime_type}
                           />
-                          <span className="min-w-0 flex-1 truncate text-[var(--foreground)]" title={attachment.relative_path ?? attachment.file_name}>
-                            {attachment.relative_path ?? attachment.file_name}
-                          </span>
-                          <span
-                            className={`shrink-0 ${attachment.local_send_state === "failed" ? "text-[var(--status-error)]" : "text-[var(--text-secondary)]"}`}
-                            title={attachment.local_error}
-                          >
-                            {getSelectedAttachmentStatus(attachment)}
+                          <span className="min-w-0 flex-1">
+                            <span className="block max-w-48 truncate text-xs text-[var(--foreground)]">
+                              {attachment.file_name}
+                            </span>
+                            <span
+                              className={`block text-[10px] ${attachment.local_send_state === "failed" ? "text-[var(--status-error)]" : "text-[var(--text-secondary)]"}`}
+                              title={attachment.local_error}
+                            >
+                              {getSelectedAttachmentStatus(attachment)}
+                            </span>
+                            {attachment.local_send_state === "uploading" &&
+                            typeof attachment.local_upload_progress === "number" &&
+                            attachment.local_upload_progress > 0 ? (
+                              <span aria-hidden="true" className="mt-1 block h-1 w-32 overflow-hidden rounded-full bg-[var(--surface-input)]">
+                                <span
+                                  className="block h-full rounded-full bg-[var(--accent)] transition-[width]"
+                                  style={{ width: `${attachment.local_upload_progress}%` }}
+                                />
+                              </span>
+                            ) : null}
                           </span>
                           {attachment.local_send_state === "failed" ? (
                             <button
-                              aria-label={`Thử lại tải ${attachment.relative_path ?? attachment.file_name}`}
-                              className="shrink-0 rounded bg-[var(--surface-hover)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--foreground)] hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                              aria-label={`Thử lại tải ${attachment.file_name}`}
+                              className="shrink-0 rounded-md bg-[var(--surface-hover)] px-2 py-1 text-[11px] font-medium text-[var(--foreground)] hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                               onClick={() => retryStagedAttachment(attachment.id)}
                               type="button"
                             >
@@ -4909,8 +4526,8 @@ export function ChatHome() {
                             </button>
                           ) : null}
                           <button
-                            aria-label={`Bỏ ${attachment.relative_path ?? attachment.file_name}`}
-                            className="grid size-7 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                            aria-label={`Bỏ ${attachment.file_name}`}
+                            className="grid size-8 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                             onClick={() => removeSelectedFile(attachment.id)}
                             type="button"
                           >
@@ -4918,127 +4535,50 @@ export function ChatHome() {
                         </div>
                       ))}
                     </div>
-                  </section>
-                ))}
-                {selectedStandaloneFiles.some((attachment) => attachment.file_kind === "image") ? (
-                  <section
-                    aria-label={translateCurrentUiText("Ảnh đã chọn")}
-                    className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-2.5"
-                    role="listitem"
+                  ) : null}
+                  <p
+                    aria-live="polite"
+                    className={
+                      pendingSendCount > 0 || copyStatus
+                        ? "pt-1 text-center text-xs text-[var(--text-secondary)]"
+                        : "sr-only"
+                    }
                   >
-                    <header className="mb-2 flex items-center gap-2 px-0.5">
-                      <Icon className="size-4 text-[var(--text-secondary)]" name="image" />
-                      <span className="min-w-0 flex-1 text-xs font-medium text-[var(--foreground)]">
-                        {selectedStandaloneFiles.filter((attachment) => attachment.file_kind === "image").length} <LocalizedText text={"ảnh đã chọn"} /></span>
-                    </header>
-                    <div className="grid max-h-56 grid-cols-3 gap-2 overflow-y-auto sm:grid-cols-4">
-                      {selectedStandaloneFiles.filter((attachment) => attachment.file_kind === "image").map((attachment) => (
-                        <SelectedImageAttachment
-                          attachment={attachment}
-                          key={attachment.id}
-                          onRemove={() => removeSelectedFile(attachment.id)}
-                          onRetry={() => retryStagedAttachment(attachment.id)}
-                        />
-                      ))}
-                    </div>
-                  </section>
-                ) : null}
-                {selectedStandaloneFiles.some((attachment) => (
-                  isVideoAttachment(attachment) && attachment.local_file !== activeVoicePreview?.file
-                )) ? (
-                  <div className="flex flex-wrap gap-2">
-                    {selectedStandaloneFiles
-                      .filter((attachment) => isVideoAttachment(attachment) && attachment.local_file !== activeVoicePreview?.file)
-                      .map((attachment) => (
-                        <SelectedVideoAttachment
-                          attachment={attachment}
-                          key={attachment.id}
-                          onOpenPreview={setLightboxAttachment}
-                          onRemove={() => removeSelectedFile(attachment.id)}
-                          onRetry={() => retryStagedAttachment(attachment.id)}
-                          statusLabel={getSelectedAttachmentStatus(attachment)}
-                        />
-                      ))}
-                  </div>
-                ) : null}
-                {selectedStandaloneFiles.filter((attachment) => (
-                  attachment.file_kind !== "image" &&
-                  !isVideoAttachment(attachment) &&
-                  attachment.local_file !== activeVoicePreview?.file
-                )).map((attachment) => (
-                  <div
-                    className="flex min-w-0 max-w-full items-center gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-3 py-2"
-                    key={attachment.id}
-                    role="listitem"
-                  >
-                    <AttachmentFileBadge
-                      className="size-9 rounded-md text-[10px]"
-                      fileName={attachment.file_name}
-                      mimeType={attachment.mime_type}
-                    />
-                    <span className="min-w-0 flex-1">
-                      <span className="block max-w-48 truncate text-xs text-[var(--foreground)]">
-                        {attachment.file_name}
-                      </span>
-                      <span
-                        className={`block text-[10px] ${attachment.local_send_state === "failed" ? "text-[var(--status-error)]" : "text-[var(--text-secondary)]"}`}
-                        title={attachment.local_error}
-                      >
-                        {getSelectedAttachmentStatus(attachment)}
-                      </span>
-                      {attachment.local_send_state === "uploading" &&
-                      typeof attachment.local_upload_progress === "number" &&
-                      attachment.local_upload_progress > 0 ? (
-                        <span aria-hidden="true" className="mt-1 block h-1 w-32 overflow-hidden rounded-full bg-[var(--surface-input)]">
-                          <span
-                            className="block h-full rounded-full bg-[var(--accent)] transition-[width]"
-                            style={{ width: `${attachment.local_upload_progress}%` }}
-                          />
-                        </span>
-                      ) : null}
-                    </span>
-                    {attachment.local_send_state === "failed" ? (
-                      <button
-                        aria-label={`Thử lại tải ${attachment.file_name}`}
-                        className="shrink-0 rounded-md bg-[var(--surface-hover)] px-2 py-1 text-[11px] font-medium text-[var(--foreground)] hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-                        onClick={() => retryStagedAttachment(attachment.id)}
-                        type="button"
-                      >
-                        Thử lại
-                      </button>
-                    ) : null}
-                    <button
-                      aria-label={`Bỏ ${attachment.file_name}`}
-                      className="grid size-8 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-                      onClick={() => removeSelectedFile(attachment.id)}
-                      type="button"
-                    >
-                      <LocalizedText text={"×"} /></button>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-            {attachmentNotice ? (
-              <p className="mt-2 text-xs text-[var(--status-error)]" role="alert"><LocalizedText text={attachmentNotice ?? ""} /></p>
-            ) : null}
-            {voiceError ? (
-              <p className="mt-2 text-xs text-[var(--status-error)]" role="alert"><LocalizedText text={voiceError ?? ""} /></p>
-            ) : null}
-            <p
-              aria-live="polite"
-              className={
-                pendingSendCount > 0 || copyStatus
-                  ? "pt-1 text-center text-xs text-[var(--text-secondary)]"
-                  : "sr-only"
+                    {[
+                      copyStatus,
+                      pendingSendCount > 0 ? translateCurrentUiText(`Đang gửi ${pendingSendCount} tin nhắn…`) : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </p>
+                </>
               }
-            >
-              {[
-                copyStatus,
-                pendingSendCount > 0 ? translateCurrentUiText(`Đang gửi ${pendingSendCount} tin nhắn…`) : null,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            </p>
+              className="bg-transparent"
+              composerInputRef={messageInputRef}
+              conversationId={activeId}
+              disabled={!activeConversation}
+              draft={draft}
+              errorText={attachmentNotice}
+              hasSendableContent={draft.trim().length > 0 || selectedAttachments.length > 0}
+              innerClassName="!px-0 !pb-2 !pt-0"
+              isRecordingVoice={voiceRecorder.isRecordingVoice}
+              isStartingVoiceRecording={voiceRecorder.isStartingVoiceRecording}
+              onDiscardCurrentRecording={voiceRecorder.discardCurrentRecording}
+              onDiscardVoicePreview={voiceRecorder.discardVoicePreview}
+              onDraftChange={setDraft}
+              onSelectFiles={(files, isFolder) => queueSelectedFiles(files, Boolean(isFolder))}
+              onSendCurrentRecording={voiceRecorder.sendCurrentRecording}
+              onSendVoicePreview={() => void voiceRecorder.sendVoicePreview()}
+              onSubmit={handleSend}
+              onToggleVoiceRecording={() => void voiceRecorder.toggleVoiceRecording()}
+              onUpdateVoicePreview={voiceRecorder.updateVoicePreview}
+              sendOnEnter={appSettings.sendOnEnter}
+              setVoiceError={voiceRecorder.setVoiceError}
+              voiceError={voiceRecorder.voiceError}
+              voicePreviewAudioRef={voiceRecorder.voicePreviewAudioRef}
+              voiceRecordingSeconds={voiceRecorder.voiceRecordingSeconds}
+              voiceStream={voiceRecorder.voiceStream}
+            />
               </>
             )}
           </div>
@@ -5164,7 +4704,10 @@ export function ChatHome() {
                   </div>
                   <div
                     ref={pane1Ref}
-                    className="hidden min-h-0 min-w-[250px] flex-1 flex-col overflow-hidden md:flex"
+                    data-split-drop-slot="1"
+                    className={`hidden min-h-0 min-w-[250px] flex-1 flex-col overflow-hidden md:flex ${
+                      conversationDrag?.hoveredSplitSlot === 1 ? "rounded-xl ring-2 ring-[var(--accent)]/60" : ""
+                    }`}
                     onPointerDown={() => setFocusedSlotIndex(1)}
                     style={{ flex: `${splitRatios[1]} 1 0%` }}
                   >
@@ -5176,7 +4719,7 @@ export function ChatHome() {
                         currentProfile={currentProfile}
                         currentUserId={currentUserId}
                         friendships={friendships}
-                        isDropHighlight={dropTargetSlot === 1}
+                        isDropHighlight={dropTargetSlot === 1 || conversationDrag?.hoveredSplitSlot === 1}
                         isFocused={focusedSlotIndex === 1}
                         language={appSettings.language}
                         mode="split"
@@ -5265,7 +4808,10 @@ export function ChatHome() {
                   </div>
                   <div
                     ref={pane2Ref}
-                    className="hidden min-h-0 min-w-[250px] flex-1 flex-col overflow-hidden md:flex"
+                    data-split-drop-slot="2"
+                    className={`hidden min-h-0 min-w-[250px] flex-1 flex-col overflow-hidden md:flex ${
+                      conversationDrag?.hoveredSplitSlot === 2 ? "rounded-xl ring-2 ring-[var(--accent)]/60" : ""
+                    }`}
                     onPointerDown={() => setFocusedSlotIndex(2)}
                     style={{ flex: `${splitRatios[2]} 1 0%` }}
                   >
@@ -5277,7 +4823,7 @@ export function ChatHome() {
                         currentProfile={currentProfile}
                         currentUserId={currentUserId}
                         friendships={friendships}
-                        isDropHighlight={dropTargetSlot === 2}
+                        isDropHighlight={dropTargetSlot === 2 || conversationDrag?.hoveredSplitSlot === 2}
                         isFocused={focusedSlotIndex === 2}
                         language={appSettings.language}
                         mode="split"
@@ -5421,7 +4967,7 @@ export function ChatHome() {
         </div>
       </div>
       {floatingWindows.length > 0 && currentUserId ? (
-        <div className="pointer-events-none fixed inset-0 z-40 isolate hidden md:block">
+        <div className="pointer-events-none fixed inset-0 z-40 isolate">
           {floatingWindows.map((win) => {
             const baseWinConv = conversationsById.get(win.conversationId);
             if (!baseWinConv) return null;
@@ -5429,6 +4975,7 @@ export function ChatHome() {
             const winConv = winOverride ? { ...baseWinConv, ...winOverride } : baseWinConv;
             return (
               <FloatingChatWindowFrame
+                flashKey={win.flashKey}
                 height={win.height}
                 key={win.windowId}
                 minimized={win.minimized}
@@ -5469,7 +5016,9 @@ export function ChatHome() {
                   onChangeConversation={(nextConvId) =>
                     setFloatingWindows((current) =>
                       current.map((item) =>
-                        item.windowId === win.windowId ? { ...item, conversationId: nextConvId } : item,
+                        item.windowId === win.windowId
+                          ? { ...item, conversationId: nextConvId, unreadCount: 0 }
+                          : item,
                       ),
                     )
                   }
@@ -5480,19 +5029,30 @@ export function ChatHome() {
                   }
                   onDock={() => dockFloatingWindowToSplit(win.windowId, winConv.id)}
                   onFocusInMain={() => focusFloatingWindowInMain(win.windowId, winConv.id)}
+                  onIncomingUnread={handleFloatingWindowUnread}
                   onOpenAttachment={setLightboxAttachment}
                   onPopOut={() => openFloatingWindow(winConv.id)}
                   onRespondFriendRequest={respondFriendRequest}
                   onSendFriendRequest={sendFriendRequest}
-                  onToggleMinimize={() =>
-                    setFloatingWindows((current) =>
-                      current.map((item) =>
+                  onToggleMinimize={() => {
+                    nextFloatingZRef.current += 1;
+                    const nextZ = nextFloatingZRef.current;
+                    setFloatingWindows((current) => {
+                      const updated = current.map((item) =>
                         item.windowId === win.windowId
-                          ? { ...item, minimized: !item.minimized }
+                          ? {
+                              ...item,
+                              minimized: !item.minimized,
+                              unreadCount: item.minimized ? 0 : item.unreadCount,
+                              zIndex: item.minimized ? nextZ : item.zIndex,
+                            }
                           : item,
-                      ),
-                    )
-                  }
+                      );
+                      return !win.minimized
+                        ? updated
+                        : enforceMaxExpandedWindows(updated, win.windowId);
+                    });
+                  }}
                   onUnblockUser={unblockUser}
                   paneKey={`float-${win.windowId}`}
                   presenceByUserId={presenceByUserId}
@@ -5503,6 +5063,136 @@ export function ChatHome() {
               </FloatingChatWindowFrame>
             );
           })}
+        </div>
+      ) : null}
+      {floatingWindows.some((win) => win.minimized) && currentUserId ? (
+        <div
+          aria-label={translateCurrentUiText("Cửa sổ nổi")}
+          className="pointer-events-none fixed right-3 z-[65] flex flex-col-reverse items-end gap-2.5 sm:right-5"
+          style={{ bottom: "max(1rem, env(safe-area-inset-bottom))" }}
+        >
+          {floatingWindows
+            .filter((win) => win.minimized)
+            .map((win) => {
+              const baseWinConv = conversationsById.get(win.conversationId);
+              if (!baseWinConv) return null;
+              const winOverride = conversationOverrides[win.conversationId];
+              const winConv = winOverride ? { ...baseWinConv, ...winOverride } : baseWinConv;
+              const bubblePrefs = winConv.preferences;
+              const bubbleName =
+                winConv.kind === "group"
+                  ? (winConv.title ?? winConv.participant.display_name)
+                  : (bubblePrefs?.nickname || winConv.participant.display_name);
+              const bubbleAvatar =
+                bubblePrefs?.avatar_url ?? winConv.avatar_url ?? winConv.participant.avatar_url;
+              const bubblePresence =
+                winConv.kind === "direct"
+                  ? getPresenceForUser(presenceByUserId, presenceSynced, winConv.participant.id)
+                  : null;
+              return (
+                <div className="pointer-events-auto group/bubble relative" key={`bubble-${win.windowId}`}>
+                  <button
+                    aria-label={`${translateCurrentUiText("Mở lại cửa sổ chat")}: ${bubbleName}`}
+                    className="relative grid size-12 place-items-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-panel)] shadow-2xl transition-transform hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:size-13"
+                    data-tooltip={bubbleName}
+                    data-tooltip-pos="left"
+                    onClick={() => restoreFloatingBubble(win.windowId)}
+                    type="button"
+                  >
+                    <ConversationAvatar
+                      className="size-11 text-xs sm:size-12"
+                      isGroup={winConv.kind === "group"}
+                      memberCount={winConv.memberCount}
+                      members={winConv.members}
+                      profile={{ ...winConv.participant, display_name: bubbleName, avatar_url: bubbleAvatar }}
+                    />
+                    {winConv.kind === "direct" && isPresenceVisibleStatus(bubblePresence) ? (
+                      <span
+                        aria-hidden="true"
+                        className={`absolute bottom-0 right-0 size-3 rounded-full border-2 border-[var(--surface-panel)] ${
+                          bubblePresence.status === "online"
+                            ? "bg-[var(--presence-color)]"
+                            : "bg-[var(--presence-away)]"
+                        }`}
+                      />
+                    ) : null}
+                    {win.unreadCount > 0 ? (
+                      <span className="absolute -left-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--status-error-solid)] px-1 text-[10px] font-bold leading-none text-white shadow-md">
+                        {win.unreadCount > 99 ? "99+" : win.unreadCount}
+                      </span>
+                    ) : null}
+                  </button>
+                  <button
+                    aria-label={`${translateCurrentUiText("Đóng cửa sổ nổi")}: ${bubbleName}`}
+                    className="absolute -right-1 -top-1 grid size-5 place-items-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-secondary)] opacity-100 shadow-md transition-opacity hover:bg-[var(--status-error)] hover:text-white focus-visible:opacity-100 md:opacity-0 md:group-hover/bubble:opacity-100"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setFloatingWindows((current) =>
+                        current.filter((item) => item.windowId !== win.windowId),
+                      );
+                    }}
+                    type="button"
+                  >
+                    <Icon className="size-3" name="close" />
+                  </button>
+                </div>
+              );
+            })}
+        </div>
+      ) : null}
+      {conversationDrag ? (
+        <div className="pointer-events-none fixed inset-0 z-[75]">
+          <div className="flex justify-center px-4 pt-3">
+            <div
+              className={`pointer-events-auto flex items-center gap-2 rounded-2xl border-2 border-dashed px-4 py-2.5 text-xs font-semibold shadow-2xl backdrop-blur-md transition-all sm:text-sm ${
+                conversationDrag.overFloatZone
+                  ? "scale-[1.03] border-[var(--accent)] bg-[var(--surface-panel)] text-[var(--foreground)] ring-4 ring-[var(--accent)]/20"
+                  : "border-[var(--border-strong)] bg-[var(--surface-panel)]/92 text-[var(--text-secondary)]"
+              }`}
+              data-float-drop-zone="true"
+              data-float-priority-zone="true"
+            >
+              <Icon className="size-4 shrink-0 text-[var(--accent)]" name="popout" />
+              <span>
+                <LocalizedText
+                  text={
+                    conversationDrag.hoveredSplitSlot !== null
+                      ? "Thả vào ô màn hình để thay đổi đoạn chat"
+                      : "Thả để tách thành Cửa sổ nổi"
+                  }
+                />
+              </span>
+            </div>
+          </div>
+          {layoutCount === 1 && conversationDrag.overFloatZone ? (
+            <div className="pointer-events-none fixed inset-y-4 right-4 left-[min(42vw,24rem)] hidden rounded-2xl border-2 border-dashed border-[var(--accent)]/60 bg-[var(--accent)]/5 md:block" />
+          ) : null}
+          <div
+            className="pointer-events-none fixed left-0 top-0 z-[80] flex max-w-[230px] items-center gap-2.5 rounded-2xl border border-[var(--accent)]/65 bg-[var(--surface-panel)]/95 px-3 py-2 shadow-2xl backdrop-blur-md"
+            style={{
+              transform: `translate3d(${Math.round(conversationDrag.clientX + 14)}px, ${Math.round(conversationDrag.clientY + 14)}px, 0)`,
+            }}
+          >
+            <ConversationAvatar
+              className="size-8 shrink-0 text-[11px]"
+              isGroup={conversationDrag.conversation.kind === "group"}
+              memberCount={conversationDrag.conversation.memberCount}
+              members={conversationDrag.conversation.members}
+              profile={{
+                ...conversationDrag.conversation.participant,
+                display_name: conversationDrag.displayName,
+                avatar_url: conversationDrag.avatarUrl,
+              }}
+            />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-xs font-semibold text-[var(--foreground)]">
+                {conversationDrag.displayName}
+              </span>
+              <span className="block truncate text-[10px] text-[var(--accent)]">
+                <LocalizedText text="Cửa sổ nổi" />
+              </span>
+            </span>
+          </div>
         </div>
       ) : null}
       {lightboxAttachment ? (() => {

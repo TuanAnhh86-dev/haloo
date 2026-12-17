@@ -913,6 +913,10 @@ const englishUiText: Record<string, string> = {
   "Dùng email khác": "Use another email",
   "Tài khoản hiện tại vẫn được lưu trên thiết bị này.": "Your current account stays saved on this device.",
   "Nhập email đã đăng ký.": "Enter your registered email.",
+  "Thả để tách thành Cửa sổ nổi": "Drop to open Floating Window",
+  "Thả vào ô màn hình để thay đổi đoạn chat": "Drop onto a screen slot to switch chat",
+  "Mở lại cửa sổ chat": "Reopen chat window",
+  "Đóng cửa sổ nổi": "Close floating window",
 };
 
 export function translateUiText(text: string, language: UiLanguage) {

@@ -222,10 +222,35 @@ function EditorIconButton({
   );
 }
 
-export function isVideoAttachment(attachment: Pick<ChatAttachment, "file_kind" | "mime_type" | "file_name">): boolean {
+export function isAudioAttachment(
+  attachment: Pick<ChatAttachment, "file_kind" | "mime_type" | "file_name" | "duration_seconds">,
+): boolean {
   const normalizedMime = (attachment.mime_type || "").split(";")[0].trim().toLowerCase();
   const normalizedName = (attachment.file_name || "").trim().toLowerCase();
-  if (normalizedMime.startsWith("audio/") || normalizedName.startsWith("tin-nhan-thoai-")) {
+  if (
+    attachment.file_kind === "audio" ||
+    normalizedMime.startsWith("audio/") ||
+    normalizedName.startsWith("tin-nhan-thoai-")
+  ) {
+    return true;
+  }
+  if (
+    typeof attachment.duration_seconds === "number" &&
+    attachment.duration_seconds > 0 &&
+    attachment.file_kind !== "video" &&
+    !normalizedMime.startsWith("video/")
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function isVideoAttachment(
+  attachment: Pick<ChatAttachment, "file_kind" | "mime_type" | "file_name" | "duration_seconds">,
+): boolean {
+  const normalizedMime = (attachment.mime_type || "").split(";")[0].trim().toLowerCase();
+  const normalizedName = (attachment.file_name || "").trim().toLowerCase();
+  if (isAudioAttachment(attachment)) {
     return false;
   }
   return (
@@ -243,6 +268,7 @@ export function VideoAttachmentPlayer({
   compact = false,
   onDownload,
   onOpenModal,
+  onWebmAudioOnly,
 }: {
   url: string;
   fileName: string;
@@ -251,6 +277,7 @@ export function VideoAttachmentPlayer({
   compact?: boolean;
   onDownload?: () => void;
   onOpenModal?: () => void;
+  onWebmAudioOnly?: () => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   useAppSettings();
@@ -307,6 +334,20 @@ export function VideoAttachmentPlayer({
       (video.readyState >= 2 || forceCheckMetadata || !video.paused || video.currentTime > 0) &&
       (video.videoWidth === 0 || video.videoHeight === 0)
     ) {
+      if (
+        onWebmAudioOnly &&
+        fileName.trim().toLowerCase().endsWith(".webm") &&
+        video.readyState >= 1 &&
+        Number.isFinite(video.duration) &&
+        video.duration > 0
+      ) {
+        if (!video.paused) {
+          video.pause();
+          setIsPlaying(false);
+        }
+        onWebmAudioOnly();
+        return;
+      }
       setHasUndecodableVideo(true);
       if (!video.paused) {
         video.pause();
@@ -325,7 +366,7 @@ export function VideoAttachmentPlayer({
       video.pause();
       setIsPlaying(false);
     }
-  }, []);
+  }, [fileName, onWebmAudioOnly]);
 
   useEffect(() => {
     return () => {
@@ -1139,13 +1180,14 @@ export function ChatAttachmentView({
   const [isAudioPlaying, setIsAudioPlaying] = useState(false);
   const [isScrubbingAudio, setIsScrubbingAudio] = useState(false);
   const [audioPlaybackError, setAudioPlaybackError] = useState(false);
+  const [detectedAudioOnlyId, setDetectedAudioOnlyId] = useState<string | null>(null);
   const voiceWaveformBars = useMemo(
     () => buildVoiceWaveformBars(`${attachment.id}:${attachment.file_name}`),
     [attachment.file_name, attachment.id],
   );
   const isRecalled = Boolean(attachment.recalled_at);
-  const isAudio = attachment.mime_type.startsWith("audio/");
-  const isActuallyVideo = isVideoAttachment(attachment);
+  const isAudio = isAudioAttachment(attachment) || detectedAudioOnlyId === attachment.id;
+  const isActuallyVideo = !isAudio && isVideoAttachment(attachment);
   const wantsPreview = !isRecalled && (isAudio || attachment.file_kind === "image" || isActuallyVideo);
   const { url, isLoading, loadError } = useAttachmentUrl(
     attachment,
@@ -1195,6 +1237,10 @@ export function ChatAttachmentView({
     };
   }, []);
 
+  const handleDetectedWebmAudioOnly = useCallback(() => {
+    setDetectedAudioOnlyId(attachment.id);
+  }, [attachment.id]);
+
   useEffect(() => {
     if (!wantsPreview || !previewRef.current) return;
     if (typeof IntersectionObserver === "undefined") {
@@ -1239,7 +1285,7 @@ export function ChatAttachmentView({
             ? "Tin nhắn thoại đã được thu hồi"
             : "Tệp đã được thu hồi",
     );
-    if (compact) {
+    if (compact && !isAudio && !isActuallyVideo) {
       return (
         <div className="flex min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-xs italic text-[var(--text-secondary)]">
           <span className="truncate">{recalledLabel}</span>
@@ -1257,7 +1303,7 @@ export function ChatAttachmentView({
     );
   }
 
-  if (compact) {
+  if (compact && !isAudio && !isActuallyVideo) {
     const preview = attachment.file_kind === "image" && url ? (
       // eslint-disable-next-line @next/next/no-img-element
       <img alt="" className="h-full w-full object-contain" loading="lazy" src={url} />
@@ -1269,7 +1315,7 @@ export function ChatAttachmentView({
       />
     );
     return (
-      <div className="flex min-w-0 items-center gap-2 rounded-lg px-1.5 py-1" ref={previewRef}>
+      <div className="flex min-w-0 max-w-full items-center gap-2 overflow-hidden rounded-lg px-1.5 py-1" ref={previewRef}>
         {attachment.file_kind === "image" || isActuallyVideo ? (
           <button
             aria-label={isActuallyVideo ? `Mở video ${attachment.file_name}` : `Mở ảnh ${attachment.file_name}`}
@@ -1316,7 +1362,7 @@ export function ChatAttachmentView({
 
   if (attachment.file_kind === "image") {
     return (
-      <div className={`${hideImageFileName ? imageFrame ? "relative h-full w-full" : "relative w-fit max-w-[min(20rem,72vw)]" : "max-w-[min(18rem,68vw)]"} overflow-hidden rounded-xl bg-[var(--surface-elevated)]`} ref={previewRef}>
+      <div className={`${hideImageFileName ? imageFrame ? "relative h-full w-full" : "relative w-fit max-w-full" : "max-w-full w-[min(18rem,100%)]"} overflow-hidden rounded-xl bg-[var(--surface-elevated)]`} ref={previewRef}>
         <div className="relative">
           {url ? (
             <button
@@ -1419,13 +1465,15 @@ export function ChatAttachmentView({
 
   if (isActuallyVideo) {
     return (
-      <div className="w-[min(20rem,calc(100vw-4.5rem))] max-w-full overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] shadow-sm" ref={previewRef}>
+      <div className="w-[min(20rem,100%)] min-w-0 max-w-full overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] shadow-sm" ref={previewRef}>
         {url ? (
           <VideoAttachmentPlayer
+            compact={compact}
             fileName={attachment.file_name}
             key={url}
             onDownload={() => void downloadAttachment()}
             onOpenModal={() => onOpenImage(attachment)}
+            onWebmAudioOnly={handleDetectedWebmAudioOnly}
             url={url}
           />
         ) : (
@@ -1444,8 +1492,8 @@ export function ChatAttachmentView({
             <div className="h-full bg-[var(--accent)] transition-[width]" style={{ width: `${uploadProgress}%` }} />
           </div>
         ) : null}
-        <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs text-[var(--text-secondary)]">
-          <span className="min-w-0 truncate text-[var(--foreground)]">{attachment.file_name}</span>
+        <div className="flex min-w-0 items-center justify-between gap-2 px-2.5 py-1.5 text-xs text-[var(--text-secondary)]">
+          <span className="min-w-0 flex-1 truncate text-[var(--foreground)]" title={attachment.file_name}>{attachment.file_name}</span>
           <span className="flex shrink-0 items-center gap-1.5">
             <span
               className={`mr-0.5 ${attachment.local_send_state === "failed" ? "text-[var(--status-error)]" : ""}`}
@@ -1514,7 +1562,7 @@ export function ChatAttachmentView({
     return (
       <div
         aria-label={`Tin nhắn thoại: ${attachment.file_name}`}
-        className={`group/voice relative flex ${fillWidth ? "w-full" : "w-fit"} max-w-full items-center gap-2 sm:gap-2.5 rounded-full bg-[var(--voice-message)] py-1.5 pl-2.5 pr-3.5 text-[var(--bubble-sent-text)] shadow-sm ring-1 ring-black/10 select-none transition-colors`}
+        className={`group/voice relative flex ${fillWidth || compact ? "w-full" : "w-fit"} min-w-0 max-w-full overflow-hidden items-center ${compact ? "gap-1.5 py-1 pl-2 pr-2.5" : "gap-2 sm:gap-2.5 py-1.5 pl-2.5 pr-3.5"} rounded-full bg-[var(--voice-message)] text-[var(--bubble-sent-text)] shadow-sm ring-1 ring-black/10 select-none transition-colors`}
         ref={previewRef}
       >
         {resolvedAudioSrc ? (
@@ -1748,7 +1796,7 @@ export function ChatAttachmentView({
                   ? `${formatMediaDuration(audioCurrentTime)} / ${formatMediaDuration(audioDuration)}`
                   : translateCurrentUiText("Đang tải thời lượng")
               }
-              className={`group/wave touch-none flex h-7 ${fillWidth ? "min-w-0 flex-1" : "min-w-[112px] sm:min-w-[136px]"} cursor-pointer items-center justify-between gap-[2px] rounded-full px-1 py-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/85`}
+              className={`group/wave touch-none flex h-7 ${fillWidth ? "min-w-0 flex-1" : compact ? "min-w-[74px] flex-1" : "min-w-[96px] sm:min-w-[132px]"} cursor-pointer items-center justify-between gap-[2px] rounded-full px-1 py-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/85`}
               onKeyDown={(event) => {
                 const audio = audioRef.current;
                 const total = audioDuration > 0 ? audioDuration : (Number.isFinite(audio?.duration) ? (audio?.duration ?? 0) : 0);
@@ -1848,6 +1896,18 @@ export function ChatAttachmentView({
                     ? formatMediaDuration(attachment.duration_seconds)
                     : "0:00"}
             </span>
+            {audioPlaybackError && attachment.storage_path && !isPending ? (
+              <button
+                aria-label={`${translateCurrentUiText("Tải xuống")} ${attachment.file_name}`}
+                className="grid size-7 shrink-0 place-items-center rounded-full bg-black/15 text-[var(--bubble-sent-text)] hover:bg-black/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--bubble-sent-text)]"
+                disabled={isDownloading}
+                onClick={() => void downloadAttachment()}
+                title={`${translateCurrentUiText("Tải xuống")} ${attachment.file_name}`}
+                type="button"
+              >
+                {isDownloading ? "…" : <Icon className="size-3.5" name="download" />}
+              </button>
+            ) : null}
             {deliveryStatus ? (
               <span className="ml-0.5 flex shrink-0 items-center text-[var(--bubble-sent-text)]/95">
                 {deliveryStatus}
@@ -1870,6 +1930,18 @@ export function ChatAttachmentView({
                         : translateCurrentUiText("Tin nhắn thoại sẽ tải khi hiển thị")}
               </span>
             </span>
+            {audioPlaybackError && attachment.storage_path && !isPending ? (
+              <button
+                aria-label={`${translateCurrentUiText("Tải xuống")} ${attachment.file_name}`}
+                className="grid size-7 shrink-0 place-items-center rounded-full bg-black/15 text-[var(--bubble-sent-text)] hover:bg-black/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--bubble-sent-text)]"
+                disabled={isDownloading}
+                onClick={() => void downloadAttachment()}
+                title={`${translateCurrentUiText("Tải xuống")} ${attachment.file_name}`}
+                type="button"
+              >
+                {isDownloading ? "…" : <Icon className="size-3.5" name="download" />}
+              </button>
+            ) : null}
             {deliveryStatus ? (
               <span className="shrink-0 flex items-center -ml-0.5 text-[var(--bubble-sent-text)]">
                 {deliveryStatus}
@@ -1882,14 +1954,14 @@ export function ChatAttachmentView({
   }
 
   return (
-    <div className="flex w-[min(18rem,68vw)] min-w-0 items-center gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 py-2.5 text-[var(--foreground)] shadow-sm">
+    <div className="flex w-[min(18rem,100%)] min-w-0 max-w-full overflow-hidden items-center gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 py-2.5 text-[var(--foreground)] shadow-sm">
       <AttachmentFileBadge
         className="size-10 rounded-lg text-[10px]"
         fileName={attachment.file_name}
         mimeType={attachment.mime_type}
       />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm font-medium text-[var(--foreground)]">{attachment.file_name}</span>
+      <span className="min-w-0 flex-1 overflow-hidden">
+        <span className="block truncate text-sm font-medium text-[var(--foreground)]" title={attachment.file_name}>{attachment.file_name}</span>
         <span
           className={`mt-0.5 block text-xs ${attachment.local_send_state === "failed" ? "text-[var(--status-error)]" : "text-[var(--text-secondary)]"}`}
           title={attachment.local_error}
@@ -1948,14 +2020,14 @@ export function ImageGrid({
   const shown = attachments.slice(0, 4);
   const columns = shown.length === 1 ? "grid-cols-1" : "grid-cols-2";
   const albumLayout = shown.length === 1
-    ? "w-fit max-w-[min(20rem,72vw)]"
+    ? "w-fit max-w-[min(20rem,100%)]"
     : shown.length === 2
       ? "aspect-[2/1]"
       : "aspect-[4/3] grid-rows-2";
   const overflowTarget = attachments.slice(3).find((item) => !item.recalled_at) ?? null;
   const remainingActiveCount = attachments.slice(4).filter((item) => !item.recalled_at).length;
   return (
-    <div aria-label={`${attachments.length} ảnh`} className={`grid ${columns} ${albumLayout} ${shown.length > 1 ? "w-full" : ""} max-w-[min(20rem,72vw)] gap-1.5 overflow-hidden rounded-xl`}>
+    <div aria-label={`${attachments.length} ảnh`} className={`grid ${columns} ${albumLayout} ${shown.length > 1 ? "w-full" : ""} max-w-full gap-1.5 overflow-hidden rounded-xl`}>
       {shown.map((attachment, index) => (
         <div className={`relative min-h-0 min-w-0 overflow-hidden rounded-lg bg-[var(--surface-elevated)] ${shown.length === 3 && index === 0 ? "row-span-2" : ""}`} key={attachment.id}>
           <ChatAttachmentView attachment={attachment} hideImageFileName imageFit="contain" imageFrame={shown.length > 1} isPending={isPending} onOpenImage={onOpenImage} onDoubleClickImage={onDoubleClickImage} onRetryAttachment={onRetryAttachment} />
@@ -2025,7 +2097,7 @@ export function FolderAttachmentView({
   }
 
   return (
-    <section className="w-[min(24rem,72vw)] overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--foreground)] shadow-sm" aria-label={`Thư mục ${folderName}`}>
+    <section className="w-[min(24rem,100%)] min-w-0 max-w-full overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--foreground)] shadow-sm" aria-label={`Thư mục ${folderName}`}>
       <button
         aria-expanded={isExpanded}
         onDoubleClick={(event) => {

@@ -44,7 +44,7 @@ export type ConversationPreferences = {
   wallpaper_url?: string | null;
 };
 
-export type AttachmentKind = "image" | "video" | "document" | "file";
+export type AttachmentKind = "image" | "video" | "audio" | "document" | "file";
 export type AttachmentSendState = "selected" | "uploading" | "uploaded" | "failed";
 
 export type ChatAttachment = {
