@@ -34,6 +34,8 @@ export type IconName =
   | "rect"
   | "text"
   | "flip-h"
+  | "eye"
+  | "eye-off"
   | "more"
   | "pin"
   | "forward"
@@ -134,6 +136,8 @@ const icons: Record<IconName, ReactNode> = {
   rect: <rect x="4" y="5" width="16" height="14" rx="2.5" />,
   text: <><path d="M5 7V5h14v2" /><path d="M12 5v14" /><path d="M9 19h6" /></>,
   "flip-h": <><path d="M12 3v18" /><path d="m8 7-5 5 5 5V7Z" /><path d="m16 7 5 5-5 5V7Z" /></>,
+  eye: <><path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12Z" /><circle cx="12" cy="12" r="3" /></>,
+  "eye-off": <><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24" /><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c6 0 9.5 7 9.5 7a13.16 13.16 0 0 1-1.67 2.68" /><path d="M6.61 6.61A13.53 13.53 0 0 0 2.5 12s3.5 7 9.5 7a9.74 9.74 0 0 0 5.39-1.61" /><line x1="2" x2="22" y1="2" y2="22" /></>,
   more: <><circle cx="5" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /></>,
   pin: <><path d="m16 3 5 5-4 1-4 4-1 5-2-2-5 5-1-1 5-5-2-2 5-1 4-4 1-4Z" /></>,
   forward: <><path d="M14 5 21 12l-7 7v-4c-6 0-9 2-11 5 1-7 4-11 11-11V5Z" /></>,

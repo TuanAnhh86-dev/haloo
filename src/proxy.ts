@@ -58,6 +58,17 @@ export async function proxy(request: NextRequest) {
     return response;
   }
 
+  if (
+    pathname === "/" &&
+    (request.nextUrl.searchParams.has("code") ||
+      request.nextUrl.searchParams.has("error") ||
+      request.nextUrl.searchParams.has("error_description"))
+  ) {
+    const callbackUrl = new URL("/auth/callback", request.url);
+    callbackUrl.search = request.nextUrl.search;
+    return redirectWithAuthCookies(callbackUrl);
+  }
+
   if ((pathname === "/" || pathname.startsWith("/call")) && !isAuthenticated) {
     const loginUrl = new URL("/login", request.url);
     if (pathname.startsWith("/call")) {

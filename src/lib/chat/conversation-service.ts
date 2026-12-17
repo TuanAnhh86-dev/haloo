@@ -3,6 +3,10 @@ import { describeSupabaseError } from "@/lib/chat/chat-utils";
 import { normalizeConversationTheme } from "@/lib/chat/conversation-themes";
 import { isConversationMuted } from "@/lib/chat/mute-and-notification";
 import { getAppSettingsSnapshot } from "@/lib/chat/app-settings";
+import {
+  getLocalConversationWallpaperPath,
+  setLocalConversationWallpaperPath,
+} from "@/lib/chat/conversation-wallpaper";
 import type { Conversation, ConversationPreferences, UserProfile } from "@/types/chat";
 
 function formatGroupActionError(error: unknown, fallback: string) {
@@ -406,31 +410,91 @@ export async function loadDirectConversations(
     }
   };
 
-  const preferencesQuery = supabase
-    .from("conversation_preferences")
-    .select("conversation_id, theme, emoji, nickname, muted, avatar_path")
-    .eq("user_id", currentUserId)
-    .in("conversation_id", conversationIds);
+  const loadPreferences = async () => {
+    const primary = await supabase
+      .from("conversation_preferences")
+      .select("conversation_id, theme, emoji, nickname, muted, avatar_path, wallpaper_path")
+      .eq("user_id", currentUserId)
+      .in("conversation_id", conversationIds);
+    if (
+      primary.error &&
+      (primary.error.code === "42703" || primary.error.code === "PGRST204")
+    ) {
+      const legacy = await supabase
+        .from("conversation_preferences")
+        .select("conversation_id, theme, emoji, nickname, muted, avatar_path")
+        .eq("user_id", currentUserId)
+        .in("conversation_id", conversationIds);
+      return {
+        data: (legacy.data ?? []).map((row) => ({ ...row, wallpaper_path: null as string | null })),
+        error: legacy.error,
+        hasWallpaperColumn: false,
+      };
+    }
+    return {
+      data: (primary.data ?? []) as Array<{
+        conversation_id: string;
+        theme: unknown;
+        emoji: unknown;
+        nickname: unknown;
+        muted: unknown;
+        avatar_path: unknown;
+        wallpaper_path?: unknown;
+      }>,
+      error: primary.error,
+      hasWallpaperColumn: true,
+    };
+  };
   const memberQuery = supabase
     .from("conversation_members")
     .select("conversation_id, user_id")
     .in("conversation_id", conversationIds);
   const [, preferencesResult, memberResult] = await Promise.all([
     loadUnreadCounts(),
-    preferencesQuery,
+    loadPreferences(),
     memberQuery,
   ]);
 
   const preferencesByConversation = new Map<string, ConversationPreferences>();
   if (!preferencesResult.error) {
-    for (const preference of preferencesResult.data ?? []) {
-      preferencesByConversation.set(preference.conversation_id as string, {
+    for (const preference of preferencesResult.data) {
+      const convId = preference.conversation_id;
+      const dbWallpaperPath =
+        typeof preference.wallpaper_path === "string" && preference.wallpaper_path
+          ? preference.wallpaper_path
+          : null;
+      const fallbackWallpaperPath =
+        !preferencesResult.hasWallpaperColumn
+          ? getLocalConversationWallpaperPath(currentUserId, convId)
+          : undefined;
+      if (preferencesResult.hasWallpaperColumn) {
+        setLocalConversationWallpaperPath(currentUserId, convId, null);
+      }
+      preferencesByConversation.set(convId, {
         theme: normalizeConversationTheme(preference.theme),
         emoji: preference.emoji as string,
         nickname: preference.nickname as string | null,
         muted: preference.muted as boolean,
         avatar_path: preference.avatar_path as string | null,
+        wallpaper_path:
+          fallbackWallpaperPath !== undefined ? fallbackWallpaperPath : dbWallpaperPath,
       });
+    }
+    if (!preferencesResult.hasWallpaperColumn) {
+      for (const convId of conversationIds) {
+        if (preferencesByConversation.has(convId)) continue;
+        const fallbackWallpaperPath = getLocalConversationWallpaperPath(currentUserId, convId);
+        if (fallbackWallpaperPath) {
+          preferencesByConversation.set(convId, {
+            theme: "blue",
+            emoji: "👍",
+            nickname: null,
+            muted: false,
+            avatar_path: null,
+            wallpaper_path: fallbackWallpaperPath,
+          });
+        }
+      }
     }
   } else if (
     preferencesResult.error.code !== "42P01" &&
@@ -457,9 +521,10 @@ export async function loadDirectConversations(
   const counterpartIds = [...new Set((memberResult.data ?? []).map((member) => member.user_id))];
   const avatarPaths = [...new Set([
     ...conversationRows.flatMap((row) => row.avatar_path ? [row.avatar_path] : []),
-    ...[...preferencesByConversation.values()].flatMap((preference) =>
-      preference.avatar_path ? [preference.avatar_path] : [],
-    ),
+    ...[...preferencesByConversation.values()].flatMap((preference) => [
+      ...(preference.avatar_path ? [preference.avatar_path] : []),
+      ...(preference.wallpaper_path ? [preference.wallpaper_path] : []),
+    ]),
   ])];
   const loadProfiles = async () => {
     if (counterpartIds.length === 0) return { profiles: [] as UserProfile[], error: null };
@@ -501,6 +566,9 @@ export async function loadDirectConversations(
   for (const preference of preferencesByConversation.values()) {
     if (preference.avatar_path) {
       preference.avatar_url = signedAvatarByPath.get(preference.avatar_path) ?? null;
+    }
+    if (preference.wallpaper_path) {
+      preference.wallpaper_url = signedAvatarByPath.get(preference.wallpaper_path) ?? null;
     }
   }
 

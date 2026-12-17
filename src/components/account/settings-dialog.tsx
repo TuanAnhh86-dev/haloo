@@ -1,6 +1,9 @@
 "use client";
 
+import type { FormEvent } from "react";
 import { useEffect, useState } from "react";
+import { PasswordInput } from "@/components/auth/password-input";
+import { getPasswordUpdateErrorMessage } from "@/lib/auth/password-errors";
 import { Icon, type IconName } from "@/components/chat/shared/chat-icons";
 import { ProfileAvatar } from "@/components/chat/shared/user-avatar";
 import { useAppTheme } from "@/components/theme/theme-provider";
@@ -48,6 +51,17 @@ const settingsTranslations = {
     languageLabel: "Ngôn ngữ",
     vietnamese: "Tiếng Việt",
     english: "English",
+    changePasswordTitle: "Đổi mật khẩu",
+    changePasswordDescription: "Đặt hoặc thay đổi mật khẩu đăng nhập cho tài khoản Haloo. Nếu bạn đang đăng nhập bằng Google, việc thêm mật khẩu giúp bạn đăng nhập được bằng cả Email và mật khẩu.",
+    newPasswordLabel: "Mật khẩu mới",
+    newPasswordPlaceholder: "Tối thiểu 6 ký tự",
+    confirmPasswordLabel: "Xác nhận mật khẩu mới",
+    confirmPasswordPlaceholder: "Nhập lại mật khẩu mới",
+    savePassword: "Cập nhật mật khẩu",
+    savingPassword: "Đang cập nhật…",
+    passwordTooShort: "Mật khẩu mới cần có ít nhất 6 ký tự.",
+    passwordMismatch: "Xác nhận mật khẩu mới không khớp.",
+    passwordUpdated: "Đã cập nhật mật khẩu thành công.",
     messagesCalls: "Tin nhắn và cuộc gọi",
     readReceipts: 'Hiện trạng thái "Đã xem"',
     readReceiptsDescription: "Bật để gửi và hiển thị trạng thái đã xem trong đoạn chat.",
@@ -141,6 +155,17 @@ const settingsTranslations = {
     languageLabel: "Language",
     vietnamese: "Vietnamese",
     english: "English",
+    changePasswordTitle: "Change password",
+    changePasswordDescription: "Set or change your Haloo account password. If you signed in with Google, adding a password lets you sign in with Email and password too.",
+    newPasswordLabel: "New password",
+    newPasswordPlaceholder: "At least 6 characters",
+    confirmPasswordLabel: "Confirm new password",
+    confirmPasswordPlaceholder: "Re-enter new password",
+    savePassword: "Update password",
+    savingPassword: "Updating…",
+    passwordTooShort: "New password must be at least 6 characters.",
+    passwordMismatch: "Passwords do not match.",
+    passwordUpdated: "Password updated successfully.",
     messagesCalls: "Messages and calls",
     readReceipts: "Show read receipts",
     readReceiptsDescription: "Send and show read receipts in conversations.",
@@ -393,6 +418,12 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const [unblockingId, setUnblockingId] = useState<string | null>(null);
   const [privacyError, setPrivacyError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [passwordFormKey, setPasswordFormKey] = useState(0);
+  const [isUpdatingPassword, setIsUpdatingPassword] = useState(false);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [passwordNotice, setPasswordNotice] = useState<string | null>(null);
   const { theme, pattern, setTheme, setPattern } = useAppTheme();
   const settings = useAppSettings();
   const { isClosing, closeWithAnimation } = useAnimatedClose(onClose);
@@ -631,6 +662,48 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
     setUnblockingId(null);
   }
 
+  async function handlePasswordSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (isUpdatingPassword) return;
+    setPasswordError(null);
+    setPasswordNotice(null);
+
+    if (newPassword.length < 6) {
+      setPasswordError(t("passwordTooShort"));
+      return;
+    }
+
+    if (newPassword !== confirmPassword) {
+      setPasswordError(t("passwordMismatch"));
+      return;
+    }
+
+    const client = createClient();
+    if (!client) {
+      setPasswordError(t("supabaseUnavailable"));
+      return;
+    }
+
+    setIsUpdatingPassword(true);
+    try {
+      const { error: updateError } = await client.auth.updateUser({
+        password: newPassword,
+      });
+      if (updateError) {
+        setPasswordError(getPasswordUpdateErrorMessage(updateError, settings.language));
+        return;
+      }
+      setNewPassword("");
+      setConfirmPassword("");
+      setPasswordFormKey((value) => value + 1);
+      setPasswordNotice(t("passwordUpdated"));
+    } catch (caughtError) {
+      setPasswordError(getPasswordUpdateErrorMessage(caughtError, settings.language));
+    } finally {
+      setIsUpdatingPassword(false);
+    }
+  }
+
   const sectionContent = activeSection === "general" ? (
     <>
       <div>
@@ -648,6 +721,63 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
               value={settings.language}
             />
           </SettingRow>
+        </SettingCard>
+      </div>
+      <div>
+        <h4 className="mb-1 text-base font-semibold">{t("changePasswordTitle")}</h4>
+        <p className="mb-3 text-xs leading-5 text-[var(--text-secondary)]">{t("changePasswordDescription")}</p>
+        <SettingCard>
+          <form className="space-y-4" key={passwordFormKey} onSubmit={(event) => void handlePasswordSubmit(event)}>
+            <PasswordInput
+              autoComplete="new-password"
+              disabled={isUpdatingPassword}
+              id="settings-new-password"
+              label={t("newPasswordLabel")}
+              minLength={6}
+              onChange={(value) => {
+                setNewPassword(value);
+                if (passwordError) setPasswordError(null);
+                if (passwordNotice) setPasswordNotice(null);
+              }}
+              placeholder={t("newPasswordPlaceholder")}
+              required
+              value={newPassword}
+            />
+            <PasswordInput
+              autoComplete="new-password"
+              disabled={isUpdatingPassword}
+              id="settings-confirm-password"
+              label={t("confirmPasswordLabel")}
+              minLength={6}
+              onChange={(value) => {
+                setConfirmPassword(value);
+                if (passwordError) setPasswordError(null);
+                if (passwordNotice) setPasswordNotice(null);
+              }}
+              placeholder={t("confirmPasswordPlaceholder")}
+              required
+              value={confirmPassword}
+            />
+            {passwordError ? (
+              <p className="rounded-xl bg-[var(--status-error-surface)] px-3.5 py-2.5 text-sm text-[var(--status-error)]" role="alert">
+                {passwordError}
+              </p>
+            ) : null}
+            {passwordNotice ? (
+              <p className="rounded-xl bg-[var(--status-success-surface)] px-3.5 py-2.5 text-sm text-[var(--status-success)]" role="status">
+                {passwordNotice}
+              </p>
+            ) : null}
+            <div className="flex justify-end pt-1">
+              <button
+                className="inline-flex min-h-10 items-center justify-center rounded-xl bg-[var(--message-outgoing)] px-4 text-sm font-medium text-[var(--bubble-sent-text)] transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-wait disabled:opacity-60"
+                disabled={isUpdatingPassword}
+                type="submit"
+              >
+                {isUpdatingPassword ? t("savingPassword") : t("savePassword")}
+              </button>
+            </div>
+          </form>
         </SettingCard>
       </div>
     </>

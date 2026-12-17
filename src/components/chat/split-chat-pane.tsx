@@ -177,6 +177,7 @@ export function SplitChatPane({
   }, [messages]);
 
   const theme = conversation.preferences?.theme ?? "blue";
+  const wallpaperUrl = conversation.preferences?.wallpaper_url ?? null;
   const displayName =
     conversation.kind === "group"
       ? (conversation.title ?? conversation.participant.display_name)
@@ -766,10 +767,28 @@ export function SplitChatPane({
 
       {isMinimized ? null : (
         <>
-          <div className="relative min-h-0 flex-1 overflow-hidden">
+          <div className="relative min-h-0 flex-1 isolate overflow-hidden bg-[var(--chat-canvas)]">
+            {wallpaperUrl ? (
+              <>
+                {/* eslint-disable-next-line @next/next/no-img-element -- Pre-signed Supabase Storage image URL */}
+                <img
+                  alt=""
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 -z-20 size-full select-none object-cover"
+                  src={wallpaperUrl}
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 -z-10 bg-[var(--chat-canvas)]/22"
+                />
+              </>
+            ) : null}
             <div
-              className="chat-scrollbar chat-canvas-surface flex h-full flex-col gap-[3px] overflow-y-auto px-3 py-3"
+              className={`chat-scrollbar flex h-full flex-col gap-[3px] overflow-y-auto px-3 py-3 ${
+                wallpaperUrl ? "bg-transparent" : "chat-canvas-surface"
+              }`}
               data-chat-canvas="true"
+              data-conversation-id={conversation.id}
               onScroll={(event) => {
                 const el = event.currentTarget;
                 const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
@@ -788,8 +807,16 @@ export function SplitChatPane({
                   <LocalizedText text={loadError} />
                 </div>
               ) : messages.length === 0 ? (
-                <div className="my-auto text-center text-xs text-[var(--text-secondary)]">
-                  <LocalizedText text={"Chưa có tin nhắn"} />
+                <div className="my-auto flex justify-center px-3 text-center text-xs text-[var(--text-secondary)]">
+                  <span
+                    className={
+                      wallpaperUrl
+                        ? "rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)]/85 px-4 py-2 text-[var(--foreground)] backdrop-blur-sm"
+                        : undefined
+                    }
+                  >
+                    <LocalizedText text={"Chưa có tin nhắn"} />
+                  </span>
                 </div>
               ) : (
                 messages.map((message, index) => {
@@ -815,7 +842,19 @@ export function SplitChatPane({
                   if (isGroupDissolvedMessage(message)) {
                     return (
                       <div className="my-1 text-center text-[11px] text-[var(--text-secondary)]" key={message.client_message_id ?? message.id}>
-                        {timelineMarker ? <div className="mb-1 text-[10px] text-[var(--text-muted)]">{timelineMarker}</div> : null}
+                        {timelineMarker ? (
+                          <div className="mb-1 flex justify-center">
+                            <span
+                              className={
+                                wallpaperUrl
+                                  ? "rounded-full border border-[var(--border-subtle)] bg-[var(--surface-panel)]/85 px-2.5 py-0.5 text-[10px] text-[var(--foreground)] backdrop-blur-sm"
+                                  : "text-[10px] text-[var(--text-muted)]"
+                              }
+                            >
+                              {timelineMarker}
+                            </span>
+                          </div>
+                        ) : null}
                         <LocalizedText text={"Nhóm đã bị giải tán"} />
                       </div>
                     );
@@ -823,8 +862,16 @@ export function SplitChatPane({
                   return (
                     <div className="flex flex-col gap-0.5" key={message.client_message_id ?? message.id}>
                       {timelineMarker ? (
-                        <div className="my-1.5 text-center text-[10px] font-medium text-[var(--text-muted)]">
-                          {timelineMarker}
+                        <div className="my-1.5 flex justify-center text-[10px] font-medium">
+                          <span
+                            className={
+                              wallpaperUrl
+                                ? "rounded-full border border-[var(--border-subtle)] bg-[var(--surface-panel)]/85 px-2.5 py-0.5 text-[var(--foreground)] backdrop-blur-sm"
+                                : "text-[var(--text-muted)]"
+                            }
+                          >
+                            {timelineMarker}
+                          </span>
                         </div>
                       ) : null}
                       <div className={`flex items-end gap-1.5 ${isOwn ? "justify-end" : "justify-start"}`}>

@@ -34,10 +34,14 @@ export async function GET(request: NextRequest) {
     }
   }
 
+  const hasOAuthErrorParam =
+    requestUrl.searchParams.has("error") || requestUrl.searchParams.has("error_description");
   const failureDestination =
     destination.pathname === "/reset-password"
       ? new URL("/forgot-password?error=confirmation", requestUrl.origin)
-      : new URL("/login?error=confirmation", requestUrl.origin);
+      : hasOAuthErrorParam
+        ? new URL("/login?error=oauth", requestUrl.origin)
+        : new URL("/login?error=confirmation", requestUrl.origin);
   const isSignupConfirmation =
     requestUrl.searchParams.get("type") === "signup" ||
     (destination.pathname === "/login" &&

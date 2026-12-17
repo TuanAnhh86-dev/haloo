@@ -4,6 +4,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AttachmentFileBadge, downloadChatAttachment, isVideoAttachment } from "@/components/chat/messages/attachment-view";
 import { OpenMojiText } from "@/components/chat/messages/openmoji-text";
 import { SharedMediaGallery } from "@/components/chat/shared-media-gallery";
+import { ConversationWallpaperDialog } from "@/components/chat/conversation-wallpaper-dialog";
+import {
+  MAX_WALLPAPER_SOURCE_BYTES,
+  getLocalConversationWallpaperPath,
+  setLocalConversationWallpaperPath,
+} from "@/lib/chat/conversation-wallpaper";
 import { ProfileAvatar } from "@/components/chat/shared/user-avatar";
 import { ConversationAvatar } from "@/components/chat/shared/conversation-avatar";
 import { Icon } from "@/components/chat/shared/chat-icons";
@@ -44,6 +50,8 @@ const DEFAULT_PREFERENCES: ConversationPreferences = {
   nickname: null,
   muted: false,
   avatar_path: null,
+  wallpaper_path: null,
+  wallpaper_url: null,
 };
 
 type SharedTab = "media" | "files" | "links";
@@ -200,6 +208,13 @@ export function ConversationDetailsPanel({
 }) {
   const client = useMemo(() => createClient(), []);
   const photoInputRef = useRef<HTMLInputElement>(null);
+  const wallpaperInputRef = useRef<HTMLInputElement>(null);
+  const [pendingWallpaperFile, setPendingWallpaperFile] = useState<File | null>(null);
+  const [wallpaperStageMetrics, setWallpaperStageMetrics] = useState<{
+    aspectRatio: number;
+    dimensions: { width: number; height: number } | null;
+  }>({ aspectRatio: 1.15, dimensions: null });
+  const [isSavingWallpaper, setIsSavingWallpaper] = useState(false);
   const [preferences, setPreferences] = useState<ConversationPreferences>(
     conversation.preferences ?? DEFAULT_PREFERENCES,
   );
@@ -416,33 +431,79 @@ export function ConversationDetailsPanel({
   }, [conversation.kind, conversation.title, onPreferencesChange]);
 
   useEffect(() => {
-    if (!client) return;
     let active = true;
+    queueMicrotask(() => {
+      if (active) setPendingWallpaperFile(null);
+    });
+    if (!client) return () => {
+      active = false;
+    };
+    const baseColumns = "theme, emoji, nickname, muted, avatar_path";
     void client
       .from("conversation_preferences")
-      .select("theme, emoji, nickname, muted, avatar_path")
+      .select(`${baseColumns}, wallpaper_path`)
       .eq("conversation_id", conversation.id)
       .eq("user_id", currentUserId)
       .maybeSingle()
-      .then(async ({ data, error: queryError }) => {
+      .then(async (result) => {
         if (!active) return;
+        let data = result.data as Record<string, unknown> | null;
+        let queryError = result.error;
+        let supportsWallpaperColumn = true;
+        if (queryError && (queryError.code === "42703" || queryError.code === "PGRST204")) {
+          supportsWallpaperColumn = false;
+          const legacyResult = await client
+            .from("conversation_preferences")
+            .select(baseColumns)
+            .eq("conversation_id", conversation.id)
+            .eq("user_id", currentUserId)
+            .maybeSingle();
+          if (!active) return;
+          data = legacyResult.data as Record<string, unknown> | null;
+          queryError = legacyResult.error;
+        }
         if (queryError && queryError.code !== "42P01" && queryError.code !== "PGRST205") {
           setError("Không tải được tùy chỉnh đoạn chat.");
           return;
         }
-        if (data) {
+        const localWallpaperPath = getLocalConversationWallpaperPath(currentUserId, conversation.id);
+        const dbWallpaperPath =
+          supportsWallpaperColumn && typeof data?.wallpaper_path === "string" && data.wallpaper_path.trim().length > 0
+            ? data.wallpaper_path
+            : null;
+        if (supportsWallpaperColumn && dbWallpaperPath && localWallpaperPath === dbWallpaperPath) {
+          setLocalConversationWallpaperPath(currentUserId, conversation.id, null);
+        }
+        const resolvedWallpaperPath = dbWallpaperPath ?? localWallpaperPath ?? null;
+        if (data || resolvedWallpaperPath) {
           const next: ConversationPreferences = {
-            theme: normalizeConversationTheme(data.theme),
-            emoji: typeof data.emoji === "string" && data.emoji.trim().length > 0 ? data.emoji : "👍",
-            nickname: data.nickname as string | null,
-            muted: data.muted as boolean,
-            avatar_path: data.avatar_path as string | null,
+            theme: normalizeConversationTheme(data?.theme),
+            emoji: typeof data?.emoji === "string" && data.emoji.trim().length > 0 ? data.emoji : "👍",
+            nickname: (data?.nickname as string | null | undefined) ?? null,
+            muted: Boolean(data?.muted),
+            avatar_path: (data?.avatar_path as string | null | undefined) ?? null,
+            wallpaper_path: resolvedWallpaperPath,
+            wallpaper_url: null,
           };
-          if (next.avatar_path) {
-            const { data: signed } = await client.storage
+          const pathsToSign = [next.avatar_path, next.wallpaper_path].filter(
+            (path): path is string => typeof path === "string" && path.length > 0,
+          );
+          if (pathsToSign.length > 0) {
+            const { data: signedList } = await client.storage
               .from(CHAT_ATTACHMENT_BUCKET)
-              .createSignedUrl(next.avatar_path, 60 * 60);
-            next.avatar_url = signed?.signedUrl ?? null;
+              .createSignedUrls(pathsToSign, 60 * 60);
+            const signedByPath = new Map<string, string>();
+            for (const entry of signedList ?? []) {
+              if (entry.path && entry.signedUrl) {
+                signedByPath.set(entry.path, entry.signedUrl);
+              }
+            }
+            if (next.avatar_path) {
+              next.avatar_url = signedByPath.get(next.avatar_path) ?? null;
+            }
+            if (next.wallpaper_path) {
+              next.wallpaper_url = signedByPath.get(next.wallpaper_path) ?? null;
+            }
           }
           if (!active) return;
           setPreferences(next);
@@ -522,8 +583,10 @@ export function ConversationDetailsPanel({
       emoji: typeof merged.emoji === "string" && merged.emoji.trim().length > 0
         ? merged.emoji.trim().slice(0, 8)
         : "👍",
+      wallpaper_path: merged.wallpaper_path ?? null,
+      wallpaper_url: merged.wallpaper_path ? (merged.wallpaper_url ?? null) : null,
     };
-    const { error: saveError } = await client.from("conversation_preferences").upsert({
+    const basePayload = {
       conversation_id: conversation.id,
       user_id: currentUserId,
       theme: next.theme,
@@ -531,7 +594,26 @@ export function ConversationDetailsPanel({
       nickname: next.nickname,
       muted: next.muted,
       avatar_path: next.avatar_path ?? null,
-    }, { onConflict: "conversation_id,user_id" });
+    };
+    let { error: saveError } = await client.from("conversation_preferences").upsert(
+      {
+        ...basePayload,
+        wallpaper_path: next.wallpaper_path ?? null,
+      },
+      { onConflict: "conversation_id,user_id" },
+    );
+    const updatingWallpaper = "wallpaper_path" in patch;
+    if (saveError && (saveError.code === "42703" || saveError.code === "PGRST204")) {
+      const legacyResult = await client
+        .from("conversation_preferences")
+        .upsert(basePayload, { onConflict: "conversation_id,user_id" });
+      saveError = legacyResult.error;
+      if (!saveError && updatingWallpaper) {
+        setLocalConversationWallpaperPath(currentUserId, conversation.id, next.wallpaper_path ?? null);
+      }
+    } else if (!saveError && updatingWallpaper) {
+      setLocalConversationWallpaperPath(currentUserId, conversation.id, null);
+    }
     if (saveError) {
       setError("Không lưu được tùy chỉnh. Hãy áp dụng migration Supabase mới nhất rồi thử lại.");
       return false;
@@ -540,6 +622,116 @@ export function ConversationDetailsPanel({
     onPreferencesChange(next);
     setError(null);
     return true;
+  }
+
+  function measureWallpaperCanvas() {
+    if (typeof document === "undefined") {
+      return { aspectRatio: 1.15, dimensions: null };
+    }
+    const targetCanvas =
+      document.querySelector<HTMLElement>(`[data-chat-canvas="true"][data-conversation-id="${conversation.id}"]`) ??
+      document.querySelector<HTMLElement>('[data-chat-canvas="true"]');
+    if (targetCanvas) {
+      const rect = targetCanvas.getBoundingClientRect();
+      if (rect.width >= 120 && rect.height >= 120) {
+        return {
+          aspectRatio: rect.width / rect.height,
+          dimensions: { width: Math.round(rect.width), height: Math.round(rect.height) },
+        };
+      }
+    }
+    return {
+      aspectRatio: typeof window !== "undefined" && window.innerWidth < 768 ? 0.62 : 1.18,
+      dimensions: null,
+    };
+  }
+
+  function openWallpaperPicker() {
+    if (isSavingWallpaper) return;
+    setError(null);
+    setNotice(null);
+    wallpaperInputRef.current?.click();
+  }
+
+  function handleWallpaperFileSelected(file: File | undefined) {
+    if (!file || isSavingWallpaper) return;
+    if (!file.type.startsWith("image/") || file.size > MAX_WALLPAPER_SOURCE_BYTES) {
+      setError("Ảnh nền cần đúng định dạng hình và không quá 20 MB.");
+      return;
+    }
+    setError(null);
+    setNotice(null);
+    setWallpaperStageMetrics(measureWallpaperCanvas());
+    setPendingWallpaperFile(file);
+  }
+
+  async function applyCroppedWallpaper(croppedFile: File) {
+    if (!client) {
+      setError("Dịch vụ chat chưa được cấu hình.");
+      return;
+    }
+    const previousPath = preferences.wallpaper_path ?? null;
+    const nextPath = `${conversation.id}/${currentUserId}/${crypto.randomUUID()}/${crypto.randomUUID()}`;
+    setIsSavingWallpaper(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const { error: uploadError } = await client.storage
+        .from(CHAT_ATTACHMENT_BUCKET)
+        .upload(nextPath, croppedFile, {
+          contentType: croppedFile.type || "image/webp",
+          upsert: false,
+        });
+      if (uploadError) throw uploadError;
+
+      const { data: signed, error: signedError } = await client.storage
+        .from(CHAT_ATTACHMENT_BUCKET)
+        .createSignedUrl(nextPath, 60 * 60);
+      if (signedError || !signed?.signedUrl) {
+        throw signedError ?? new Error("Không tạo được liên kết ảnh.");
+      }
+
+      const saved = await savePreferences({
+        wallpaper_path: nextPath,
+        wallpaper_url: signed.signedUrl,
+      });
+      if (!saved) {
+        await client.storage.from(CHAT_ATTACHMENT_BUCKET).remove([nextPath]);
+        return;
+      }
+
+      setPendingWallpaperFile(null);
+      setNotice("Đã cập nhật ảnh nền đoạn chat.");
+      if (previousPath && previousPath !== nextPath) {
+        void client.storage.from(CHAT_ATTACHMENT_BUCKET).remove([previousPath]);
+      }
+    } catch (uploadError) {
+      await client.storage.from(CHAT_ATTACHMENT_BUCKET).remove([nextPath]);
+      setError(uploadError instanceof Error ? uploadError.message : "Không lưu được ảnh nền.");
+    } finally {
+      setIsSavingWallpaper(false);
+    }
+  }
+
+  async function removeWallpaper() {
+    if (isSavingWallpaper || (!preferences.wallpaper_path && !preferences.wallpaper_url)) return;
+    const previousPath = preferences.wallpaper_path ?? null;
+    setIsSavingWallpaper(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const saved = await savePreferences({
+        wallpaper_path: null,
+        wallpaper_url: null,
+      });
+      if (!saved) return;
+      setNotice("Đã gỡ ảnh nền đoạn chat.");
+      if (client && previousPath) {
+        void client.storage.from(CHAT_ATTACHMENT_BUCKET).remove([previousPath]);
+      }
+    } finally {
+      setIsSavingWallpaper(false);
+    }
   }
 
   async function selectTheme(themeId: ConversationThemeId) {
@@ -916,6 +1108,68 @@ export function ConversationDetailsPanel({
                 );
               })}
             </div>
+          </div>
+        ) : null}
+        <input
+          ref={wallpaperInputRef}
+          accept="image/*"
+          className="hidden"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.currentTarget.value = "";
+            handleWallpaperFileSelected(file);
+          }}
+          type="file"
+        />
+        <button
+          className="flex min-h-11 w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left text-sm font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
+          disabled={isSavingWallpaper}
+          onClick={openWallpaperPicker}
+          type="button"
+        >
+          <span
+            aria-hidden="true"
+            className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-full bg-[var(--surface-elevated)] text-[var(--text-secondary)]"
+          >
+            {preferences.wallpaper_url ? (
+              // eslint-disable-next-line @next/next/no-img-element -- Pre-signed Supabase Storage image URL
+              <img
+                alt={translateCurrentUiText("Xem trước ảnh nền")}
+                className="size-full object-cover"
+                src={preferences.wallpaper_url}
+              />
+            ) : (
+              <Icon className="size-4" name="image" />
+            )}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block"><LocalizedText text={"Ảnh nền đoạn chat"} /></span>
+            <span className="block truncate text-xs font-normal text-[var(--text-secondary)]">
+              {preferences.wallpaper_url
+                ? <LocalizedText text={"Đã đặt ảnh nền"} />
+                : <LocalizedText text={"Chưa đặt"} />}
+            </span>
+          </span>
+          <Icon className="size-4 shrink-0 text-[var(--text-secondary)]" name="edit" />
+        </button>
+        {preferences.wallpaper_url ? (
+          <div className="flex flex-wrap items-center gap-2 px-2.5 pb-1">
+            <button
+              className="min-h-8 rounded-lg bg-[var(--surface-elevated)] px-2.5 text-xs font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-input)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
+              disabled={isSavingWallpaper}
+              onClick={openWallpaperPicker}
+              type="button"
+            >
+              <LocalizedText text={"Đổi ảnh nền"} />
+            </button>
+            <button
+              className="min-h-8 rounded-lg bg-[var(--status-error)]/12 px-2.5 text-xs font-medium text-[var(--status-error)] transition-colors hover:bg-[var(--status-error)]/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
+              disabled={isSavingWallpaper}
+              onClick={() => void removeWallpaper()}
+              type="button"
+            >
+              <LocalizedText text={"Gỡ ảnh nền"} />
+            </button>
           </div>
         ) : null}
       </>
@@ -1893,6 +2147,19 @@ export function ConversationDetailsPanel({
               </div>
             </section>
           </div>
+        ) : null}
+        {pendingWallpaperFile ? (
+          <ConversationWallpaperDialog
+            file={pendingWallpaperFile}
+            isSaving={isSavingWallpaper}
+            onCancel={() => {
+              if (!isSavingWallpaper) setPendingWallpaperFile(null);
+            }}
+            onChangeFile={() => wallpaperInputRef.current?.click()}
+            onConfirm={(croppedFile) => applyCroppedWallpaper(croppedFile)}
+            targetAspectRatio={wallpaperStageMetrics.aspectRatio}
+            targetDimensions={wallpaperStageMetrics.dimensions}
+          />
         ) : null}
       </div>
       </aside>

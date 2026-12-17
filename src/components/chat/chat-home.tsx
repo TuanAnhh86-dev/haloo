@@ -140,6 +140,9 @@ const DEFAULT_CONVERSATION_PREFERENCES: ConversationPreferences = {
   emoji: "👍",
   nickname: null,
   muted: false,
+  avatar_path: null,
+  wallpaper_path: null,
+  wallpaper_url: null,
 };
 
 const CHAT_SIDEBAR_WIDTH_STORAGE_KEY = "haloo.chat.sidebar-width";
@@ -190,10 +193,22 @@ function BulkActionButton({
   );
 }
 
-function MessageTimelineMarker({ label }: { label: string }) {
+function MessageTimelineMarker({
+  label,
+  hasWallpaper = false,
+}: {
+  label: string;
+  hasWallpaper?: boolean;
+}) {
   return (
     <div aria-label={label} className="my-4 flex justify-center px-2" role="separator">
-      <span className="text-xs font-medium text-[var(--text-secondary)]">
+      <span
+        className={`text-xs font-medium ${
+          hasWallpaper
+            ? "rounded-full border border-[var(--border-subtle)] bg-[var(--surface-panel)]/85 px-3 py-1 text-[var(--foreground)] backdrop-blur-sm"
+            : "text-[var(--text-secondary)]"
+        }`}
+      >
         {label}
       </span>
     </div>
@@ -1241,14 +1256,18 @@ export function ChatHome() {
     return false;
   }, [activeNavView, isActiveInArchivedBucket, isActiveInRequestsBucket, layoutCount]);
 
-  const resolvedSplitSlot1Conv = useMemo(
-    () => (splitSlots[0] ? conversationsById.get(splitSlots[0]) ?? null : null),
-    [conversationsById, splitSlots],
-  );
-  const resolvedSplitSlot2Conv = useMemo(
-    () => (splitSlots[1] ? conversationsById.get(splitSlots[1]) ?? null : null),
-    [conversationsById, splitSlots],
-  );
+  const resolvedSplitSlot1Conv = useMemo(() => {
+    const base = splitSlots[0] ? conversationsById.get(splitSlots[0]) ?? null : null;
+    if (!base) return null;
+    const override = conversationOverrides[base.id];
+    return override ? { ...base, ...override } : base;
+  }, [conversationOverrides, conversationsById, splitSlots]);
+  const resolvedSplitSlot2Conv = useMemo(() => {
+    const base = splitSlots[1] ? conversationsById.get(splitSlots[1]) ?? null : null;
+    if (!base) return null;
+    const override = conversationOverrides[base.id];
+    return override ? { ...base, ...override } : base;
+  }, [conversationOverrides, conversationsById, splitSlots]);
 
   useEffect(() => () => {
     splitResizeCleanupRef.current?.();
@@ -1863,8 +1882,9 @@ export function ChatHome() {
   );
 
   const renderedMessages = useMemo(
-    () =>
-      messages.map((message, index) => {
+    () => {
+      const hasActiveWallpaper = Boolean(activePreferences.wallpaper_url);
+      return messages.map((message, index) => {
         const isOwnMessage = message.sender_id === currentUserId;
         const previousMessage = messages[index - 1];
         const nextMessage = messages[index + 1];
@@ -1873,7 +1893,7 @@ export function ChatHome() {
         if (isGroupDissolvedMessage(message)) {
           return (
             <div className="flex w-full flex-col gap-1.5" key={message.client_message_id ?? message.id}>
-              {timelineMarker ? <MessageTimelineMarker label={timelineMarker} /> : null}
+              {timelineMarker ? <MessageTimelineMarker hasWallpaper={hasActiveWallpaper} label={timelineMarker} /> : null}
               <div
                 className="my-2 flex w-full justify-center px-2"
                 data-message-index={index}
@@ -2075,7 +2095,7 @@ export function ChatHome() {
             }`}
             key={message.client_message_id ?? message.id}
           >
-            {timelineMarker ? <MessageTimelineMarker label={timelineMarker} /> : null}
+            {timelineMarker ? <MessageTimelineMarker hasWallpaper={hasActiveWallpaper} label={timelineMarker} /> : null}
             <div
               id={`message-${message.id}`}
               data-message-index={index}
@@ -2536,12 +2556,14 @@ export function ChatHome() {
             ) : null}
           </div>
         );
-      }),
+      });
+    },
     [
       activeBlockStatus,
       activeConversation,
       activeMessageActionsId,
       activePreferences.emoji,
+      activePreferences.wallpaper_url,
       appSettings.language,
       currentUserId,
       deliveredMessageIds,
@@ -4056,14 +4078,32 @@ export function ChatHome() {
             </section>
           ) : null}          {actionError ? <p className="shrink-0 border-b border-[var(--status-error)]/20 bg-[var(--status-error-surface)] px-4 py-2 text-xs text-[var(--status-error)]" role="alert"><LocalizedText text={actionError ?? ""} /></p> : null}
 
-          <div className="relative min-h-0 flex-1 isolate">
+          <div className="relative min-h-0 flex-1 isolate overflow-hidden bg-[var(--chat-canvas)]">
+            {activePreferences.wallpaper_url ? (
+              <>
+                {/* eslint-disable-next-line @next/next/no-img-element -- Pre-signed Supabase Storage image URL */}
+                <img
+                  alt=""
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 -z-20 size-full select-none object-cover"
+                  src={activePreferences.wallpaper_url}
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 -z-10 bg-[var(--chat-canvas)]/22"
+                />
+              </>
+            ) : null}
             <div
               ref={messagesScrollRef}
               aria-busy={isLoadingMessages}
               aria-label={translateCurrentUiText("Lịch sử tin nhắn")}
               data-chat-canvas="true"
+              data-conversation-id={activeConversation?.id}
               data-message-scroll="true"
-              className="chat-scrollbar chat-canvas-surface flex h-full min-h-0 flex-col overflow-y-auto px-2.5 py-2.5 md:px-6 md:py-6"
+              className={`chat-scrollbar flex h-full min-h-0 flex-col overflow-y-auto px-2.5 py-2.5 md:px-6 md:py-6 ${
+                activePreferences.wallpaper_url ? "bg-transparent" : "chat-canvas-surface"
+              }`}
               onPointerMove={handleMessagePointerMove}
               onPointerLeave={clearHoveredMessageInteraction}
               onScroll={(event) => {
@@ -4090,7 +4130,11 @@ export function ChatHome() {
                 <div className="flex min-h-10 items-center justify-center gap-3 py-2">
                   {hasOlderMessages || olderMessagesError ? (
                     <button
-                      className="min-h-10 rounded-lg px-3 text-sm font-medium text-[var(--text-secondary)] underline underline-offset-4 hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:opacity-60"
+                      className={`min-h-10 rounded-full px-3 text-sm font-medium underline underline-offset-4 hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:opacity-60 ${
+                        activePreferences.wallpaper_url
+                          ? "border border-[var(--border-subtle)] bg-[var(--surface-panel)]/85 text-[var(--foreground)] backdrop-blur-sm"
+                          : "text-[var(--text-secondary)]"
+                      }`}
                       disabled={isLoadingOlderMessages}
                       onClick={() => void loadOlderMessages()}
                       type="button"
@@ -4132,7 +4176,13 @@ export function ChatHome() {
                 </div>
               ) : null}
               {!isLoadingMessages && !messageError && messages.length === 0 ? (
-                <div className="my-auto grid place-items-center px-6 py-12 text-center">
+                <div
+                  className={`my-auto grid place-items-center px-6 py-12 text-center ${
+                    activePreferences.wallpaper_url
+                      ? "mx-auto max-w-sm rounded-3xl border border-[var(--border-subtle)] bg-[var(--surface-panel)]/85 backdrop-blur-md"
+                      : ""
+                  }`}
+                >
                   <Image
                     alt=""
                     aria-hidden="true"
@@ -5389,8 +5439,10 @@ export function ChatHome() {
       {floatingWindows.length > 0 && currentUserId ? (
         <div className="pointer-events-none fixed inset-0 z-40 isolate hidden md:block">
           {floatingWindows.map((win) => {
-            const winConv = conversationsById.get(win.conversationId);
-            if (!winConv) return null;
+            const baseWinConv = conversationsById.get(win.conversationId);
+            if (!baseWinConv) return null;
+            const winOverride = conversationOverrides[win.conversationId];
+            const winConv = winOverride ? { ...baseWinConv, ...winOverride } : baseWinConv;
             return (
               <FloatingChatWindowFrame
                 height={win.height}

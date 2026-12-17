@@ -40,6 +40,8 @@ export type ConversationPreferences = {
   muted: boolean;
   avatar_path?: string | null;
   avatar_url?: string | null;
+  wallpaper_path?: string | null;
+  wallpaper_url?: string | null;
 };
 
 export type AttachmentKind = "image" | "video" | "document" | "file";
