@@ -150,24 +150,10 @@ export function FriendRequestsPanel({
   if (isWorkspace) {
     return (
       <section className="flex min-h-0 flex-1 flex-col bg-[var(--chat-canvas)]">
-        <header className="flex h-[54px] shrink-0 items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] px-4 md:h-[68px] md:px-6">
-          <div className="flex min-w-0 items-center gap-3">
-            <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--accent)]/15 text-[var(--accent)]">
-              <Icon className="size-4" name="users" />
-            </span>
-            <div className="min-w-0">
-              <h2 className="truncate text-base font-bold text-[var(--foreground)] md:text-lg">
-                <LocalizedText text={"Bạn bè & Lời mời kết bạn"} />
-              </h2>
-              <p className="truncate text-xs text-[var(--text-secondary)]">
-                {`${accepted.length} ${translateCurrentUiText("Bạn bè").toLowerCase()} · ${incoming.length} ${translateCurrentUiText("Lời mời").toLowerCase()}`}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1 rounded-full bg-[var(--surface-elevated)] p-1">
+        <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] px-5 py-3 md:px-7">
+          <div className="flex items-center gap-1 rounded-full bg-[var(--surface-elevated)] p-1">
             <button
-              className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
+              className={`flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
                 tab === "requests"
                   ? "bg-[var(--surface-panel)] text-[var(--foreground)] shadow-sm"
                   : "text-[var(--text-secondary)] hover:text-[var(--foreground)]"
@@ -183,7 +169,7 @@ export function FriendRequestsPanel({
               ) : null}
             </button>
             <button
-              className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
+              className={`flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
                 tab === "friends"
                   ? "bg-[var(--surface-panel)] text-[var(--foreground)] shadow-sm"
                   : "text-[var(--text-secondary)] hover:text-[var(--foreground)]"
@@ -195,125 +181,121 @@ export function FriendRequestsPanel({
               <span className="text-[11px] font-normal text-[var(--text-secondary)]">({accepted.length})</span>
             </button>
           </div>
+
+          {onSearchQueryChange ? (
+            <div className="flex h-9 w-full max-w-xs items-center gap-2 rounded-full bg-[var(--surface-input)] px-3.5 sm:w-72">
+              <Icon className="size-4 shrink-0 text-[var(--text-muted)]" name="search" />
+              <input
+                aria-label={translateCurrentUiText("Tìm thêm bạn bè")}
+                className="min-w-0 flex-1 bg-transparent text-sm text-[var(--foreground)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                id="friends-workspace-search"
+                onChange={(event) => onSearchQueryChange(event.target.value)}
+                placeholder={translateCurrentUiText("Tìm thêm bạn bè")}
+                type="search"
+                value={searchQuery}
+              />
+              {searchQuery ? (
+                <button
+                  aria-label={translateCurrentUiText("Xóa tìm kiếm")}
+                  className="grid size-5 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)]"
+                  onClick={() => onSearchQueryChange("")}
+                  type="button"
+                >
+                  <Icon className="size-3.5" name="close" />
+                </button>
+              ) : null}
+            </div>
+          ) : null}
         </header>
 
-        <div className="haloo-scrollbar min-h-0 flex-1 overflow-y-auto px-4 py-5 md:px-8">
-          <div className="mx-auto max-w-4xl space-y-6">
-            {onSearchQueryChange ? (
-              <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-4">
-                <label className="mb-2 block text-xs font-semibold uppercase tracking-wide text-[var(--text-secondary)]" htmlFor="friends-workspace-search">
-                  <LocalizedText text={"Tìm thêm bạn bè"} />
-                </label>
-                <div className="flex h-10 items-center gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-input)] px-3">
-                  <Icon className="size-4 shrink-0 text-[var(--text-muted)]" name="search" />
-                  <input
-                    className="min-w-0 flex-1 bg-transparent text-sm text-[var(--foreground)] placeholder:text-[var(--text-muted)] focus:outline-none"
-                    id="friends-workspace-search"
-                    onChange={(event) => onSearchQueryChange(event.target.value)}
-                    placeholder={translateCurrentUiText("Tìm theo tên, username, email hoặc số điện thoại")}
-                    type="search"
-                    value={searchQuery}
-                  />
-                  {searchQuery ? (
-                    <button
-                      aria-label={translateCurrentUiText("Xóa tìm kiếm")}
-                      className="grid size-6 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)]"
-                      onClick={() => onSearchQueryChange("")}
-                      type="button"
-                    >
-                      <Icon className="size-3.5" name="close" />
-                    </button>
-                  ) : null}
-                </div>
-
-                {searchQuery.trim().length >= 2 ? (
-                  <div className="mt-3 space-y-1.5">
-                    {isSearching ? (
-                      <p className="text-xs text-[var(--text-secondary)]"><LocalizedText text={"Đang tìm liên hệ…"} /></p>
-                    ) : searchError ? (
-                      <p className="text-xs text-[var(--status-error)]"><LocalizedText text={searchError} /></p>
-                    ) : searchResults.length === 0 ? (
-                      <p className="text-xs text-[var(--text-secondary)]"><LocalizedText text={"Không tìm thấy liên hệ phù hợp."} /></p>
-                    ) : (
-                      <div className="grid gap-2 sm:grid-cols-2">
-                        {searchResults.map((profile) => {
-                          const relation = friendshipByOtherId.get(profile.id);
-                          const isFriend = relation?.status === "accepted";
-                          const isIncoming = relation?.status === "pending" && relation.addressee_id === currentUserId;
-                          const isOutgoing = relation?.status === "pending" && relation.requester_id === currentUserId;
-                          return (
-                            <div
-                              className="flex items-center gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)]/60 p-3"
-                              key={profile.id}
+        <div className="haloo-scrollbar min-h-0 flex-1 overflow-y-auto px-5 py-6 md:px-8">
+          <div className="mx-auto max-w-3xl space-y-5">
+            {onSearchQueryChange && searchQuery.trim().length >= 2 ? (
+              <div className="space-y-2">
+                {isSearching ? (
+                  <p className="text-xs text-[var(--text-secondary)]"><LocalizedText text={"Đang tìm liên hệ…"} /></p>
+                ) : searchError ? (
+                  <p className="text-xs text-[var(--status-error)]"><LocalizedText text={searchError} /></p>
+                ) : searchResults.length === 0 ? (
+                  <p className="text-xs text-[var(--text-secondary)]"><LocalizedText text={"Không tìm thấy liên hệ phù hợp."} /></p>
+                ) : (
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {searchResults.map((profile) => {
+                      const relation = friendshipByOtherId.get(profile.id);
+                      const isFriend = relation?.status === "accepted";
+                      const isIncoming = relation?.status === "pending" && relation.addressee_id === currentUserId;
+                      const isOutgoing = relation?.status === "pending" && relation.requester_id === currentUserId;
+                      return (
+                        <div
+                          className="flex items-center gap-3 rounded-xl bg-[var(--surface-panel)] px-3.5 py-2.5"
+                          key={profile.id}
+                        >
+                          <ProfileAvatar className="size-10 shrink-0 text-sm" profile={profile} />
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-semibold text-[var(--foreground)]">{profile.display_name}</p>
+                            <p className="truncate text-xs text-[var(--text-secondary)]">
+                              {profile.username ? `@${profile.username}` : translateCurrentUiText("Người dùng Haloo")}
+                            </p>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            {profile.id === currentUserId ? null : isFriend ? (
+                              <button
+                                className="min-h-8 rounded-lg bg-[var(--surface-elevated)] px-2.5 text-xs font-semibold text-[var(--foreground)] hover:bg-[var(--surface-hover)]"
+                                disabled={openingUserId === profile.id}
+                                onClick={() => onOpenChat(profile)}
+                                type="button"
+                              >
+                                <LocalizedText text={"Nhắn tin"} />
+                              </button>
+                            ) : isIncoming && relation ? (
+                              <button
+                                className="min-h-8 rounded-lg bg-[var(--accent)] px-2.5 text-xs font-semibold text-[var(--accent-foreground)] hover:bg-[var(--accent-strong)]"
+                                disabled={busyId === relation.id}
+                                onClick={() => void handleRespond(relation.id, "accept")}
+                                type="button"
+                              >
+                                <LocalizedText text={"Chấp nhận"} />
+                              </button>
+                            ) : isOutgoing ? (
+                              <button
+                                className="min-h-8 rounded-lg bg-[var(--surface-elevated)] px-2.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
+                                disabled={busyId === relation?.id}
+                                onClick={() => { if (relation) void handleCancel(profile.id, relation.id); }}
+                                type="button"
+                              >
+                                <LocalizedText text={"Hủy lời mời"} />
+                              </button>
+                            ) : (
+                              <button
+                                className="min-h-8 rounded-lg bg-[var(--accent)] px-2.5 text-xs font-semibold text-[var(--accent-foreground)] hover:bg-[var(--accent-strong)]"
+                                disabled={busyId === profile.id}
+                                onClick={() => void handleSendRequest(profile.id)}
+                                type="button"
+                              >
+                                <LocalizedText text={"Kết bạn"} />
+                              </button>
+                            )}
+                            <button
+                              aria-label={`${translateCurrentUiText("Nhắn tin")} ${profile.display_name}`}
+                              className="grid size-8 place-items-center rounded-lg bg-[var(--surface-elevated)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+                              disabled={openingUserId === profile.id}
+                              onClick={() => onOpenChat(profile)}
+                              title={translateCurrentUiText("Nhắn tin")}
+                              type="button"
                             >
-                              <ProfileAvatar className="size-10 shrink-0 text-sm" profile={profile} />
-                              <div className="min-w-0 flex-1">
-                                <p className="truncate text-sm font-semibold text-[var(--foreground)]">{profile.display_name}</p>
-                                <p className="truncate text-xs text-[var(--text-secondary)]">
-                                  {profile.username ? `@${profile.username}` : translateCurrentUiText("Người dùng Haloo")}
-                                </p>
-                              </div>
-                              <div className="flex shrink-0 items-center gap-1.5">
-                                {profile.id === currentUserId ? null : isFriend ? (
-                                  <button
-                                    className="min-h-8 rounded-lg bg-[var(--surface-panel)] px-2.5 text-xs font-semibold text-[var(--foreground)] hover:bg-[var(--surface-hover)]"
-                                    disabled={openingUserId === profile.id}
-                                    onClick={() => onOpenChat(profile)}
-                                    type="button"
-                                  >
-                                    <LocalizedText text={"Nhắn tin"} />
-                                  </button>
-                                ) : isIncoming && relation ? (
-                                  <button
-                                    className="min-h-8 rounded-lg bg-[var(--accent)] px-2.5 text-xs font-semibold text-[var(--accent-foreground)] hover:bg-[var(--accent-strong)]"
-                                    disabled={busyId === relation.id}
-                                    onClick={() => void handleRespond(relation.id, "accept")}
-                                    type="button"
-                                  >
-                                    <LocalizedText text={"Chấp nhận"} />
-                                  </button>
-                                ) : isOutgoing ? (
-                                  <button
-                                    className="min-h-8 rounded-lg bg-[var(--surface-panel)] px-2.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
-                                    disabled={busyId === relation?.id}
-                                    onClick={() => { if (relation) void handleCancel(profile.id, relation.id); }}
-                                    type="button"
-                                  >
-                                    <LocalizedText text={"Hủy lời mời"} />
-                                  </button>
-                                ) : (
-                                  <button
-                                    className="min-h-8 rounded-lg bg-[var(--accent)] px-2.5 text-xs font-semibold text-[var(--accent-foreground)] hover:bg-[var(--accent-strong)]"
-                                    disabled={busyId === profile.id}
-                                    onClick={() => void handleSendRequest(profile.id)}
-                                    type="button"
-                                  >
-                                    <LocalizedText text={"Kết bạn"} />
-                                  </button>
-                                )}
-                                <button
-                                  aria-label={`${translateCurrentUiText("Nhắn tin")} ${profile.display_name}`}
-                                  className="grid size-8 place-items-center rounded-lg bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
-                                  disabled={openingUserId === profile.id}
-                                  onClick={() => onOpenChat(profile)}
-                                  title={translateCurrentUiText("Nhắn tin")}
-                                  type="button"
-                                >
-                                  <Icon className="size-4" name="chat" />
-                                </button>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
+                              <Icon className="size-4" name="chat" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
-                ) : null}
+                )}
               </div>
             ) : null}
 
             {actionError ? (
-              <div className="rounded-xl border border-[var(--status-error)]/30 bg-[var(--status-error)]/10 px-4 py-2.5 text-xs text-[var(--status-error)]" role="alert">
+              <div className="rounded-xl bg-[var(--status-error)]/10 px-4 py-2.5 text-xs text-[var(--status-error)]" role="alert">
                 <LocalizedText text={actionError} />
               </div>
             ) : null}
@@ -321,14 +303,9 @@ export function FriendRequestsPanel({
             {tab === "requests" ? (
               <div className="space-y-6">
                 {incoming.length === 0 && outgoing.length === 0 ? (
-                  <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-6 py-12 text-center">
-                    <p className="text-base font-semibold text-[var(--foreground)]">
-                      <LocalizedText text={"Chưa có lời mời kết bạn nào."} />
-                    </p>
-                    <p className="mt-1.5 text-sm text-[var(--text-secondary)]">
-                      <LocalizedText text={"Tìm bạn bè qua ô tìm kiếm phía trên để kết nối hoặc gửi tin nhắn mới."} />
-                    </p>
-                  </div>
+                  <p className="py-16 text-center text-sm text-[var(--text-secondary)]">
+                    <LocalizedText text={"Chưa có lời mời kết bạn nào."} />
+                  </p>
                 ) : null}
 
                 {incoming.length > 0 ? (
@@ -428,9 +405,9 @@ export function FriendRequestsPanel({
                   </div>
                 ) : null}
                 {filteredAccepted.length === 0 ? (
-                  <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-6 py-12 text-center text-sm text-[var(--text-secondary)]">
+                  <p className="py-16 text-center text-sm text-[var(--text-secondary)]">
                     <LocalizedText text={accepted.length === 0 ? "Chưa có bạn bè nào." : "Không tìm thấy bạn bè phù hợp."} />
-                  </div>
+                  </p>
                 ) : (
                   <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
                     {filteredAccepted.map(({ record, profile, otherUserId }) => {
@@ -538,14 +515,9 @@ export function FriendRequestsPanel({
       ) : tab === "requests" ? (
         <div className="haloo-scrollbar min-h-0 flex-1 space-y-4 overflow-y-auto px-2 py-3">
           {incoming.length === 0 && outgoing.length === 0 ? (
-            <div className="px-4 py-8 text-center">
-              <p className="text-sm font-medium text-[var(--foreground)]">
-                <LocalizedText text={"Chưa có lời mời kết bạn nào."} />
-              </p>
-              <p className="mt-1.5 text-xs leading-5 text-[var(--text-secondary)]">
-                <LocalizedText text={"Tìm bạn bè qua ô tìm kiếm phía trên để kết nối hoặc gửi tin nhắn mới."} />
-              </p>
-            </div>
+            <p className="px-4 py-8 text-center text-sm text-[var(--text-secondary)]">
+              <LocalizedText text={"Chưa có lời mời kết bạn nào."} />
+            </p>
           ) : null}
 
           {incoming.length > 0 ? (

@@ -3346,17 +3346,19 @@ export function ChatHome() {
           </div>
 
           <div aria-busy={isLoadingConversations} className="chat-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-3 sm:px-2.5">
-            {normalizedSearch && activeNavView !== "friends" ? (
+            {normalizedSearch ? (
               <ConversationSearch
-                contacts={activeNavView === "chats" ? searchResults : []}
+                contacts={activeNavView === "chats" || activeNavView === "friends" ? searchResults : []}
                 contactsError={searchError}
                 contactsLoading={isSearching}
                 conversations={
-                  activeNavView === "requests"
-                    ? requestConversations
-                    : activeNavView === "archived"
-                      ? archivedConversations
-                      : conversations
+                  activeNavView === "friends"
+                    ? []
+                    : activeNavView === "requests"
+                      ? requestConversations
+                      : activeNavView === "archived"
+                        ? archivedConversations
+                        : conversations
                 }
                 currentProfile={currentProfile}
                 currentUserId={currentUserId}
@@ -3416,81 +3418,72 @@ export function ChatHome() {
             ) : activeNavView === "friends" ? (
               <>
                 <div className="md:hidden">
-                  {normalizedSearch ? (
-                    <ConversationSearch
-                      contacts={searchResults}
-                      contactsError={searchError}
-                      contactsLoading={isSearching}
-                      conversations={[]}
-                      currentProfile={currentProfile}
-                      currentUserId={currentUserId}
-                      friendships={friendships}
-                      isUserLoading={isLoadingProfile}
-                      onCancelFriendRequest={cancelFriendRequest}
-                      onOpenContact={(profile) => {
-                        setActiveNavView("chats");
-                        void openDirectConversation(profile);
-                      }}
-                      onOpenConversation={(conversationId) => {
-                        setActiveNavView("chats");
-                        openConversation(conversationId);
-                      }}
-                      onOpenMessage={(conversationId, messageId) => {
-                        setActiveNavView("chats");
-                        pendingSearchTargetRef.current = { conversationId, messageId };
-                        openConversation(conversationId);
-                        shouldScrollToLatestRef.current = false;
-                      }}
-                      onRespondFriendRequest={respondFriendRequest}
-                      onSendFriendRequest={sendFriendRequest}
-                      openingUserId={openingUserId}
-                      query={normalizedSearch}
-                    />
-                  ) : (
-                    <FriendRequestsPanel
-                      currentUserId={currentUserId}
-                      friendships={friendships}
-                      isLoading={isLoadingFriendships}
-                      onCancelFriendRequest={cancelFriendRequest}
-                      onOpenChat={(profile) => {
-                        setActiveNavView("chats");
-                        void openDirectConversation(profile);
-                      }}
-                      onRespondFriendRequest={respondFriendRequest}
-                      onUnfriendUser={unfriendUser}
-                      openingUserId={openingUserId}
-                      profilesById={friendProfilesById}
-                    />
-                  )}
+                  <FriendRequestsPanel
+                    currentUserId={currentUserId}
+                    friendships={friendships}
+                    isLoading={isLoadingFriendships}
+                    onCancelFriendRequest={cancelFriendRequest}
+                    onOpenChat={(profile) => {
+                      setActiveNavView("chats");
+                      void openDirectConversation(profile);
+                    }}
+                    onRespondFriendRequest={respondFriendRequest}
+                    onUnfriendUser={unfriendUser}
+                    openingUserId={openingUserId}
+                    profilesById={friendProfilesById}
+                  />
                 </div>
-                <div className="hidden flex-col gap-3 p-3 md:flex">
-                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)]/65 p-4">
-                    <div className="flex items-center gap-2.5 text-sm font-semibold text-[var(--foreground)]">
-                      <Icon className="size-4 text-[var(--accent)]" name="users" />
-                      <span><LocalizedText text={"Bạn bè & Lời mời kết bạn"} /></span>
-                    </div>
-                    <p className="mt-2 text-xs leading-5 text-[var(--text-secondary)]">
-                      <LocalizedText text={"Quản lý lời mời, tìm kiếm và danh sách bạn bè đang mở ở khung chính bên phải."} />
-                    </p>
-                    <div className="mt-3 grid grid-cols-2 gap-2 text-center">
-                      <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 py-2">
-                        <p className="text-base font-bold tabular-nums text-[var(--foreground)]">
-                          {incomingFriendRequestCount}
-                        </p>
-                        <p className="text-[11px] text-[var(--text-secondary)]">
-                          <LocalizedText text={"Lời mời đã nhận"} />
-                        </p>
-                      </div>
-                      <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 py-2">
-                        <p className="text-base font-bold tabular-nums text-[var(--foreground)]">
-                          {acceptedFriendIds.size}
-                        </p>
-                        <p className="text-[11px] text-[var(--text-secondary)]">
-                          <LocalizedText text={"Bạn bè"} />
-                        </p>
-                      </div>
-                    </div>
+                <div className="hidden flex-1 flex-col md:flex">
+                  <div className="mb-2 flex items-center justify-between px-3 pt-3">
+                    <span className="text-xs font-medium text-[var(--text-muted)]">
+                      <LocalizedText text={"Bạn bè"} />
+                    </span>
+                    <span className="text-xs text-[var(--text-secondary)]">
+                      {acceptedFriendIds.size}
+                    </span>
                   </div>
+                  {acceptedFriendIds.size === 0 ? (
+                    <p className="px-3 py-5 text-sm leading-5 text-[var(--text-secondary)]">
+                      <LocalizedText text={"Chưa có bạn bè nào."} />
+                    </p>
+                  ) : (
+                    <div className="space-y-0.5">
+                      {friendships
+                        .filter((record) => record.status === "accepted")
+                        .map((record) => {
+                          const otherId =
+                            record.requester_id === currentUserId
+                              ? record.addressee_id
+                              : record.requester_id;
+                          const friendProfile = friendProfilesById[otherId];
+                          if (!friendProfile) return null;
+                          return (
+                            <button
+                              className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                              disabled={openingUserId === friendProfile.id}
+                              key={record.id}
+                              onClick={() => {
+                                setActiveNavView("chats");
+                                void openDirectConversation(friendProfile);
+                              }}
+                              type="button"
+                            >
+                              <ProfileAvatar className="size-9 shrink-0 text-xs" profile={friendProfile} />
+                              <span className="min-w-0 flex-1">
+                                <span className="block truncate text-sm font-medium text-[var(--foreground)]">
+                                  {friendProfile.display_name}
+                                </span>
+                                {friendProfile.username ? (
+                                  <span className="block truncate text-xs text-[var(--text-secondary)]">
+                                    @{friendProfile.username}
+                                  </span>
+                                ) : null}
+                              </span>
+                            </button>
+                          );
+                        })}
+                    </div>
+                  )}
                 </div>
               </>
             ) : (
@@ -3594,7 +3587,7 @@ export function ChatHome() {
                       : layoutCount === 3
                         ? "3 màn hình"
                         : activeNavView === "friends"
-                          ? "Bạn bè & Lời mời kết bạn"
+                          ? "Bạn bè"
                           : activeNavView === "requests"
                             ? "Tin nhắn chờ"
                             : activeNavView === "archived"
@@ -3738,15 +3731,6 @@ export function ChatHome() {
                     <h2 className="text-base font-semibold text-[var(--foreground)]">
                       <LocalizedText text={activeNavView === "requests" ? "Tin nhắn chờ" : "Lưu trữ"} />
                     </h2>
-                    <p className="mt-1.5 max-w-sm text-xs leading-5 text-[var(--text-secondary)]">
-                      <LocalizedText
-                        text={
-                          activeNavView === "requests"
-                            ? "Chọn một tin nhắn chờ bên trái để xem nội dung. Trạng thái Đã xem được ẩn cho tới khi bạn trả lời hoặc chấp nhận."
-                            : "Chọn một đoạn chat đã lưu trữ bên trái để xem lại. Thông báo luôn được tắt tự động."
-                        }
-                      />
-                    </p>
                     {activeConversationView ? (
                       <button
                         className="mt-4 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3.5 py-2 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"

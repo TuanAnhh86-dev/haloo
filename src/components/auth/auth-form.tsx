@@ -303,8 +303,8 @@ export function AuthForm({
 
   if (isSignup && pendingConfirmationEmail) {
     return (
-      <main className="chat-canvas-surface flex flex-1 items-center justify-center px-6 py-12 sm:py-16">
-        <section className="motion-auth-panel motion-card w-full max-w-md rounded-3xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-7 shadow-[var(--shadow-soft)] sm:p-9">
+      <main className="chat-canvas-surface flex min-h-dvh w-full items-center justify-center px-4 py-6">
+        <section className="motion-auth-panel motion-card login-auth-panel w-full max-w-md rounded-3xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-7 shadow-[var(--shadow-soft)] sm:p-8">
           <div className="flex flex-col items-center text-center">
             <Link aria-label="Haloo - trang chủ" className="inline-block shrink-0" href="/">
               <BrandMark className="size-14" />
@@ -380,13 +380,13 @@ export function AuthForm({
   }
 
   return (
-    <main className={`chat-canvas-surface flex items-center justify-center ${isLogin ? "min-h-dvh w-full px-4 py-6" : "flex-1 px-6 py-12 sm:py-16"}`}>
-      <section className={`motion-auth-panel motion-card w-full max-w-md rounded-3xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-7 shadow-[var(--shadow-soft)] sm:p-9 ${isLogin ? "login-auth-panel" : ""}`}>
+    <main className="chat-canvas-surface flex min-h-dvh w-full items-center justify-center px-4 py-5">
+      <section className={`motion-auth-panel motion-card login-auth-panel w-full max-w-md rounded-3xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] shadow-[var(--shadow-soft)] ${isSignup ? "p-6 sm:p-7" : "p-7 sm:p-9"}`}>
         <div className="flex flex-col items-center text-center">
           <Link aria-label="Haloo - trang chủ" className="inline-block shrink-0" href="/">
-            <BrandMark className="size-14" />
+            <BrandMark className={isSignup ? "size-12" : "size-14"} />
           </Link>
-          <h1 className="font-editorial mt-4 text-[1.75rem] font-semibold leading-tight tracking-tight text-[var(--foreground)]">
+          <h1 className={`font-editorial text-[1.75rem] font-semibold leading-tight tracking-tight text-[var(--foreground)] ${isSignup ? "mt-3" : "mt-4"}`}>
             {isSignup ? translateCurrentUiText("Tạo tài khoản") : addAccount ? translateCurrentUiText("Thêm tài khoản") : translateCurrentUiText("Đăng nhập")}
           </h1>
           {addAccount && isLogin ? (
@@ -396,13 +396,13 @@ export function AuthForm({
           ) : null}
         </div>
 
-        <form className="mt-6 space-y-4" onSubmit={handleSubmit}>
+        <form className={isSignup ? "mt-4 space-y-3" : "mt-6 space-y-4"} onSubmit={handleSubmit}>
           {isSignup ? (
-            <label className="block space-y-2 text-sm font-medium text-[var(--foreground)]">
+            <label className="block space-y-1 text-sm font-medium text-[var(--foreground)]">
               <LocalizedText text={"Tên tài khoản"} />
               <input
                 autoComplete="nickname"
-                className="min-h-11 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-input)] px-4 font-normal text-[var(--foreground)] outline-none transition placeholder:text-[var(--text-muted)] focus:border-[var(--focus-ring)] focus:ring-2 focus:ring-[var(--focus-ring)]/20"
+                className="min-h-10 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-input)] px-3.5 font-normal text-[var(--foreground)] outline-none transition placeholder:text-[var(--text-muted)] focus:border-[var(--focus-ring)] focus:ring-2 focus:ring-[var(--focus-ring)]/20"
                 maxLength={40}
                 minLength={2}
                 onChange={(event) => setDisplayName(event.target.value)}
@@ -412,22 +412,22 @@ export function AuthForm({
               />
             </label>
           ) : null}
-          <label className="block space-y-2 text-sm font-medium text-[var(--foreground)]">
+          <label className={`block text-sm font-medium text-[var(--foreground)] ${isSignup ? "space-y-1" : "space-y-2"}`}>
             <LocalizedText text={"Email"} />
             <input
               autoComplete={isSignup ? "email" : "username"}
-              className="min-h-11 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-input)] px-4 font-normal text-[var(--foreground)] outline-none transition placeholder:text-[var(--text-muted)] focus:border-[var(--focus-ring)] focus:ring-2 focus:ring-[var(--focus-ring)]/20"
+              className={`w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-input)] font-normal text-[var(--foreground)] outline-none transition placeholder:text-[var(--text-muted)] focus:border-[var(--focus-ring)] focus:ring-2 focus:ring-[var(--focus-ring)]/20 ${isSignup ? "min-h-10 px-3.5" : "min-h-11 px-4"}`}
               onChange={(event) => setEmail(event.target.value)}
               required
               type="email"
               value={email}
             />
           </label>
-          <label className="block space-y-2 text-sm font-medium text-[var(--foreground)]">
+          <label className={`block text-sm font-medium text-[var(--foreground)] ${isSignup ? "space-y-1" : "space-y-2"}`}>
             <LocalizedText text={"Mật khẩu"} />
             <input
               autoComplete={isSignup || prefillPendingEmail ? "new-password" : "current-password"}
-              className="min-h-11 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-input)] px-4 font-normal text-[var(--foreground)] outline-none transition placeholder:text-[var(--text-muted)] focus:border-[var(--focus-ring)] focus:ring-2 focus:ring-[var(--focus-ring)]/20"
+              className={`w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-input)] font-normal text-[var(--foreground)] outline-none transition placeholder:text-[var(--text-muted)] focus:border-[var(--focus-ring)] focus:ring-2 focus:ring-[var(--focus-ring)]/20 ${isSignup ? "min-h-10 px-3.5" : "min-h-11 px-4"}`}
               minLength={6}
               onChange={(event) => setPassword(event.target.value)}
               required
@@ -447,18 +447,18 @@ export function AuthForm({
           ) : null}
 
           {error ? (
-            <p className="rounded-lg bg-[var(--status-error-surface)] px-4 py-3 text-sm text-[var(--status-error)]" role="alert">
+            <p className="rounded-lg bg-[var(--status-error-surface)] px-4 py-2.5 text-sm text-[var(--status-error)]" role="alert">
               <LocalizedText text={error} />
             </p>
           ) : null}
           {notice ? (
-            <p className="rounded-lg bg-[var(--status-success-surface)] px-4 py-3 text-sm text-[var(--status-success)]" role="status">
+            <p className="rounded-lg bg-[var(--status-success-surface)] px-4 py-2.5 text-sm text-[var(--status-success)]" role="status">
               <LocalizedText text={notice} />
             </p>
           ) : null}
 
           <button
-            className="inline-flex min-h-11 w-full items-center justify-center rounded-xl bg-[var(--message-outgoing)] px-5 font-medium text-[var(--bubble-sent-text)] transition hover:brightness-110 disabled:cursor-wait disabled:opacity-60"
+            className={`inline-flex w-full items-center justify-center rounded-xl bg-[var(--message-outgoing)] px-5 font-medium text-[var(--bubble-sent-text)] transition hover:brightness-110 disabled:cursor-wait disabled:opacity-60 ${isSignup ? "mt-1 min-h-10" : "min-h-11"}`}
             disabled={isBusy}
             type="submit"
           >
@@ -466,7 +466,7 @@ export function AuthForm({
           </button>
         </form>
 
-        <div className="my-5 flex items-center gap-3" role="separator">
+        <div className={`flex items-center gap-3 ${isSignup ? "my-3.5" : "my-5"}`} role="separator">
           <span className="h-px flex-1 bg-[var(--border-subtle)]" />
           <span className="text-xs font-medium text-[var(--text-muted)]">
             <LocalizedText text={"Hoặc"} />
@@ -475,7 +475,7 @@ export function AuthForm({
         </div>
 
         <button
-          className="inline-flex min-h-11 w-full items-center justify-center gap-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-input)] px-5 text-sm font-medium text-[var(--foreground)] transition hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-wait disabled:opacity-60"
+          className={`inline-flex w-full items-center justify-center gap-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-input)] px-5 text-sm font-medium text-[var(--foreground)] transition hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-wait disabled:opacity-60 ${isSignup ? "min-h-10" : "min-h-11"}`}
           disabled={isBusy}
           onClick={() => void handleGoogleLogin()}
           type="button"
@@ -493,7 +493,7 @@ export function AuthForm({
           </span>
         </button>
 
-        <p className="mt-6 text-center text-sm text-[var(--text-secondary)]">
+        <p className={`text-center text-sm text-[var(--text-secondary)] ${isSignup ? "mt-4" : "mt-6"}`}>
           {isSignup ? translateCurrentUiText("Đã có tài khoản? ") : translateCurrentUiText("Chưa có tài khoản? ")}
           <Link
             className="font-medium text-[var(--accent)] underline-offset-4 hover:underline"
