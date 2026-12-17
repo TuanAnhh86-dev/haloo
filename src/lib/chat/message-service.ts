@@ -2,19 +2,24 @@ import { describeSupabaseError, MESSAGE_PAGE_SIZE, sortMessages } from "@/lib/ch
 import type { SupabaseBrowserClient } from "@/lib/supabase/client";
 import type { ChatAttachment, ChatMessage, MessageCursor } from "@/types/chat";
 
-const MESSAGE_FIELDS = "id, conversation_id, sender_id, client_message_id, body, created_at, reply_to_message_id, forwarded_from_message_id, recalled_at, is_spoiler, is_silent";
+const MESSAGE_FIELDS = "id, conversation_id, sender_id, client_message_id, body, created_at, reply_to_message_id, forwarded_from_message_id, recalled_at, is_spoiler, is_silent, is_view_once";
+const SLASH_V1_MESSAGE_FIELDS = "id, conversation_id, sender_id, client_message_id, body, created_at, reply_to_message_id, forwarded_from_message_id, recalled_at, is_spoiler, is_silent";
 const BASE_MESSAGE_FIELDS = "id, conversation_id, sender_id, client_message_id, body, created_at, reply_to_message_id, forwarded_from_message_id, recalled_at";
 const LEGACY_MESSAGE_FIELDS = "id, conversation_id, sender_id, client_message_id, body, created_at";
 
-function hasMissingInteractionColumns(error: { code?: string; message?: string } | null) {
-  return (error?.code === "42703" || error?.code === "PGRST204") &&
-    /reply_to_message_id|forwarded_from_message_id|recalled_at|is_spoiler|is_silent/.test(error.message ?? "");
-}
-
-function hasMissingSlashColumnsOnly(error: { code?: string; message?: string } | null) {
-  return (error?.code === "42703" || error?.code === "PGRST204") &&
-    /is_spoiler|is_silent/.test(error.message ?? "") &&
-    !/reply_to_message_id|forwarded_from_message_id|recalled_at/.test(error.message ?? "");
+function getFallbackMessageFields(error: { code?: string; message?: string } | null) {
+  if (error?.code !== "42703" && error?.code !== "PGRST204") return null;
+  const msg = error.message ?? "";
+  if (/is_view_once/.test(msg) && !/is_spoiler|is_silent|reply_to_message_id|recalled_at/.test(msg)) {
+    return SLASH_V1_MESSAGE_FIELDS;
+  }
+  if (/is_spoiler|is_silent|is_view_once/.test(msg) && !/reply_to_message_id|forwarded_from_message_id|recalled_at/.test(msg)) {
+    return BASE_MESSAGE_FIELDS;
+  }
+  if (/reply_to_message_id|forwarded_from_message_id|recalled_at|is_spoiler|is_silent|is_view_once/.test(msg)) {
+    return LEGACY_MESSAGE_FIELDS;
+  }
+  return null;
 }
 
 function hasMissingAudioDurationColumn(error: { code?: string; message?: string } | null) {
@@ -30,7 +35,22 @@ function normalizeMessageRows(rows: unknown[] | null) {
     recalled_at: (row as ChatMessage).recalled_at ?? null,
     is_spoiler: Boolean((row as ChatMessage).is_spoiler),
     is_silent: Boolean((row as ChatMessage).is_silent),
+    is_view_once: Boolean((row as ChatMessage).is_view_once),
   }));
+}
+
+function inferViewOnceKind(attachments: ChatAttachment[]): ChatMessage["view_once_media_kind"] {
+  if (attachments.some((att) => att.file_kind === "video" || att.mime_type.startsWith("video/"))) {
+    return "video";
+  }
+  if (attachments.some((att) => att.file_kind === "image" || att.mime_type.startsWith("image/"))) {
+    return "image";
+  }
+  if (attachments.some((att) => att.mime_type.startsWith("audio/"))) {
+    return "audio";
+  }
+  if (attachments.length > 0) return "file";
+  return "text";
 }
 
 export async function fetchMessageAttachments(
@@ -110,15 +130,69 @@ export async function attachMessageFiles(
     return hiddenAttachmentIds;
   };
 
-  const [hiddenResult, attachmentMap, hiddenAttachmentIds] = await Promise.all([
-    hiddenMessagesQuery,
-    fetchMessageAttachments(
-      supabase,
-      conversationId,
-      messages.map((message) => message.id),
-    ),
-    loadHiddenAttachmentIds(),
-  ]);
+  const loadSpoilerRevealIds = async () => {
+    const revealedIds = new Set<string>();
+    if (!userId) return revealedIds;
+    const spoilerMessageIds = messages
+      .filter((message) => message.is_spoiler)
+      .map((message) => message.id);
+    if (spoilerMessageIds.length === 0) return revealedIds;
+    try {
+      const res = await supabase
+        .from("message_spoiler_reveals")
+        .select("message_id")
+        .eq("user_id", userId)
+        .in("message_id", spoilerMessageIds);
+      if (!res.error) {
+        for (const row of res.data ?? []) {
+          if (typeof row.message_id === "string") revealedIds.add(row.message_id);
+        }
+      }
+    } catch {
+      // Skip cleanly before migration is applied
+    }
+    return revealedIds;
+  };
+
+  const loadViewOnceReceipts = async () => {
+    const byMessage = new Map<string, string[]>();
+    const viewOnceIds = messages
+      .filter((message) => message.is_view_once)
+      .map((message) => message.id);
+    if (viewOnceIds.length === 0) return byMessage;
+    try {
+      const res = await supabase
+        .from("message_view_once_receipts")
+        .select("message_id, user_id")
+        .in("message_id", viewOnceIds);
+      if (!res.error) {
+        for (const row of res.data ?? []) {
+          const msgId = typeof row.message_id === "string" ? row.message_id : null;
+          const uid = typeof row.user_id === "string" ? row.user_id : null;
+          if (!msgId || !uid) continue;
+          const list = byMessage.get(msgId);
+          if (list) list.push(uid);
+          else byMessage.set(msgId, [uid]);
+        }
+      }
+    } catch {
+      // Skip cleanly before migration is applied
+    }
+    return byMessage;
+  };
+
+  const [hiddenResult, attachmentMap, hiddenAttachmentIds, spoilerRevealedIds, viewOnceReceipts] =
+    await Promise.all([
+      hiddenMessagesQuery,
+      fetchMessageAttachments(
+        supabase,
+        conversationId,
+        messages.map((message) => message.id),
+      ),
+      loadHiddenAttachmentIds(),
+      loadSpoilerRevealIds(),
+      loadViewOnceReceipts(),
+    ]);
 
   if (hiddenResult.error) {
     throw hiddenResult.error;
@@ -140,9 +214,30 @@ export async function attachMessageFiles(
     ) {
       return [];
     }
+    const spoilerRevealed = Boolean(message.spoiler_revealed || spoilerRevealedIds.has(message.id));
+    if (message.is_view_once) {
+      const readers = viewOnceReceipts.get(message.id) ?? [];
+      const consumed = Boolean(
+        message.view_once_consumed ||
+          (userId
+            ? message.sender_id === userId
+              ? readers.some((uid) => uid !== userId)
+              : readers.includes(userId)
+            : false),
+      );
+      return [{
+        ...message,
+        body: "",
+        attachments: [],
+        spoiler_revealed: spoilerRevealed,
+        view_once_consumed: consumed,
+        view_once_media_kind: message.view_once_media_kind ?? inferViewOnceKind(remainingAttachments),
+      }];
+    }
     return [{
       ...message,
       attachments: remainingAttachments,
+      spoiler_revealed: spoilerRevealed,
     }];
   });
 }
@@ -162,10 +257,11 @@ export async function fetchRecentMessages(
     .order("created_at", { ascending: false })
     .order("id", { ascending: false })
     .limit(MESSAGE_PAGE_SIZE);
-  if (hasMissingInteractionColumns(error)) {
+  const fallbackFields = getFallbackMessageFields(error);
+  if (fallbackFields) {
     let fallbackQuery = supabase
       .from("messages")
-      .select(hasMissingSlashColumnsOnly(error) ? BASE_MESSAGE_FIELDS : LEGACY_MESSAGE_FIELDS)
+      .select(fallbackFields)
       .eq("conversation_id", conversationId);
     if (clearedAfter) fallbackQuery = fallbackQuery.gt("created_at", clearedAfter);
     const fallback = await fallbackQuery
@@ -212,10 +308,11 @@ export async function fetchOlderMessages(
     .order("created_at", { ascending: false })
     .order("id", { ascending: false })
     .limit(MESSAGE_PAGE_SIZE);
-  if (hasMissingInteractionColumns(error)) {
+  const olderFallbackFields = getFallbackMessageFields(error);
+  if (olderFallbackFields) {
     let fallbackQuery = supabase
       .from("messages")
-      .select(hasMissingSlashColumnsOnly(error) ? BASE_MESSAGE_FIELDS : LEGACY_MESSAGE_FIELDS)
+      .select(olderFallbackFields)
       .eq("conversation_id", conversationId)
       .or(
         `created_at.lt.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.lt.${cursor.id})`,
@@ -267,10 +364,11 @@ export async function fetchMessagesAfter(
       .order("id", { ascending: true })
       .limit(MESSAGE_PAGE_SIZE);
 
-    if (hasMissingInteractionColumns(error)) {
+    const afterFallbackFields = getFallbackMessageFields(error);
+    if (afterFallbackFields) {
       const fallback = await supabase
         .from("messages")
-        .select(hasMissingSlashColumnsOnly(error) ? BASE_MESSAGE_FIELDS : LEGACY_MESSAGE_FIELDS)
+        .select(afterFallbackFields)
         .eq("conversation_id", conversationId)
         .or(
           `created_at.gt.${nextCursor.created_at},and(created_at.eq.${nextCursor.created_at},id.gt.${nextCursor.id})`,
@@ -550,4 +648,59 @@ export async function markMessagesDelivered(
       );
     }
   }
+}
+
+export async function markSpoilerRevealedClient(
+  supabase: SupabaseBrowserClient,
+  messageId: string,
+) {
+  if (!messageId || messageId.startsWith("pending:")) return;
+  try {
+    await supabase.rpc("mark_spoiler_revealed", { p_message_id: messageId });
+  } catch {
+    // Non-fatal before migration is applied
+  }
+}
+
+export async function openViewOnceMessageClient(
+  supabase: SupabaseBrowserClient,
+  messageId: string,
+): Promise<{
+  alreadyConsumed: boolean;
+  body: string;
+  attachments: ChatAttachment[];
+  error: string | null;
+}> {
+  if (!messageId || messageId.startsWith("pending:")) {
+    return {
+      alreadyConsumed: true,
+      body: "",
+      attachments: [],
+      error: "Tin nhắn chưa sẵn sàng.",
+    };
+  }
+  const { data, error } = await supabase.rpc("open_view_once_message", {
+    p_message_id: messageId,
+  });
+  if (error) {
+    return {
+      alreadyConsumed: true,
+      body: "",
+      attachments: [],
+      error: describeSupabaseError(error),
+    };
+  }
+  const payload = (data && typeof data === "object" ? data : {}) as {
+    already_consumed?: unknown;
+    body?: unknown;
+    attachments?: unknown;
+  };
+  return {
+    alreadyConsumed: Boolean(payload.already_consumed),
+    body: typeof payload.body === "string" ? payload.body : "",
+    attachments: Array.isArray(payload.attachments)
+      ? (payload.attachments as ChatAttachment[])
+      : [],
+    error: null,
+  };
 }

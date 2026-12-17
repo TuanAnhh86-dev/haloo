@@ -60,7 +60,7 @@ type SharedTab = "media" | "files" | "links";
 type RightPanelView = "main" | "search" | "pinned" | "customize" | "members" | "media" | "privacy";
 
 type MessageSearchResult = {
-  message: Pick<ChatMessage, "id" | "conversation_id" | "sender_id" | "body" | "created_at" | "is_spoiler">;
+  message: Pick<ChatMessage, "id" | "conversation_id" | "sender_id" | "body" | "created_at" | "is_spoiler" | "is_view_once">;
   sender: UserProfile | null;
 };
 
@@ -883,19 +883,20 @@ export function ConversationDetailsPanel({
         try {
           if (!client) throw new Error("Search unavailable");
           const escapedTerm = normalizedSearch.replace(/[\\%_]/g, "\\$&");
-          const buildSearchQuery = (fields: string) => {
-            const q = client
+          const buildSearchQuery = (fields: string, filterViewOnce: boolean) => {
+            const base = client
               .from("messages")
               .select(fields, { count: "exact" })
               .eq("conversation_id", conversation.id)
               .is("recalled_at", null)
               .ilike("body", `%${escapedTerm}%`);
+            const q = filterViewOnce ? base.eq("is_view_once", false) : base;
             return (conversation.clearedAt ? q.gt("created_at", conversation.clearedAt) : q)
               .order("created_at", { ascending: false })
               .limit(searchResultLimit);
           };
           const [initialMessageResult, hiddenResult] = await Promise.all([
-            buildSearchQuery("id, conversation_id, sender_id, body, created_at, is_spoiler"),
+            buildSearchQuery("id, conversation_id, sender_id, body, created_at, is_spoiler, is_view_once", true),
             client
               .from("message_hidden_for_users")
               .select("message_id")
@@ -908,7 +909,7 @@ export function ConversationDetailsPanel({
             messageResult.error &&
             (messageResult.error.code === "42703" || messageResult.error.code === "PGRST204")
           ) {
-            messageResult = await buildSearchQuery("id, conversation_id, sender_id, body, created_at");
+            messageResult = await buildSearchQuery("id, conversation_id, sender_id, body, created_at", false);
             if (!active) return;
           }
           if (messageResult.error) throw messageResult.error;
@@ -987,7 +988,7 @@ export function ConversationDetailsPanel({
   );
   const sharedAttachments = useMemo(
     () => messages.flatMap((message) =>
-      message.recalled_at
+      message.recalled_at || message.is_view_once || (message.is_spoiler && !message.spoiler_revealed)
         ? []
         : (message.attachments ?? [])
             .filter((attachment) => !attachment.recalled_at)
@@ -1011,7 +1012,7 @@ export function ConversationDetailsPanel({
   const sharedLinks = useMemo(() => {
     const linkPattern = /(https?:\/\/[^\s<>"{}|\\^`[\]]+|www\.[^\s<>"{}|\\^`[\]]+)/gi;
     return messages.flatMap((message) => {
-      if (message.recalled_at) return [];
+      if (message.recalled_at || message.is_view_once || (message.is_spoiler && !message.spoiler_revealed)) return [];
       const links = message.body.match(linkPattern) ?? [];
       return links.map((url) => ({
         url,
@@ -1566,8 +1567,8 @@ export function ConversationDetailsPanel({
                   {sender ? <ProfileAvatar className="size-10 shrink-0 text-xs" profile={sender} /> : <span className="grid size-10 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)]"><Icon className="size-4" name="account" /></span>}
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-semibold text-[var(--foreground)]">{message.sender_id === currentUserId ? translateCurrentUiText("Bạn") : sender?.display_name ?? translateCurrentUiText("Thành viên")}</span>
-                    <span className="haloo-privacy-blur block truncate text-xs text-[var(--text-secondary)]">
-                      {message.is_spoiler ? translateCurrentUiText("Tin nhắn che mờ") : <HighlightedMessageText query={normalizedSearch} text={message.body} />}
+                    <span className="block truncate text-xs text-[var(--text-secondary)]">
+                      {message.is_view_once ? translateCurrentUiText("Tin nhắn đọc 1 lần") : message.is_spoiler ? translateCurrentUiText("Tin nhắn che mờ") : <HighlightedMessageText query={normalizedSearch} text={message.body} />}
                     </span>
                   </span>
                   <time className="shrink-0 text-[11px] text-[var(--text-secondary)]" dateTime={message.created_at}>{formatMessageTime(message.created_at)}</time>
@@ -1596,18 +1597,20 @@ export function ConversationDetailsPanel({
               const senderId = message?.sender_id ?? null;
               const sender = senderId ? searchProfiles.get(senderId) ?? null : null;
               const folderName = message?.attachments?.find((attachment) => attachment.folder_name)?.folder_name;
-              const preview = message?.is_spoiler
-                ? translateCurrentUiText("Tin nhắn che mờ")
-                : folderName
-                  ? `${translateCurrentUiText("Thư mục")}: ${folderName}`
-                  : message?.body?.trim() || message?.attachments?.[0]?.file_name || translateCurrentUiText("Tệp đính kèm");
+              const preview = message?.is_view_once
+                ? translateCurrentUiText("Tin nhắn đọc 1 lần")
+                : message?.is_spoiler && !message?.spoiler_revealed
+                  ? translateCurrentUiText("Tin nhắn che mờ")
+                  : folderName
+                    ? `${translateCurrentUiText("Thư mục")}: ${folderName}`
+                    : message?.body?.trim() || message?.attachments?.[0]?.file_name || translateCurrentUiText("Tệp đính kèm");
               return (
                 <div className="flex min-w-0 items-center gap-2 rounded-xl px-2 py-2 transition-colors hover:bg-[var(--surface-elevated)]" key={pin.message_id}>
                   <button className="flex min-w-0 flex-1 items-center gap-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => onNavigateToMessage(pin.message_id)} type="button">
                     {sender ? <ProfileAvatar className="size-10 shrink-0 text-xs" profile={sender} /> : <span className="grid size-10 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)]"><Icon className="size-4" name="account" /></span>}
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-xs font-semibold text-[var(--foreground)]">{message?.sender_id === currentUserId ? translateCurrentUiText("Bạn") : sender?.display_name ?? translateCurrentUiText("Thành viên")}</span>
-                      <span className="haloo-privacy-blur mt-0.5 block truncate text-sm text-[var(--foreground)]"><OpenMojiText text={preview} /></span>
+                      <span className="mt-0.5 block truncate text-sm text-[var(--foreground)]"><OpenMojiText text={preview} /></span>
                       <time className="mt-0.5 block text-[11px] text-[var(--text-secondary)]" dateTime={pin.created_at}>{formatMessageTime(pin.created_at)}</time>
                     </span>
                   </button>

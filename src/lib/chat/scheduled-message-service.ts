@@ -1,8 +1,17 @@
 import type { SupabaseBrowserClient } from "@/lib/supabase/client";
 import type { ScheduledMessageRecord } from "@/types/chat";
 
+const SCHEDULED_FIELDS =
+  "id, conversation_id, sender_id, client_message_id, body, reply_to_message_id, is_spoiler, is_silent, is_view_once, scheduled_for, status, dispatched_message_id, error_message, created_at, updated_at";
+const SCHEDULED_LEGACY_FIELDS =
+  "id, conversation_id, sender_id, client_message_id, body, reply_to_message_id, is_spoiler, is_silent, scheduled_for, status, dispatched_message_id, error_message, created_at, updated_at";
+
 function isMissingScheduledTableError(error: { code?: string; message?: string } | null) {
   return error?.code === "42P01" || error?.code === "PGRST205" || error?.code === "42883" || error?.code === "PGRST202";
+}
+
+function isMissingViewOnceColError(error: { code?: string; message?: string } | null) {
+  return (error?.code === "42703" || error?.code === "PGRST204") && /is_view_once/.test(error.message ?? "");
 }
 
 export async function fetchPendingScheduledMessages(
@@ -10,23 +19,31 @@ export async function fetchPendingScheduledMessages(
   userId: string,
   conversationId?: string,
 ): Promise<ScheduledMessageRecord[]> {
-  let query = supabase
-    .from("scheduled_messages")
-    .select("id, conversation_id, sender_id, client_message_id, body, reply_to_message_id, is_spoiler, is_silent, scheduled_for, status, dispatched_message_id, error_message, created_at, updated_at")
-    .eq("sender_id", userId)
-    .eq("status", "pending")
-    .order("scheduled_for", { ascending: true });
+  const run = async (fields: string) => {
+    let query = supabase
+      .from("scheduled_messages")
+      .select(fields)
+      .eq("sender_id", userId)
+      .eq("status", "pending")
+      .order("scheduled_for", { ascending: true });
+    if (conversationId) query = query.eq("conversation_id", conversationId);
+    return query;
+  };
 
-  if (conversationId) {
-    query = query.eq("conversation_id", conversationId);
+  let { data, error } = await run(SCHEDULED_FIELDS);
+  if (isMissingViewOnceColError(error)) {
+    const fallback = await run(SCHEDULED_LEGACY_FIELDS);
+    data = fallback.data;
+    error = fallback.error;
   }
-
-  const { data, error } = await query;
   if (error) {
     if (isMissingScheduledTableError(error)) return [];
     return [];
   }
-  return (data ?? []) as ScheduledMessageRecord[];
+  return ((data ?? []) as unknown as ScheduledMessageRecord[]).map((row) => ({
+    ...row,
+    is_view_once: Boolean(row.is_view_once),
+  }));
 }
 
 export async function createScheduledMessage(
@@ -39,6 +56,7 @@ export async function createScheduledMessage(
     replyToMessageId?: string | null;
     isSpoiler?: boolean;
     isSilent?: boolean;
+    isViewOnce?: boolean;
   },
 ): Promise<{ record: ScheduledMessageRecord | null; error: string | null }> {
   const trimmed = params.body.trim();
@@ -50,21 +68,33 @@ export async function createScheduledMessage(
     return { record: null, error: "Thời gian hẹn gửi phải lớn hơn hiện tại." };
   }
 
-  const { data, error } = await supabase
+  const basePayload = {
+    conversation_id: params.conversationId,
+    sender_id: params.senderId,
+    client_message_id: crypto.randomUUID(),
+    body: trimmed,
+    reply_to_message_id: params.replyToMessageId ?? null,
+    is_spoiler: params.isViewOnce ? false : Boolean(params.isSpoiler),
+    is_silent: Boolean(params.isSilent),
+    scheduled_for: new Date(targetMs).toISOString(),
+    status: "pending" as const,
+  };
+
+  let { data, error } = await supabase
     .from("scheduled_messages")
-    .insert({
-      conversation_id: params.conversationId,
-      sender_id: params.senderId,
-      client_message_id: crypto.randomUUID(),
-      body: trimmed,
-      reply_to_message_id: params.replyToMessageId ?? null,
-      is_spoiler: Boolean(params.isSpoiler),
-      is_silent: Boolean(params.isSilent),
-      scheduled_for: new Date(targetMs).toISOString(),
-      status: "pending",
-    })
-    .select("id, conversation_id, sender_id, client_message_id, body, reply_to_message_id, is_spoiler, is_silent, scheduled_for, status, dispatched_message_id, error_message, created_at, updated_at")
+    .insert({ ...basePayload, is_view_once: Boolean(params.isViewOnce) })
+    .select(SCHEDULED_FIELDS)
     .single();
+
+  if (isMissingViewOnceColError(error)) {
+    const fallback = await supabase
+      .from("scheduled_messages")
+      .insert(basePayload)
+      .select(SCHEDULED_LEGACY_FIELDS)
+      .single();
+    data = fallback.data as typeof data;
+    error = fallback.error;
+  }
 
   if (error) {
     return {
@@ -75,13 +105,19 @@ export async function createScheduledMessage(
     };
   }
 
-  return { record: data as ScheduledMessageRecord, error: null };
+  return { record: data as unknown as ScheduledMessageRecord, error: null };
 }
 
 export async function updateScheduledMessageRecord(
   supabase: SupabaseBrowserClient,
   id: string,
-  updates: { body: string; scheduledForIso: string },
+  updates: {
+    body: string;
+    scheduledForIso: string;
+    isSpoiler?: boolean;
+    isSilent?: boolean;
+    isViewOnce?: boolean;
+  },
 ): Promise<{ record: ScheduledMessageRecord | null; error: string | null }> {
   const trimmed = updates.body.trim();
   if (!trimmed) {
@@ -92,22 +128,41 @@ export async function updateScheduledMessageRecord(
     return { record: null, error: "Thời gian hẹn gửi phải lớn hơn hiện tại." };
   }
 
-  const { data, error } = await supabase
+  const baseUpdate = {
+    body: trimmed,
+    scheduled_for: new Date(targetMs).toISOString(),
+    ...(updates.isSpoiler !== undefined ? { is_spoiler: updates.isViewOnce ? false : updates.isSpoiler } : {}),
+    ...(updates.isSilent !== undefined ? { is_silent: updates.isSilent } : {}),
+  };
+
+  let { data, error } = await supabase
     .from("scheduled_messages")
     .update({
-      body: trimmed,
-      scheduled_for: new Date(targetMs).toISOString(),
+      ...baseUpdate,
+      ...(updates.isViewOnce !== undefined ? { is_view_once: updates.isViewOnce } : {}),
     })
     .eq("id", id)
     .eq("status", "pending")
-    .select("id, conversation_id, sender_id, client_message_id, body, reply_to_message_id, is_spoiler, is_silent, scheduled_for, status, dispatched_message_id, error_message, created_at, updated_at")
+    .select(SCHEDULED_FIELDS)
     .single();
+
+  if (isMissingViewOnceColError(error)) {
+    const fallback = await supabase
+      .from("scheduled_messages")
+      .update(baseUpdate)
+      .eq("id", id)
+      .eq("status", "pending")
+      .select(SCHEDULED_LEGACY_FIELDS)
+      .single();
+    data = fallback.data as typeof data;
+    error = fallback.error;
+  }
 
   if (error) {
     return { record: null, error: error.message };
   }
 
-  return { record: data as ScheduledMessageRecord, error: null };
+  return { record: data as unknown as ScheduledMessageRecord, error: null };
 }
 
 export async function cancelScheduledMessageRecord(

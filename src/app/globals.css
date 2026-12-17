@@ -1275,9 +1275,3 @@ select:-webkit-autofill:focus {
   caret-color: var(--foreground);
   transition: background-color 9999s ease-out 0s;
 }
-
-[data-privacy-blur="true"] .haloo-privacy-blur {
-  filter: blur(10px);
-  user-select: none;
-  pointer-events: none;
-}

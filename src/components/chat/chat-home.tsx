@@ -30,6 +30,11 @@ import { SelectedImageAttachment } from "@/components/chat/messages/selected-ima
 import { MessageForwardDialog } from "@/components/chat/messages/message-forward-dialog";
 import { isEmojiOnlyText, OpenMojiText } from "@/components/chat/messages/openmoji-text";
 import { SpoilerShield } from "@/components/chat/messages/spoiler-shield";
+import {
+  ViewOnceMessageCard,
+  ViewOnceViewerModal,
+  type ActiveViewOnceContent,
+} from "@/components/chat/messages/view-once-message";
 import { KeywordEffectOverlay } from "@/components/chat/shared/keyword-effect-canvas";
 import { ScheduledMessagesBar } from "@/components/chat/shared/scheduled-messages-bar";
 import { PeerProfileDialog } from "@/components/chat/peer-profile-dialog";
@@ -292,7 +297,7 @@ function MessageTimelineMarker({
           </time>
           <span className="flex min-w-0 items-center gap-2">
             <span
-              className={`haloo-privacy-blur block min-w-0 flex-1 truncate text-sm leading-5 transition-[filter] duration-150 ${
+              className={`block min-w-0 flex-1 truncate text-sm leading-5 ${
                 hasUnreadMessage && !(isOwnLastMessage && unreadMessageCount <= 3)
                   ? "text-[var(--foreground)]"
                   : "text-[var(--text-secondary)]"
@@ -662,13 +667,20 @@ export function ChatHome() {
     updateConversationKeywordEffects,
     scheduledMessages, scheduleMessageForConversation, updateScheduledMessage,
     cancelScheduledMessage, sendScheduledMessageNow,
+    revealSpoilerMessage, consumeViewOnceMessage,
   } = useChatController({
     onIncomingMessageNotification: handleIncomingMessageNotification,
     onIncomingUserNotification: handleIncomingUserNotification,
   });
 
-  const [isPrivacyBlurActive, setIsPrivacyBlurActive] = useState(false);
   const [peerProfileTarget, setPeerProfileTarget] = useState<UserProfile | null>(null);
+  const [activeViewOnce, setActiveViewOnce] = useState<ActiveViewOnceContent | null>(null);
+  const [prevViewOnceConvId, setPrevViewOnceConvId] = useState<string | null>(activeId);
+  if (prevViewOnceConvId !== activeId) {
+    setPrevViewOnceConvId(activeId);
+    if (activeViewOnce) setActiveViewOnce(null);
+  }
+  const [openingViewOnceId, setOpeningViewOnceId] = useState<string | null>(null);
   const globalMedia = useGlobalMedia();
 
   useEffect(() => {
@@ -689,23 +701,6 @@ export function ChatHome() {
       globalMedia.registerJumpHandler(null);
     };
   }, [globalMedia, navigateToMessage, openConversation]);
-
-  useEffect(() => {
-    function handleBossKeyDown(event: KeyboardEvent) {
-      if (event.isComposing) return;
-      if (
-        (event.ctrlKey || event.metaKey) &&
-        event.shiftKey &&
-        !event.altKey &&
-        (event.code === "KeyX" || event.key.toLowerCase() === "x")
-      ) {
-        event.preventDefault();
-        setIsPrivacyBlurActive((prev) => !prev);
-      }
-    }
-    window.addEventListener("keydown", handleBossKeyDown);
-    return () => window.removeEventListener("keydown", handleBossKeyDown);
-  }, []);
 
   const voiceRecorder = useVoiceRecorder({
     conversationId: activeId,
@@ -2206,21 +2201,64 @@ export function ChatHome() {
                   ? "Cuộc gọi video"
                   : "Cuộc gọi thoại"
           : "";
+        const isViewOnceMessage = Boolean(message.is_view_once && !message.recalled_at);
         const isAttachmentOnly =
+          !isViewOnceMessage &&
           !message.body &&
           Boolean(message.attachments?.length) &&
           !message.reply_to_message_id &&
           !message.forwarded_from_message_id &&
           !message.recalled_at;
         const isEmojiOnlyMessage = Boolean(
-          message.body &&
+          !isViewOnceMessage &&
+            message.body &&
             isEmojiOnlyText(message.body) &&
             !message.attachments?.length &&
             !message.reply_to_message_id &&
             !message.forwarded_from_message_id &&
             !message.recalled_at,
         );
-        const messageBody = message.body ? (
+        const messageBody = isViewOnceMessage ? (
+          <ViewOnceMessageCard
+            deliveryStatus={
+              isOwnMessage && !message.local_send_state ? (
+                <MessageDeliveryIcon
+                  className="text-[var(--bubble-sent-text)]"
+                  delivered={wasDelivered}
+                />
+              ) : null
+            }
+            isOpening={openingViewOnceId === message.id}
+            isOwnMessage={isOwnMessage}
+            message={message}
+            onOpen={() => {
+              if (isOwnMessage || message.view_once_consumed || openingViewOnceId === message.id) return;
+              setOpeningViewOnceId(message.id);
+              void consumeViewOnceMessage(message)
+                .then((res) => {
+                  const senderProf = message.sender_id
+                    ? activeConversation?.kind === "group"
+                      ? activeConversation.members?.find((member) => member.id === message.sender_id)
+                      : activeConversation?.participant
+                    : null;
+                  setActiveViewOnce({
+                    messageId: message.id,
+                    conversationId: message.conversation_id,
+                    senderName: senderProf?.display_name ?? translateCurrentUiText("Thành viên"),
+                    createdAt: message.created_at,
+                    body: res.body,
+                    attachments: res.attachments,
+                    error:
+                      res.error ??
+                      (res.alreadyConsumed
+                        ? translateCurrentUiText("Tin nhắn đọc 1 lần đã hết hạn")
+                        : null),
+                  });
+                })
+                .finally(() => setOpeningViewOnceId(null));
+            }}
+          />
+        ) : message.body ? (
           isCallLog ? (
             <div className="w-[min(14.5rem,68vw)] rounded-xl border border-[var(--border-subtle)] bg-[var(--call-card-bg)] p-2.5 text-[var(--foreground)] md:w-[min(17.5rem,72vw)] md:rounded-2xl md:p-3.5">
               <div className="flex items-center gap-2.5 md:gap-3">
@@ -2259,7 +2297,12 @@ export function ChatHome() {
               </button>
             </div>
           ) : (
-            <SpoilerShield isSpoiler={message.is_spoiler} variant="bubble">
+            <SpoilerShield
+              initialRevealed={Boolean(message.spoiler_revealed)}
+              isSpoiler={message.is_spoiler}
+              onReveal={() => revealSpoilerMessage(message.id)}
+              variant="bubble"
+            >
               <div className={isOwnMessage && !hasAudioAttachment && !hasNonAudioAttachment ? `flex items-end ${isEmojiOnlyMessage ? "gap-1" : "gap-2 md:gap-3"}` : ""}>
                 <p className="min-w-0 max-w-full whitespace-pre-wrap [overflow-wrap:anywhere] leading-[1.4] md:leading-relaxed" style={{ fontSize: "var(--chat-message-font-size, 1rem)" }}>
                   <OpenMojiText enlargeEmojiOnly text={message.body} />
@@ -2432,8 +2475,13 @@ export function ChatHome() {
                       }
                     />
                   ))}
-                  {images.length ? (
-                    <SpoilerShield isSpoiler={message.is_spoiler} variant="media">
+                  {images.length && !isViewOnceMessage ? (
+                    <SpoilerShield
+                      initialRevealed={Boolean(message.spoiler_revealed)}
+                      isSpoiler={message.is_spoiler}
+                      onReveal={() => revealSpoilerMessage(message.id)}
+                      variant="media"
+                    >
                       <ImageGrid
                         attachments={images}
                         isPending={Boolean(message.local_send_state)}
@@ -2445,7 +2493,7 @@ export function ChatHome() {
                       />
                     </SpoilerShield>
                   ) : null}
-                  {otherFiles.length ? (
+                  {otherFiles.length && !isViewOnceMessage ? (
                     <div className={`flex w-full min-w-0 flex-col gap-1.5 ${isOwnMessage ? "items-end" : "items-start"}`}>
                       {otherFiles.map((attachment) => {
                         const isAudioAttachmentItem = isAudioAttachment(attachment);
@@ -2469,10 +2517,12 @@ export function ChatHome() {
                             key={attachment.id}
                           >
                             <SpoilerShield
+                              initialRevealed={Boolean(message.spoiler_revealed)}
                               isSpoiler={Boolean(
                                 message.is_spoiler &&
                                   (isVideoAttachment(attachment) || attachment.file_kind === "image"),
                               )}
+                              onReveal={() => revealSpoilerMessage(message.id)}
                               variant="media"
                             >
                               <ChatAttachmentView
@@ -2595,9 +2645,9 @@ export function ChatHome() {
                   {hasAudioAttachment ? messageBody : null}
                   </>
                   )}
-                  {showOwnNonAudioAttachmentDeliveryTick || (!message.body.trim() && message.is_silent && !message.recalled_at) ? (
+                  {showOwnNonAudioAttachmentDeliveryTick || (!isViewOnceMessage && !message.body.trim() && message.is_silent && !message.recalled_at) ? (
                     <div className="mt-1 flex w-full items-center justify-end gap-1.5">
-                      {!message.body.trim() && message.is_silent && !message.recalled_at ? (
+                      {!isViewOnceMessage && !message.body.trim() && message.is_silent && !message.recalled_at ? (
                         <span
                           className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] ${
                             isAttachmentOnly
@@ -2762,6 +2812,7 @@ export function ChatHome() {
       activePreferences.emoji,
       activePreferences.wallpaper_url,
       appSettings.language,
+      consumeViewOnceMessage,
       currentProfile?.display_name,
       currentUserId,
       deliveredMessageIds,
@@ -2770,9 +2821,11 @@ export function ChatHome() {
       membersById,
       messages,
       messagesById,
+      openingViewOnceId,
       pinsByMessageId,
       quickReactionEmojis,
       quickReactionPreferencesError,
+      revealSpoilerMessage,
       seenUserIdsByMessageId,
       selectedForwardIdSet,
       selectedForwardMessages.length,
@@ -3020,7 +3073,6 @@ export function ChatHome() {
     <main
       className={`chat-ui-scale h-dvh overflow-hidden bg-[var(--background)] text-[var(--foreground)] ${isResizingSidebar ? "select-none" : ""}`}
       data-font-size={appSettings.messageFontSize}
-      data-privacy-blur={isPrivacyBlurActive ? "true" : undefined}
       ref={chatRootRef}
     >
       <div className="chat-mobile-stage relative flex h-full min-w-0 w-full">
@@ -3927,11 +3979,12 @@ export function ChatHome() {
                 <Icon className="size-4 shrink-0 text-[var(--accent)]" name="pin" />
                 <span className="min-w-0 flex-1">
                   <span className="block text-[10px] font-semibold uppercase tracking-wide text-[var(--text-secondary)]"><LocalizedText text={"Tin nhắn đã ghim"} /></span>
-                  <span className="haloo-privacy-blur block truncate text-xs text-[var(--foreground)]">
+                  <span className="block truncate text-xs text-[var(--foreground)]">
                     <OpenMojiText text={(() => {
                       const pin = visiblePins[0];
                       const message = messagesById.get(pin.message_id) ?? pin.message;
-                      if (message?.is_spoiler) return translateCurrentUiText("Tin nhắn che mờ");
+                      if (message?.is_view_once) return translateCurrentUiText("Tin nhắn đọc 1 lần");
+                      if (message?.is_spoiler && !message?.spoiler_revealed) return translateCurrentUiText("Tin nhắn che mờ");
                       const folder = message?.attachments?.find((attachment) => attachment.folder_name)?.folder_name;
                       return folder ? `${translateCurrentUiText("Thư mục")}: ${folder}` : message?.body || message?.attachments?.[0]?.file_name || translateCurrentUiText("Tệp đính kèm");
                     })()} />
@@ -4033,7 +4086,7 @@ export function ChatHome() {
               data-message-scroll="true"
               className={`chat-scrollbar flex h-full min-h-0 flex-col overflow-y-auto px-2.5 py-2.5 transition-[filter] duration-150 md:px-6 md:py-6 ${
                 activePreferences.wallpaper_url ? "bg-transparent" : "chat-canvas-surface"
-              } ${isPrivacyBlurActive ? "pointer-events-none select-none blur-md" : ""}`}
+              }`}
               onPointerDown={(event) => handleTouchMessagePointerDown(event, activeMessageActionsId)}
               onPointerMove={(event) => {
                 handleMessagePointerMove(event);
@@ -4388,8 +4441,8 @@ export function ChatHome() {
               <div className="mb-2 flex shrink-0 items-center gap-3 rounded-lg bg-[var(--surface-elevated)] px-3 py-2">
                 <button className="min-w-0 flex-1 text-left" onClick={() => navigateToMessage(replyTarget.id)} type="button">
                   <span className="block text-xs font-medium text-[var(--foreground)]"><LocalizedText text={"Đang trả lời"} /></span>
-                  <span className="haloo-privacy-blur block truncate text-sm text-[var(--text-secondary)]">
-                    <OpenMojiText text={replyTarget.is_spoiler ? translateCurrentUiText("Tin nhắn che mờ") : getReplyPreviewText(replyTarget)} />
+                  <span className="block truncate text-sm text-[var(--text-secondary)]">
+                    <OpenMojiText text={replyTarget.is_view_once ? translateCurrentUiText("Tin nhắn đọc 1 lần") : replyTarget.is_spoiler && !replyTarget.spoiler_revealed ? translateCurrentUiText("Tin nhắn che mờ") : getReplyPreviewText(replyTarget)} />
                   </span>
                 </button>
                 <button aria-label={translateCurrentUiText("Bỏ trả lời")} className="grid size-8 shrink-0 place-items-center rounded-full text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]" onClick={() => setReplyTarget(null)} type="button"><LocalizedText text={"×"} /></button>
@@ -4607,6 +4660,7 @@ export function ChatHome() {
               disabled={!activeConversation}
               draft={draft}
               errorText={attachmentNotice}
+              hasAttachments={selectedAttachments.length > 0}
               hasSendableContent={draft.trim().length > 0 || selectedAttachments.length > 0}
               innerClassName="!px-0 !pb-2 !pt-0"
               isRecordingVoice={voiceRecorder.isRecordingVoice}
@@ -4614,7 +4668,6 @@ export function ChatHome() {
               onDiscardCurrentRecording={voiceRecorder.discardCurrentRecording}
               onDiscardVoicePreview={voiceRecorder.discardVoicePreview}
               onDraftChange={setDraft}
-              onActivatePrivacyBlur={() => setIsPrivacyBlurActive(true)}
               onScheduleMessage={
                 activeId
                   ? (params) => scheduleMessageForConversation(activeId, params)
@@ -4781,12 +4834,10 @@ export function ChatHome() {
                             conversationDrag.target.slot === 1)
                         }
                         isFocused={focusedSlotIndex === 1}
-                        isPrivacyBlurActive={isPrivacyBlurActive}
                         keywordEffectsConfig={keywordEffectsByConversation[resolvedSplitSlot1Conv.id] ?? null}
                         language={appSettings.language}
                         mode="split"
                         onAcceptRequest={acceptRequestConversation}
-                        onActivatePrivacyBlur={() => setIsPrivacyBlurActive(true)}
                         onBlockUser={blockUser}
                         onCancelSchedule={cancelScheduledMessage}
                         onChangeConversation={(convId) =>
@@ -4899,12 +4950,10 @@ export function ChatHome() {
                             conversationDrag.target.slot === 2)
                         }
                         isFocused={focusedSlotIndex === 2}
-                        isPrivacyBlurActive={isPrivacyBlurActive}
                         keywordEffectsConfig={keywordEffectsByConversation[resolvedSplitSlot2Conv.id] ?? null}
                         language={appSettings.language}
                         mode="split"
                         onAcceptRequest={acceptRequestConversation}
-                        onActivatePrivacyBlur={() => setIsPrivacyBlurActive(true)}
                         onBlockUser={blockUser}
                         onCancelSchedule={cancelScheduledMessage}
                         onChangeConversation={(convId) =>
@@ -5432,7 +5481,7 @@ export function ChatHome() {
               <span className="block truncate text-sm font-semibold text-[var(--foreground)]">
                 {incomingToast.senderName}
               </span>
-              <span className="haloo-privacy-blur mt-0.5 block truncate text-xs text-[var(--text-secondary)]">
+              <span className="mt-0.5 block truncate text-xs text-[var(--text-secondary)]">
                 <OpenMojiText text={incomingToast.preview} />
               </span>
             </span>
@@ -5505,17 +5554,10 @@ export function ChatHome() {
           </button>
         </div>
       ) : null}
-      {isPrivacyBlurActive ? (
-        <button
-          aria-label={translateCurrentUiText("Tắt chế độ riêng tư")}
-          className="fixed right-4 top-16 z-[96] inline-flex items-center gap-2 rounded-full border border-[var(--border-strong)] bg-[var(--surface-panel)]/95 px-4 py-2 text-xs font-semibold text-[var(--foreground)] shadow-2xl backdrop-blur-md transition-transform hover:scale-[1.02] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] md:top-20"
-          onClick={() => setIsPrivacyBlurActive(false)}
-          type="button"
-        >
-          <Icon className="size-4 text-[var(--accent)]" name="eye" />
-          <LocalizedText text="Tắt chế độ riêng tư" />
-        </button>
-      ) : null}
+      <ViewOnceViewerModal
+        content={activeViewOnce}
+        onClose={() => setActiveViewOnce(null)}
+      />
       {peerProfileTarget && currentUserId ? (
         <PeerProfileDialog
           canCall={

@@ -99,7 +99,12 @@ export function shouldKeepConversationPreview(conversation: Conversation, messag
 
 export function getMessagePreview(message: ChatMessage) {
   if (message.recalled_at) return "Tin nhắn đã thu hồi";
-  if (message.is_spoiler) return "Tin nhắn che mờ";
+  if (message.is_view_once) {
+    return message.view_once_consumed
+      ? "Tin nhắn đọc 1 lần đã hết hạn"
+      : "Tin nhắn đọc 1 lần";
+  }
+  if (message.is_spoiler && !message.spoiler_revealed) return "Tin nhắn che mờ";
   return message.body.trim() || "Tệp đính kèm";
 }
 
@@ -149,10 +154,17 @@ export function mergeConversationMessages(
       ? `client:${message.client_message_id}`
       : `server:${message.id}`;
     const existing = byIdentity.get(key);
+    const mergedIsViewOnce = Boolean(message.is_view_once ?? existing?.is_view_once);
+    const mergedSpoilerRevealed = Boolean(existing?.spoiler_revealed || message.spoiler_revealed);
+    const mergedViewOnceConsumed = Boolean(existing?.view_once_consumed || message.view_once_consumed);
     byIdentity.set(key, {
       ...existing,
       ...message,
-      attachments: message.attachments ?? existing?.attachments,
+      spoiler_revealed: mergedSpoilerRevealed,
+      view_once_consumed: mergedViewOnceConsumed,
+      view_once_media_kind: message.view_once_media_kind ?? existing?.view_once_media_kind,
+      body: mergedIsViewOnce ? "" : message.body,
+      attachments: mergedIsViewOnce ? [] : (message.attachments ?? existing?.attachments),
       // Confirmed database/realtime rows omit client-only send state. Explicitly
       // overwrite it so merging a server row cannot leave an optimistic message
       // stuck in "sending" after the INSERT has succeeded.
@@ -178,6 +190,10 @@ export function mergeConversationMessages(
         message.recalled_at === next.recalled_at &&
         Boolean(message.is_spoiler) === Boolean(next.is_spoiler) &&
         Boolean(message.is_silent) === Boolean(next.is_silent) &&
+        Boolean(message.is_view_once) === Boolean(next.is_view_once) &&
+        Boolean(message.spoiler_revealed) === Boolean(next.spoiler_revealed) &&
+        Boolean(message.view_once_consumed) === Boolean(next.view_once_consumed) &&
+        message.view_once_media_kind === next.view_once_media_kind &&
         message.attachments === next.attachments &&
         message.local_send_state === next.local_send_state &&
         message.local_error === next.local_error

@@ -79,6 +79,8 @@ import {
   markConversationLocalRead,
   markConversationRead,
   markMessagesDelivered,
+  markSpoilerRevealedClient,
+  openViewOnceMessageClient,
 } from "@/lib/chat/message-service";
 import { createClient, type SupabaseBrowserClient } from "@/lib/supabase/client";
 import {
@@ -1089,13 +1091,14 @@ export function useChatController(options?: {
             sender_id: row.sender_id as string | null,
             client_message_id:
               typeof row.client_message_id === "string" ? row.client_message_id : null,
-            body: row.body,
+            body: Boolean(row.is_view_once) ? "" : row.body,
             created_at: row.created_at,
             reply_to_message_id: typeof row.reply_to_message_id === "string" ? row.reply_to_message_id : null,
             forwarded_from_message_id: typeof row.forwarded_from_message_id === "string" ? row.forwarded_from_message_id : null,
             recalled_at: typeof row.recalled_at === "string" ? row.recalled_at : null,
             is_spoiler: Boolean(row.is_spoiler),
             is_silent: Boolean(row.is_silent),
+            is_view_once: Boolean(row.is_view_once),
           };
           const existingConversation = conversationsRef.current.find(
             (conversation) => conversation.id === incomingMessage.conversation_id,
@@ -1861,18 +1864,20 @@ export function useChatController(options?: {
             sender_id: row.sender_id as string | null,
             client_message_id:
               typeof row.client_message_id === "string" ? row.client_message_id : null,
-            body: row.body,
+            body: Boolean(row.is_view_once) ? "" : row.body,
             created_at: row.created_at,
             reply_to_message_id: typeof row.reply_to_message_id === "string" ? row.reply_to_message_id : null,
             forwarded_from_message_id: typeof row.forwarded_from_message_id === "string" ? row.forwarded_from_message_id : null,
             recalled_at: typeof row.recalled_at === "string" ? row.recalled_at : null,
             is_spoiler: Boolean(row.is_spoiler),
             is_silent: Boolean(row.is_silent),
+            is_view_once: Boolean(row.is_view_once),
+            ...(Boolean(row.is_view_once) ? { view_once_media_kind: "text" as const } : {}),
           };
           const latestClearedAt =
             conversationsRef.current.find((conversation) => conversation.id === conversationId)?.clearedAt ?? clearedAt;
           if (!isMessageAfterClearTime(incomingMessage, latestClearedAt)) return;
-          if (!incomingMessage.recalled_at && incomingMessage.body.trim()) {
+          if (!incomingMessage.recalled_at && !incomingMessage.is_view_once && !incomingMessage.is_spoiler && incomingMessage.body.trim()) {
             triggerKeywordEffectIfMatched(
               conversationId,
               incomingMessage.body,
@@ -2108,6 +2113,24 @@ export function useChatController(options?: {
             const applyAttachmentInsert = (items: ChatMessage[]) =>
               items.map((item) => {
                 if (item.id !== row.message_id) return item;
+                if (item.is_view_once) {
+                  const nextKind: ChatMessage["view_once_media_kind"] =
+                    insertedAttachment.file_kind === "video" || insertedAttachment.mime_type.startsWith("video/")
+                      ? "video"
+                      : insertedAttachment.file_kind === "image" || insertedAttachment.mime_type.startsWith("image/")
+                        ? "image"
+                        : insertedAttachment.mime_type.startsWith("audio/")
+                          ? "audio"
+                          : "file";
+                  return {
+                    ...item,
+                    body: "",
+                    attachments: [],
+                    view_once_media_kind: item.view_once_media_kind && item.view_once_media_kind !== "text"
+                      ? item.view_once_media_kind
+                      : nextKind,
+                  };
+                }
                 const currentAttachments = item.attachments ?? [];
                 if (currentAttachments.some((att) => att.id === insertedAttachment.id)) {
                   return item;
@@ -2130,6 +2153,27 @@ export function useChatController(options?: {
               setMessages((current) => mergeConversationMessages(current, [messageWithAttachments], conversationId));
             })
             .catch(() => {});
+        },
+      )
+      .on(
+        "postgres_changes",
+        { event: "INSERT", schema: "public", table: "message_view_once_receipts", filter: `conversation_id=eq.${conversationId}` },
+        (payload) => {
+          if (!isActive) return;
+          const row = payload.new as Record<string, unknown>;
+          const msgId = typeof row.message_id === "string" ? row.message_id : null;
+          const readerId = typeof row.user_id === "string" ? row.user_id : null;
+          if (!msgId || !readerId) return;
+          const applyReceipt = (items: ChatMessage[]) =>
+            items.map((item) => {
+              if (item.id !== msgId || !item.is_view_once) return item;
+              const shouldConsume =
+                item.sender_id === userId ? readerId !== userId : readerId === userId;
+              if (!shouldConsume || item.view_once_consumed) return item;
+              return { ...item, view_once_consumed: true, body: "", attachments: [] };
+            });
+          loadedMessagesRef.current = applyReceipt(loadedMessagesRef.current ?? []);
+          setMessages(applyReceipt);
         },
       )
       .on(
@@ -2797,8 +2841,9 @@ export function useChatController(options?: {
               p_attachments: attachmentPayload,
               p_reply_to_message_id: currentMessage.reply_to_message_id ?? null,
               p_audio_duration_seconds: voiceDurationSeconds,
-              p_is_spoiler: Boolean(currentMessage.is_spoiler),
+              p_is_spoiler: Boolean(currentMessage.is_spoiler && !currentMessage.is_view_once),
               p_is_silent: Boolean(currentMessage.is_silent),
+              ...(currentMessage.is_view_once ? { p_is_view_once: true } : {}),
             })
           : await client.rpc("create_message_with_attachments", {
               p_conversation_id: message.conversation_id,
@@ -2806,8 +2851,9 @@ export function useChatController(options?: {
               p_body: currentMessage.body,
               p_attachments: attachmentPayload,
               p_reply_to_message_id: currentMessage.reply_to_message_id ?? null,
-              p_is_spoiler: Boolean(currentMessage.is_spoiler),
+              p_is_spoiler: Boolean(currentMessage.is_spoiler && !currentMessage.is_view_once),
               p_is_silent: Boolean(currentMessage.is_silent),
+              ...(currentMessage.is_view_once ? { p_is_view_once: true } : {}),
             });
       if (
         rpcResponse.error &&
@@ -2858,12 +2904,26 @@ export function useChatController(options?: {
               [result.message.id],
             )
           ).get(result.message.id) ?? [];
+      const isConfirmedViewOnce = Boolean(result.message.is_view_once ?? currentMessage.is_view_once);
+      const confirmedViewOnceKind: ChatMessage["view_once_media_kind"] =
+        confirmedAttachments.some((att) => att.file_kind === "video" || att.mime_type.startsWith("video/"))
+          ? "video"
+          : confirmedAttachments.some((att) => att.file_kind === "image" || att.mime_type.startsWith("image/"))
+            ? "image"
+            : confirmedAttachments.some((att) => att.mime_type.startsWith("audio/"))
+              ? "audio"
+              : confirmedAttachments.length > 0
+                ? "file"
+                : "text";
       const confirmedMessage: ChatMessage = {
         ...result.message,
         reply_to_message_id: currentMessage.reply_to_message_id ?? null,
-        is_spoiler: Boolean(result.message.is_spoiler ?? currentMessage.is_spoiler),
+        is_spoiler: isConfirmedViewOnce ? false : Boolean(result.message.is_spoiler ?? currentMessage.is_spoiler),
         is_silent: Boolean(result.message.is_silent ?? currentMessage.is_silent),
-        attachments: confirmedAttachments,
+        is_view_once: isConfirmedViewOnce,
+        ...(isConfirmedViewOnce
+          ? { body: "", attachments: [], view_once_media_kind: confirmedViewOnceKind }
+          : { attachments: confirmedAttachments }),
       };
       for (const attachment of attachments) {
         stagedUploadedPathsRef.current.delete(attachment.storage_path);
@@ -3146,19 +3206,20 @@ export function useChatController(options?: {
         client_message_id: message.client_message_id,
         body: message.body,
         ...(message.reply_to_message_id ? { reply_to_message_id: message.reply_to_message_id } : {}),
-        ...(message.is_spoiler ? { is_spoiler: true } : {}),
+        ...(message.is_spoiler && !message.is_view_once ? { is_spoiler: true } : {}),
         ...(message.is_silent ? { is_silent: true } : {}),
+        ...(message.is_view_once ? { is_view_once: true } : {}),
       };
       let { data, error } = await client
         .from("messages")
         .insert(insertPayload)
-        .select("id, conversation_id, sender_id, client_message_id, body, created_at, reply_to_message_id, forwarded_from_message_id, recalled_at, is_spoiler, is_silent")
+        .select("id, conversation_id, sender_id, client_message_id, body, created_at, reply_to_message_id, forwarded_from_message_id, recalled_at, is_spoiler, is_silent, is_view_once")
         .single();
 
       if (
         error &&
         (error.code === "42703" || error.code === "PGRST204") &&
-        /is_spoiler|is_silent/.test(error.message ?? "")
+        /is_spoiler|is_silent|is_view_once/.test(error.message ?? "")
       ) {
         const legacyPayload = {
           conversation_id: message.conversation_id,
@@ -3179,7 +3240,10 @@ export function useChatController(options?: {
       if (error) {
         sendError = error;
       } else if (data) {
-        savedMessage = data as unknown as ChatMessage;
+        const savedRow = data as unknown as ChatMessage;
+        savedMessage = savedRow.is_view_once
+          ? { ...savedRow, body: "", attachments: [], view_once_media_kind: "text" }
+          : savedRow;
       }
 
       // A duplicate key means an earlier attempt reached Postgres but its
@@ -4782,10 +4846,16 @@ export function useChatController(options?: {
 
   function handleSend(
     event: FormEvent<HTMLFormElement>,
-    options?: { isSpoiler?: boolean; isSilent?: boolean },
+    options?: {
+      isSpoiler?: boolean;
+      isSilent?: boolean;
+      isViewOnce?: boolean;
+      overrideBody?: string;
+    },
   ) {
     event.preventDefault();
-    const body = draft.trim();
+    const rawBody = options?.overrideBody !== undefined ? options.overrideBody : draft;
+    const body = rawBody.trim();
     if (!activeId || !currentUserId || activeConversation?.dissolved_at || activeBlockStatus !== "none" || (!body && selectedAttachments.length === 0)) return;
     const strangerLimitMsg = isStrangerSendBlocked(activeConversation);
     if (strangerLimitMsg) {
@@ -4797,6 +4867,8 @@ export function useChatController(options?: {
       return;
     }
 
+    const isViewOnce = Boolean(options?.isViewOnce);
+    const isSpoiler = !isViewOnce && Boolean(options?.isSpoiler);
     const clientMessageId = selectedAttachments.length > 0
       ? draftAttachmentMessageIdsRef.current.get(activeId) ?? crypto.randomUUID()
       : crypto.randomUUID();
@@ -4806,6 +4878,16 @@ export function useChatController(options?: {
         `${activeId}/${currentUserId}/${clientMessageId}/${attachment.id}`,
       local_send_state: attachment.local_send_state ?? "selected",
     }));
+    const optimisticViewOnceKind: ChatMessage["view_once_media_kind"] =
+      attachments.some((att) => att.file_kind === "video" || att.mime_type.startsWith("video/"))
+        ? "video"
+        : attachments.some((att) => att.file_kind === "image" || att.mime_type.startsWith("image/"))
+          ? "image"
+          : attachments.some((att) => att.mime_type.startsWith("audio/"))
+            ? "audio"
+            : attachments.length > 0
+              ? "file"
+              : "text";
     const now = readWallClockTime();
     const latestLoadedTimestamp = Date.parse(loadedMessagesRef.current?.at(-1)?.created_at ?? "");
     optimisticTimestampRef.current = Math.max(
@@ -4822,12 +4904,14 @@ export function useChatController(options?: {
       created_at: new Date(optimisticTimestampRef.current).toISOString(),
       attachments: attachments.length > 0 ? attachments : undefined,
       reply_to_message_id: replyTarget?.id ?? null,
-      is_spoiler: Boolean(options?.isSpoiler),
+      is_spoiler: isSpoiler,
       is_silent: Boolean(options?.isSilent),
+      is_view_once: isViewOnce,
+      ...(isViewOnce ? { view_once_media_kind: optimisticViewOnceKind } : {}),
       local_send_state: "sending",
     };
 
-    if (body) {
+    if (body && !isViewOnce && !isSpoiler) {
       triggerKeywordEffectIfMatched(activeId, body, clientMessageId);
     }
 
@@ -5301,10 +5385,55 @@ export function useChatController(options?: {
     };
   }, [currentUserId, scheduledMessages]);
 
+  const revealSpoilerMessage = useCallback(
+    (messageId: string) => {
+      if (!messageId || messageId.startsWith("pending:")) return;
+      const applyReveal = (items: ChatMessage[]) =>
+        items.map((item) =>
+          item.id === messageId ? { ...item, spoiler_revealed: true } : item,
+        );
+      loadedMessagesRef.current = applyReveal(loadedMessagesRef.current ?? []);
+      setMessages(applyReveal);
+      const client = createClient();
+      if (client) {
+        void markSpoilerRevealedClient(client, messageId);
+      }
+    },
+    [],
+  );
+
+  const consumeViewOnceMessage = useCallback(async (message: ChatMessage) => {
+    const client = createClient();
+    if (!client) {
+      return {
+        alreadyConsumed: true,
+        body: "",
+        attachments: [] as ChatAttachment[],
+        error: SUPABASE_CONFIG_ERROR,
+      };
+    }
+    const result = await openViewOnceMessageClient(client, message.id);
+    const applyConsumed = (items: ChatMessage[]) =>
+      items.map((item) =>
+        item.id === message.id
+          ? { ...item, view_once_consumed: true, body: "", attachments: [] }
+          : item,
+      );
+    loadedMessagesRef.current = applyConsumed(loadedMessagesRef.current ?? []);
+    setMessages(applyConsumed);
+    return result;
+  }, []);
+
   const scheduleMessageForConversation = useCallback(
     async (
       conversationId: string,
-      params: { body: string; scheduledForIso: string; isSpoiler: boolean; isSilent: boolean },
+      params: {
+        body: string;
+        scheduledForIso: string;
+        isSpoiler: boolean;
+        isSilent: boolean;
+        isViewOnce?: boolean;
+      },
     ) => {
       if (!currentUserId) return { error: "Cần đăng nhập lại." };
       const client = createClient();
@@ -5317,6 +5446,7 @@ export function useChatController(options?: {
         replyToMessageId: replyTarget?.id ?? null,
         isSpoiler: params.isSpoiler,
         isSilent: params.isSilent,
+        isViewOnce: Boolean(params.isViewOnce),
       });
       if (res.record) {
         setScheduledMessages((prev) =>
@@ -5331,7 +5461,16 @@ export function useChatController(options?: {
   );
 
   const updateScheduledMessage = useCallback(
-    async (id: string, updates: { body: string; scheduledForIso: string }) => {
+    async (
+      id: string,
+      updates: {
+        body: string;
+        scheduledForIso: string;
+        isSpoiler?: boolean;
+        isSilent?: boolean;
+        isViewOnce?: boolean;
+      },
+    ) => {
       const client = createClient();
       if (!client) return { error: SUPABASE_CONFIG_ERROR };
       const res = await updateScheduledMessageRecord(client, id, updates);
@@ -5402,6 +5541,7 @@ export function useChatController(options?: {
     updateConversationKeywordEffects, triggerKeywordEffectIfMatched,
     scheduledMessages, scheduleMessageForConversation, updateScheduledMessage,
     cancelScheduledMessage, sendScheduledMessageNow,
+    revealSpoilerMessage, consumeViewOnceMessage,
     searchInputRef, messageInputRef, mediaFileInputRef, documentFileInputRef, folderFileInputRef,
     messagesEndRef, messagesScrollRef, shouldScrollToLatestRef, activeIdRef,
     loadingOlderRef, showJumpToLatest,

@@ -82,6 +82,10 @@ export type ChatMessage = {
   recalled_at?: string | null;
   is_spoiler?: boolean;
   is_silent?: boolean;
+  is_view_once?: boolean;
+  spoiler_revealed?: boolean;
+  view_once_consumed?: boolean;
+  view_once_media_kind?: "text" | "image" | "video" | "audio" | "file";
   attachments?: ChatAttachment[];
   local_send_state?: "sending" | "failed";
   local_error?: string;
@@ -114,6 +118,7 @@ export type ScheduledMessageRecord = {
   reply_to_message_id?: string | null;
   is_spoiler: boolean;
   is_silent: boolean;
+  is_view_once?: boolean;
   scheduled_for: string;
   status: ScheduledMessageStatus;
   dispatched_message_id?: string | null;

@@ -21,6 +21,11 @@ import {
 import { MessageDeliveryIcon } from "@/components/chat/messages/message-status";
 import { OpenMojiText } from "@/components/chat/messages/openmoji-text";
 import { SpoilerShield } from "@/components/chat/messages/spoiler-shield";
+import {
+  ViewOnceMessageCard,
+  ViewOnceViewerModal,
+  type ActiveViewOnceContent,
+} from "@/components/chat/messages/view-once-message";
 import { ChatComposer } from "@/components/chat/shared/chat-composer";
 import { Icon } from "@/components/chat/shared/chat-icons";
 import { KeywordEffectOverlay } from "@/components/chat/shared/keyword-effect-canvas";
@@ -58,6 +63,8 @@ import {
   markConversationLocalRead,
   markConversationRead,
   markMessagesDelivered,
+  markSpoilerRevealedClient,
+  openViewOnceMessageClient,
 } from "@/lib/chat/message-service";
 import { fetchConversationKeywordEffects, matchKeywordEffect } from "@/lib/chat/keyword-effects";
 import { getPresenceForUser, isPresenceVisibleStatus, type UserPresence } from "@/lib/chat/presence";
@@ -108,18 +115,28 @@ type SplitChatPaneProps = {
   onOpenAttachment: (attachment: ChatAttachment) => void;
   onMessageSent?: (conversationId: string, message: ChatMessage) => void;
   onIncomingUnread?: (conversationId: string) => void;
-  isPrivacyBlurActive?: boolean;
-  onActivatePrivacyBlur?: () => void;
   onOpenPeerProfile?: (peer: UserProfile) => void;
   keywordEffectsConfig?: ConversationKeywordEffectsConfig | null;
   scheduledMessages?: ScheduledMessageRecord[];
   onScheduleMessage?: (
     conversationId: string,
-    params: { body: string; scheduledForIso: string; isSpoiler: boolean; isSilent: boolean },
+    params: {
+      body: string;
+      scheduledForIso: string;
+      isSpoiler: boolean;
+      isSilent: boolean;
+      isViewOnce?: boolean;
+    },
   ) => Promise<{ error: string | null }>;
   onUpdateSchedule?: (
     id: string,
-    updates: { body: string; scheduledForIso: string },
+    updates: {
+      body: string;
+      scheduledForIso: string;
+      isSpoiler?: boolean;
+      isSilent?: boolean;
+      isViewOnce?: boolean;
+    },
   ) => Promise<{ error: string | null }>;
   onCancelSchedule?: (id: string) => Promise<void>;
   onSendScheduleNow?: (item: ScheduledMessageRecord) => Promise<void>;
@@ -169,8 +186,6 @@ export function SplitChatPane({
   onOpenAttachment,
   onMessageSent,
   onIncomingUnread,
-  isPrivacyBlurActive = false,
-  onActivatePrivacyBlur,
   onOpenPeerProfile,
   keywordEffectsConfig = null,
   scheduledMessages = [],
@@ -190,6 +205,8 @@ export function SplitChatPane({
   const [isSwitcherOpen, setIsSwitcherOpen] = useState(false);
   const [isBusyAction, setIsBusyAction] = useState(false);
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
+  const [activeViewOnce, setActiveViewOnce] = useState<ActiveViewOnceContent | null>(null);
+  const [openingViewOnceId, setOpeningViewOnceId] = useState<string | null>(null);
   const [localKeywordConfig, setLocalKeywordConfig] = useState<ConversationKeywordEffectsConfig | null>(
     keywordEffectsConfig,
   );
@@ -203,6 +220,12 @@ export function SplitChatPane({
   useEffect(() => {
     keywordConfigRef.current = resolvedKeywordConfig;
   }, [resolvedKeywordConfig]);
+
+  const [prevSplitViewOnceConvId, setPrevSplitViewOnceConvId] = useState(conversation.id);
+  if (prevSplitViewOnceConvId !== conversation.id) {
+    setPrevSplitViewOnceConvId(conversation.id);
+    if (activeViewOnce) setActiveViewOnce(null);
+  }
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const shouldStickBottomRef = useRef(true);
@@ -366,20 +389,23 @@ export function SplitChatPane({
           if (conversation.clearedAt && Date.parse(row.created_at) <= Date.parse(conversation.clearedAt)) {
             return;
           }
+          const isViewOnce = Boolean(row.is_view_once);
           const incoming: ChatMessage = {
             id: row.id,
             conversation_id: conversation.id,
             sender_id: typeof row.sender_id === "string" ? row.sender_id : null,
             client_message_id: typeof row.client_message_id === "string" ? row.client_message_id : null,
-            body: row.body,
+            body: isViewOnce ? "" : row.body,
             created_at: row.created_at,
             reply_to_message_id: typeof row.reply_to_message_id === "string" ? row.reply_to_message_id : null,
             forwarded_from_message_id: typeof row.forwarded_from_message_id === "string" ? row.forwarded_from_message_id : null,
             recalled_at: typeof row.recalled_at === "string" ? row.recalled_at : null,
             is_spoiler: Boolean(row.is_spoiler),
             is_silent: Boolean(row.is_silent),
+            is_view_once: isViewOnce,
+            ...(isViewOnce ? { view_once_media_kind: "text" as const } : {}),
           };
-          if (!incoming.recalled_at && incoming.body.trim()) {
+          if (!incoming.recalled_at && !isViewOnce && !incoming.is_spoiler && incoming.body.trim()) {
             const dedupKey = incoming.client_message_id ?? incoming.id;
             if (!triggeredKeywordIdsRef.current.has(dedupKey)) {
               triggeredKeywordIdsRef.current.add(dedupKey);
@@ -464,9 +490,47 @@ export function SplitChatPane({
             const list = attMap.get(targetId);
             if (!list?.length) return;
             setMessages((current) =>
-              current.map((item) => (item.id === targetId ? { ...item, attachments: list } : item)),
+              current.map((item) => {
+                if (item.id !== targetId) return item;
+                if (item.is_view_once) {
+                  const nextKind: ChatMessage["view_once_media_kind"] =
+                    list.some((att) => att.file_kind === "video" || att.mime_type.startsWith("video/"))
+                      ? "video"
+                      : list.some((att) => att.file_kind === "image" || att.mime_type.startsWith("image/"))
+                        ? "image"
+                        : list.some((att) => att.mime_type.startsWith("audio/"))
+                          ? "audio"
+                          : "file";
+                  return { ...item, body: "", attachments: [], view_once_media_kind: nextKind };
+                }
+                return { ...item, attachments: list };
+              }),
             );
           });
+        },
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "message_view_once_receipts",
+          filter: `conversation_id=eq.${conversation.id}`,
+        },
+        (payload) => {
+          if (!active) return;
+          const row = payload.new as Record<string, unknown>;
+          const msgId = typeof row.message_id === "string" ? row.message_id : null;
+          const readerId = typeof row.user_id === "string" ? row.user_id : null;
+          if (!msgId || !readerId) return;
+          setMessages((current) =>
+            current.map((item) => {
+              if (item.id !== msgId || !item.is_view_once) return item;
+              const shouldConsume =
+                item.sender_id === currentUserId ? readerId !== currentUserId : readerId === currentUserId;
+              return shouldConsume ? { ...item, view_once_consumed: true, body: "", attachments: [] } : item;
+            }),
+          );
         },
       )
       .on(
@@ -503,14 +567,21 @@ export function SplitChatPane({
 
   async function sendTextMessage(
     event?: FormEvent,
-    options?: { isSpoiler?: boolean; isSilent?: boolean },
+    options?: {
+      isSpoiler?: boolean;
+      isSilent?: boolean;
+      isViewOnce?: boolean;
+      overrideBody?: string;
+    },
   ) {
     event?.preventDefault();
-    const body = draft.trim();
+    const body = (options?.overrideBody !== undefined ? options.overrideBody : draft).trim();
     if (!body || !client || isSending || isLimitReached || blockStatus !== "none" || conversation.dissolved_at) {
       return;
     }
 
+    const isViewOnce = Boolean(options?.isViewOnce);
+    const isSpoiler = !isViewOnce && Boolean(options?.isSpoiler);
     const clientMessageId = crypto.randomUUID();
     const nowIso = new Date().toISOString();
     const optimistic: ChatMessage = {
@@ -518,13 +589,15 @@ export function SplitChatPane({
       conversation_id: conversation.id,
       sender_id: currentUserId,
       client_message_id: clientMessageId,
-      body,
+      body: isViewOnce ? "" : body,
       created_at: nowIso,
-      is_spoiler: Boolean(options?.isSpoiler),
+      is_spoiler: isSpoiler,
       is_silent: Boolean(options?.isSilent),
+      is_view_once: isViewOnce,
+      ...(isViewOnce ? { view_once_media_kind: "text" as const } : {}),
       local_send_state: "sending",
     };
-    if (!triggeredKeywordIdsRef.current.has(clientMessageId)) {
+    if (!isViewOnce && !isSpoiler && !triggeredKeywordIdsRef.current.has(clientMessageId)) {
       triggeredKeywordIdsRef.current.add(clientMessageId);
       const matched = matchKeywordEffect(body, keywordConfigRef.current);
       if (matched) {
@@ -544,19 +617,20 @@ export function SplitChatPane({
         sender_id: currentUserId,
         client_message_id: clientMessageId,
         body,
-        ...(options?.isSpoiler ? { is_spoiler: true } : {}),
+        ...(isSpoiler ? { is_spoiler: true } : {}),
         ...(options?.isSilent ? { is_silent: true } : {}),
+        ...(isViewOnce ? { is_view_once: true } : {}),
       };
       let { data, error } = await client
         .from("messages")
         .insert(insertPayload)
-        .select("id, conversation_id, sender_id, client_message_id, body, created_at, reply_to_message_id, forwarded_from_message_id, recalled_at, is_spoiler, is_silent")
+        .select("id, conversation_id, sender_id, client_message_id, body, created_at, reply_to_message_id, forwarded_from_message_id, recalled_at, is_spoiler, is_silent, is_view_once")
         .single();
 
       if (
         error &&
         (error.code === "42703" || error.code === "PGRST204") &&
-        /is_spoiler|is_silent/.test(error.message ?? "")
+        /is_spoiler|is_silent|is_view_once/.test(error.message ?? "")
       ) {
         const retry = await client
           .from("messages")
@@ -573,7 +647,10 @@ export function SplitChatPane({
       }
 
       if (error || !data) throw error ?? new Error("Không gửi được tin nhắn.");
-      const confirmed = data as unknown as ChatMessage;
+      const rawConfirmed = data as unknown as ChatMessage;
+      const confirmed: ChatMessage = rawConfirmed.is_view_once
+        ? { ...rawConfirmed, body: "", attachments: [], view_once_media_kind: "text" }
+        : rawConfirmed;
       setMessages((current) =>
         mergeConversationMessages(
           current.filter((item) => item.client_message_id !== clientMessageId),
@@ -609,7 +686,7 @@ export function SplitChatPane({
     inputFiles: FileList | File[],
     isFolder = false,
     durationSeconds?: number,
-    options?: { isSpoiler?: boolean; isSilent?: boolean },
+    options?: { isSpoiler?: boolean; isSilent?: boolean; isViewOnce?: boolean },
   ): Promise<string | null> {
     const rawFiles = Array.from(inputFiles ?? []);
     if (!rawFiles.length || !client || isSending || isLimitReached || blockStatus !== "none" || conversation.dissolved_at) {
@@ -692,6 +769,8 @@ export function SplitChatPane({
         });
       }
 
+      const isViewOnce = Boolean(options?.isViewOnce);
+      const isSpoiler = !isViewOnce && Boolean(options?.isSpoiler);
       let rpcResult =
         typeof durationSeconds === "number"
           ? await client.rpc("create_voice_message_with_duration", {
@@ -701,8 +780,9 @@ export function SplitChatPane({
               p_attachments: attachmentsPayload,
               p_reply_to_message_id: null,
               p_audio_duration_seconds: durationSeconds,
-              p_is_spoiler: Boolean(options?.isSpoiler),
+              p_is_spoiler: isSpoiler,
               p_is_silent: Boolean(options?.isSilent),
+              ...(isViewOnce ? { p_is_view_once: true } : {}),
             })
           : await client.rpc("create_message_with_attachments", {
               p_conversation_id: conversation.id,
@@ -710,8 +790,9 @@ export function SplitChatPane({
               p_body: "",
               p_attachments: attachmentsPayload,
               p_reply_to_message_id: null,
-              p_is_spoiler: Boolean(options?.isSpoiler),
+              p_is_spoiler: isSpoiler,
               p_is_silent: Boolean(options?.isSilent),
+              ...(isViewOnce ? { p_is_view_once: true } : {}),
             });
       if (
         rpcResult.error &&
@@ -738,11 +819,26 @@ export function SplitChatPane({
       if (rpcResult.error) throw rpcResult.error;
       const result = rpcResult.data as { message?: ChatMessage; attachments?: ChatAttachment[] } | null;
       if (result?.message) {
+        const resultAtts = result.attachments ?? [];
+        const confirmedIsViewOnce = Boolean(result.message.is_view_once ?? isViewOnce);
+        const viewOnceMediaKind: ChatMessage["view_once_media_kind"] =
+          resultAtts.some((att) => att.file_kind === "video" || att.mime_type.startsWith("video/"))
+            ? "video"
+            : resultAtts.some((att) => att.file_kind === "image" || att.mime_type.startsWith("image/"))
+              ? "image"
+              : resultAtts.some((att) => att.mime_type.startsWith("audio/"))
+                ? "audio"
+                : resultAtts.length > 0
+                  ? "file"
+                  : "text";
         const confirmed: ChatMessage = {
           ...result.message,
-          is_spoiler: Boolean(result.message.is_spoiler ?? options?.isSpoiler),
+          is_spoiler: confirmedIsViewOnce ? false : Boolean(result.message.is_spoiler ?? isSpoiler),
           is_silent: Boolean(result.message.is_silent ?? options?.isSilent),
-          attachments: result.attachments ?? [],
+          is_view_once: confirmedIsViewOnce,
+          ...(confirmedIsViewOnce
+            ? { body: "", attachments: [], view_once_media_kind: viewOnceMediaKind }
+            : { attachments: resultAtts }),
         };
         setMessages((current) => mergeConversationMessages(current, [confirmed], conversation.id));
         onMessageSent?.(conversation.id, confirmed);
@@ -1031,7 +1127,7 @@ export function SplitChatPane({
             <div
               className={`chat-scrollbar flex h-full flex-col gap-[3px] overflow-y-auto px-3 py-3 transition-[filter] duration-150 ${
                 wallpaperUrl ? "bg-transparent" : "chat-canvas-surface"
-              } ${isPrivacyBlurActive ? "pointer-events-none select-none blur-md" : ""}`}
+              }`}
               data-chat-canvas="true"
               data-conversation-id={conversation.id}
               onScroll={(event) => {
@@ -1140,6 +1236,56 @@ export function SplitChatPane({
                         ) : null}
 
                         <div className={`flex min-w-0 max-w-[85%] flex-col gap-1 ${isOwn ? "items-end" : "items-start"}`}>
+                          {!isRecalled && message.is_view_once ? (
+                            <div
+                              className={`flex min-w-0 max-w-full items-end gap-1 overflow-hidden rounded-[18px] px-3 py-2 text-[13px] leading-[1.4] ${
+                                isOwn
+                                  ? `bg-[var(--message-outgoing)] text-[var(--bubble-sent-text)] ${isFirstInGroup ? "rounded-tr-[5px]" : ""} ${isLastInGroup ? "" : "rounded-br-[5px]"}`
+                                  : `border border-[var(--border-subtle)] bg-[var(--message-incoming)] text-[var(--foreground)] shadow-[0_1px_2px_rgb(var(--pattern-color)/0.04)] ${isFirstInGroup ? "rounded-tl-[5px]" : ""} ${isLastInGroup ? "" : "rounded-bl-[5px]"}`
+                              }`}
+                              title={formatMessageTime(message.created_at, language)}
+                            >
+                              <ViewOnceMessageCard
+                                deliveryStatus={
+                                  isOwn && !message.local_send_state && isLastInGroup ? (
+                                    <MessageDeliveryIcon delivered={!message.local_send_state} />
+                                  ) : null
+                                }
+                                isOpening={openingViewOnceId === message.id}
+                                isOwnMessage={isOwn}
+                                message={message}
+                                onOpen={() => {
+                                  if (!client || isOwn || message.view_once_consumed || openingViewOnceId === message.id) return;
+                                  setOpeningViewOnceId(message.id);
+                                  void openViewOnceMessageClient(client, message.id)
+                                    .then((res) => {
+                                      setMessages((current) =>
+                                        current.map((item) =>
+                                          item.id === message.id
+                                            ? { ...item, view_once_consumed: true, body: "", attachments: [] }
+                                            : item,
+                                        ),
+                                      );
+                                      setActiveViewOnce({
+                                        messageId: message.id,
+                                        conversationId: message.conversation_id,
+                                        senderName: senderProfile.display_name,
+                                        createdAt: message.created_at,
+                                        body: res.body,
+                                        attachments: res.attachments,
+                                        error:
+                                          res.error ??
+                                          (res.alreadyConsumed
+                                            ? translateCurrentUiText("Tin nhắn đọc 1 lần đã hết hạn")
+                                            : null),
+                                      });
+                                    })
+                                    .finally(() => setOpeningViewOnceId(null));
+                                }}
+                              />
+                            </div>
+                          ) : (
+                          <>
                           {!isRecalled && folders.length > 0
                             ? folders.map(([folderName, folderFiles]) => (
                                 <FolderAttachmentView
@@ -1150,7 +1296,19 @@ export function SplitChatPane({
                               ))
                             : null}
                           {!isRecalled && imageAttachments.length > 1 ? (
-                            <SpoilerShield isSpoiler={message.is_spoiler} variant="media">
+                            <SpoilerShield
+                              initialRevealed={Boolean(message.spoiler_revealed)}
+                              isSpoiler={message.is_spoiler}
+                              onReveal={() => {
+                                setMessages((current) =>
+                                  current.map((item) =>
+                                    item.id === message.id ? { ...item, spoiler_revealed: true } : item,
+                                  ),
+                                );
+                                if (client) void markSpoilerRevealedClient(client, message.id);
+                              }}
+                              variant="media"
+                            >
                               <ImageGrid
                                 attachments={imageAttachments}
                                 isPending={Boolean(message.local_send_state)}
@@ -1160,7 +1318,20 @@ export function SplitChatPane({
                           ) : (
                             !isRecalled &&
                             imageAttachments.map((att) => (
-                              <SpoilerShield isSpoiler={message.is_spoiler} key={att.id} variant="media">
+                              <SpoilerShield
+                                initialRevealed={Boolean(message.spoiler_revealed)}
+                                isSpoiler={message.is_spoiler}
+                                key={att.id}
+                                onReveal={() => {
+                                  setMessages((current) =>
+                                    current.map((item) =>
+                                      item.id === message.id ? { ...item, spoiler_revealed: true } : item,
+                                    ),
+                                  );
+                                  if (client) void markSpoilerRevealedClient(client, message.id);
+                                }}
+                                variant="media"
+                              >
                                 <ChatAttachmentView
                                   attachment={att}
                                   hideImageFileName
@@ -1173,7 +1344,20 @@ export function SplitChatPane({
                           )}
                           {!isRecalled &&
                             videoAttachments.map((att) => (
-                              <SpoilerShield isSpoiler={message.is_spoiler} key={att.id} variant="media">
+                              <SpoilerShield
+                                initialRevealed={Boolean(message.spoiler_revealed)}
+                                isSpoiler={message.is_spoiler}
+                                key={att.id}
+                                onReveal={() => {
+                                  setMessages((current) =>
+                                    current.map((item) =>
+                                      item.id === message.id ? { ...item, spoiler_revealed: true } : item,
+                                    ),
+                                  );
+                                  if (client) void markSpoilerRevealedClient(client, message.id);
+                                }}
+                                variant="media"
+                              >
                                 <ChatAttachmentView
                                   attachment={att}
                                   compact
@@ -1211,7 +1395,19 @@ export function SplitChatPane({
                                   <LocalizedText text={"Tin nhắn đã được thu hồi"} />
                                 </span>
                               ) : (
-                                <SpoilerShield isSpoiler={message.is_spoiler} variant="bubble">
+                                <SpoilerShield
+                                  initialRevealed={Boolean(message.spoiler_revealed)}
+                                  isSpoiler={message.is_spoiler}
+                                  onReveal={() => {
+                                    setMessages((current) =>
+                                      current.map((item) =>
+                                        item.id === message.id ? { ...item, spoiler_revealed: true } : item,
+                                      ),
+                                    );
+                                    if (client) void markSpoilerRevealedClient(client, message.id);
+                                  }}
+                                  variant="bubble"
+                                >
                                   <span className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">
                                     <OpenMojiText text={message.body} />
                                   </span>
@@ -1236,6 +1432,8 @@ export function SplitChatPane({
                               <LocalizedText text="Im lặng" />
                             </span>
                           ) : null}
+                          </>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -1327,7 +1525,6 @@ export function SplitChatPane({
               onDiscardCurrentRecording={voiceRecorder.discardCurrentRecording}
               onDiscardVoicePreview={voiceRecorder.discardVoicePreview}
               onDraftChange={setDraft}
-              onActivatePrivacyBlur={onActivatePrivacyBlur}
               clearFlagsOnSelectFiles
               onScheduleMessage={
                 onScheduleMessage
@@ -1415,6 +1612,10 @@ export function SplitChatPane({
           )}
         </>
       )}
+      <ViewOnceViewerModal
+        content={activeViewOnce}
+        onClose={() => setActiveViewOnce(null)}
+      />
     </section>
   );
 }

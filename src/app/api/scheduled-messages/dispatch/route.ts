@@ -59,10 +59,10 @@ export async function POST(request: Request) {
       .filter((row) => !row.is_silent)
       .map((row) => row.id as string);
     if (nonSilentIds.length > 0) {
-      const [{ data: sentRows }, { data: profile }] = await Promise.all([
+      const [initialSentRes, { data: profile }] = await Promise.all([
         supabase
           .from("scheduled_messages")
-          .select("id, conversation_id, body, is_spoiler")
+          .select("id, conversation_id, body, is_spoiler, is_view_once")
           .in("id", nonSilentIds)
           .eq("status", "sent"),
         supabase
@@ -71,6 +71,24 @@ export async function POST(request: Request) {
           .eq("id", user.id)
           .maybeSingle(),
       ]);
+      let sentRows = initialSentRes.data as Array<{
+        id: string;
+        conversation_id: string;
+        body: string;
+        is_spoiler: boolean;
+        is_view_once?: boolean;
+      }> | null;
+      if (
+        initialSentRes.error &&
+        (initialSentRes.error.code === "42703" || initialSentRes.error.code === "PGRST204")
+      ) {
+        const legacyRes = await supabase
+          .from("scheduled_messages")
+          .select("id, conversation_id, body, is_spoiler")
+          .in("id", nonSilentIds)
+          .eq("status", "sent");
+        sentRows = legacyRes.data as typeof sentRows;
+      }
       const senderName =
         (typeof profile?.display_name === "string" && profile.display_name.trim()) ||
         (typeof profile?.username === "string" && profile.username.trim()) ||
@@ -88,9 +106,11 @@ export async function POST(request: Request) {
               conversationId: row.conversation_id as string,
               senderName,
               senderAvatar,
-              body: row.is_spoiler
-                ? "Tin nhắn che mờ"
-                : String(row.body ?? "").trim().slice(0, 140) || "Tin nhắn mới",
+              body: row.is_view_once
+                ? "Tin nhắn đọc 1 lần"
+                : row.is_spoiler
+                  ? "Tin nhắn che mờ"
+                  : String(row.body ?? "").trim().slice(0, 140) || "Tin nhắn mới",
             },
             urgency: "normal",
             ttl: 86400,

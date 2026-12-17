@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Icon } from "@/components/chat/shared/chat-icons";
 import { LocalizedText } from "@/components/common/localized-text";
 import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
 
@@ -134,66 +133,64 @@ function SpoilerParticlesCanvas({ forceWhite = false }: { forceWhite?: boolean }
 
 export function SpoilerShield({
   isSpoiler,
+  initialRevealed = false,
+  onReveal,
   variant = "bubble",
   children,
 }: {
   isSpoiler?: boolean;
+  initialRevealed?: boolean;
+  onReveal?: () => void;
   variant?: "bubble" | "media";
   children: ReactNode;
 }) {
-  const [revealed, setRevealed] = useState(false);
+  const [localRevealed, setLocalRevealed] = useState(false);
 
   if (!isSpoiler) {
     return <>{children}</>;
   }
 
+  const isRevealed = Boolean(initialRevealed || localRevealed);
+
+  const handleReveal = (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    if (!isRevealed) {
+      setLocalRevealed(true);
+      onReveal?.();
+    }
+  };
+
   if (variant === "bubble") {
     return (
-      <div className="group/spoiler relative max-w-full">
+      <div className="relative max-w-full">
         <div
           className={`transition-opacity duration-200 motion-reduce:transition-none ${
-            revealed ? "opacity-100" : "pointer-events-none select-none opacity-0"
+            isRevealed ? "opacity-100" : "pointer-events-none select-none opacity-0"
           }`}
         >
           {children}
         </div>
 
-        {!revealed ? (
+        {!isRevealed ? (
           <button
             aria-label={translateCurrentUiText("Hiện nội dung che mờ (Spoiler)")}
             className="absolute -inset-x-1 -inset-y-0.5 z-10 cursor-pointer overflow-hidden rounded-lg bg-current/[0.06] transition-colors hover:bg-current/[0.11] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-            onClick={(event) => {
-              event.stopPropagation();
-              setRevealed(true);
-            }}
+            onClick={handleReveal}
             title={translateCurrentUiText("Nhấn để xem")}
             type="button"
           >
             <SpoilerParticlesCanvas />
           </button>
-        ) : (
-          <button
-            aria-label={translateCurrentUiText("Che mờ lại (Spoiler)")}
-            className="absolute -right-2 -top-1.5 z-10 grid size-5 place-items-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-panel)]/95 text-[var(--text-secondary)] opacity-0 shadow-sm transition-opacity hover:text-[var(--foreground)] group-hover/spoiler:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-            onClick={(event) => {
-              event.stopPropagation();
-              setRevealed(false);
-            }}
-            title={translateCurrentUiText("Ẩn lại")}
-            type="button"
-          >
-            <Icon className="size-3" name="eye-off" />
-          </button>
-        )}
+        ) : null}
       </div>
     );
   }
 
   return (
-    <div className="group/spoiler relative max-w-full overflow-hidden rounded-[inherit]">
+    <div className="relative max-w-full overflow-hidden rounded-[inherit]">
       <div
         className={`transition-[filter,transform] duration-300 motion-reduce:transition-none ${
-          revealed
+          isRevealed
             ? "scale-100 blur-none"
             : "pointer-events-none scale-110 select-none blur-2xl"
         }`}
@@ -201,39 +198,25 @@ export function SpoilerShield({
         {children}
       </div>
 
-      {!revealed ? (
+      {!isRevealed ? (
         <button
           aria-label={translateCurrentUiText("Hiện nội dung che mờ (Spoiler)")}
           className="absolute inset-0 z-10 flex cursor-pointer items-center justify-center bg-black/25 [container-type:inline-size] transition-colors hover:bg-black/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-          onClick={(event) => {
-            event.stopPropagation();
-            setRevealed(true);
-          }}
+          onClick={handleReveal}
           title={translateCurrentUiText("Nhấn để xem")}
           type="button"
         >
           <SpoilerParticlesCanvas forceWhite />
-          <span className="relative z-10 inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-white/20 bg-black/45 p-2 text-[11px] font-medium text-white backdrop-blur-md @[118px]:px-2.5 @[118px]:py-1">
-            <Icon className="size-3.5 shrink-0" name="eye-off" />
-            <span className="hidden @[118px]:inline">
+          <span className="relative z-10 inline-flex items-center justify-center whitespace-nowrap rounded-full border border-white/20 bg-black/45 px-2.5 py-1 text-[11px] font-medium text-white backdrop-blur-md">
+            <span className="hidden @[104px]:inline">
               <LocalizedText text="Nhấn để xem" />
+            </span>
+            <span className="@[104px]:hidden">
+              <LocalizedText text="Xem" />
             </span>
           </span>
         </button>
-      ) : (
-        <button
-          aria-label={translateCurrentUiText("Che mờ lại (Spoiler)")}
-          className="absolute right-2 top-2 z-10 grid size-7 place-items-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur-sm transition-opacity hover:bg-black/75 group-hover/spoiler:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-          onClick={(event) => {
-            event.stopPropagation();
-            setRevealed(false);
-          }}
-          title={translateCurrentUiText("Ẩn lại")}
-          type="button"
-        >
-          <Icon className="size-3.5" name="eye-off" />
-        </button>
-      )}
+      ) : null}
     </div>
   );
 }
