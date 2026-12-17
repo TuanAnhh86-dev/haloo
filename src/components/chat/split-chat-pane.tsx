@@ -20,8 +20,11 @@ import {
 } from "@/components/chat/messages/attachment-view";
 import { MessageDeliveryIcon } from "@/components/chat/messages/message-status";
 import { OpenMojiText } from "@/components/chat/messages/openmoji-text";
+import { SpoilerShield } from "@/components/chat/messages/spoiler-shield";
 import { ChatComposer } from "@/components/chat/shared/chat-composer";
 import { Icon } from "@/components/chat/shared/chat-icons";
+import { KeywordEffectOverlay } from "@/components/chat/shared/keyword-effect-canvas";
+import { ScheduledMessagesBar } from "@/components/chat/shared/scheduled-messages-bar";
 import { ConversationAvatar } from "@/components/chat/shared/conversation-avatar";
 import { PresenceLabel } from "@/components/chat/shared/presence-label";
 import { ProfileAvatar } from "@/components/chat/shared/user-avatar";
@@ -56,6 +59,7 @@ import {
   markConversationRead,
   markMessagesDelivered,
 } from "@/lib/chat/message-service";
+import { fetchConversationKeywordEffects, matchKeywordEffect } from "@/lib/chat/keyword-effects";
 import { getPresenceForUser, isPresenceVisibleStatus, type UserPresence } from "@/lib/chat/presence";
 import { uploadChatAttachmentWithProgress } from "@/lib/chat/resumable-upload";
 import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
@@ -64,7 +68,10 @@ import type {
   ChatAttachment,
   ChatMessage,
   Conversation,
+  ConversationKeywordEffectsConfig,
   FriendshipRecord,
+  KeywordEffectType,
+  ScheduledMessageRecord,
   UserProfile,
 } from "@/types/chat";
 
@@ -101,6 +108,21 @@ type SplitChatPaneProps = {
   onOpenAttachment: (attachment: ChatAttachment) => void;
   onMessageSent?: (conversationId: string, message: ChatMessage) => void;
   onIncomingUnread?: (conversationId: string) => void;
+  isPrivacyBlurActive?: boolean;
+  onActivatePrivacyBlur?: () => void;
+  onOpenPeerProfile?: (peer: UserProfile) => void;
+  keywordEffectsConfig?: ConversationKeywordEffectsConfig | null;
+  scheduledMessages?: ScheduledMessageRecord[];
+  onScheduleMessage?: (
+    conversationId: string,
+    params: { body: string; scheduledForIso: string; isSpoiler: boolean; isSilent: boolean },
+  ) => Promise<{ error: string | null }>;
+  onUpdateSchedule?: (
+    id: string,
+    updates: { body: string; scheduledForIso: string },
+  ) => Promise<{ error: string | null }>;
+  onCancelSchedule?: (id: string) => Promise<void>;
+  onSendScheduleNow?: (item: ScheduledMessageRecord) => Promise<void>;
 };
 
 function describePaneSendError(error: unknown): string {
@@ -147,6 +169,15 @@ export function SplitChatPane({
   onOpenAttachment,
   onMessageSent,
   onIncomingUnread,
+  isPrivacyBlurActive = false,
+  onActivatePrivacyBlur,
+  onOpenPeerProfile,
+  keywordEffectsConfig = null,
+  scheduledMessages = [],
+  onScheduleMessage,
+  onUpdateSchedule,
+  onCancelSchedule,
+  onSendScheduleNow,
 }: SplitChatPaneProps) {
   useAppSettings();
   const client = useMemo(() => createClient(), []);
@@ -159,6 +190,19 @@ export function SplitChatPane({
   const [isSwitcherOpen, setIsSwitcherOpen] = useState(false);
   const [isBusyAction, setIsBusyAction] = useState(false);
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
+  const [localKeywordConfig, setLocalKeywordConfig] = useState<ConversationKeywordEffectsConfig | null>(
+    keywordEffectsConfig,
+  );
+  const [activeKeywordEffect, setActiveKeywordEffect] = useState<{
+    effect: KeywordEffectType;
+    key: number;
+  } | null>(null);
+  const triggeredKeywordIdsRef = useRef(new Set<string>());
+  const resolvedKeywordConfig = keywordEffectsConfig ?? localKeywordConfig;
+  const keywordConfigRef = useRef(resolvedKeywordConfig);
+  useEffect(() => {
+    keywordConfigRef.current = resolvedKeywordConfig;
+  }, [resolvedKeywordConfig]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const shouldStickBottomRef = useRef(true);
@@ -292,6 +336,9 @@ export function SplitChatPane({
       if (last && !isMinimizedRef.current) {
         syncReadState(last.created_at);
       }
+      void fetchConversationKeywordEffects(client, conversation.id).then((cfg) => {
+        if (active && cfg) setLocalKeywordConfig(cfg);
+      });
       window.requestAnimationFrame(() => scrollElementToLatest(scrollRef.current));
     })();
 
@@ -329,7 +376,19 @@ export function SplitChatPane({
             reply_to_message_id: typeof row.reply_to_message_id === "string" ? row.reply_to_message_id : null,
             forwarded_from_message_id: typeof row.forwarded_from_message_id === "string" ? row.forwarded_from_message_id : null,
             recalled_at: typeof row.recalled_at === "string" ? row.recalled_at : null,
+            is_spoiler: Boolean(row.is_spoiler),
+            is_silent: Boolean(row.is_silent),
           };
+          if (!incoming.recalled_at && incoming.body.trim()) {
+            const dedupKey = incoming.client_message_id ?? incoming.id;
+            if (!triggeredKeywordIdsRef.current.has(dedupKey)) {
+              triggeredKeywordIdsRef.current.add(dedupKey);
+              const matchedEffect = matchKeywordEffect(incoming.body, keywordConfigRef.current);
+              if (matchedEffect) {
+                setActiveKeywordEffect({ effect: matchedEffect, key: Date.now() + Math.random() });
+              }
+            }
+          }
           setMessages((current) => mergeConversationMessages(current, [incoming], conversation.id));
           if (incoming.sender_id && incoming.sender_id !== currentUserId) {
             void markMessagesDelivered(client, [incoming], conversation.id, currentUserId);
@@ -410,6 +469,21 @@ export function SplitChatPane({
           });
         },
       )
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "conversation_keyword_effects",
+          filter: `conversation_id=eq.${conversation.id}`,
+        },
+        () => {
+          if (!active) return;
+          void fetchConversationKeywordEffects(client, conversation.id).then((cfg) => {
+            if (active && cfg) setLocalKeywordConfig(cfg);
+          });
+        },
+      )
       .subscribe();
 
     return () => {
@@ -427,7 +501,10 @@ export function SplitChatPane({
     window.requestAnimationFrame(() => scrollElementToLatest(scrollRef.current));
   }, [isMinimized, syncReadState]);
 
-  async function sendTextMessage(event?: FormEvent) {
+  async function sendTextMessage(
+    event?: FormEvent,
+    options?: { isSpoiler?: boolean; isSilent?: boolean },
+  ) {
     event?.preventDefault();
     const body = draft.trim();
     if (!body || !client || isSending || isLimitReached || blockStatus !== "none" || conversation.dissolved_at) {
@@ -443,8 +520,17 @@ export function SplitChatPane({
       client_message_id: clientMessageId,
       body,
       created_at: nowIso,
+      is_spoiler: Boolean(options?.isSpoiler),
+      is_silent: Boolean(options?.isSilent),
       local_send_state: "sending",
     };
+    if (!triggeredKeywordIdsRef.current.has(clientMessageId)) {
+      triggeredKeywordIdsRef.current.add(clientMessageId);
+      const matched = matchKeywordEffect(body, keywordConfigRef.current);
+      if (matched) {
+        setActiveKeywordEffect({ effect: matched, key: Date.now() + Math.random() });
+      }
+    }
     setDraft("");
     setSendError(null);
     setIsSending(true);
@@ -453,16 +539,38 @@ export function SplitChatPane({
     window.requestAnimationFrame(() => scrollElementToLatest(scrollRef.current));
 
     try {
-      const { data, error } = await client
+      const insertPayload: Record<string, unknown> = {
+        conversation_id: conversation.id,
+        sender_id: currentUserId,
+        client_message_id: clientMessageId,
+        body,
+        ...(options?.isSpoiler ? { is_spoiler: true } : {}),
+        ...(options?.isSilent ? { is_silent: true } : {}),
+      };
+      let { data, error } = await client
         .from("messages")
-        .insert({
-          conversation_id: conversation.id,
-          sender_id: currentUserId,
-          client_message_id: clientMessageId,
-          body,
-        })
-        .select("id, conversation_id, sender_id, client_message_id, body, created_at, reply_to_message_id, forwarded_from_message_id, recalled_at")
+        .insert(insertPayload)
+        .select("id, conversation_id, sender_id, client_message_id, body, created_at, reply_to_message_id, forwarded_from_message_id, recalled_at, is_spoiler, is_silent")
         .single();
+
+      if (
+        error &&
+        (error.code === "42703" || error.code === "PGRST204") &&
+        /is_spoiler|is_silent/.test(error.message ?? "")
+      ) {
+        const retry = await client
+          .from("messages")
+          .insert({
+            conversation_id: conversation.id,
+            sender_id: currentUserId,
+            client_message_id: clientMessageId,
+            body,
+          })
+          .select("id, conversation_id, sender_id, client_message_id, body, created_at, reply_to_message_id, forwarded_from_message_id, recalled_at")
+          .single();
+        data = retry.data as typeof data;
+        error = retry.error;
+      }
 
       if (error || !data) throw error ?? new Error("Không gửi được tin nhắn.");
       const confirmed = data as unknown as ChatMessage;
@@ -474,17 +582,20 @@ export function SplitChatPane({
         ),
       );
       onMessageSent?.(conversation.id, confirmed);
-      void fetch("/api/push/send", {
-        method: "POST",
-        credentials: "include",
-        keepalive: true,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          type: "message",
-          conversationId: conversation.id,
-          preview: getMessagePreview(confirmed),
-        }),
-      }).catch(() => {});
+      if (!confirmed.is_silent) {
+        void fetch("/api/push/send", {
+          method: "POST",
+          credentials: "include",
+          keepalive: true,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            type: "message",
+            conversationId: conversation.id,
+            preview: getMessagePreview(confirmed),
+            isSilent: false,
+          }),
+        }).catch(() => {});
+      }
     } catch (err) {
       setMessages((current) => current.filter((item) => item.client_message_id !== clientMessageId));
       setDraft(body);
@@ -498,6 +609,7 @@ export function SplitChatPane({
     inputFiles: FileList | File[],
     isFolder = false,
     durationSeconds?: number,
+    options?: { isSpoiler?: boolean; isSilent?: boolean },
   ): Promise<string | null> {
     const rawFiles = Array.from(inputFiles ?? []);
     if (!rawFiles.length || !client || isSending || isLimitReached || blockStatus !== "none" || conversation.dissolved_at) {
@@ -580,7 +692,7 @@ export function SplitChatPane({
         });
       }
 
-      const rpcResult =
+      let rpcResult =
         typeof durationSeconds === "number"
           ? await client.rpc("create_voice_message_with_duration", {
               p_conversation_id: conversation.id,
@@ -589,6 +701,8 @@ export function SplitChatPane({
               p_attachments: attachmentsPayload,
               p_reply_to_message_id: null,
               p_audio_duration_seconds: durationSeconds,
+              p_is_spoiler: Boolean(options?.isSpoiler),
+              p_is_silent: Boolean(options?.isSilent),
             })
           : await client.rpc("create_message_with_attachments", {
               p_conversation_id: conversation.id,
@@ -596,16 +710,56 @@ export function SplitChatPane({
               p_body: "",
               p_attachments: attachmentsPayload,
               p_reply_to_message_id: null,
+              p_is_spoiler: Boolean(options?.isSpoiler),
+              p_is_silent: Boolean(options?.isSilent),
             });
+      if (
+        rpcResult.error &&
+        (rpcResult.error.code === "42883" || rpcResult.error.code === "PGRST202")
+      ) {
+        rpcResult =
+          typeof durationSeconds === "number"
+            ? await client.rpc("create_voice_message_with_duration", {
+                p_conversation_id: conversation.id,
+                p_client_message_id: clientMessageId,
+                p_body: "",
+                p_attachments: attachmentsPayload,
+                p_reply_to_message_id: null,
+                p_audio_duration_seconds: durationSeconds,
+              })
+            : await client.rpc("create_message_with_attachments", {
+                p_conversation_id: conversation.id,
+                p_client_message_id: clientMessageId,
+                p_body: "",
+                p_attachments: attachmentsPayload,
+                p_reply_to_message_id: null,
+              });
+      }
       if (rpcResult.error) throw rpcResult.error;
       const result = rpcResult.data as { message?: ChatMessage; attachments?: ChatAttachment[] } | null;
       if (result?.message) {
         const confirmed: ChatMessage = {
           ...result.message,
+          is_spoiler: Boolean(result.message.is_spoiler ?? options?.isSpoiler),
+          is_silent: Boolean(result.message.is_silent ?? options?.isSilent),
           attachments: result.attachments ?? [],
         };
         setMessages((current) => mergeConversationMessages(current, [confirmed], conversation.id));
         onMessageSent?.(conversation.id, confirmed);
+        if (!confirmed.is_silent) {
+          void fetch("/api/push/send", {
+            method: "POST",
+            credentials: "include",
+            keepalive: true,
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              type: "message",
+              conversationId: conversation.id,
+              preview: getMessagePreview(confirmed),
+              isSilent: false,
+            }),
+          }).catch(() => {});
+        }
         window.requestAnimationFrame(() => scrollElementToLatest(scrollRef.current));
       }
       return null;
@@ -676,7 +830,15 @@ export function SplitChatPane({
               }}
               type="button"
             >
-              <span className="relative shrink-0">
+              <span
+                className="relative shrink-0"
+                onClick={(event) => {
+                  if (isDirect && onOpenPeerProfile) {
+                    event.stopPropagation();
+                    onOpenPeerProfile(conversation.participant);
+                  }
+                }}
+              >
                 <ConversationAvatar
                   className="size-7 text-[10px]"
                   isGroup={conversation.kind === "group"}
@@ -835,7 +997,22 @@ export function SplitChatPane({
 
       {isMinimized ? null : (
         <>
+          {onScheduleMessage && onUpdateSchedule && onCancelSchedule && onSendScheduleNow ? (
+            <ScheduledMessagesBar
+              items={scheduledMessages}
+              onCancelSchedule={onCancelSchedule}
+              onSendNow={onSendScheduleNow}
+              onUpdateSchedule={onUpdateSchedule}
+            />
+          ) : null}
           <div className="relative min-h-0 flex-1 isolate overflow-hidden bg-[var(--chat-canvas)]">
+            {activeKeywordEffect ? (
+              <KeywordEffectOverlay
+                effect={activeKeywordEffect.effect}
+                onComplete={() => setActiveKeywordEffect(null)}
+                triggerKey={activeKeywordEffect.key}
+              />
+            ) : null}
             {wallpaperUrl ? (
               <>
                 {/* eslint-disable-next-line @next/next/no-img-element -- Pre-signed Supabase Storage image URL */}
@@ -852,9 +1029,9 @@ export function SplitChatPane({
               </>
             ) : null}
             <div
-              className={`chat-scrollbar flex h-full flex-col gap-[3px] overflow-y-auto px-3 py-3 ${
+              className={`chat-scrollbar flex h-full flex-col gap-[3px] overflow-y-auto px-3 py-3 transition-[filter] duration-150 ${
                 wallpaperUrl ? "bg-transparent" : "chat-canvas-surface"
-              }`}
+              } ${isPrivacyBlurActive ? "pointer-events-none select-none blur-md" : ""}`}
               data-chat-canvas="true"
               data-conversation-id={conversation.id}
               onScroll={(event) => {
@@ -945,7 +1122,18 @@ export function SplitChatPane({
                       <div className={`flex min-w-0 items-end gap-1.5 ${isOwn ? "justify-end" : "justify-start"}`}>
                         {!isOwn ? (
                           showSenderAvatar ? (
-                            <ProfileAvatar className="size-6 shrink-0 text-[10px]" profile={senderProfile} />
+                            onOpenPeerProfile ? (
+                              <button
+                                aria-label={senderProfile.display_name}
+                                className="shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                                onClick={() => onOpenPeerProfile(senderProfile)}
+                                type="button"
+                              >
+                                <ProfileAvatar className="size-6 text-[10px]" profile={senderProfile} />
+                              </button>
+                            ) : (
+                              <ProfileAvatar className="size-6 shrink-0 text-[10px]" profile={senderProfile} />
+                            )
                           ) : (
                             <span className="w-6 shrink-0" />
                           )
@@ -962,32 +1150,38 @@ export function SplitChatPane({
                               ))
                             : null}
                           {!isRecalled && imageAttachments.length > 1 ? (
-                            <ImageGrid
-                              attachments={imageAttachments}
-                              isPending={Boolean(message.local_send_state)}
-                              onOpenImage={onOpenAttachment}
-                            />
+                            <SpoilerShield isSpoiler={message.is_spoiler} variant="media">
+                              <ImageGrid
+                                attachments={imageAttachments}
+                                isPending={Boolean(message.local_send_state)}
+                                onOpenImage={onOpenAttachment}
+                              />
+                            </SpoilerShield>
                           ) : (
                             !isRecalled &&
                             imageAttachments.map((att) => (
-                              <ChatAttachmentView
-                                attachment={att}
-                                hideImageFileName
-                                isPending={Boolean(message.local_send_state)}
-                                key={att.id}
-                                onOpenImage={onOpenAttachment}
-                              />
+                              <SpoilerShield isSpoiler={message.is_spoiler} key={att.id} variant="media">
+                                <ChatAttachmentView
+                                  attachment={att}
+                                  hideImageFileName
+                                  isPending={Boolean(message.local_send_state)}
+                                  onOpenImage={onOpenAttachment}
+                                  senderName={senderProfile.display_name}
+                                />
+                              </SpoilerShield>
                             ))
                           )}
                           {!isRecalled &&
                             videoAttachments.map((att) => (
-                              <ChatAttachmentView
-                                attachment={att}
-                                compact
-                                isPending={Boolean(message.local_send_state)}
-                                key={att.id}
-                                onOpenImage={onOpenAttachment}
-                              />
+                              <SpoilerShield isSpoiler={message.is_spoiler} key={att.id} variant="media">
+                                <ChatAttachmentView
+                                  attachment={att}
+                                  compact
+                                  isPending={Boolean(message.local_send_state)}
+                                  onOpenImage={onOpenAttachment}
+                                  senderName={senderProfile.display_name}
+                                />
+                              </SpoilerShield>
                             ))}
                           {!isRecalled &&
                             otherFiles.map((att) => (
@@ -997,6 +1191,7 @@ export function SplitChatPane({
                                 isPending={Boolean(message.local_send_state)}
                                 key={att.id}
                                 onOpenImage={onOpenAttachment}
+                                senderName={senderProfile.display_name}
                               />
                             ))}
 
@@ -1011,17 +1206,35 @@ export function SplitChatPane({
                               }`}
                               title={formatMessageTime(message.created_at, language)}
                             >
-                              <span className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">
-                                {isRecalled ? (
+                              {isRecalled ? (
+                                <span className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">
                                   <LocalizedText text={"Tin nhắn đã được thu hồi"} />
-                                ) : (
-                                  <OpenMojiText text={message.body} />
-                                )}
-                              </span>
+                                </span>
+                              ) : (
+                                <SpoilerShield isSpoiler={message.is_spoiler} variant="bubble">
+                                  <span className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">
+                                    <OpenMojiText text={message.body} />
+                                  </span>
+                                </SpoilerShield>
+                              )}
+                              {!isRecalled && message.is_silent ? (
+                                <Icon
+                                  className="mb-0.5 size-3 shrink-0 opacity-75"
+                                  name="bell-off"
+                                />
+                              ) : null}
                               {isOwn && !isRecalled && isLastInGroup ? (
                                 <MessageDeliveryIcon delivered={!message.local_send_state} />
                               ) : null}
                             </div>
+                          ) : !isRecalled && message.is_silent ? (
+                            <span
+                              className="inline-flex items-center gap-1 rounded-full bg-[var(--surface-panel)] px-2 py-0.5 text-[10px] text-[var(--text-secondary)]"
+                              title={translateCurrentUiText("Tin nhắn im lặng")}
+                            >
+                              <Icon className="size-3" name="bell-off" />
+                              <LocalizedText text="Im lặng" />
+                            </span>
                           ) : null}
                         </div>
                       </div>
@@ -1114,10 +1327,19 @@ export function SplitChatPane({
               onDiscardCurrentRecording={voiceRecorder.discardCurrentRecording}
               onDiscardVoicePreview={voiceRecorder.discardVoicePreview}
               onDraftChange={setDraft}
-              onSelectFiles={(files, isFolder) => void sendQuickFiles(files, Boolean(isFolder))}
+              onActivatePrivacyBlur={onActivatePrivacyBlur}
+              clearFlagsOnSelectFiles
+              onScheduleMessage={
+                onScheduleMessage
+                  ? (params) => onScheduleMessage(conversation.id, params)
+                  : undefined
+              }
+              onSelectFiles={(files, isFolder, options) =>
+                void sendQuickFiles(files, Boolean(isFolder), undefined, options)
+              }
               onSendCurrentRecording={voiceRecorder.sendCurrentRecording}
               onSendVoicePreview={() => void voiceRecorder.sendVoicePreview()}
-              onSubmit={(event) => void sendTextMessage(event)}
+              onSubmit={(event, options) => void sendTextMessage(event, options)}
               onToggleVoiceRecording={() => void voiceRecorder.toggleVoiceRecording()}
               onUpdateVoicePreview={voiceRecorder.updateVoicePreview}
               sendOnEnter={sendOnEnter}

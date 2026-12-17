@@ -87,6 +87,9 @@ export type IconName =
   | "columns-2"
   | "columns-3"
   | "minus"
+  | "clock"
+  | "sparkles"
+  | "picture-in-picture"
   | "logout";
 
 const icons: Record<IconName, ReactNode> = {
@@ -199,6 +202,9 @@ const icons: Record<IconName, ReactNode> = {
   "columns-2": <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M12 4v16" /></>,
   "columns-3": <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16M15 4v16" /></>,
   minus: <><path d="M5 12h14" /></>,
+  clock: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3.2 2" /></>,
+  sparkles: <><path d="m12 3 1.7 4.6L18.3 9.3l-4.6 1.7L12 15.6l-1.7-4.6L5.7 9.3l4.6-1.7L12 3Z" /><path d="m19 15 .9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15Z" /></>,
+  "picture-in-picture": <><rect x="3" y="4" width="18" height="15" rx="2.5" /><rect x="12" y="11" width="7" height="5" rx="1" fill="currentColor" stroke="none" /></>,
   link: <><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.8 1.7" /><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.8-1.7" /></>,
   logout: <><path d="M10 4H5v16h5M14 8l4 4-4 4M8 12h10" /></>,
 };

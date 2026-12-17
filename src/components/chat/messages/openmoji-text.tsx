@@ -175,11 +175,21 @@ export const OpenMojiComposerInput = forwardRef<
     sendOnEnter?: boolean;
     onDraftChange: (draft: string) => void;
     onEscape: () => void;
+    onBeforeKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => boolean;
     onPasteFiles?: (files: File[]) => void;
     onDropFiles?: (files: File[]) => void;
   }
 >(function OpenMojiComposerInput(
-  { draft, disabled, sendOnEnter = true, onDraftChange, onEscape, onPasteFiles, onDropFiles },
+  {
+    draft,
+    disabled,
+    sendOnEnter = true,
+    onDraftChange,
+    onEscape,
+    onBeforeKeyDown,
+    onPasteFiles,
+    onDropFiles,
+  },
   forwardedRef,
 ) {
   useAppSettings();
@@ -278,6 +288,7 @@ export const OpenMojiComposerInput = forwardRef<
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (onBeforeKeyDown?.(event)) return;
     if (event.key === "Escape") onEscape();
     if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
     event.preventDefault();

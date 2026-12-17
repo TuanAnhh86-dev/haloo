@@ -12,6 +12,7 @@ import {
   getStoredAuthAccounts,
   getVaultRefreshToken,
   rememberAuthSession,
+  syncStoredAccountProfile,
   type StoredAuthAccount,
 } from "@/lib/auth/account-vault";
 import { createClient } from "@/lib/supabase/client";
@@ -41,6 +42,12 @@ export function AccountMenu({
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (profile) {
+      syncStoredAccountProfile(profile);
+    }
+  }, [profile]);
 
   useEffect(() => {
     if (!isOpen && !isSwitchDialogOpen) return;

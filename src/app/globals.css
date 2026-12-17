@@ -1275,3 +1275,33 @@ select:-webkit-autofill:focus {
   caret-color: var(--foreground);
   transition: background-color 9999s ease-out 0s;
 }
+
+.haloo-spoiler-overlay {
+  background-image:
+    radial-gradient(rgba(255, 255, 255, 0.34) 1px, transparent 1px),
+    radial-gradient(rgba(255, 255, 255, 0.2) 1px, transparent 1px);
+  background-size: 12px 12px, 17px 17px;
+  background-position: 0 0, 6px 8px;
+  animation: haloo-spoiler-shimmer 2.8s linear infinite;
+}
+
+@keyframes haloo-spoiler-shimmer {
+  0% {
+    background-position: 0 0, 6px 8px;
+  }
+  100% {
+    background-position: 24px 12px, -11px 25px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .haloo-spoiler-overlay {
+    animation: none !important;
+  }
+}
+
+[data-privacy-blur="true"] .haloo-privacy-blur {
+  filter: blur(10px);
+  user-select: none;
+  pointer-events: none;
+}

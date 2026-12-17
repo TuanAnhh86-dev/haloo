@@ -169,6 +169,12 @@ export async function POST(request: Request) {
   }
 
   if (type === "message") {
+    if (data.isSilent === true) {
+      return NextResponse.json(
+        { sent: 0, skippedSilent: true },
+        { headers: { "Cache-Control": "private, no-store" } },
+      );
+    }
     const preview =
       typeof data.preview === "string" && data.preview.trim()
         ? data.preview.trim().slice(0, 140)

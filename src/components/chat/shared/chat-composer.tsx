@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import type { FormEvent, ReactNode, RefObject } from "react";
-import { Icon } from "@/components/chat/shared/chat-icons";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { FormEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode, RefObject } from "react";
+import { Icon, type IconName } from "@/components/chat/shared/chat-icons";
 import { LocalizedText } from "@/components/common/localized-text";
 import { OpenMojiComposerInput } from "@/components/chat/messages/openmoji-text";
 import { ReactionEmoji } from "@/components/chat/messages/reaction-emoji";
@@ -101,8 +101,23 @@ type ChatComposerProps = {
   sendOnEnter: boolean;
   hasSendableContent?: boolean;
   onDraftChange: (draft: string) => void;
-  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
-  onSelectFiles: (files: FileList | File[], isFolder?: boolean) => void;
+  onSubmit: (
+    event: FormEvent<HTMLFormElement>,
+    options?: { isSpoiler?: boolean; isSilent?: boolean },
+  ) => void;
+  onScheduleMessage?: (params: {
+    body: string;
+    scheduledForIso: string;
+    isSpoiler: boolean;
+    isSilent: boolean;
+  }) => Promise<{ error: string | null }>;
+  onActivatePrivacyBlur?: () => void;
+  onSelectFiles: (
+    files: FileList | File[],
+    isFolder?: boolean,
+    options?: { isSpoiler?: boolean; isSilent?: boolean },
+  ) => void;
+  clearFlagsOnSelectFiles?: boolean;
   composerInputRef?: RefObject<HTMLDivElement | null>;
   isRecordingVoice: boolean;
   isStartingVoiceRecording: boolean;
@@ -137,7 +152,10 @@ export function ChatComposer({
   hasSendableContent,
   onDraftChange,
   onSubmit,
+  onScheduleMessage,
+  onActivatePrivacyBlur,
   onSelectFiles,
+  clearFlagsOnSelectFiles = false,
   composerInputRef,
   isRecordingVoice,
   isStartingVoiceRecording,
@@ -161,10 +179,22 @@ export function ChatComposer({
   compactEmojiGrid = false,
 }: ChatComposerProps) {
   const [openPopover, setOpenPopover] = useState<{
-    kind: "attachment" | "emoji";
+    kind: "attachment" | "emoji" | "silent-send" | "schedule";
     conversationId: string;
   } | null>(null);
+  const [slashFlagsByConv, setSlashFlagsByConv] = useState<
+    Record<string, { spoiler: boolean; silent: boolean }>
+  >({});
+  const [slashSelectedIndex, setSlashSelectedIndex] = useState(0);
+  const [scheduleBody, setScheduleBody] = useState("");
+  const [scheduleDateTime, setScheduleDateTime] = useState("");
+  const [scheduleError, setScheduleError] = useState<string | null>(null);
+  const [isScheduling, setIsScheduling] = useState(false);
 
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const forcedSilentSendRef = useRef(false);
+  const sendLongPressTimerRef = useRef<number | null>(null);
+  const suppressNextSendClickRef = useRef(false);
   const localInputRef = useRef<HTMLDivElement | null>(null);
   const mediaFileInputRef = useRef<HTMLInputElement | null>(null);
   const documentFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -173,11 +203,18 @@ export function ChatComposer({
   const attachmentButtonRef = useRef<HTMLButtonElement | null>(null);
   const emojiPickerRef = useRef<HTMLDivElement | null>(null);
   const emojiPickerButtonRef = useRef<HTMLButtonElement | null>(null);
+  const silentMenuRef = useRef<HTMLDivElement | null>(null);
+  const sendButtonRef = useRef<HTMLButtonElement | null>(null);
+  const schedulePopoverRef = useRef<HTMLDivElement | null>(null);
 
   const activeInputRef = composerInputRef ?? localInputRef;
   const isDisabled = disabled || !conversationId;
   const canSend = hasSendableContent ?? draft.trim().length > 0;
   const combinedError = errorText || voiceError;
+  const activeFlags = conversationId ? (slashFlagsByConv[conversationId] ?? { spoiler: false, silent: false }) : { spoiler: false, silent: false };
+  const isSpoilerActive = activeFlags.spoiler;
+  const isSilentActive = activeFlags.silent;
+
   const isAttachmentMenuOpen =
     Boolean(conversationId) &&
     openPopover?.kind === "attachment" &&
@@ -186,9 +223,161 @@ export function ChatComposer({
     Boolean(conversationId) &&
     openPopover?.kind === "emoji" &&
     openPopover.conversationId === conversationId;
+  const isSilentMenuOpen =
+    Boolean(conversationId) &&
+    openPopover?.kind === "silent-send" &&
+    openPopover.conversationId === conversationId;
+  const isScheduleOpen =
+    Boolean(conversationId) &&
+    openPopover?.kind === "schedule" &&
+    openPopover.conversationId === conversationId;
+
+  const slashQuery = useMemo(() => {
+    const trimmed = draft.trimStart();
+    if (!trimmed.startsWith("/") || trimmed.includes("\n")) return null;
+    const match = /^\/([a-zA-Z0-9_-]*)$/.exec(trimmed);
+    return match ? match[1].toLocaleLowerCase("vi") : null;
+  }, [draft]);
+
+  const slashCommands = useMemo(() => {
+    if (slashQuery === null) return [];
+    const items: Array<{
+      id: "spoiler" | "silent" | "schedule" | "blur";
+      command: string;
+      label: string;
+      description: string;
+      icon: IconName;
+    }> = [
+      {
+        id: "spoiler",
+        command: "/spoiler",
+        label: "Tin nhắn che mờ (Spoiler)",
+        description: "Làm mờ văn bản hoặc ảnh cho tới khi người xem bấm vào",
+        icon: "eye-off",
+      },
+      {
+        id: "silent",
+        command: "/silent",
+        label: "Nhắn tin im lặng",
+        description: "Gửi tin nhắn không phát chuông hay thông báo đẩy",
+        icon: "bell-off",
+      },
+      ...(onScheduleMessage
+        ? [
+            {
+              id: "schedule" as const,
+              command: "/schedule",
+              label: "Hẹn giờ gửi tin nhắn",
+              description: "Chọn ngày và giờ tự động gửi tin nhắn",
+              icon: "clock" as const,
+            },
+          ]
+        : []),
+      ...(onActivatePrivacyBlur
+        ? [
+            {
+              id: "blur" as const,
+              command: "/blur",
+              label: "Chế độ riêng tư nhanh (Ctrl+Shift+X)",
+              description: "Làm mờ tức thì danh sách và nội dung tin nhắn",
+              icon: "shield" as const,
+            },
+          ]
+        : []),
+    ];
+    return items.filter(
+      (item) =>
+        item.id.includes(slashQuery) ||
+        item.command.slice(1).includes(slashQuery),
+    );
+  }, [onActivatePrivacyBlur, onScheduleMessage, slashQuery]);
+
+  const isSlashMenuOpen = !isDisabled && slashQuery !== null && slashCommands.length > 0;
+  const clampedSlashIndex = isSlashMenuOpen
+    ? Math.min(slashSelectedIndex, slashCommands.length - 1)
+    : 0;
+
+  const setConversationSlashFlag = useCallback(
+    (key: "spoiler" | "silent", value: boolean) => {
+      if (!conversationId) return;
+      setSlashFlagsByConv((prev) => {
+        const current = prev[conversationId] ?? { spoiler: false, silent: false };
+        return {
+          ...prev,
+          [conversationId]: { ...current, [key]: value },
+        };
+      });
+    },
+    [conversationId],
+  );
+
+  const openSchedulePicker = useCallback(
+    (initialBody: string) => {
+      if (!conversationId) return;
+      const defaultTarget = new Date(Date.now() + 10 * 60_000);
+      const pad = (n: number) => String(n).padStart(2, "0");
+      setScheduleBody(initialBody);
+      setScheduleDateTime(
+        `${defaultTarget.getFullYear()}-${pad(defaultTarget.getMonth() + 1)}-${pad(defaultTarget.getDate())}T${pad(defaultTarget.getHours())}:${pad(defaultTarget.getMinutes())}`,
+      );
+      setScheduleError(null);
+      setOpenPopover({ kind: "schedule", conversationId });
+    },
+    [conversationId],
+  );
+
+  const executeSlashCommand = useCallback(
+    (commandId: "spoiler" | "silent" | "schedule" | "blur") => {
+      onDraftChange("");
+      setSlashSelectedIndex(0);
+      if (commandId === "spoiler") {
+        setConversationSlashFlag("spoiler", true);
+        activeInputRef.current?.focus({ preventScroll: true });
+      } else if (commandId === "silent") {
+        setConversationSlashFlag("silent", true);
+        activeInputRef.current?.focus({ preventScroll: true });
+      } else if (commandId === "schedule") {
+        openSchedulePicker("");
+      } else if (commandId === "blur") {
+        onActivatePrivacyBlur?.();
+      }
+    },
+    [activeInputRef, onActivatePrivacyBlur, onDraftChange, openSchedulePicker, setConversationSlashFlag],
+  );
+
+  const clearActiveConversationFlags = useCallback(() => {
+    if (!conversationId) return;
+    setSlashFlagsByConv((prev) => {
+      if (!prev[conversationId]) return prev;
+      const next = { ...prev };
+      delete next[conversationId];
+      return next;
+    });
+  }, [conversationId]);
+
+  const dispatchPickedFiles = useCallback(
+    (files: FileList | File[], isFolder = false) => {
+      onSelectFiles(files, isFolder, {
+        isSpoiler: isSpoilerActive,
+        isSilent: isSilentActive,
+      });
+      if (clearFlagsOnSelectFiles) {
+        clearActiveConversationFlags();
+      }
+    },
+    [clearActiveConversationFlags, clearFlagsOnSelectFiles, isSilentActive, isSpoilerActive, onSelectFiles],
+  );
 
   useEffect(() => {
-    if (!isAttachmentMenuOpen && !isEmojiPickerOpen) return;
+    return () => {
+      if (sendLongPressTimerRef.current !== null) {
+        window.clearTimeout(sendLongPressTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isAttachmentMenuOpen && !isEmojiPickerOpen && !isSilentMenuOpen && !isScheduleOpen) return;
     function handlePointerDown(event: PointerEvent) {
       const target = event.target as Node | null;
       if (!target) return;
@@ -206,6 +395,16 @@ export function ChatComposer({
       ) {
         setOpenPopover(null);
       }
+      if (
+        isSilentMenuOpen &&
+        !silentMenuRef.current?.contains(target) &&
+        !sendButtonRef.current?.contains(target)
+      ) {
+        setOpenPopover(null);
+      }
+      if (isScheduleOpen && !schedulePopoverRef.current?.contains(target)) {
+        setOpenPopover(null);
+      }
     }
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
@@ -218,7 +417,7 @@ export function ChatComposer({
       window.removeEventListener("pointerdown", handlePointerDown);
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [isAttachmentMenuOpen, isEmojiPickerOpen]);
+  }, [isAttachmentMenuOpen, isEmojiPickerOpen, isScheduleOpen, isSilentMenuOpen]);
 
   function handleInsertEmoji(emoji: string) {
     onDraftChange(`${draft}${emoji}`);
@@ -232,6 +431,38 @@ export function ChatComposer({
     >
       <div className={`chat-composer-inner ${innerClassName}`}>
         {topSlot}
+        {(isSpoilerActive || isSilentActive) && !isRecordingVoice && !activeVoicePreview ? (
+          <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+            {isSpoilerActive ? (
+              <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--foreground)]">
+                <Icon className="size-3 text-[var(--accent)]" name="eye-off" />
+                <LocalizedText text="Che mờ (Spoiler)" />
+                <button
+                  aria-label={translateCurrentUiText("Tắt chế độ Spoiler")}
+                  className="ml-0.5 rounded-full p-0.5 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+                  onClick={() => setConversationSlashFlag("spoiler", false)}
+                  type="button"
+                >
+                  <Icon className="size-3" name="close" />
+                </button>
+              </span>
+            ) : null}
+            {isSilentActive ? (
+              <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--foreground)]">
+                <Icon className="size-3 text-[var(--accent)]" name="bell-off" />
+                <LocalizedText text="Gửi im lặng" />
+                <button
+                  aria-label={translateCurrentUiText("Tắt chế độ gửi im lặng")}
+                  className="ml-0.5 rounded-full p-0.5 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+                  onClick={() => setConversationSlashFlag("silent", false)}
+                  type="button"
+                >
+                  <Icon className="size-3" name="close" />
+                </button>
+              </span>
+            ) : null}
+          </div>
+        ) : null}
         <form
           className="relative"
           onSubmit={(event) => {
@@ -245,16 +476,189 @@ export function ChatComposer({
               onSendVoicePreview();
               return;
             }
-            onSubmit(event);
+            const useSilent = forcedSilentSendRef.current || isSilentActive;
+            forcedSilentSendRef.current = false;
+            onSubmit(event, {
+              isSpoiler: isSpoilerActive,
+              isSilent: useSilent,
+            });
+            if (conversationId) {
+              setSlashFlagsByConv((prev) => {
+                if (!prev[conversationId]) return prev;
+                const next = { ...prev };
+                delete next[conversationId];
+                return next;
+              });
+            }
+            setOpenPopover(null);
           }}
+          ref={formRef}
         >
+          {isSlashMenuOpen ? (
+            <div
+              aria-label={translateCurrentUiText("Lệnh nhanh")}
+              className="absolute bottom-[calc(100%+0.5rem)] left-0 right-0 z-50 max-w-md overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-1.5 shadow-2xl"
+              role="listbox"
+            >
+              <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                <LocalizedText text="Lệnh nhanh" />
+              </p>
+              {slashCommands.map((cmd, idx) => {
+                const isSelected = idx === clampedSlashIndex;
+                return (
+                  <button
+                    aria-selected={isSelected}
+                    className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs transition-colors ${
+                      isSelected
+                        ? "bg-[var(--active-surface)] text-[var(--foreground)]"
+                        : "text-[var(--foreground)] hover:bg-[var(--surface-hover)]"
+                    }`}
+                    key={cmd.id}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onMouseEnter={() => setSlashSelectedIndex(idx)}
+                    onClick={() => executeSlashCommand(cmd.id)}
+                    role="option"
+                    type="button"
+                  >
+                    <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-[var(--accent)]/15 text-[var(--accent)]">
+                      <Icon className="size-4" name={cmd.icon} />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-1.5 font-semibold">
+                        <span>{cmd.command}</span>
+                        <span className="font-normal text-[var(--text-secondary)]">·</span>
+                        <span className="truncate font-medium">
+                          <LocalizedText text={cmd.label} />
+                        </span>
+                      </span>
+                      <span className="block truncate text-[11px] text-[var(--text-secondary)]">
+                        <LocalizedText text={cmd.description} />
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+
+          {isScheduleOpen && onScheduleMessage ? (
+            <div
+              aria-label={translateCurrentUiText("Hẹn giờ gửi tin nhắn")}
+              className="absolute bottom-[calc(100%+0.5rem)] left-0 right-0 z-50 max-w-sm rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-3.5 text-xs shadow-2xl"
+              ref={schedulePopoverRef}
+              role="dialog"
+            >
+              <div className="mb-2.5 flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 font-semibold text-[var(--foreground)]">
+                  <Icon className="size-4 text-[var(--accent)]" name="clock" />
+                  <LocalizedText text="Hẹn giờ gửi tin nhắn" />
+                </span>
+                <button
+                  aria-label={translateCurrentUiText("Đóng")}
+                  className="grid size-6 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)]"
+                  onClick={() => setOpenPopover(null)}
+                  type="button"
+                >
+                  <Icon className="size-3.5" name="close" />
+                </button>
+              </div>
+              <div className="space-y-2.5">
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]" htmlFor={`schedule-body-${conversationId}`}>
+                    <LocalizedText text="Nội dung tin nhắn" />
+                  </label>
+                  <textarea
+                    autoFocus
+                    className="w-full resize-none rounded-xl bg-[var(--surface-input)] px-3 py-2 text-xs text-[var(--foreground)] placeholder:text-[var(--text-muted)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                    id={`schedule-body-${conversationId}`}
+                    maxLength={2000}
+                    onChange={(event) => setScheduleBody(event.target.value)}
+                    placeholder={translateCurrentUiText("Nhập nội dung cần hẹn gửi...")}
+                    rows={2}
+                    value={scheduleBody}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]" htmlFor={`schedule-dt-${conversationId}`}>
+                    <LocalizedText text="Ngày và giờ gửi" />
+                  </label>
+                  <input
+                    className="w-full rounded-xl bg-[var(--surface-input)] px-3 py-2 text-xs text-[var(--foreground)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                    id={`schedule-dt-${conversationId}`}
+                    onChange={(event) => setScheduleDateTime(event.target.value)}
+                    type="datetime-local"
+                    value={scheduleDateTime}
+                  />
+                </div>
+                {scheduleError ? (
+                  <p className="text-[11px] text-[var(--status-error)]" role="alert">
+                    {scheduleError}
+                  </p>
+                ) : null}
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    className="rounded-xl px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)]"
+                    disabled={isScheduling}
+                    onClick={() => setOpenPopover(null)}
+                    type="button"
+                  >
+                    <LocalizedText text="Hủy" />
+                  </button>
+                  <button
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent-strong)] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-foreground)] hover:brightness-110 disabled:opacity-50"
+                    disabled={isScheduling}
+                    onClick={() => {
+                      const trimmed = scheduleBody.trim();
+                      const target = new Date(scheduleDateTime);
+                      if (!trimmed) {
+                        setScheduleError(translateCurrentUiText("Vui lòng nhập nội dung tin nhắn."));
+                        return;
+                      }
+                      if (Number.isNaN(target.getTime()) || target.getTime() <= Date.now()) {
+                        setScheduleError(translateCurrentUiText("Thời gian hẹn gửi phải lớn hơn hiện tại."));
+                        return;
+                      }
+                      setIsScheduling(true);
+                      setScheduleError(null);
+                      void onScheduleMessage({
+                        body: trimmed,
+                        scheduledForIso: target.toISOString(),
+                        isSpoiler: isSpoilerActive,
+                        isSilent: isSilentActive,
+                      })
+                        .then((res) => {
+                          if (res.error) {
+                            setScheduleError(res.error);
+                          } else {
+                            setOpenPopover(null);
+                            if (conversationId) {
+                              setSlashFlagsByConv((prev) => {
+                                if (!prev[conversationId]) return prev;
+                                const next = { ...prev };
+                                delete next[conversationId];
+                                return next;
+                              });
+                            }
+                          }
+                        })
+                        .finally(() => setIsScheduling(false));
+                    }}
+                    type="button"
+                  >
+                    <Icon className="size-3.5" name="clock" />
+                    <LocalizedText text="Hẹn giờ gửi" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : null}
           <input
             accept="image/*,video/*,.mp4,.mov,.m4v,.webm,.3gp,.mkv,.ts,.mts"
             className="sr-only"
             multiple
             onChange={(event) => {
               const files = event.currentTarget.files;
-              if (files && files.length > 0) onSelectFiles(files, false);
+              if (files && files.length > 0) dispatchPickedFiles(files, false);
               event.currentTarget.value = "";
             }}
             ref={mediaFileInputRef}
@@ -268,7 +672,7 @@ export function ChatComposer({
             multiple
             onChange={(event) => {
               const files = event.currentTarget.files;
-              if (files && files.length > 0) onSelectFiles(files, false);
+              if (files && files.length > 0) dispatchPickedFiles(files, false);
               event.currentTarget.value = "";
             }}
             ref={documentFileInputRef}
@@ -281,7 +685,7 @@ export function ChatComposer({
             multiple
             onChange={(event) => {
               const files = event.currentTarget.files;
-              if (files && files.length > 0) onSelectFiles(files, true);
+              if (files && files.length > 0) dispatchPickedFiles(files, true);
               event.currentTarget.value = "";
             }}
             ref={(input) => {
@@ -666,28 +1070,139 @@ export function ChatComposer({
                   <Icon className="chat-composer-smile-icon" name="smile" />
                 </button>
 
-                <OpenMojiComposerInput
-                  ref={activeInputRef}
-                  disabled={isDisabled}
-                  draft={draft}
-                  onDraftChange={onDraftChange}
-                  onDropFiles={(files) => onSelectFiles(files, false)}
-                  onEscape={() => setOpenPopover(null)}
-                  onPasteFiles={(files) => onSelectFiles(files, false)}
-                  sendOnEnter={sendOnEnter}
-                />
+                <div className="haloo-privacy-blur flex min-w-0 flex-1 items-center">
+                  <OpenMojiComposerInput
+                    ref={activeInputRef}
+                    disabled={isDisabled}
+                    draft={draft}
+                    onBeforeKeyDown={(event: ReactKeyboardEvent<HTMLDivElement>) => {
+                      if (!isSlashMenuOpen || event.nativeEvent.isComposing) return false;
+                      if (event.key === "ArrowDown") {
+                        event.preventDefault();
+                        setSlashSelectedIndex((prev) => (prev + 1) % slashCommands.length);
+                        return true;
+                      }
+                      if (event.key === "ArrowUp") {
+                        event.preventDefault();
+                        setSlashSelectedIndex(
+                          (prev) => (prev - 1 + slashCommands.length) % slashCommands.length,
+                        );
+                        return true;
+                      }
+                      if (event.key === "Enter" || event.key === "Tab") {
+                        event.preventDefault();
+                        const chosen = slashCommands[clampedSlashIndex];
+                        if (chosen) executeSlashCommand(chosen.id);
+                        return true;
+                      }
+                      if (event.key === "Escape") {
+                        event.preventDefault();
+                        onDraftChange("");
+                        setSlashSelectedIndex(0);
+                        return true;
+                      }
+                      return false;
+                    }}
+                    onDraftChange={onDraftChange}
+                    onDropFiles={(files) => dispatchPickedFiles(files, false)}
+                    onEscape={() => setOpenPopover(null)}
+                    onPasteFiles={(files) => dispatchPickedFiles(files, false)}
+                    sendOnEnter={sendOnEnter}
+                  />
+                </div>
 
                 {canSend ? (
-                  <button
-                    aria-label={translateCurrentUiText("Gửi tin nhắn")}
-                    className="chat-composer-send-btn relative order-3 grid shrink-0 place-items-center rounded-full bg-[var(--composer-accent)] text-[var(--bubble-sent-text)] transition-colors hover:bg-[var(--composer-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-not-allowed disabled:bg-[var(--surface-elevated)] disabled:text-[var(--text-muted)]"
-                    data-tooltip={translateCurrentUiText("Gửi tin nhắn")}
-                    disabled={isDisabled}
-                    onMouseDown={(event) => event.preventDefault()}
-                    type="submit"
-                  >
-                    <Icon className="chat-composer-send-icon" name="send" />
-                  </button>
+                  <div className="relative order-3 shrink-0">
+                    {isSilentMenuOpen ? (
+                      <div
+                        className="absolute bottom-[calc(100%+0.65rem)] right-0 z-50 w-52 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-1 shadow-2xl"
+                        ref={silentMenuRef}
+                        role="menu"
+                      >
+                        <button
+                          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)]"
+                          onClick={() => {
+                            setOpenPopover(null);
+                            forcedSilentSendRef.current = true;
+                            formRef.current?.requestSubmit();
+                          }}
+                          role="menuitem"
+                          type="button"
+                        >
+                          <Icon className="size-4 text-[var(--accent)]" name="bell-off" />
+                          <LocalizedText text="Gửi không thông báo" />
+                        </button>
+                        {onScheduleMessage && draft.trim() ? (
+                          <button
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)]"
+                            onClick={() => {
+                              const initial = draft.trim();
+                              onDraftChange("");
+                              openSchedulePicker(initial);
+                            }}
+                            role="menuitem"
+                            type="button"
+                          >
+                            <Icon className="size-4 text-[var(--accent)]" name="clock" />
+                            <LocalizedText text="Hẹn giờ gửi" />
+                          </button>
+                        ) : null}
+                      </div>
+                    ) : null}
+
+                    <button
+                      aria-label={translateCurrentUiText(
+                        isSilentActive ? "Gửi tin nhắn im lặng" : "Gửi tin nhắn",
+                      )}
+                      className="chat-composer-send-btn relative grid shrink-0 place-items-center rounded-full bg-[var(--composer-accent)] text-[var(--bubble-sent-text)] transition-colors hover:bg-[var(--composer-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-not-allowed disabled:bg-[var(--surface-elevated)] disabled:text-[var(--text-muted)]"
+                      data-tooltip={translateCurrentUiText(
+                        isSilentActive ? "Gửi im lặng (Chuột phải để tùy chọn)" : "Gửi tin nhắn (Giữ hoặc chuột phải để gửi im lặng)",
+                      )}
+                      disabled={isDisabled}
+                      onClick={(event) => {
+                        if (suppressNextSendClickRef.current) {
+                          suppressNextSendClickRef.current = false;
+                          event.preventDefault();
+                        }
+                      }}
+                      onContextMenu={(event) => {
+                        event.preventDefault();
+                        if (conversationId) {
+                          setOpenPopover({ kind: "silent-send", conversationId });
+                        }
+                      }}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onPointerCancel={() => {
+                        if (sendLongPressTimerRef.current !== null) {
+                          window.clearTimeout(sendLongPressTimerRef.current);
+                          sendLongPressTimerRef.current = null;
+                        }
+                      }}
+                      onPointerDown={() => {
+                        suppressNextSendClickRef.current = false;
+                        if (sendLongPressTimerRef.current !== null) {
+                          window.clearTimeout(sendLongPressTimerRef.current);
+                        }
+                        sendLongPressTimerRef.current = window.setTimeout(() => {
+                          sendLongPressTimerRef.current = null;
+                          suppressNextSendClickRef.current = true;
+                          if (conversationId) {
+                            setOpenPopover({ kind: "silent-send", conversationId });
+                          }
+                        }, 450);
+                      }}
+                      onPointerUp={() => {
+                        if (sendLongPressTimerRef.current !== null) {
+                          window.clearTimeout(sendLongPressTimerRef.current);
+                          sendLongPressTimerRef.current = null;
+                        }
+                      }}
+                      ref={sendButtonRef}
+                      type="submit"
+                    >
+                      <Icon className="chat-composer-send-icon" name={isSilentActive ? "bell-off" : "send"} />
+                    </button>
+                  </div>
                 ) : null}
               </div>
             </div>

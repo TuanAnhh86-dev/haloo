@@ -99,6 +99,7 @@ export function shouldKeepConversationPreview(conversation: Conversation, messag
 
 export function getMessagePreview(message: ChatMessage) {
   if (message.recalled_at) return "Tin nhắn đã thu hồi";
+  if (message.is_spoiler) return "Tin nhắn che mờ";
   return message.body.trim() || "Tệp đính kèm";
 }
 
@@ -175,6 +176,8 @@ export function mergeConversationMessages(
         message.reply_to_message_id === next.reply_to_message_id &&
         message.forwarded_from_message_id === next.forwarded_from_message_id &&
         message.recalled_at === next.recalled_at &&
+        Boolean(message.is_spoiler) === Boolean(next.is_spoiler) &&
+        Boolean(message.is_silent) === Boolean(next.is_silent) &&
         message.attachments === next.attachments &&
         message.local_send_state === next.local_send_state &&
         message.local_error === next.local_error

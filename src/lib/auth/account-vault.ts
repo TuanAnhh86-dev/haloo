@@ -13,6 +13,7 @@ export type StoredAuthAccount = {
   userId: string;
   email: string | null;
   displayName: string;
+  avatarUrl: string | null;
   expiresAt: number | null;
 };
 
@@ -191,12 +192,37 @@ function writePersistedEntries(entries: PersistedVaultEntry[]) {
 }
 
 export function getStoredAuthAccounts(): StoredAuthAccount[] {
-  return readPersistedEntries().map(({ userId, email, displayName, expiresAt }) => ({
+  return readPersistedEntries().map(({ userId, email, displayName, avatarUrl, expiresAt }) => ({
     userId,
     email,
     displayName,
+    avatarUrl: typeof avatarUrl === "string" && avatarUrl.trim() ? avatarUrl.trim() : null,
     expiresAt: typeof expiresAt === "number" ? expiresAt : null,
   }));
+}
+
+export function syncStoredAccountProfile(profile: {
+  id: string;
+  display_name?: string | null;
+  avatar_url?: string | null;
+} | null) {
+  if (typeof window === "undefined" || !profile?.id) return;
+  const entries = readPersistedEntries();
+  const target = entries.find((item) => item.userId === profile.id);
+  if (!target) return;
+  const nextName = profile.display_name?.trim() || target.displayName;
+  const nextAvatar =
+    profile.avatar_url === undefined
+      ? (target.avatarUrl ?? null)
+      : (typeof profile.avatar_url === "string" && profile.avatar_url.trim() ? profile.avatar_url.trim() : null);
+  if (target.displayName === nextName && (target.avatarUrl ?? null) === nextAvatar) return;
+  writePersistedEntries(
+    entries.map((item) =>
+      item.userId === profile.id
+        ? { ...item, displayName: nextName, avatarUrl: nextAvatar }
+        : item,
+    ),
+  );
 }
 
 export async function rememberAuthSession(session: Session): Promise<void> {
@@ -204,6 +230,14 @@ export async function rememberAuthSession(session: Session): Promise<void> {
   purgeLegacyPlaintextVault();
 
   inMemoryRefreshTokens.set(session.user.id, session.refresh_token);
+  const existingTarget = readPersistedEntries().find((item) => item.userId === session.user.id);
+  const metaAvatar =
+    (typeof session.user.user_metadata?.avatar_url === "string" &&
+      session.user.user_metadata.avatar_url.trim()) ||
+    (typeof session.user.user_metadata?.picture === "string" &&
+      session.user.user_metadata.picture.trim()) ||
+    existingTarget?.avatarUrl ||
+    null;
 
   const account: StoredAuthAccount = {
     userId: session.user.id,
@@ -211,14 +245,18 @@ export async function rememberAuthSession(session: Session): Promise<void> {
     displayName:
       (typeof session.user.user_metadata?.display_name === "string" &&
       session.user.user_metadata.display_name.trim()) ||
+      (typeof session.user.user_metadata?.full_name === "string" &&
+      session.user.user_metadata.full_name.trim()) ||
+      existingTarget?.displayName ||
       session.user.email?.split("@")[0] ||
       "Tài khoản Haloo",
+    avatarUrl: metaAvatar,
     expiresAt: session.expires_at ?? null,
   };
 
   // Write metadata synchronously first so account menus reflect the active account immediately
   const existingEntries = readPersistedEntries().filter((item) => item.userId !== account.userId);
-  const previousSealed = readPersistedEntries().find((item) => item.userId === account.userId)?.sealed;
+  const previousSealed = existingTarget?.sealed;
   writePersistedEntries([{ ...account, sealed: previousSealed }, ...existingEntries]);
 
   // Never persist plaintext refresh_token or access_token into localStorage

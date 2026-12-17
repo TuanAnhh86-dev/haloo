@@ -30,6 +30,17 @@ import {
   unblockUserAccount,
   type BlockRecord,
 } from "@/lib/chat/block-service";
+import {
+  fetchConversationKeywordEffects,
+  matchKeywordEffect,
+} from "@/lib/chat/keyword-effects";
+import {
+  cancelScheduledMessageRecord,
+  createScheduledMessage,
+  dispatchDueScheduledMessagesClient,
+  fetchPendingScheduledMessages,
+  updateScheduledMessageRecord,
+} from "@/lib/chat/scheduled-message-service";
 import { isConversationMuted } from "@/lib/chat/mute-and-notification";
 import {
   ATTACHMENT_MIME_TYPES,
@@ -96,8 +107,11 @@ import type {
   ChatAttachment,
   ChatMessage,
   Conversation,
+  ConversationKeywordEffectsConfig,
   FriendRelationshipState,
   FriendshipRecord,
+  KeywordEffectType,
+  ScheduledMessageRecord,
   UserNotificationRecord,
   UserProfile,
 } from "@/types/chat";
@@ -237,6 +251,38 @@ export function useChatController(options?: {
   const [searchError, setSearchError] = useState<string | null>(null);
   const [openingUserId, setOpeningUserId] = useState<string | null>(null);
   const [conversationError, setConversationError] = useState<string | null>(null);
+  const [keywordEffectsByConversation, setKeywordEffectsByConversation] = useState<
+    Record<string, ConversationKeywordEffectsConfig>
+  >({});
+  const keywordEffectsRef = useRef(keywordEffectsByConversation);
+  useEffect(() => {
+    keywordEffectsRef.current = keywordEffectsByConversation;
+  }, [keywordEffectsByConversation]);
+  const [activeKeywordEffect, setActiveKeywordEffect] = useState<{
+    conversationId: string;
+    effect: KeywordEffectType;
+    key: number;
+  } | null>(null);
+  const triggeredKeywordClientIdsRef = useRef(new Set<string>());
+  const [scheduledMessages, setScheduledMessages] = useState<ScheduledMessageRecord[]>([]);
+  const triggerKeywordEffectIfMatched = useCallback(
+    (conversationId: string, body: string, dedupKey?: string | null) => {
+      if (!conversationId || !body.trim()) return;
+      if (dedupKey) {
+        if (triggeredKeywordClientIdsRef.current.has(dedupKey)) return;
+        triggeredKeywordClientIdsRef.current.add(dedupKey);
+        if (triggeredKeywordClientIdsRef.current.size > 100) {
+          const oldest = triggeredKeywordClientIdsRef.current.values().next().value;
+          if (oldest) triggeredKeywordClientIdsRef.current.delete(oldest);
+        }
+      }
+      const effect = matchKeywordEffect(body, keywordEffectsRef.current[conversationId] ?? null);
+      if (effect) {
+        setActiveKeywordEffect({ conversationId, effect, key: Date.now() + Math.random() });
+      }
+    },
+    [],
+  );
   const searchInputRef = useRef<HTMLInputElement>(null);
   const messageInputRef = useRef<HTMLDivElement>(null);
   const mediaFileInputRef = useRef<HTMLInputElement>(null);
@@ -1048,6 +1094,8 @@ export function useChatController(options?: {
             reply_to_message_id: typeof row.reply_to_message_id === "string" ? row.reply_to_message_id : null,
             forwarded_from_message_id: typeof row.forwarded_from_message_id === "string" ? row.forwarded_from_message_id : null,
             recalled_at: typeof row.recalled_at === "string" ? row.recalled_at : null,
+            is_spoiler: Boolean(row.is_spoiler),
+            is_silent: Boolean(row.is_silent),
           };
           const existingConversation = conversationsRef.current.find(
             (conversation) => conversation.id === incomingMessage.conversation_id,
@@ -1094,6 +1142,7 @@ export function useChatController(options?: {
             );
           const isIncomingReq = isIncomingRequestConversation(existingConversation, userId);
           const allowsThisNotification =
+            !incomingMessage.is_silent &&
             !isMuted &&
             !isViewingThisConversation &&
             (!isIncomingReq || messageRequestNotificationsEnabledRef.current);
@@ -1637,7 +1686,7 @@ export function useChatController(options?: {
         }
       }
 
-      const [receiptResult, readStatesResult] = await Promise.all([
+      const [receiptResult, readStatesResult, keywordEffectsConfig] = await Promise.all([
         fetchDeliveredMessageIds(
           client,
           conversationId,
@@ -1647,10 +1696,17 @@ export function useChatController(options?: {
             .map((message) => message.id),
         ),
         fetchConversationReadStates(client, conversationId, userId),
+        fetchConversationKeywordEffects(client, conversationId),
       ]);
       if (!isActive) return;
       setDeliveredMessageIds((current) => mergeIds(current, receiptResult.messageIds));
       setMemberReadAtByUserId(readStatesResult.readAtByUserId);
+      if (keywordEffectsConfig) {
+        setKeywordEffectsByConversation((prev) => ({
+          ...prev,
+          [conversationId]: keywordEffectsConfig,
+        }));
+      }
       if (needsPostLoadSyncRef.current) {
         needsPostLoadSyncRef.current = false;
         void syncRecentMessagesRef.current?.();
@@ -1810,10 +1866,19 @@ export function useChatController(options?: {
             reply_to_message_id: typeof row.reply_to_message_id === "string" ? row.reply_to_message_id : null,
             forwarded_from_message_id: typeof row.forwarded_from_message_id === "string" ? row.forwarded_from_message_id : null,
             recalled_at: typeof row.recalled_at === "string" ? row.recalled_at : null,
+            is_spoiler: Boolean(row.is_spoiler),
+            is_silent: Boolean(row.is_silent),
           };
           const latestClearedAt =
             conversationsRef.current.find((conversation) => conversation.id === conversationId)?.clearedAt ?? clearedAt;
           if (!isMessageAfterClearTime(incomingMessage, latestClearedAt)) return;
+          if (!incomingMessage.recalled_at && incomingMessage.body.trim()) {
+            triggerKeywordEffectIfMatched(
+              conversationId,
+              incomingMessage.body,
+              incomingMessage.client_message_id ?? incomingMessage.id,
+            );
+          }
 
           const isLocallySentInThisTab = Boolean(
             incomingMessage.client_message_id &&
@@ -2205,6 +2270,27 @@ export function useChatController(options?: {
       .on(
         "postgres_changes",
         {
+          event: "*",
+          schema: "public",
+          table: "conversation_keyword_effects",
+          filter: `conversation_id=eq.${conversationId}`,
+        },
+        (payload) => {
+          if (!isActive) return;
+          const row = payload.new as Record<string, unknown> | null;
+          if (!row || row.conversation_id !== conversationId) return;
+          void fetchConversationKeywordEffects(client, conversationId).then((cfg) => {
+            if (!isActive || !cfg) return;
+            setKeywordEffectsByConversation((prev) => ({
+              ...prev,
+              [conversationId]: cfg,
+            }));
+          });
+        },
+      )
+      .on(
+        "postgres_changes",
+        {
           event: "DELETE",
           schema: "public",
           table: "conversation_members",
@@ -2249,7 +2335,7 @@ export function useChatController(options?: {
         channelCleanupMap.set(conversationId, removal);
       }
     };
-  }, [activeId, currentUserId, activeConversation?.clearedAt, reconcilePendingMessages, removePendingMessage, reloadInteractions]);
+  }, [activeId, currentUserId, activeConversation?.clearedAt, reconcilePendingMessages, removePendingMessage, reloadInteractions, triggerKeywordEffectIfMatched]);
 
   useEffect(() => {
     if (isLoadingMessages) return;
@@ -2702,7 +2788,7 @@ export function useChatController(options?: {
           attachment.duration_seconds !== undefined,
       );
       const voiceDurationSeconds = voiceAttachment?.duration_seconds;
-      const rpcResponse =
+      let rpcResponse =
         voiceAttachment && typeof voiceDurationSeconds === "number"
           ? await client.rpc("create_voice_message_with_duration", {
               p_conversation_id: message.conversation_id,
@@ -2711,6 +2797,8 @@ export function useChatController(options?: {
               p_attachments: attachmentPayload,
               p_reply_to_message_id: currentMessage.reply_to_message_id ?? null,
               p_audio_duration_seconds: voiceDurationSeconds,
+              p_is_spoiler: Boolean(currentMessage.is_spoiler),
+              p_is_silent: Boolean(currentMessage.is_silent),
             })
           : await client.rpc("create_message_with_attachments", {
               p_conversation_id: message.conversation_id,
@@ -2718,7 +2806,31 @@ export function useChatController(options?: {
               p_body: currentMessage.body,
               p_attachments: attachmentPayload,
               p_reply_to_message_id: currentMessage.reply_to_message_id ?? null,
+              p_is_spoiler: Boolean(currentMessage.is_spoiler),
+              p_is_silent: Boolean(currentMessage.is_silent),
             });
+      if (
+        rpcResponse.error &&
+        (rpcResponse.error.code === "42883" || rpcResponse.error.code === "PGRST202")
+      ) {
+        rpcResponse =
+          voiceAttachment && typeof voiceDurationSeconds === "number"
+            ? await client.rpc("create_voice_message_with_duration", {
+                p_conversation_id: message.conversation_id,
+                p_client_message_id: clientMessageId,
+                p_body: currentMessage.body,
+                p_attachments: attachmentPayload,
+                p_reply_to_message_id: currentMessage.reply_to_message_id ?? null,
+                p_audio_duration_seconds: voiceDurationSeconds,
+              })
+            : await client.rpc("create_message_with_attachments", {
+                p_conversation_id: message.conversation_id,
+                p_client_message_id: clientMessageId,
+                p_body: currentMessage.body,
+                p_attachments: attachmentPayload,
+                p_reply_to_message_id: currentMessage.reply_to_message_id ?? null,
+              });
+      }
       if (rpcResponse.error) throw rpcResponse.error;
 
       const result = rpcResponse.data as {
@@ -2749,6 +2861,8 @@ export function useChatController(options?: {
       const confirmedMessage: ChatMessage = {
         ...result.message,
         reply_to_message_id: currentMessage.reply_to_message_id ?? null,
+        is_spoiler: Boolean(result.message.is_spoiler ?? currentMessage.is_spoiler),
+        is_silent: Boolean(result.message.is_silent ?? currentMessage.is_silent),
         attachments: confirmedAttachments,
       };
       for (const attachment of attachments) {
@@ -2789,17 +2903,20 @@ export function useChatController(options?: {
           ...current.filter((conversation) => conversation.id !== message.conversation_id),
         ];
       });
-      void fetch("/api/push/send", {
-        method: "POST",
-        credentials: "include",
-        keepalive: true,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          type: "message",
-          conversationId: confirmedMessage.conversation_id,
-          preview: getMessagePreview(confirmedMessage),
-        }),
-      }).catch(() => {});
+      if (!confirmedMessage.is_silent) {
+        void fetch("/api/push/send", {
+          method: "POST",
+          credentials: "include",
+          keepalive: true,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            type: "message",
+            conversationId: confirmedMessage.conversation_id,
+            preview: getMessagePreview(confirmedMessage),
+            isSilent: false,
+          }),
+        }).catch(() => {});
+      }
 
       if (process.env.NODE_ENV === "development") {
         console.info("[chat] attachment message confirmed", {
@@ -3023,20 +3140,41 @@ export function useChatController(options?: {
     let sendError: { code?: string; message?: string; details?: string | null; hint?: string | null } | null = null;
 
     try {
-      const insertPayload = {
+      const insertPayload: Record<string, unknown> = {
         conversation_id: message.conversation_id,
         sender_id: currentUserId,
         client_message_id: message.client_message_id,
         body: message.body,
         ...(message.reply_to_message_id ? { reply_to_message_id: message.reply_to_message_id } : {}),
+        ...(message.is_spoiler ? { is_spoiler: true } : {}),
+        ...(message.is_silent ? { is_silent: true } : {}),
       };
-      const { data, error } = await client
+      let { data, error } = await client
         .from("messages")
         .insert(insertPayload)
-        .select(message.reply_to_message_id
-          ? "id, conversation_id, sender_id, client_message_id, body, created_at, reply_to_message_id, forwarded_from_message_id, recalled_at"
-          : "id, conversation_id, sender_id, client_message_id, body, created_at")
+        .select("id, conversation_id, sender_id, client_message_id, body, created_at, reply_to_message_id, forwarded_from_message_id, recalled_at, is_spoiler, is_silent")
         .single();
+
+      if (
+        error &&
+        (error.code === "42703" || error.code === "PGRST204") &&
+        /is_spoiler|is_silent/.test(error.message ?? "")
+      ) {
+        const legacyPayload = {
+          conversation_id: message.conversation_id,
+          sender_id: currentUserId,
+          client_message_id: message.client_message_id,
+          body: message.body,
+          ...(message.reply_to_message_id ? { reply_to_message_id: message.reply_to_message_id } : {}),
+        };
+        const retry = await client
+          .from("messages")
+          .insert(legacyPayload)
+          .select("id, conversation_id, sender_id, client_message_id, body, created_at, reply_to_message_id, forwarded_from_message_id, recalled_at")
+          .single();
+        data = retry.data as typeof data;
+        error = retry.error;
+      }
 
       if (error) {
         sendError = error;
@@ -3129,17 +3267,20 @@ export function useChatController(options?: {
         ...current.filter((conversation) => conversation.id !== message.conversation_id),
       ];
     });
-    void fetch("/api/push/send", {
-      method: "POST",
-      credentials: "include",
-      keepalive: true,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        type: "message",
-        conversationId: confirmedMessage.conversation_id,
-        preview: getMessagePreview(confirmedMessage),
-      }),
-    }).catch(() => {});
+    if (!confirmedMessage.is_silent) {
+      void fetch("/api/push/send", {
+        method: "POST",
+        credentials: "include",
+        keepalive: true,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: "message",
+          conversationId: confirmedMessage.conversation_id,
+          preview: getMessagePreview(confirmedMessage),
+          isSilent: false,
+        }),
+      }).catch(() => {});
+    }
 
     if (process.env.NODE_ENV === "development") {
       console.info("[chat] message confirmed", {
@@ -4639,7 +4780,10 @@ export function useChatController(options?: {
     if (remaining.length === 0) draftAttachmentMessageIdsRef.current.delete(activeId);
   }
 
-  function handleSend(event: FormEvent<HTMLFormElement>) {
+  function handleSend(
+    event: FormEvent<HTMLFormElement>,
+    options?: { isSpoiler?: boolean; isSilent?: boolean },
+  ) {
     event.preventDefault();
     const body = draft.trim();
     if (!activeId || !currentUserId || activeConversation?.dissolved_at || activeBlockStatus !== "none" || (!body && selectedAttachments.length === 0)) return;
@@ -4678,8 +4822,14 @@ export function useChatController(options?: {
       created_at: new Date(optimisticTimestampRef.current).toISOString(),
       attachments: attachments.length > 0 ? attachments : undefined,
       reply_to_message_id: replyTarget?.id ?? null,
+      is_spoiler: Boolean(options?.isSpoiler),
+      is_silent: Boolean(options?.isSilent),
       local_send_state: "sending",
     };
+
+    if (body) {
+      triggerKeywordEffectIfMatched(activeId, body, clientMessageId);
+    }
 
     setMessageError(null);
     setIsMessageLoadError(false);
@@ -5074,6 +5224,167 @@ export function useChatController(options?: {
     await markUserNotificationsRead(client, currentUserId, kinds);
   }, [currentUserId]);
 
+  useEffect(() => {
+    if (!currentUserId) return;
+    const client = createClient();
+    if (!client) return;
+    let active = true;
+
+    const reloadPendingSchedules = () => {
+      void fetchPendingScheduledMessages(client, currentUserId).then((items) => {
+        if (active) setScheduledMessages(items);
+      });
+    };
+
+    reloadPendingSchedules();
+    const channel = client
+      .channel(`scheduled-messages:${currentUserId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "scheduled_messages",
+          filter: `sender_id=eq.${currentUserId}`,
+        },
+        () => {
+          if (active) reloadPendingSchedules();
+        },
+      )
+      .subscribe();
+
+    return () => {
+      active = false;
+      void client.removeChannel(channel);
+    };
+  }, [currentUserId]);
+
+  useEffect(() => {
+    if (!currentUserId) return;
+    const client = createClient();
+    if (!client) return;
+
+    const runDispatchCheck = () => {
+      void dispatchDueScheduledMessagesClient(null).then((dispatched) => {
+        if (dispatched > 0) {
+          void fetchPendingScheduledMessages(client, currentUserId).then((items) => {
+            setScheduledMessages(items);
+          });
+        }
+      });
+    };
+
+    const dueItems = scheduledMessages.filter((item) => item.status === "pending");
+    if (dueItems.some((item) => Date.parse(item.scheduled_for) <= Date.now())) {
+      runDispatchCheck();
+    }
+
+    const nextDueMs = dueItems
+      .map((item) => Date.parse(item.scheduled_for) - Date.now())
+      .filter((ms) => Number.isFinite(ms))
+      .sort((a, b) => a - b)[0];
+
+    let timeoutId: number | null = null;
+    if (typeof nextDueMs === "number") {
+      const waitMs = Math.max(250, Math.min(nextDueMs + 400, 60_000));
+      timeoutId = window.setTimeout(runDispatchCheck, waitMs);
+    }
+    const intervalId = window.setInterval(() => {
+      if (scheduledMessages.length > 0 || activeIdRef.current) {
+        void dispatchDueScheduledMessagesClient(null);
+      }
+    }, 30_000);
+
+    return () => {
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
+      window.clearInterval(intervalId);
+    };
+  }, [currentUserId, scheduledMessages]);
+
+  const scheduleMessageForConversation = useCallback(
+    async (
+      conversationId: string,
+      params: { body: string; scheduledForIso: string; isSpoiler: boolean; isSilent: boolean },
+    ) => {
+      if (!currentUserId) return { error: "Cần đăng nhập lại." };
+      const client = createClient();
+      if (!client) return { error: SUPABASE_CONFIG_ERROR };
+      const res = await createScheduledMessage(client, {
+        conversationId,
+        senderId: currentUserId,
+        body: params.body,
+        scheduledForIso: params.scheduledForIso,
+        replyToMessageId: replyTarget?.id ?? null,
+        isSpoiler: params.isSpoiler,
+        isSilent: params.isSilent,
+      });
+      if (res.record) {
+        setScheduledMessages((prev) =>
+          [...prev, res.record!].sort(
+            (a, b) => Date.parse(a.scheduled_for) - Date.parse(b.scheduled_for),
+          ),
+        );
+      }
+      return { error: res.error };
+    },
+    [currentUserId, replyTarget?.id],
+  );
+
+  const updateScheduledMessage = useCallback(
+    async (id: string, updates: { body: string; scheduledForIso: string }) => {
+      const client = createClient();
+      if (!client) return { error: SUPABASE_CONFIG_ERROR };
+      const res = await updateScheduledMessageRecord(client, id, updates);
+      if (res.record) {
+        setScheduledMessages((prev) =>
+          prev
+            .map((item) => (item.id === id ? res.record! : item))
+            .sort((a, b) => Date.parse(a.scheduled_for) - Date.parse(b.scheduled_for)),
+        );
+      }
+      return { error: res.error };
+    },
+    [],
+  );
+
+  const cancelScheduledMessage = useCallback(async (id: string) => {
+    const client = createClient();
+    if (!client) return;
+    const res = await cancelScheduledMessageRecord(client, id);
+    if (!res.error) {
+      setScheduledMessages((prev) => prev.filter((item) => item.id !== id));
+    }
+  }, []);
+
+  const sendScheduledMessageNow = useCallback(
+    async (item: ScheduledMessageRecord) => {
+      const client = createClient();
+      if (!client || !currentUserId) return;
+      const nowIso = new Date(Date.now() - 1000).toISOString();
+      const { error } = await client
+        .from("scheduled_messages")
+        .update({ scheduled_for: nowIso })
+        .eq("id", item.id)
+        .eq("status", "pending");
+      if (!error) {
+        await dispatchDueScheduledMessagesClient(item.conversation_id);
+        const refreshed = await fetchPendingScheduledMessages(client, currentUserId);
+        setScheduledMessages(refreshed);
+      }
+    },
+    [currentUserId],
+  );
+
+  const updateConversationKeywordEffects = useCallback(
+    (config: ConversationKeywordEffectsConfig) => {
+      setKeywordEffectsByConversation((prev) => ({
+        ...prev,
+        [config.conversation_id]: config,
+      }));
+    },
+    [],
+  );
+
   return {
     currentUserId, currentProfile, isLoadingProfile,
     conversations, isLoadingConversations, conversationListError,
@@ -5087,6 +5398,10 @@ export function useChatController(options?: {
     lightboxAttachment, isEmojiPickerOpen,
     pendingSendCount, search, searchResults, isSearching,
     searchError, openingUserId, conversationError,
+    keywordEffectsByConversation, activeKeywordEffect, setActiveKeywordEffect,
+    updateConversationKeywordEffects, triggerKeywordEffectIfMatched,
+    scheduledMessages, scheduleMessageForConversation, updateScheduledMessage,
+    cancelScheduledMessage, sendScheduledMessageNow,
     searchInputRef, messageInputRef, mediaFileInputRef, documentFileInputRef, folderFileInputRef,
     messagesEndRef, messagesScrollRef, shouldScrollToLatestRef, activeIdRef,
     loadingOlderRef, showJumpToLatest,

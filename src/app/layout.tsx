@@ -4,7 +4,9 @@ import Script from "next/script";
 import type { ReactNode } from "react";
 import { AuthSessionVault } from "@/components/auth/auth-session-vault";
 import { HalooCallProvider } from "@/components/call/call-provider";
+import { GlobalMediaDock } from "@/components/chat/shared/global-media-dock";
 import { ThemeProvider } from "@/components/theme/theme-provider";
+import { GlobalMediaProvider } from "@/lib/media/global-media-context";
 import "./globals.css";
 
 const plusJakartaSans = Plus_Jakarta_Sans({
@@ -87,7 +89,10 @@ export default function RootLayout({
         </Script>
         <ThemeProvider>
           <AuthSessionVault />
-          <HalooCallProvider>{children}</HalooCallProvider>
+          <GlobalMediaProvider>
+            <HalooCallProvider>{children}</HalooCallProvider>
+            <GlobalMediaDock />
+          </GlobalMediaProvider>
         </ThemeProvider>
       </body>
     </html>

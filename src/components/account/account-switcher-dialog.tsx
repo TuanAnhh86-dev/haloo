@@ -1,14 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "@/components/chat/shared/chat-icons";
+import { ProfileAvatar } from "@/components/chat/shared/user-avatar";
 import { LocalizedText } from "@/components/common/localized-text";
 import { useAnimatedClose } from "@/hooks/use-animated-close";
 import { useAppSettings } from "@/hooks/use-app-settings";
-import type { StoredAuthAccount } from "@/lib/auth/account-vault";
+import { syncStoredAccountProfile, type StoredAuthAccount } from "@/lib/auth/account-vault";
 import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
+import { createClient } from "@/lib/supabase/client";
 import type { UserProfile } from "@/types/chat";
 
 export function AccountSwitcherDialog({
@@ -29,6 +31,38 @@ export function AccountSwitcherDialog({
   useAppSettings();
   const { isClosing, closeWithAnimation } = useAnimatedClose(onClose);
   const isBusy = busyUserId !== null;
+  const [hydratedProfiles, setHydratedProfiles] = useState<
+    Record<string, { displayName?: string; avatarUrl: string | null }>
+  >({});
+
+  useEffect(() => {
+    const missingIds = accounts
+      .map((item) => item.userId)
+      .filter((id) => id && id !== profile?.id);
+    if (missingIds.length === 0) return;
+    const client = createClient();
+    if (!client) return;
+    let active = true;
+    void client
+      .from("profiles")
+      .select("id, display_name, avatar_url")
+      .in("id", missingIds)
+      .then(({ data }) => {
+        if (!active || !data) return;
+        const updates: Record<string, { displayName?: string; avatarUrl: string | null }> = {};
+        for (const row of data as Array<{ id: string; display_name?: string | null; avatar_url?: string | null }>) {
+          updates[row.id] = {
+            displayName: row.display_name ?? undefined,
+            avatarUrl: row.avatar_url ?? null,
+          };
+          syncStoredAccountProfile(row);
+        }
+        setHydratedProfiles(updates);
+      });
+    return () => {
+      active = false;
+    };
+  }, [accounts, profile?.id]);
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
@@ -82,13 +116,18 @@ export function AccountSwitcherDialog({
           {accounts.map((account) => {
             const isCurrent = account.userId === profile?.id;
             const isSwitching = busyUserId === account.userId;
+            const hydrated = hydratedProfiles[account.userId];
+            const resolvedDisplayName =
+              (isCurrent ? profile?.display_name : hydrated?.displayName) || account.displayName;
+            const resolvedAvatarUrl =
+              (isCurrent ? profile?.avatar_url : hydrated?.avatarUrl) ?? account.avatarUrl ?? null;
             return (
               <button
                 aria-current={isCurrent ? "true" : undefined}
                 aria-label={
                   isCurrent
-                    ? `${account.displayName}, tài khoản hiện tại`
-                    : `Chuyển sang tài khoản ${account.displayName}`
+                    ? `${resolvedDisplayName}, tài khoản hiện tại`
+                    : `Chuyển sang tài khoản ${resolvedDisplayName}`
                 }
                 className={`flex min-h-14 w-full min-w-0 items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)] disabled:cursor-default disabled:opacity-75 ${
                   isCurrent
@@ -100,12 +139,18 @@ export function AccountSwitcherDialog({
                 onClick={() => void onSelectAccount(account)}
                 type="button"
               >
-                <span className="grid size-10 shrink-0 place-items-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-sm font-semibold text-[var(--foreground)]">
-                  {account.displayName.trim().charAt(0).toLocaleUpperCase("vi") || "H"}
-                </span>
+                <ProfileAvatar
+                  className="size-10 shrink-0 text-sm"
+                  profile={{
+                    id: account.userId,
+                    username: isCurrent ? (profile?.username ?? null) : null,
+                    display_name: resolvedDisplayName,
+                    avatar_url: resolvedAvatarUrl,
+                  }}
+                />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-medium text-[var(--foreground)]">
-                    {account.displayName}
+                    {resolvedDisplayName}
                   </span>
                   <span className="mt-0.5 block truncate text-xs text-[var(--text-secondary)]">
                     {account.email ?? translateCurrentUiText("Email chưa cập nhật")}

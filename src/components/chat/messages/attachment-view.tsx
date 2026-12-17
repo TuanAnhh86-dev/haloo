@@ -15,6 +15,8 @@ import { getCloudinaryVideoUrls, isCloudinaryVideoUrl } from "@/lib/chat/cloudin
 import { downloadFolderArchive } from "@/lib/chat/folder-archive";
 import { useAnimatedClose } from "@/hooks/use-animated-close";
 import { useAppSettings } from "@/hooks/use-app-settings";
+import { encodeAudioBufferToWavBlob } from "@/lib/media/audio-wav-fallback";
+import { useGlobalMedia } from "@/lib/media/global-media-context";
 import { createClient } from "@/lib/supabase/client";
 import type { ChatAttachment } from "@/types/chat";
 import { LocalizedText } from "@/components/common/localized-text";
@@ -281,6 +283,7 @@ export function VideoAttachmentPlayer({
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   useAppSettings();
+  const { openFallbackVideoPip, videoPip, closeFallbackVideoPip } = useGlobalMedia();
   const videoRef = useRef<HTMLVideoElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   const volumeTrackRef = useRef<HTMLDivElement>(null);
@@ -300,6 +303,7 @@ export function VideoAttachmentPlayer({
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [isAdjustingVolume, setIsAdjustingVolume] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isInPip, setIsInPip] = useState(false);
   const [hasLoadedData, setHasLoadedData] = useState(false);
   const [hasUndecodableVideo, setHasUndecodableVideo] = useState(false);
   const [usePlainSrc, setUsePlainSrc] = useState(false);
@@ -368,8 +372,48 @@ export function VideoAttachmentPlayer({
     }
   }, [fileName, onWebmAudioOnly]);
 
+  const pipHandoffRef = useRef({
+    url,
+    mediaSrc,
+    effectivePoster,
+    fileName,
+    openFallbackVideoPip,
+  });
   useEffect(() => {
+    pipHandoffRef.current = {
+      url,
+      mediaSrc,
+      effectivePoster,
+      fileName,
+      openFallbackVideoPip,
+    };
+  }, [effectivePoster, fileName, mediaSrc, openFallbackVideoPip, url]);
+
+  useEffect(() => {
+    const video = videoRef.current;
     return () => {
+      const pipDoc = document as Document & {
+        pictureInPictureElement?: Element | null;
+        exitPictureInPicture?: () => Promise<void>;
+      };
+      if (video && pipDoc.pictureInPictureElement === video) {
+        const snap = pipHandoffRef.current;
+        const wasPlaying = !video.paused;
+        const savedTime = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+        const muted = video.muted;
+        const vol = video.volume;
+        void pipDoc.exitPictureInPicture?.().catch(() => {});
+        snap.openFallbackVideoPip({
+          id: snap.url,
+          src: video.currentSrc || snap.mediaSrc,
+          poster: snap.effectivePoster,
+          fileName: snap.fileName,
+          currentTime: savedTime,
+          isPlaying: wasPlaying,
+          muted,
+          volume: vol,
+        });
+      }
       if (undecodableTimerRef.current !== null) {
         window.clearTimeout(undecodableTimerRef.current);
       }
@@ -388,6 +432,23 @@ export function VideoAttachmentPlayer({
     }
     document.addEventListener("fullscreenchange", handleFullscreenChange);
     return () => document.removeEventListener("fullscreenchange", handleFullscreenChange);
+  }, []);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    function onEnterPip() {
+      setIsInPip(true);
+    }
+    function onLeavePip() {
+      setIsInPip(false);
+    }
+    video.addEventListener("enterpictureinpicture", onEnterPip);
+    video.addEventListener("leavepictureinpicture", onLeavePip);
+    return () => {
+      video.removeEventListener("enterpictureinpicture", onEnterPip);
+      video.removeEventListener("leavepictureinpicture", onLeavePip);
+    };
   }, []);
 
   useEffect(() => {
@@ -532,6 +593,62 @@ export function VideoAttachmentPlayer({
       return;
     }
     video?.webkitEnterFullscreen?.();
+  };
+
+  const togglePictureInPicture = async () => {
+    const video = videoRef.current as
+      | (HTMLVideoElement & {
+          requestPictureInPicture?: () => Promise<PictureInPictureWindow>;
+          disablePictureInPicture?: boolean;
+        })
+      | null;
+    if (!video) return;
+
+    const pipDoc = document as Document & {
+      pictureInPictureElement?: Element | null;
+      pictureInPictureEnabled?: boolean;
+      exitPictureInPicture?: () => Promise<void>;
+    };
+
+    if (pipDoc.pictureInPictureElement === video) {
+      await pipDoc.exitPictureInPicture?.().catch(() => {});
+      return;
+    }
+
+    if (videoPip?.id === url) {
+      closeFallbackVideoPip();
+      return;
+    }
+
+    if (
+      pipDoc.pictureInPictureEnabled &&
+      !video.disablePictureInPicture &&
+      typeof video.requestPictureInPicture === "function"
+    ) {
+      try {
+        if (video.readyState < 1) {
+          await video.play().catch(() => {});
+        }
+        await video.requestPictureInPicture();
+        return;
+      } catch {
+        // Fall through to draggable floating mini-player
+      }
+    }
+
+    const wasPlaying = !video.paused;
+    const savedTime = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+    video.pause();
+    openFallbackVideoPip({
+      id: url,
+      src: mediaSrc,
+      poster: effectivePoster,
+      fileName,
+      currentTime: savedTime,
+      isPlaying: wasPlaying,
+      muted: video.muted,
+      volume: video.volume,
+    });
   };
 
   const handleTrackPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -1036,6 +1153,18 @@ export function VideoAttachmentPlayer({
               </div>
             </div>
             <button
+              aria-label={translateCurrentUiText(
+                isInPip || videoPip?.id === url ? "Thoát Picture-in-Picture" : "Phát trong cửa sổ nổi (PiP)",
+              )}
+              className="chat-video-btn grid shrink-0 place-items-center rounded-full hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              data-static-button="true"
+              onClick={() => void togglePictureInPicture()}
+              title={translateCurrentUiText("Thu nhỏ phát nổi (PiP)")}
+              type="button"
+            >
+              <Icon className="size-3.5 sm:size-4" name="picture-in-picture" />
+            </button>
+            <button
               aria-label={translateCurrentUiText(isFullscreen ? "Thu nhỏ video" : "Phóng to toàn màn hình")}
               className="chat-video-btn grid shrink-0 place-items-center rounded-full hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
               data-static-button="true"
@@ -1072,52 +1201,10 @@ export function AttachmentFileBadge({
   );
 }
 
-function encodeAudioBufferToWavBlob(audioBuffer: AudioBuffer): Blob {
-  const numChannels = Math.min(2, audioBuffer.numberOfChannels);
-  const sampleRate = audioBuffer.sampleRate;
-  const length = audioBuffer.length;
-  const bytesPerSample = 2;
-  const blockAlign = numChannels * bytesPerSample;
-  const dataSize = length * blockAlign;
-  const buffer = new ArrayBuffer(44 + dataSize);
-  const view = new DataView(buffer);
-
-  const writeAscii = (offset: number, text: string) => {
-    for (let i = 0; i < text.length; i += 1) {
-      view.setUint8(offset + i, text.charCodeAt(i));
-    }
-  };
-
-  writeAscii(0, "RIFF");
-  view.setUint32(4, 36 + dataSize, true);
-  writeAscii(8, "WAVE");
-  writeAscii(12, "fmt ");
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, numChannels, true);
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * blockAlign, true);
-  view.setUint16(32, blockAlign, true);
-  view.setUint16(34, 16, true);
-  writeAscii(36, "data");
-  view.setUint32(40, dataSize, true);
-
-  let offset = 44;
-  for (let i = 0; i < length; i += 1) {
-    for (let ch = 0; ch < numChannels; ch += 1) {
-      const sample = audioBuffer.getChannelData(ch)[i] ?? 0;
-      const clamped = Math.max(-1, Math.min(1, sample));
-      view.setInt16(offset, clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff, true);
-      offset += 2;
-    }
-  }
-
-  return new Blob([buffer], { type: "audio/wav" });
-}
-
 export function ChatAttachmentView({
   attachment,
   isPending,
+  senderName,
   onOpenImage,
   onDoubleClickImage,
   hideImageFileName = false,
@@ -1132,6 +1219,7 @@ export function ChatAttachmentView({
   attachment: ChatAttachment;
   isPending: boolean;
   isOwnMessage?: boolean;
+  senderName?: string;
   onOpenImage: (attachment: ChatAttachment) => void;
   onDoubleClickImage?: () => void;
   hideImageFileName?: boolean;
@@ -1145,6 +1233,7 @@ export function ChatAttachmentView({
 }) {
   const previewRef = useRef<HTMLDivElement>(null);
   useAppSettings();
+  const globalMedia = useGlobalMedia();
   const audioRef = useRef<HTMLAudioElement>(null);
   const voiceTrackRef = useRef<HTMLDivElement>(null);
   const scrubPointerIdRef = useRef<number | null>(null);
@@ -1259,6 +1348,46 @@ export function ChatAttachmentView({
     observer.observe(previewRef.current);
     return () => observer.disconnect();
   }, [attachment.id, wantsPreview]);
+
+  const isAudioPlayingGlobalMatch =
+    globalMedia.activeAudio?.attachmentId === attachment.id;
+  const { setVoiceTileVisible } = globalMedia;
+  const effectiveAudioPlaying = isAudioPlayingGlobalMatch
+    ? globalMedia.isAudioPlaying
+    : isAudioPlaying;
+  const effectiveAudioCurrentTime =
+    isAudioPlayingGlobalMatch && !isScrubbingAudio
+      ? globalMedia.audioCurrentTime
+      : audioCurrentTime;
+  const effectiveAudioDuration =
+    isAudioPlayingGlobalMatch && globalMedia.audioDuration > 0
+      ? globalMedia.audioDuration
+      : audioDuration;
+  const effectiveAudioPlaybackError = isAudioPlayingGlobalMatch
+    ? globalMedia.audioError
+    : audioPlaybackError;
+
+  useEffect(() => {
+    if (!isAudio || !isAudioPlayingGlobalMatch || !previewRef.current) {
+      return;
+    }
+    const el = previewRef.current;
+    if (typeof IntersectionObserver === "undefined") {
+      setVoiceTileVisible(attachment.id, true);
+      return () => setVoiceTileVisible(attachment.id, false);
+    }
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        setVoiceTileVisible(attachment.id, entry.isIntersecting);
+      },
+      { threshold: 0.1 },
+    );
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      setVoiceTileVisible(attachment.id, false);
+    };
+  }, [attachment.id, isAudio, isAudioPlayingGlobalMatch, setVoiceTileVisible]);
 
   async function downloadAttachment() {
     if (attachment.local_file) {
@@ -1529,19 +1658,21 @@ export function ChatAttachmentView({
   }
 
   if (isAudio) {
-    const resolvedTotalDuration = audioDuration > 0 ? audioDuration : 0;
+    const resolvedTotalDuration = effectiveAudioDuration > 0 ? effectiveAudioDuration : 0;
     const progress = resolvedTotalDuration > 0
-      ? Math.max(0, Math.min(1, audioCurrentTime / resolvedTotalDuration))
+      ? Math.max(0, Math.min(1, effectiveAudioCurrentTime / resolvedTotalDuration))
       : 0;
-    const activeBarIndex = resolvedTotalDuration > 0 && (audioCurrentTime > 0 || isAudioPlaying || isScrubbingAudio)
-      ? Math.min(voiceWaveformBars.length - 1, Math.floor(progress * voiceWaveformBars.length))
-      : -1;
+    const activeBarIndex =
+      resolvedTotalDuration > 0 &&
+      (effectiveAudioCurrentTime > 0 || effectiveAudioPlaying || isScrubbingAudio)
+        ? Math.min(voiceWaveformBars.length - 1, Math.floor(progress * voiceWaveformBars.length))
+        : -1;
 
     const getSeekTimeFromClientX = (clientX: number): number | null => {
       const audio = audioRef.current;
       const track = voiceTrackRef.current;
-      const total = audioDuration > 0 ? audioDuration : (Number.isFinite(audio?.duration) ? (audio?.duration ?? 0) : 0);
-      if (!audio || !track || total <= 0) return null;
+      const total = effectiveAudioDuration > 0 ? effectiveAudioDuration : (Number.isFinite(audio?.duration) ? (audio?.duration ?? 0) : 0);
+      if (!track || total <= 0) return null;
       const rect = track.getBoundingClientRect();
       if (rect.width <= 0) return null;
       const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
@@ -1549,8 +1680,12 @@ export function ChatAttachmentView({
     };
 
     const applyAudioSeek = (targetTime: number) => {
-      const audio = audioRef.current;
       setAudioCurrentTime(targetTime);
+      if (isAudioPlayingGlobalMatch) {
+        globalMedia.seekVoice(targetTime);
+        return;
+      }
+      const audio = audioRef.current;
       if (!audio) return;
       try {
         audio.currentTime = targetTime;
@@ -1758,55 +1893,59 @@ export function ChatAttachmentView({
               src={resolvedAudioSrc}
             />
             <button
-              aria-label={translateCurrentUiText(isAudioPlaying ? "Tạm dừng tin nhắn thoại" : "Phát tin nhắn thoại")}
+              aria-label={translateCurrentUiText(effectiveAudioPlaying ? "Tạm dừng tin nhắn thoại" : "Phát tin nhắn thoại")}
               className="grid size-8 shrink-0 place-items-center rounded-full bg-transparent text-[var(--bubble-sent-text)] transition-colors hover:bg-black/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--bubble-sent-text)]"
               data-static-button="true"
               onClick={() => {
-                const audio = audioRef.current;
-                if (!audio) return;
-                if (isAudioPlaying) {
-                  audio.pause();
-                } else {
-                  const maxDuration = audioDuration || (Number.isFinite(audio.duration) ? audio.duration : 0);
-                  if (audio.ended || (maxDuration > 0 && audioCurrentTime >= maxDuration - 0.2)) {
-                    try {
-                      audio.currentTime = 0;
-                    } catch {
-                      audio.load();
-                    }
-                  }
-                  void audio.play().catch(() => {
-                    setAudioPlaybackError(true);
-                    setIsAudioPlaying(false);
-                  });
+                if (!resolvedAudioSrc) return;
+                if (isAudioPlayingGlobalMatch) {
+                  globalMedia.toggleVoicePlayPause();
+                  return;
                 }
+                const startOffset =
+                  resolvedTotalDuration > 0 && audioCurrentTime < resolvedTotalDuration - 0.2
+                    ? audioCurrentTime
+                    : 0;
+                globalMedia.playVoice(
+                  {
+                    attachmentId: attachment.id,
+                    messageId: attachment.message_id ?? null,
+                    conversationId: attachment.conversation_id,
+                    senderName: senderName?.trim() || translateCurrentUiText("Tin nhắn thoại"),
+                    fileName: attachment.file_name,
+                    mimeType: attachment.mime_type,
+                    src: resolvedAudioSrc,
+                    duration: resolvedTotalDuration,
+                  },
+                  startOffset,
+                );
               }}
               type="button"
             >
-              <Icon className="size-5" name={isAudioPlaying ? "pause" : "play"} />
+              <Icon className="size-5" name={effectiveAudioPlaying ? "pause" : "play"} />
             </button>
             <div
               ref={voiceTrackRef}
               aria-label={translateCurrentUiText("Thanh tiến trình phát âm thanh")}
-              aria-valuemax={Math.round(audioDuration || 1)}
+              aria-valuemax={Math.round(effectiveAudioDuration || 1)}
               aria-valuemin={0}
-              aria-valuenow={Math.round(audioCurrentTime)}
+              aria-valuenow={Math.round(effectiveAudioCurrentTime)}
               aria-valuetext={
-                hasAudioMetadata
-                  ? `${formatMediaDuration(audioCurrentTime)} / ${formatMediaDuration(audioDuration)}`
+                hasAudioMetadata || effectiveAudioDuration > 0
+                  ? `${formatMediaDuration(effectiveAudioCurrentTime)} / ${formatMediaDuration(effectiveAudioDuration)}`
                   : translateCurrentUiText("Đang tải thời lượng")
               }
               className="group/wave touch-none flex h-7 min-w-0 flex-1 cursor-pointer items-center justify-between gap-[1.5px] overflow-hidden rounded-full px-1 py-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/85"
               onKeyDown={(event) => {
                 const audio = audioRef.current;
-                const total = audioDuration > 0 ? audioDuration : (Number.isFinite(audio?.duration) ? (audio?.duration ?? 0) : 0);
-                if (!audio || total <= 0) return;
+                const total = effectiveAudioDuration > 0 ? effectiveAudioDuration : (Number.isFinite(audio?.duration) ? (audio?.duration ?? 0) : 0);
+                if (total <= 0) return;
                 if (event.key === "ArrowLeft") {
                   event.preventDefault();
-                  applyAudioSeek(Math.max(0, audioCurrentTime - 3));
+                  applyAudioSeek(Math.max(0, effectiveAudioCurrentTime - 3));
                 } else if (event.key === "ArrowRight") {
                   event.preventDefault();
-                  applyAudioSeek(Math.min(total, audioCurrentTime + 3));
+                  applyAudioSeek(Math.min(total, effectiveAudioCurrentTime + 3));
                 } else if (event.key === "Home") {
                   event.preventDefault();
                   applyAudioSeek(0);
@@ -1877,26 +2016,30 @@ export function ChatAttachmentView({
               })}
             </div>
             <span
-              aria-label={hasAudioMetadata ? undefined : "Đang tải thời lượng"}
-              aria-live={audioPlaybackError || !hasAudioMetadata ? "polite" : "off"}
-              className={`shrink-0 whitespace-nowrap pl-0.5 text-right font-sans text-xs font-semibold tabular-nums tracking-tight text-[var(--bubble-sent-text)] sm:text-[13px] ${audioPlaybackError ? "text-red-200" : ""}`}
+              aria-label={hasAudioMetadata || effectiveAudioDuration > 0 ? undefined : "Đang tải thời lượng"}
+              aria-live={effectiveAudioPlaybackError || (!hasAudioMetadata && effectiveAudioDuration <= 0) ? "polite" : "off"}
+              className={`shrink-0 whitespace-nowrap pl-0.5 text-right font-sans text-xs font-semibold tabular-nums tracking-tight text-[var(--bubble-sent-text)] sm:text-[13px] ${effectiveAudioPlaybackError ? "text-red-200" : ""}`}
               role={
-                audioPlaybackError
+                effectiveAudioPlaybackError
                   ? "alert"
-                  : hasAudioMetadata
+                  : hasAudioMetadata || effectiveAudioDuration > 0
                     ? undefined
                     : "status"
               }
             >
-              {audioPlaybackError
+              {effectiveAudioPlaybackError
                 ? translateCurrentUiText("Lỗi phát")
-                : hasAudioMetadata
-                  ? formatMediaDuration(audioCurrentTime > 0 || isAudioPlaying || isScrubbingAudio ? audioCurrentTime : audioDuration)
+                : hasAudioMetadata || effectiveAudioDuration > 0
+                  ? formatMediaDuration(
+                      effectiveAudioCurrentTime > 0 || effectiveAudioPlaying || isScrubbingAudio
+                        ? effectiveAudioCurrentTime
+                        : effectiveAudioDuration,
+                    )
                   : attachment.duration_seconds
                     ? formatMediaDuration(attachment.duration_seconds)
                     : "0:00"}
             </span>
-            {audioPlaybackError && attachment.storage_path && !isPending ? (
+            {effectiveAudioPlaybackError && attachment.storage_path && !isPending ? (
               <button
                 aria-label={`${translateCurrentUiText("Tải xuống")} ${attachment.file_name}`}
                 className="grid size-7 shrink-0 place-items-center rounded-full bg-black/15 text-[var(--bubble-sent-text)] hover:bg-black/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--bubble-sent-text)]"

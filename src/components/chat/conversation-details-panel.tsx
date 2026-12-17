@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AttachmentFileBadge, downloadChatAttachment, isVideoAttachment } from "@/components/chat/messages/attachment-view";
 import { OpenMojiText } from "@/components/chat/messages/openmoji-text";
 import { SharedMediaGallery } from "@/components/chat/shared-media-gallery";
+import { ConversationKeywordEffectsSection } from "@/components/chat/conversation-keyword-effects-section";
 import { ConversationWallpaperDialog } from "@/components/chat/conversation-wallpaper-dialog";
 import {
   MAX_WALLPAPER_SOURCE_BYTES,
@@ -36,6 +37,7 @@ import type {
   ChatAttachment,
   ChatMessage,
   Conversation,
+  ConversationKeywordEffectsConfig,
   ConversationPreferences,
   FriendRelationshipState,
   FriendshipRecord,
@@ -58,7 +60,7 @@ type SharedTab = "media" | "files" | "links";
 type RightPanelView = "main" | "search" | "pinned" | "customize" | "members" | "media" | "privacy";
 
 type MessageSearchResult = {
-  message: Pick<ChatMessage, "id" | "conversation_id" | "sender_id" | "body" | "created_at">;
+  message: Pick<ChatMessage, "id" | "conversation_id" | "sender_id" | "body" | "created_at" | "is_spoiler">;
   sender: UserProfile | null;
 };
 
@@ -174,6 +176,9 @@ export function ConversationDetailsPanel({
   onCancelFriendRequest,
   onUnfriendUser,
   onSetArchived,
+  keywordEffectsConfig = null,
+  onKeywordEffectsUpdated,
+  onOpenPeerProfile,
 }: {
   conversation: Conversation;
   currentUserId: string;
@@ -205,6 +210,9 @@ export function ConversationDetailsPanel({
   onCancelFriendRequest?: (targetUserId: string) => Promise<{ error: string | null }>;
   onUnfriendUser?: (targetUserId: string) => Promise<{ error: string | null }>;
   onSetArchived?: (conversationId: string, archived: boolean) => Promise<{ error: string | null }>;
+  keywordEffectsConfig?: ConversationKeywordEffectsConfig | null;
+  onKeywordEffectsUpdated?: (config: ConversationKeywordEffectsConfig) => void;
+  onOpenPeerProfile?: (peer: UserProfile) => void;
 }) {
   const client = useMemo(() => createClient(), []);
   const photoInputRef = useRef<HTMLInputElement>(null);
@@ -875,17 +883,19 @@ export function ConversationDetailsPanel({
         try {
           if (!client) throw new Error("Search unavailable");
           const escapedTerm = normalizedSearch.replace(/[\\%_]/g, "\\$&");
-          const messagesQuery = client
-            .from("messages")
-            .select("id, conversation_id, sender_id, body, created_at", { count: "exact" })
-            .eq("conversation_id", conversation.id)
-            .is("recalled_at", null)
-            .ilike("body", `%${escapedTerm}%`);
-          const filteredMessagesQuery = conversation.clearedAt
-            ? messagesQuery.gt("created_at", conversation.clearedAt)
-            : messagesQuery;
-          const [messageResult, hiddenResult] = await Promise.all([
-            filteredMessagesQuery.order("created_at", { ascending: false }).limit(searchResultLimit),
+          const buildSearchQuery = (fields: string) => {
+            const q = client
+              .from("messages")
+              .select(fields, { count: "exact" })
+              .eq("conversation_id", conversation.id)
+              .is("recalled_at", null)
+              .ilike("body", `%${escapedTerm}%`);
+            return (conversation.clearedAt ? q.gt("created_at", conversation.clearedAt) : q)
+              .order("created_at", { ascending: false })
+              .limit(searchResultLimit);
+          };
+          const [initialMessageResult, hiddenResult] = await Promise.all([
+            buildSearchQuery("id, conversation_id, sender_id, body, created_at, is_spoiler"),
             client
               .from("message_hidden_for_users")
               .select("message_id")
@@ -893,11 +903,19 @@ export function ConversationDetailsPanel({
               .eq("user_id", currentUserId),
           ]);
           if (!active) return;
+          let messageResult = initialMessageResult;
+          if (
+            messageResult.error &&
+            (messageResult.error.code === "42703" || messageResult.error.code === "PGRST204")
+          ) {
+            messageResult = await buildSearchQuery("id, conversation_id, sender_id, body, created_at");
+            if (!active) return;
+          }
           if (messageResult.error) throw messageResult.error;
           if (hiddenResult.error) throw hiddenResult.error;
 
           const hiddenMessageIds = new Set((hiddenResult.data ?? []).map((row) => row.message_id as string));
-          const foundMessages = ((messageResult.data ?? []) as MessageSearchResult["message"][])
+          const foundMessages = ((messageResult.data ?? []) as unknown as MessageSearchResult["message"][])
             .filter((message) => !hiddenMessageIds.has(message.id));
           setSearchResultCount(messageResult.count ?? foundMessages.length);
           const missingSenderIds = [...new Set(
@@ -1232,13 +1250,30 @@ export function ConversationDetailsPanel({
         {rightPanelView === "main" ? (
           <div className="right-panel-view">
         <div className="flex flex-col items-center text-center">
-          <ConversationAvatar
-            className="size-24 text-3xl"
-            isGroup={isGroup}
-            memberCount={resolvedMemberCount}
-            members={members}
-            profile={{ ...conversation.participant, display_name: displayName, avatar_url: displayAvatar }}
-          />
+          {!isGroup && onOpenPeerProfile ? (
+            <button
+              aria-label={displayName}
+              className="rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+              onClick={() => onOpenPeerProfile(conversation.participant)}
+              type="button"
+            >
+              <ConversationAvatar
+                className="size-24 text-3xl"
+                isGroup={false}
+                memberCount={resolvedMemberCount}
+                members={members}
+                profile={{ ...conversation.participant, display_name: displayName, avatar_url: displayAvatar }}
+              />
+            </button>
+          ) : (
+            <ConversationAvatar
+              className="size-24 text-3xl"
+              isGroup={isGroup}
+              memberCount={resolvedMemberCount}
+              members={members}
+              profile={{ ...conversation.participant, display_name: displayName, avatar_url: displayAvatar }}
+            />
+          )}
           <h3 className="mt-3 max-w-full truncate text-lg font-bold text-[var(--foreground)]">{displayName}</h3>
           {isGroup ? (
             <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
@@ -1531,7 +1566,9 @@ export function ConversationDetailsPanel({
                   {sender ? <ProfileAvatar className="size-10 shrink-0 text-xs" profile={sender} /> : <span className="grid size-10 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)]"><Icon className="size-4" name="account" /></span>}
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-semibold text-[var(--foreground)]">{message.sender_id === currentUserId ? translateCurrentUiText("Bạn") : sender?.display_name ?? translateCurrentUiText("Thành viên")}</span>
-                    <span className="block truncate text-xs text-[var(--text-secondary)]"><HighlightedMessageText query={normalizedSearch} text={message.body} /></span>
+                    <span className="haloo-privacy-blur block truncate text-xs text-[var(--text-secondary)]">
+                      {message.is_spoiler ? translateCurrentUiText("Tin nhắn che mờ") : <HighlightedMessageText query={normalizedSearch} text={message.body} />}
+                    </span>
                   </span>
                   <time className="shrink-0 text-[11px] text-[var(--text-secondary)]" dateTime={message.created_at}>{formatMessageTime(message.created_at)}</time>
                 </button>
@@ -1559,16 +1596,18 @@ export function ConversationDetailsPanel({
               const senderId = message?.sender_id ?? null;
               const sender = senderId ? searchProfiles.get(senderId) ?? null : null;
               const folderName = message?.attachments?.find((attachment) => attachment.folder_name)?.folder_name;
-              const preview = folderName
-                ? `${translateCurrentUiText("Thư mục")}: ${folderName}`
-                : message?.body?.trim() || message?.attachments?.[0]?.file_name || translateCurrentUiText("Tệp đính kèm");
+              const preview = message?.is_spoiler
+                ? translateCurrentUiText("Tin nhắn che mờ")
+                : folderName
+                  ? `${translateCurrentUiText("Thư mục")}: ${folderName}`
+                  : message?.body?.trim() || message?.attachments?.[0]?.file_name || translateCurrentUiText("Tệp đính kèm");
               return (
                 <div className="flex min-w-0 items-center gap-2 rounded-xl px-2 py-2 transition-colors hover:bg-[var(--surface-elevated)]" key={pin.message_id}>
                   <button className="flex min-w-0 flex-1 items-center gap-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => onNavigateToMessage(pin.message_id)} type="button">
                     {sender ? <ProfileAvatar className="size-10 shrink-0 text-xs" profile={sender} /> : <span className="grid size-10 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)]"><Icon className="size-4" name="account" /></span>}
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-xs font-semibold text-[var(--foreground)]">{message?.sender_id === currentUserId ? translateCurrentUiText("Bạn") : sender?.display_name ?? translateCurrentUiText("Thành viên")}</span>
-                      <span className="mt-0.5 block truncate text-sm text-[var(--foreground)]"><OpenMojiText text={preview} /></span>
+                      <span className="haloo-privacy-blur mt-0.5 block truncate text-sm text-[var(--foreground)]"><OpenMojiText text={preview} /></span>
                       <time className="mt-0.5 block text-[11px] text-[var(--text-secondary)]" dateTime={pin.created_at}>{formatMessageTime(pin.created_at)}</time>
                     </span>
                   </button>
@@ -1771,6 +1810,12 @@ export function ConversationDetailsPanel({
                   ) : null}
                 </>
               )}
+              <ConversationKeywordEffectsSection
+                config={keywordEffectsConfig}
+                conversationId={conversation.id}
+                currentUserId={currentUserId}
+                onConfigUpdated={(next) => onKeywordEffectsUpdated?.(next)}
+              />
             </div>
           </section>
           ) : null}
@@ -1784,7 +1829,18 @@ export function ConversationDetailsPanel({
                   const isAdminMember = memberRolesById[member.id] === "admin";
                   return (
                     <div className="flex min-w-0 items-center gap-3 rounded-xl px-2.5 py-1.5" key={member.id}>
-                      <ProfileAvatar className="size-9 text-xs" profile={member} />
+                      {onOpenPeerProfile ? (
+                        <button
+                          aria-label={`${member.display_name}`}
+                          className="shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                          onClick={() => onOpenPeerProfile(member)}
+                          type="button"
+                        >
+                          <ProfileAvatar className="size-9 text-xs" profile={member} />
+                        </button>
+                      ) : (
+                        <ProfileAvatar className="size-9 text-xs" profile={member} />
+                      )}
                       <span className="flex min-w-0 flex-1 flex-col justify-center">
                         <span className="block truncate text-sm font-medium text-[var(--foreground)]">{member.display_name}</span>
                         {isCreatorMember ? (

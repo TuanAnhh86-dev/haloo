@@ -2,12 +2,19 @@ import { describeSupabaseError, MESSAGE_PAGE_SIZE, sortMessages } from "@/lib/ch
 import type { SupabaseBrowserClient } from "@/lib/supabase/client";
 import type { ChatAttachment, ChatMessage, MessageCursor } from "@/types/chat";
 
-const MESSAGE_FIELDS = "id, conversation_id, sender_id, client_message_id, body, created_at, reply_to_message_id, forwarded_from_message_id, recalled_at";
+const MESSAGE_FIELDS = "id, conversation_id, sender_id, client_message_id, body, created_at, reply_to_message_id, forwarded_from_message_id, recalled_at, is_spoiler, is_silent";
+const BASE_MESSAGE_FIELDS = "id, conversation_id, sender_id, client_message_id, body, created_at, reply_to_message_id, forwarded_from_message_id, recalled_at";
 const LEGACY_MESSAGE_FIELDS = "id, conversation_id, sender_id, client_message_id, body, created_at";
 
 function hasMissingInteractionColumns(error: { code?: string; message?: string } | null) {
   return (error?.code === "42703" || error?.code === "PGRST204") &&
-    /reply_to_message_id|forwarded_from_message_id|recalled_at/.test(error.message ?? "");
+    /reply_to_message_id|forwarded_from_message_id|recalled_at|is_spoiler|is_silent/.test(error.message ?? "");
+}
+
+function hasMissingSlashColumnsOnly(error: { code?: string; message?: string } | null) {
+  return (error?.code === "42703" || error?.code === "PGRST204") &&
+    /is_spoiler|is_silent/.test(error.message ?? "") &&
+    !/reply_to_message_id|forwarded_from_message_id|recalled_at/.test(error.message ?? "");
 }
 
 function hasMissingAudioDurationColumn(error: { code?: string; message?: string } | null) {
@@ -21,6 +28,8 @@ function normalizeMessageRows(rows: unknown[] | null) {
     reply_to_message_id: (row as ChatMessage).reply_to_message_id ?? null,
     forwarded_from_message_id: (row as ChatMessage).forwarded_from_message_id ?? null,
     recalled_at: (row as ChatMessage).recalled_at ?? null,
+    is_spoiler: Boolean((row as ChatMessage).is_spoiler),
+    is_silent: Boolean((row as ChatMessage).is_silent),
   }));
 }
 
@@ -156,7 +165,7 @@ export async function fetchRecentMessages(
   if (hasMissingInteractionColumns(error)) {
     let fallbackQuery = supabase
       .from("messages")
-      .select(LEGACY_MESSAGE_FIELDS)
+      .select(hasMissingSlashColumnsOnly(error) ? BASE_MESSAGE_FIELDS : LEGACY_MESSAGE_FIELDS)
       .eq("conversation_id", conversationId);
     if (clearedAfter) fallbackQuery = fallbackQuery.gt("created_at", clearedAfter);
     const fallback = await fallbackQuery
@@ -206,7 +215,7 @@ export async function fetchOlderMessages(
   if (hasMissingInteractionColumns(error)) {
     let fallbackQuery = supabase
       .from("messages")
-      .select(LEGACY_MESSAGE_FIELDS)
+      .select(hasMissingSlashColumnsOnly(error) ? BASE_MESSAGE_FIELDS : LEGACY_MESSAGE_FIELDS)
       .eq("conversation_id", conversationId)
       .or(
         `created_at.lt.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.lt.${cursor.id})`,
@@ -261,7 +270,7 @@ export async function fetchMessagesAfter(
     if (hasMissingInteractionColumns(error)) {
       const fallback = await supabase
         .from("messages")
-        .select(LEGACY_MESSAGE_FIELDS)
+        .select(hasMissingSlashColumnsOnly(error) ? BASE_MESSAGE_FIELDS : LEGACY_MESSAGE_FIELDS)
         .eq("conversation_id", conversationId)
         .or(
           `created_at.gt.${nextCursor.created_at},and(created_at.eq.${nextCursor.created_at},id.gt.${nextCursor.id})`,

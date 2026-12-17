@@ -80,9 +80,46 @@ export type ChatMessage = {
   reply_to_message_id?: string | null;
   forwarded_from_message_id?: string | null;
   recalled_at?: string | null;
+  is_spoiler?: boolean;
+  is_silent?: boolean;
   attachments?: ChatAttachment[];
   local_send_state?: "sending" | "failed";
   local_error?: string;
+};
+
+export type KeywordEffectType = "confetti" | "snow" | "hearts" | "sparkles";
+
+export type KeywordEffectRule = {
+  id: string;
+  keyword: string;
+  effect: KeywordEffectType;
+};
+
+export type ConversationKeywordEffectsConfig = {
+  conversation_id: string;
+  enabled: boolean;
+  rules: KeywordEffectRule[];
+  updated_by?: string | null;
+  updated_at?: string;
+};
+
+export type ScheduledMessageStatus = "pending" | "sent" | "cancelled" | "failed";
+
+export type ScheduledMessageRecord = {
+  id: string;
+  conversation_id: string;
+  sender_id: string;
+  client_message_id: string;
+  body: string;
+  reply_to_message_id?: string | null;
+  is_spoiler: boolean;
+  is_silent: boolean;
+  scheduled_for: string;
+  status: ScheduledMessageStatus;
+  dispatched_message_id?: string | null;
+  error_message?: string | null;
+  created_at: string;
+  updated_at: string;
 };
 
 export type MessageCursor = Pick<ChatMessage, "created_at" | "id">;
