@@ -31,16 +31,13 @@ function FormFrame({
   return (
     <main className="chat-canvas-surface flex flex-1 items-center justify-center px-6 py-16">
       <section className="motion-auth-panel motion-card w-full max-w-md rounded-3xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-8 shadow-[var(--shadow-soft)] sm:p-10">
-        <div className="flex items-center gap-3.5">
+        <div className="flex flex-col items-center text-center">
           <Link aria-label="Haloo - trang chủ" className="inline-block shrink-0" href="/">
             <BrandMark className="size-14" />
           </Link>
-          <span className="text-xs font-medium tracking-wide text-[var(--text-muted)]">
-            <LocalizedText text={"Hộp thư tĩnh lặng. Trò chuyện rõ ràng."} />
-          </span>
         </div>
-        <h1 className="font-editorial mt-5 text-[1.75rem] font-semibold tracking-tight text-[var(--foreground)]">{title}</h1>
-        <p className="mt-1.5 text-sm leading-6 text-[var(--text-secondary)]">{description}</p>
+        <h1 className="font-editorial mt-4 text-center text-[1.75rem] font-semibold tracking-tight text-[var(--foreground)]">{title}</h1>
+        {description ? <p className="mt-1.5 text-center text-sm leading-6 text-[var(--text-secondary)]">{description}</p> : null}
         {children}
       </section>
     </main>
@@ -95,7 +92,7 @@ export function PasswordResetRequestForm({
   return (
     <FormFrame
       title={translateCurrentUiText("Quên mật khẩu")}
-      description={translateCurrentUiText("Nhập email đã đăng ký để nhận liên kết đặt lại mật khẩu.")}
+      description={translateCurrentUiText("Nhập email đã đăng ký.")}
     >
       <form className="mt-8 space-y-5" onSubmit={handleSubmit}>
         <label className="block space-y-2 text-sm font-medium text-[var(--foreground)]">
@@ -307,7 +304,7 @@ export function NewPasswordForm() {
   return (
     <FormFrame
       title={translateCurrentUiText("Đặt mật khẩu mới")}
-      description={translateCurrentUiText("Chọn mật khẩu mới cho tài khoản của bạn.")}
+      description=""
     >
       {error ? (
         <p className="mt-6 rounded-lg bg-[var(--status-error-surface)] px-4 py-3 text-sm text-[var(--status-error)]" role="alert">

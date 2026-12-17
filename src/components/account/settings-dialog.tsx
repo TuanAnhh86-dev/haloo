@@ -47,40 +47,40 @@ const settingsTranslations = {
     navNotifications: "Thông báo",
     languageTitle: "Ngôn ngữ",
     changeLanguage: "Thay đổi ngôn ngữ",
-    languageDescription: "Ngôn ngữ được lưu trên thiết bị này và áp dụng ngay cho Cài đặt.",
     languageLabel: "Ngôn ngữ",
     vietnamese: "Tiếng Việt",
     english: "English",
+    securityTitle: "Bảo mật",
+    backLabel: "Quay lại",
     changePasswordTitle: "Đổi mật khẩu",
-    changePasswordDescription: "Đặt hoặc thay đổi mật khẩu đăng nhập cho tài khoản Haloo. Nếu bạn đang đăng nhập bằng Google, việc thêm mật khẩu giúp bạn đăng nhập được bằng cả Email và mật khẩu.",
+    oldPasswordLabel: "Mật khẩu cũ",
+    oldPasswordPlaceholder: "Nhập mật khẩu hiện tại",
+    optionalOldPasswordPlaceholder: "Để trống nếu đăng nhập bằng Google",
     newPasswordLabel: "Mật khẩu mới",
     newPasswordPlaceholder: "Tối thiểu 6 ký tự",
-    confirmPasswordLabel: "Xác nhận mật khẩu mới",
+    confirmPasswordLabel: "Nhập lại mật khẩu mới",
     confirmPasswordPlaceholder: "Nhập lại mật khẩu mới",
     savePassword: "Cập nhật mật khẩu",
     savingPassword: "Đang cập nhật…",
+    oldPasswordRequired: "Vui lòng nhập mật khẩu cũ.",
+    oldPasswordIncorrect: "Mật khẩu cũ không đúng.",
     passwordTooShort: "Mật khẩu mới cần có ít nhất 6 ký tự.",
     passwordMismatch: "Xác nhận mật khẩu mới không khớp.",
+    passwordSameAsOld: "Mật khẩu mới phải khác mật khẩu cũ.",
     passwordUpdated: "Đã cập nhật mật khẩu thành công.",
     messagesCalls: "Tin nhắn và cuộc gọi",
     readReceipts: 'Hiện trạng thái "Đã xem"',
-    readReceiptsDescription: "Bật để gửi và hiển thị trạng thái đã xem trong đoạn chat.",
     activityStatus: "Hiển thị trạng thái hoạt động",
-    activityOn: "ĐANG BẬT · Bạn bè có thể thấy khi bạn đang hoạt động.",
-    activityOff: "ĐANG TẮT · Trạng thái hoạt động của bạn được ẩn.",
+    activityOn: "Đang bật",
+    activityOff: "Đang tắt",
     allowMessages: "Cho phép nhắn tin",
-    whoCanMessage: "Ai được nhắn tin cho bạn",
     everyone: "Tất cả mọi người",
     friends: "Bạn bè",
-    friendsDefinition: "Bạn bè là người đã chấp nhận lời mời kết bạn hai chiều với bạn.",
     allowCalls: "Cho phép gọi điện",
-    whoCanCall: "Ai được gọi điện cho bạn",
-    friendsAndContacted: "Bạn bè và người lạ từng liên hệ",
+    friendsAndContacted: "Bạn bè và người từng liên hệ",
     nobody: "Không ai",
     allowFriendRequests: "Lời mời kết bạn",
-    whoCanSendFriendRequests: "Ai được gửi lời mời kết bạn cho bạn",
     blockedOnLabel: "Đã chặn ngày ",
-    contactedDefinition: "Người lạ từng liên hệ là người bạn đã chủ động nhắn tin trước đó.",
     blockedMessages: "Chặn tin nhắn",
     blockedList: "Danh sách chặn",
     loading: "Đang tải…",
@@ -91,15 +91,13 @@ const settingsTranslations = {
     unblockDone: "Đã bỏ chặn tài khoản.",
     discoverySource: "Nguồn tìm kiếm",
     discoverEmail: "Cho phép tìm bằng email và username",
-    discoverEmailDescription: "Người khác có thể tìm bạn bằng username hoặc email đã xác minh.",
     discoverPhone: "Cho phép tìm kiếm qua số điện thoại",
-    discoverPhoneHasNumber: "Số điện thoại đang dùng để tìm bạn: ",
-    discoverPhoneNoNumber: "Thêm số điện thoại trong Thông tin cá nhân để người khác tìm bạn bằng số.",
+    discoverPhoneHasNumber: "Số điện thoại: ",
+    discoverPhoneNoNumber: "Chưa có số điện thoại.",
     phoneRequired: "Hãy thêm số điện thoại trong Thông tin cá nhân trước khi bật tìm kiếm bằng số.",
     appearanceTitle: "Chủ đề bảng màu",
     chooseAppearance: "Chọn chủ đề giao diện",
     patternTitle: "Họa tiết nền khung chat",
-    patternDescription: "Chỉ áp dụng cho nền vùng tin nhắn để thanh danh sách và ô nhập liệu luôn gọn mắt.",
     choosePattern: "Chọn họa tiết nền khung chat",
     lightBadge: "Sáng",
     darkBadge: "Tối",
@@ -107,26 +105,21 @@ const settingsTranslations = {
     dark: "Tối",
     system: "Hệ thống",
     browserNotificationsTitle: "Cài đặt thông báo",
-    browserNotificationsDescription: "Nhận được thông báo mỗi khi có tin nhắn mới",
     browserNotificationsLegend: "Thông báo trên trình duyệt",
     on: "Bật",
     off: "Tắt",
     notificationUnsupported: "Trình duyệt không hỗ trợ thông báo.",
-    notificationDenied: "Quyền thông báo đang bị trình duyệt chặn. Hãy bấm biểu tượng ổ khóa cạnh thanh địa chỉ để cho phép thông báo cho trang này.",
+    notificationDenied: "Quyền thông báo đang bị trình duyệt chặn. Hãy bấm biểu tượng ổ khóa cạnh thanh địa chỉ để cho phép.",
     notificationEnabled: "Thông báo trình duyệt đang bật.",
     notificationPrompt: "Chọn Bật để cấp quyền thông báo cho Haloo.",
     soundTitle: "Âm thanh thông báo",
-    soundDescription: "Phát âm thanh khi có tin nhắn mới ở cuộc trò chuyện khác.",
     soundLabel: "Phát âm thanh khi có tin nhắn và thông báo mới",
     messagePreviewTitle: "Hiển thị nội dung tin nhắn",
     messagePreviewLabel: "Xem trước nội dung tin nhắn khi có thông báo đến",
-    messagePreviewDescription: "Hiển thị nội dung tin nhắn ngay trên thông báo trình duyệt và thanh thông báo.",
     friendRequestNotifTitle: "Thông báo lời mời kết bạn",
     friendRequestNotifLabel: "Nhận thông báo khi có lời mời hoặc được chấp nhận kết bạn",
-    friendRequestNotifDescription: "Hiển thị thông báo trong ứng dụng và trình duyệt khi có hoạt động kết bạn mới.",
     messageRequestNotifTitle: "Thông báo tin nhắn chờ",
     messageRequestNotifLabel: "Nhận thông báo khi người lạ gửi tin nhắn chờ",
-    messageRequestNotifDescription: "Tắt để không nhận thông báo chuông và thông báo đẩy cho tin nhắn từ người chưa kết bạn.",
     supabaseUnavailable: "Chưa kết nối được Supabase.",
     userUnavailable: "Không xác định được tài khoản hiện tại.",
     privacyMigration: "Cần áp dụng migration quyền riêng tư mới nhất trên Supabase.",
@@ -141,7 +134,6 @@ const settingsTranslations = {
     settingsSections: "Các mục cài đặt",
     close: "Đóng",
     emptySearch: "Không tìm thấy kết quả phù hợp.",
-    settingAppearanceDescription: "Chọn bảng màu toàn trang phù hợp tâm trạng. Sổ chấm bi và Nhật ký kẻ ngang sẽ tự gợi ý họa tiết nền tương ứng.",
   },
   en: {
     appTitle: "Settings",
@@ -151,40 +143,40 @@ const settingsTranslations = {
     navNotifications: "Notifications",
     languageTitle: "Language",
     changeLanguage: "Change language",
-    languageDescription: "Your language choice is saved on this device and applied to Settings immediately.",
     languageLabel: "Language",
     vietnamese: "Vietnamese",
     english: "English",
+    securityTitle: "Security",
+    backLabel: "Back",
     changePasswordTitle: "Change password",
-    changePasswordDescription: "Set or change your Haloo account password. If you signed in with Google, adding a password lets you sign in with Email and password too.",
+    oldPasswordLabel: "Current password",
+    oldPasswordPlaceholder: "Enter current password",
+    optionalOldPasswordPlaceholder: "Leave blank if signed in with Google",
     newPasswordLabel: "New password",
     newPasswordPlaceholder: "At least 6 characters",
     confirmPasswordLabel: "Confirm new password",
     confirmPasswordPlaceholder: "Re-enter new password",
     savePassword: "Update password",
     savingPassword: "Updating…",
+    oldPasswordRequired: "Please enter your current password.",
+    oldPasswordIncorrect: "Current password is incorrect.",
     passwordTooShort: "New password must be at least 6 characters.",
     passwordMismatch: "Passwords do not match.",
+    passwordSameAsOld: "New password must be different from your current password.",
     passwordUpdated: "Password updated successfully.",
     messagesCalls: "Messages and calls",
     readReceipts: "Show read receipts",
-    readReceiptsDescription: "Send and show read receipts in conversations.",
     activityStatus: "Show activity status",
-    activityOn: "ON · Friends can see when you are active.",
-    activityOff: "OFF · Your activity status is hidden.",
+    activityOn: "On",
+    activityOff: "Off",
     allowMessages: "Allow messages",
-    whoCanMessage: "Who can message you",
     everyone: "Everyone",
     friends: "Friends",
-    friendsDefinition: "Friends are people who have mutually accepted friend requests with you.",
     allowCalls: "Allow calls",
-    whoCanCall: "Who can call you",
     friendsAndContacted: "Friends and people you have contacted",
     nobody: "No one",
     allowFriendRequests: "Friend requests",
-    whoCanSendFriendRequests: "Who can send you friend requests",
     blockedOnLabel: "Blocked on ",
-    contactedDefinition: "Previously contacted people are users you have messaged first.",
     blockedMessages: "Message blocking",
     blockedList: "Blocked list",
     loading: "Loading…",
@@ -195,15 +187,13 @@ const settingsTranslations = {
     unblockDone: "Account unblocked.",
     discoverySource: "Search visibility",
     discoverEmail: "Allow search by email and username",
-    discoverEmailDescription: "People can find you by username or verified email.",
     discoverPhone: "Allow search by phone number",
-    discoverPhoneHasNumber: "Phone number used to find you: ",
-    discoverPhoneNoNumber: "Add a phone number in Personal Information so people can find you by number.",
+    discoverPhoneHasNumber: "Phone number: ",
+    discoverPhoneNoNumber: "No phone number added.",
     phoneRequired: "Add a phone number in Personal Information before enabling phone search.",
     appearanceTitle: "Color theme",
     chooseAppearance: "Choose color theme",
     patternTitle: "Chat canvas texture",
-    patternDescription: "Applied only to the message area so the sidebar and composer remain clean and scannable.",
     choosePattern: "Choose chat canvas texture",
     lightBadge: "Light",
     darkBadge: "Dark",
@@ -211,26 +201,21 @@ const settingsTranslations = {
     dark: "Dark",
     system: "System",
     browserNotificationsTitle: "Browser notifications",
-    browserNotificationsDescription: "Get notified when a new message arrives.",
     browserNotificationsLegend: "Browser notifications",
     on: "On",
     off: "Off",
     notificationUnsupported: "This browser does not support notifications.",
-    notificationDenied: "Notifications are blocked in your browser settings. Click the lock icon next to the address bar to allow notifications for this site.",
+    notificationDenied: "Notifications are blocked in your browser settings. Click the lock icon next to the address bar to allow notifications.",
     notificationEnabled: "Browser notifications are on.",
     notificationPrompt: "Choose On to allow notifications from Haloo.",
     soundTitle: "Notification sound",
-    soundDescription: "Play a sound when a new message arrives in another conversation.",
     soundLabel: "Play a sound for new messages and notifications",
     messagePreviewTitle: "Message preview",
     messagePreviewLabel: "Show message content in notifications",
-    messagePreviewDescription: "Show a preview of incoming messages directly inside browser and system notifications.",
     friendRequestNotifTitle: "Friend request notifications",
     friendRequestNotifLabel: "Notify me about friend requests and acceptances",
-    friendRequestNotifDescription: "Receive in-app and browser alerts for new or accepted friend requests.",
     messageRequestNotifTitle: "Message request notifications",
     messageRequestNotifLabel: "Notify me about incoming message requests",
-    messageRequestNotifDescription: "Turn off to silence sound and push alerts for messages from people you are not friends with.",
     supabaseUnavailable: "Could not connect to Supabase.",
     userUnavailable: "Could not identify the current account.",
     privacyMigration: "Apply the latest privacy settings migration to Supabase.",
@@ -245,7 +230,6 @@ const settingsTranslations = {
     settingsSections: "Settings sections",
     close: "Close",
     emptySearch: "No matching results.",
-    settingAppearanceDescription: "Pick an overall palette for every surface. Dot Notebook and Lined Journal suggest matching canvas textures automatically.",
   },
 } as const;
 
@@ -418,6 +402,10 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const [unblockingId, setUnblockingId] = useState<string | null>(null);
   const [privacyError, setPrivacyError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [isPasswordViewOpen, setIsPasswordViewOpen] = useState(false);
+  const [currentUserEmail, setCurrentUserEmail] = useState("");
+  const [hasPasswordIdentity, setHasPasswordIdentity] = useState(true);
+  const [oldPassword, setOldPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [passwordFormKey, setPasswordFormKey] = useState(0);
@@ -479,7 +467,16 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         return;
       }
       const userId = data.user.id;
-      if (activeRequest) setCurrentUserId(userId);
+      const userEmail = data.user.email?.trim() ?? "";
+      const hasEmailProvider = Boolean(
+        data.user.identities?.some((identity) => identity.provider === "email") ||
+          data.user.app_metadata?.provider === "email",
+      );
+      if (activeRequest) {
+        setCurrentUserId(userId);
+        setCurrentUserEmail(userEmail);
+        setHasPasswordIdentity(hasEmailProvider);
+      }
       const [privacyResult, blockedResult, activityStatusResult, phoneResult] = await Promise.all([
         loadUserPrivacySettings(client, userId),
         loadBlockedUsers(client, userId),
@@ -668,6 +665,11 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
     setPasswordError(null);
     setPasswordNotice(null);
 
+    if (hasPasswordIdentity && !oldPassword) {
+      setPasswordError(t("oldPasswordRequired"));
+      return;
+    }
+
     if (newPassword.length < 6) {
       setPasswordError(t("passwordTooShort"));
       return;
@@ -675,6 +677,11 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
 
     if (newPassword !== confirmPassword) {
       setPasswordError(t("passwordMismatch"));
+      return;
+    }
+
+    if (oldPassword && newPassword === oldPassword) {
+      setPasswordError(t("passwordSameAsOld"));
       return;
     }
 
@@ -686,6 +693,25 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
 
     setIsUpdatingPassword(true);
     try {
+      if (hasPasswordIdentity && currentUserEmail) {
+        const { error: verifyError } = await client.auth.signInWithPassword({
+          email: currentUserEmail,
+          password: oldPassword,
+        });
+        if (verifyError) {
+          const message = verifyError.message?.toLowerCase() ?? "";
+          if (
+            verifyError.code === "invalid_credentials" ||
+            message.includes("invalid login credentials")
+          ) {
+            setPasswordError(t("oldPasswordIncorrect"));
+          } else {
+            setPasswordError(getPasswordUpdateErrorMessage(verifyError, settings.language));
+          }
+          return;
+        }
+      }
+
       const { error: updateError } = await client.auth.updateUser({
         password: newPassword,
       });
@@ -693,6 +719,8 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         setPasswordError(getPasswordUpdateErrorMessage(updateError, settings.language));
         return;
       }
+      setHasPasswordIdentity(true);
+      setOldPassword("");
       setNewPassword("");
       setConfirmPassword("");
       setPasswordFormKey((value) => value + 1);
@@ -705,88 +733,136 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   }
 
   const sectionContent = activeSection === "general" ? (
-    <>
-      <div>
-        <h4 className="mb-3 text-base font-semibold">{t("languageTitle")}</h4>
-        <SettingCard>
-          <SettingRow description={t("languageDescription")} title={t("changeLanguage")}>
-            <SelectControl
-              label={t("languageLabel")}
-              onChange={(value) => {
-                const nextLang = value === "en" ? "en" : "vi";
-                updateAppSettings({ language: nextLang });
-                void syncExtendedPreference("language", nextLang);
-              }}
-              options={[{ value: "vi", label: t("vietnamese") }, { value: "en", label: t("english") }]}
-              value={settings.language}
-            />
-          </SettingRow>
-        </SettingCard>
-      </div>
-      <div>
-        <h4 className="mb-1 text-base font-semibold">{t("changePasswordTitle")}</h4>
-        <p className="mb-3 text-xs leading-5 text-[var(--text-secondary)]">{t("changePasswordDescription")}</p>
-        <SettingCard>
-          <form className="space-y-4" key={passwordFormKey} onSubmit={(event) => void handlePasswordSubmit(event)}>
-            <PasswordInput
-              autoComplete="new-password"
-              disabled={isUpdatingPassword}
-              id="settings-new-password"
-              label={t("newPasswordLabel")}
-              minLength={6}
-              onChange={(value) => {
-                setNewPassword(value);
-                if (passwordError) setPasswordError(null);
-                if (passwordNotice) setPasswordNotice(null);
-              }}
-              placeholder={t("newPasswordPlaceholder")}
-              required
-              value={newPassword}
-            />
-            <PasswordInput
-              autoComplete="new-password"
-              disabled={isUpdatingPassword}
-              id="settings-confirm-password"
-              label={t("confirmPasswordLabel")}
-              minLength={6}
-              onChange={(value) => {
-                setConfirmPassword(value);
-                if (passwordError) setPasswordError(null);
-                if (passwordNotice) setPasswordNotice(null);
-              }}
-              placeholder={t("confirmPasswordPlaceholder")}
-              required
-              value={confirmPassword}
-            />
-            {passwordError ? (
-              <p className="rounded-xl bg-[var(--status-error-surface)] px-3.5 py-2.5 text-sm text-[var(--status-error)]" role="alert">
-                {passwordError}
-              </p>
-            ) : null}
-            {passwordNotice ? (
-              <p className="rounded-xl bg-[var(--status-success-surface)] px-3.5 py-2.5 text-sm text-[var(--status-success)]" role="status">
-                {passwordNotice}
-              </p>
-            ) : null}
-            <div className="flex justify-end pt-1">
-              <button
-                className="inline-flex min-h-10 items-center justify-center rounded-xl bg-[var(--message-outgoing)] px-4 text-sm font-medium text-[var(--bubble-sent-text)] transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-wait disabled:opacity-60"
+    isPasswordViewOpen ? (
+      <div className="space-y-4">
+        <button
+          className="inline-flex min-h-9 items-center gap-2 rounded-xl px-2.5 text-sm font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+          onClick={() => {
+            setIsPasswordViewOpen(false);
+            setPasswordError(null);
+            setPasswordNotice(null);
+          }}
+          type="button"
+        >
+          <Icon className="size-4" name="back" />
+          <span>{t("backLabel")}</span>
+        </button>
+        <div>
+          <h4 className="mb-3 text-base font-semibold">{t("changePasswordTitle")}</h4>
+          <SettingCard>
+            <form className="space-y-4" key={passwordFormKey} onSubmit={(event) => void handlePasswordSubmit(event)}>
+              <PasswordInput
+                autoComplete="current-password"
                 disabled={isUpdatingPassword}
-                type="submit"
-              >
-                {isUpdatingPassword ? t("savingPassword") : t("savePassword")}
-              </button>
-            </div>
-          </form>
-        </SettingCard>
+                id="settings-old-password"
+                label={t("oldPasswordLabel")}
+                onChange={(value) => {
+                  setOldPassword(value);
+                  if (passwordError) setPasswordError(null);
+                  if (passwordNotice) setPasswordNotice(null);
+                }}
+                placeholder={hasPasswordIdentity ? t("oldPasswordPlaceholder") : t("optionalOldPasswordPlaceholder")}
+                required={hasPasswordIdentity}
+                value={oldPassword}
+              />
+              <PasswordInput
+                autoComplete="new-password"
+                disabled={isUpdatingPassword}
+                id="settings-new-password"
+                label={t("newPasswordLabel")}
+                minLength={6}
+                onChange={(value) => {
+                  setNewPassword(value);
+                  if (passwordError) setPasswordError(null);
+                  if (passwordNotice) setPasswordNotice(null);
+                }}
+                placeholder={t("newPasswordPlaceholder")}
+                required
+                value={newPassword}
+              />
+              <PasswordInput
+                autoComplete="new-password"
+                disabled={isUpdatingPassword}
+                id="settings-confirm-password"
+                label={t("confirmPasswordLabel")}
+                minLength={6}
+                onChange={(value) => {
+                  setConfirmPassword(value);
+                  if (passwordError) setPasswordError(null);
+                  if (passwordNotice) setPasswordNotice(null);
+                }}
+                placeholder={t("confirmPasswordPlaceholder")}
+                required
+                value={confirmPassword}
+              />
+              {passwordError ? (
+                <p className="rounded-xl bg-[var(--status-error-surface)] px-3.5 py-2.5 text-sm text-[var(--status-error)]" role="alert">
+                  {passwordError}
+                </p>
+              ) : null}
+              {passwordNotice ? (
+                <p className="rounded-xl bg-[var(--status-success-surface)] px-3.5 py-2.5 text-sm text-[var(--status-success)]" role="status">
+                  {passwordNotice}
+                </p>
+              ) : null}
+              <div className="flex justify-end pt-1">
+                <button
+                  className="inline-flex min-h-10 items-center justify-center rounded-xl bg-[var(--message-outgoing)] px-4 text-sm font-medium text-[var(--bubble-sent-text)] transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-wait disabled:opacity-60"
+                  disabled={isUpdatingPassword}
+                  type="submit"
+                >
+                  {isUpdatingPassword ? t("savingPassword") : t("savePassword")}
+                </button>
+              </div>
+            </form>
+          </SettingCard>
+        </div>
       </div>
-    </>
+    ) : (
+      <>
+        <div>
+          <h4 className="mb-3 text-base font-semibold">{t("languageTitle")}</h4>
+          <SettingCard>
+            <SettingRow title={t("changeLanguage")}>
+              <SelectControl
+                label={t("languageLabel")}
+                onChange={(value) => {
+                  const nextLang = value === "en" ? "en" : "vi";
+                  updateAppSettings({ language: nextLang });
+                  void syncExtendedPreference("language", nextLang);
+                }}
+                options={[{ value: "vi", label: t("vietnamese") }, { value: "en", label: t("english") }]}
+                value={settings.language}
+              />
+            </SettingRow>
+          </SettingCard>
+        </div>
+        <div>
+          <h4 className="mb-3 text-base font-semibold">{t("securityTitle")}</h4>
+          <SettingCard className="!p-2">
+            <button
+              className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3 text-left text-sm transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+              onClick={() => {
+                setIsPasswordViewOpen(true);
+                setPasswordError(null);
+                setPasswordNotice(null);
+              }}
+              type="button"
+            >
+              <Icon className="size-4 shrink-0 text-[var(--text-secondary)]" name="lock" />
+              <span className="min-w-0 flex-1 font-medium">{t("changePasswordTitle")}</span>
+              <Icon className="size-4 shrink-0 text-[var(--text-secondary)]" name="chevron" />
+            </button>
+          </SettingCard>
+        </div>
+      </>
+    )
   ) : activeSection === "privacy" ? (
     <>
       <div>
         <h4 className="mb-3 text-base font-semibold">{t("messagesCalls")}</h4>
         <SettingCard>
-          <SettingRow description={t("readReceiptsDescription")} title={t("readReceipts")}>
+          <SettingRow title={t("readReceipts")}>
             <SettingSwitch checked={privacy.show_read_receipts} disabled={isLoadingPrivacy || busySetting !== null} label={t("readReceipts")} onChange={(checked) => void savePrivacy("show_read_receipts", checked)} />
           </SettingRow>
           <SettingRow
@@ -795,15 +871,13 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
           >
             <SettingSwitch checked={activityStatusEnabled} disabled={isLoadingPrivacy || isSavingActivityStatus || !currentUserId} label={t("activityStatus")} onChange={(checked) => void saveActivityStatus(checked)} />
           </SettingRow>
-          <SettingRow description={t("whoCanMessage")} title={t("allowMessages")}>
+          <SettingRow title={t("allowMessages")}>
             <SelectControl disabled={isLoadingPrivacy || busySetting !== null} label={t("allowMessages")} onChange={(value) => void savePrivacy("direct_message_policy", value as UserPrivacySettings["direct_message_policy"])} options={[{ value: "everyone", label: t("everyone") }, { value: "friends", label: t("friends") }]} value={privacy.direct_message_policy} />
           </SettingRow>
-          <p className="border-t border-[var(--border-subtle)] pt-3 text-xs leading-5 text-[var(--text-secondary)]">{t("friendsDefinition")}</p>
-          <SettingRow description={t("whoCanCall")} title={t("allowCalls")}>
+          <SettingRow title={t("allowCalls")}>
             <SelectControl disabled={isLoadingPrivacy || busySetting !== null} label={t("allowCalls")} onChange={(value) => void savePrivacy("call_policy", value as UserPrivacySettings["call_policy"])} options={[{ value: "everyone", label: t("everyone") }, { value: "friends", label: t("friends") }, { value: "known", label: t("friendsAndContacted") }, { value: "nobody", label: t("nobody") }]} value={privacy.call_policy} />
           </SettingRow>
-          <p className="border-t border-[var(--border-subtle)] pt-3 text-xs leading-5 text-[var(--text-secondary)]">{t("contactedDefinition")}</p>
-          <SettingRow description={t("whoCanSendFriendRequests")} title={t("allowFriendRequests")}>
+          <SettingRow title={t("allowFriendRequests")}>
             <SelectControl disabled={isLoadingPrivacy || busySetting !== null} label={t("allowFriendRequests")} onChange={(value) => void savePrivacy("friend_request_policy", value as UserPrivacySettings["friend_request_policy"])} options={[{ value: "everyone", label: t("everyone") }, { value: "nobody", label: t("nobody") }]} value={privacy.friend_request_policy} />
           </SettingRow>
         </SettingCard>
@@ -850,7 +924,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
       <div>
         <h4 className="mb-3 text-base font-semibold">{t("discoverySource")}</h4>
         <SettingCard>
-          <SettingRow description={t("discoverEmailDescription")} title={t("discoverEmail")}>
+          <SettingRow title={t("discoverEmail")}>
             <SettingSwitch checked={privacy.discoverable} disabled={isLoadingPrivacy || busySetting !== null} label={t("discoverEmail")} onChange={(checked) => void savePrivacy("discoverable", checked)} />
           </SettingRow>
           <SettingRow
@@ -865,8 +939,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   ) : activeSection === "appearance" ? (
     <>
       <div>
-        <h4 className="mb-1 text-base font-semibold">{t("appearanceTitle")}</h4>
-        <p className="mb-3 text-sm text-[var(--text-secondary)]">{t("settingAppearanceDescription")}</p>
+        <h4 className="mb-3 text-base font-semibold">{t("appearanceTitle")}</h4>
         <SettingCard>
           <fieldset>
             <legend className="sr-only">{t("chooseAppearance")}</legend>
@@ -927,8 +1000,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
       </div>
 
       <div>
-        <h4 className="mb-1 text-base font-semibold">{t("patternTitle")}</h4>
-        <p className="mb-3 text-sm text-[var(--text-secondary)]">{t("patternDescription")}</p>
+        <h4 className="mb-3 text-base font-semibold">{t("patternTitle")}</h4>
         <SettingCard>
           <fieldset>
             <legend className="sr-only">{t("choosePattern")}</legend>
@@ -980,8 +1052,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   ) : (
     <>
       <div>
-        <h4 className="mb-1 text-base font-semibold">{t("browserNotificationsTitle")}</h4>
-        <p className="mb-3 text-sm text-[var(--text-secondary)]">{t("browserNotificationsDescription")}</p>
+        <h4 className="mb-3 text-base font-semibold">{t("browserNotificationsTitle")}</h4>
         <SettingCard>
           <fieldset>
             <legend className="sr-only">{t("browserNotificationsLegend")}</legend>
@@ -1005,7 +1076,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
       <div>
         <h4 className="mb-3 text-base font-semibold">{t("messagePreviewTitle")}</h4>
         <SettingCard>
-          <SettingRow description={t("messagePreviewDescription")} title={t("messagePreviewLabel")}>
+          <SettingRow title={t("messagePreviewLabel")}>
             <SettingSwitch
               checked={settings.showMessagePreview}
               label={t("messagePreviewLabel")}
@@ -1020,7 +1091,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
       <div>
         <h4 className="mb-3 text-base font-semibold">{t("soundTitle")}</h4>
         <SettingCard>
-          <SettingRow description={t("soundDescription")} title={t("soundLabel")}>
+          <SettingRow title={t("soundLabel")}>
             <SettingSwitch
               checked={settings.messageSoundEnabled}
               label={t("soundLabel")}
@@ -1036,7 +1107,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
       <div>
         <h4 className="mb-3 text-base font-semibold">{t("friendRequestNotifTitle")}</h4>
         <SettingCard>
-          <SettingRow description={t("friendRequestNotifDescription")} title={t("friendRequestNotifLabel")}>
+          <SettingRow title={t("friendRequestNotifLabel")}>
             <SettingSwitch
               checked={privacy.friend_request_notifications_enabled}
               disabled={isLoadingPrivacy || busySetting !== null}
@@ -1049,7 +1120,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
       <div>
         <h4 className="mb-3 text-base font-semibold">{t("messageRequestNotifTitle")}</h4>
         <SettingCard>
-          <SettingRow description={t("messageRequestNotifDescription")} title={t("messageRequestNotifLabel")}>
+          <SettingRow title={t("messageRequestNotifLabel")}>
             <SettingSwitch
               checked={privacy.message_request_notifications_enabled}
               disabled={isLoadingPrivacy || busySetting !== null}
@@ -1072,7 +1143,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
           </div>
           <nav aria-label={t("settingsSections")} className="mt-1 flex min-h-0 gap-1 overflow-x-auto overflow-y-hidden md:mt-5 md:flex-1 md:flex-col md:overflow-x-hidden md:overflow-y-auto">
             {sections.map((section) => (
-              <button aria-current={activeSection === section.id ? "page" : undefined} className={`flex min-h-10 w-auto shrink-0 items-center gap-2 rounded-xl px-3 text-left text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] md:min-h-11 md:w-full md:gap-3 md:text-sm ${activeSection === section.id ? "bg-[var(--active-surface)] font-medium text-[var(--foreground)]" : "text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)]"}`} key={section.id} onClick={() => { setActiveSection(section.id); setFeedback(null); }} type="button">
+              <button aria-current={activeSection === section.id ? "page" : undefined} className={`flex min-h-10 w-auto shrink-0 items-center gap-2 rounded-xl px-3 text-left text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] md:min-h-11 md:w-full md:gap-3 md:text-sm ${activeSection === section.id ? "bg-[var(--active-surface)] font-medium text-[var(--foreground)]" : "text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)]"}`} key={section.id} onClick={() => { setActiveSection(section.id); setIsPasswordViewOpen(false); setFeedback(null); }} type="button">
                 <Icon className="size-4 shrink-0 md:size-5" name={section.icon} />
                 <span>{t(sectionLabelKeys[section.id])}</span>
               </button>

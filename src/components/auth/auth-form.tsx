@@ -389,11 +389,9 @@ export function AuthForm({
           <h1 className="font-editorial mt-4 text-[1.75rem] font-semibold leading-tight tracking-tight text-[var(--foreground)]">
             {isSignup ? translateCurrentUiText("Tạo tài khoản") : addAccount ? translateCurrentUiText("Thêm tài khoản") : translateCurrentUiText("Đăng nhập")}
           </h1>
-          {isSignup || addAccount ? (
+          {addAccount && isLogin ? (
             <p className="mt-1.5 max-w-xs text-sm leading-6 text-[var(--text-secondary)]">
-              {isSignup
-                ? translateCurrentUiText("Dùng email và mật khẩu để đăng ký.")
-                : translateCurrentUiText("Đăng nhập hoặc tạo tài khoản khác. Tài khoản hiện tại vẫn được lưu trên thiết bị này.")}
+              <LocalizedText text={"Tài khoản hiện tại vẫn được lưu trên thiết bị này."} />
             </p>
           ) : null}
         </div>

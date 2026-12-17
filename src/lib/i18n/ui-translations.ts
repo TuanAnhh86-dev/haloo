@@ -912,6 +912,7 @@ const englishUiText: Record<string, string> = {
   "Đã gửi lại email xác nhận. Vui lòng kiểm tra Gmail (Hộp thư đến hoặc Thư rác).": "Confirmation email resent. Please check Gmail (Inbox or Spam folder).",
   "Dùng email khác": "Use another email",
   "Tài khoản hiện tại vẫn được lưu trên thiết bị này.": "Your current account stays saved on this device.",
+  "Nhập email đã đăng ký.": "Enter your registered email.",
 };
 
 export function translateUiText(text: string, language: UiLanguage) {

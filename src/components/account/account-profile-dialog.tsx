@@ -309,7 +309,7 @@ export function AccountProfileDialog({
                     value={details.bio}
                   />
                   <span className="mt-1 flex justify-between gap-3 text-xs font-normal text-[var(--text-secondary)]">
-                    {bioError ? <span className="text-[var(--status-error)]" id="profile-bio-error" role="alert"><LocalizedText text={bioError} /></span> : <span><LocalizedText text={"Chia sẻ đôi điều về bạn."} /></span>}
+                    {bioError ? <span className="text-[var(--status-error)]" id="profile-bio-error" role="alert"><LocalizedText text={bioError} /></span> : <span />}
                     <span className="shrink-0 tabular-nums">{Array.from(details.bio).length}/{MAX_BIO_LENGTH}</span>
                   </span>
                 </label>
