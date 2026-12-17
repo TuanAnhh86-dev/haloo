@@ -11,6 +11,20 @@ import { formatMediaDuration } from "@/lib/chat/chat-utils";
 import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
 import type { VoicePreviewDraft } from "@/hooks/chat/use-voice-recorder";
 
+type SlashCommandOption = {
+  id: "spoiler" | "silent" | "schedule" | "blur";
+  command: string;
+  label: string;
+  description: string;
+  icon: IconName;
+  shortcut?: string;
+};
+
+function formatLocalDateTimeInput(date: Date) {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 export function VoiceRecordingWaveform({ stream }: { stream: MediaStream | null }) {
   const [levels, setLevels] = useState<number[]>(() => Array.from({ length: 26 }, () => 0.1));
 
@@ -188,6 +202,7 @@ export function ChatComposer({
   const [slashSelectedIndex, setSlashSelectedIndex] = useState(0);
   const [scheduleBody, setScheduleBody] = useState("");
   const [scheduleDateTime, setScheduleDateTime] = useState("");
+  const [schedulePresetLabel, setSchedulePresetLabel] = useState<"Tối nay 20:00" | "Sáng mai 08:00">("Tối nay 20:00");
   const [scheduleError, setScheduleError] = useState<string | null>(null);
   const [isScheduling, setIsScheduling] = useState(false);
 
@@ -241,25 +256,19 @@ export function ChatComposer({
 
   const slashCommands = useMemo(() => {
     if (slashQuery === null) return [];
-    const items: Array<{
-      id: "spoiler" | "silent" | "schedule" | "blur";
-      command: string;
-      label: string;
-      description: string;
-      icon: IconName;
-    }> = [
+    const items: SlashCommandOption[] = [
       {
         id: "spoiler",
         command: "/spoiler",
-        label: "Tin nhắn che mờ (Spoiler)",
-        description: "Làm mờ văn bản hoặc ảnh cho tới khi người xem bấm vào",
+        label: "Tin nhắn ẩn",
+        description: "Che nội dung, nhấn để xem",
         icon: "eye-off",
       },
       {
         id: "silent",
         command: "/silent",
-        label: "Nhắn tin im lặng",
-        description: "Gửi tin nhắn không phát chuông hay thông báo đẩy",
+        label: "Gửi im lặng",
+        description: "Không chuông, không thông báo",
         icon: "bell-off",
       },
       ...(onScheduleMessage
@@ -267,8 +276,8 @@ export function ChatComposer({
             {
               id: "schedule" as const,
               command: "/schedule",
-              label: "Hẹn giờ gửi tin nhắn",
-              description: "Chọn ngày và giờ tự động gửi tin nhắn",
+              label: "Hẹn giờ gửi",
+              description: "Chọn thời gian tự động gửi",
               icon: "clock" as const,
             },
           ]
@@ -278,9 +287,10 @@ export function ChatComposer({
             {
               id: "blur" as const,
               command: "/blur",
-              label: "Chế độ riêng tư nhanh (Ctrl+Shift+X)",
-              description: "Làm mờ tức thì danh sách và nội dung tin nhắn",
+              label: "Che màn hình",
+              description: "Làm mờ nhanh đoạn chat",
               icon: "shield" as const,
+              shortcut: "Ctrl+Shift+X",
             },
           ]
         : []),
@@ -314,12 +324,11 @@ export function ChatComposer({
   const openSchedulePicker = useCallback(
     (initialBody: string) => {
       if (!conversationId) return;
-      const defaultTarget = new Date(Date.now() + 10 * 60_000);
-      const pad = (n: number) => String(n).padStart(2, "0");
+      const now = new Date();
+      const defaultTarget = new Date(now.getTime() + 15 * 60_000);
       setScheduleBody(initialBody);
-      setScheduleDateTime(
-        `${defaultTarget.getFullYear()}-${pad(defaultTarget.getMonth() + 1)}-${pad(defaultTarget.getDate())}T${pad(defaultTarget.getHours())}:${pad(defaultTarget.getMinutes())}`,
-      );
+      setScheduleDateTime(formatLocalDateTimeInput(defaultTarget));
+      setSchedulePresetLabel(now.getHours() >= 20 ? "Sáng mai 08:00" : "Tối nay 20:00");
       setScheduleError(null);
       setOpenPopover({ kind: "schedule", conversationId });
     },
@@ -432,34 +441,30 @@ export function ChatComposer({
       <div className={`chat-composer-inner ${innerClassName}`}>
         {topSlot}
         {(isSpoilerActive || isSilentActive) && !isRecordingVoice && !activeVoicePreview ? (
-          <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+          <div className="mb-1.5 flex flex-wrap items-center gap-1.5 px-1">
             {isSpoilerActive ? (
-              <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--foreground)]">
+              <button
+                aria-label={translateCurrentUiText("Tắt chế độ Spoiler")}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[var(--accent)]/25 bg-[var(--accent)]/12 px-2.5 py-0.5 text-[11px] font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--accent)]/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                onClick={() => setConversationSlashFlag("spoiler", false)}
+                type="button"
+              >
                 <Icon className="size-3 text-[var(--accent)]" name="eye-off" />
-                <LocalizedText text="Che mờ (Spoiler)" />
-                <button
-                  aria-label={translateCurrentUiText("Tắt chế độ Spoiler")}
-                  className="ml-0.5 rounded-full p-0.5 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
-                  onClick={() => setConversationSlashFlag("spoiler", false)}
-                  type="button"
-                >
-                  <Icon className="size-3" name="close" />
-                </button>
-              </span>
+                <LocalizedText text="Tin nhắn ẩn" />
+                <Icon className="size-3 text-[var(--text-secondary)]" name="close" />
+              </button>
             ) : null}
             {isSilentActive ? (
-              <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--foreground)]">
+              <button
+                aria-label={translateCurrentUiText("Tắt chế độ gửi im lặng")}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[var(--accent)]/25 bg-[var(--accent)]/12 px-2.5 py-0.5 text-[11px] font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--accent)]/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                onClick={() => setConversationSlashFlag("silent", false)}
+                type="button"
+              >
                 <Icon className="size-3 text-[var(--accent)]" name="bell-off" />
                 <LocalizedText text="Gửi im lặng" />
-                <button
-                  aria-label={translateCurrentUiText("Tắt chế độ gửi im lặng")}
-                  className="ml-0.5 rounded-full p-0.5 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
-                  onClick={() => setConversationSlashFlag("silent", false)}
-                  type="button"
-                >
-                  <Icon className="size-3" name="close" />
-                </button>
-              </span>
+                <Icon className="size-3 text-[var(--text-secondary)]" name="close" />
+              </button>
             ) : null}
           </div>
         ) : null}
@@ -497,18 +502,15 @@ export function ChatComposer({
           {isSlashMenuOpen ? (
             <div
               aria-label={translateCurrentUiText("Lệnh nhanh")}
-              className="absolute bottom-[calc(100%+0.5rem)] left-0 right-0 z-50 max-w-md overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-1.5 shadow-2xl"
+              className="absolute bottom-[calc(100%+0.5rem)] left-0 z-50 w-[min(21.5rem,100%)] overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)]/98 p-1 shadow-xl backdrop-blur-md"
               role="listbox"
             >
-              <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                <LocalizedText text="Lệnh nhanh" />
-              </p>
               {slashCommands.map((cmd, idx) => {
                 const isSelected = idx === clampedSlashIndex;
                 return (
                   <button
                     aria-selected={isSelected}
-                    className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs transition-colors ${
+                    className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors ${
                       isSelected
                         ? "bg-[var(--active-surface)] text-[var(--foreground)]"
                         : "text-[var(--foreground)] hover:bg-[var(--surface-hover)]"
@@ -520,21 +522,37 @@ export function ChatComposer({
                     role="option"
                     type="button"
                   >
-                    <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-[var(--accent)]/15 text-[var(--accent)]">
-                      <Icon className="size-4" name={cmd.icon} />
+                    <span
+                      className={`grid size-7 shrink-0 place-items-center rounded-full transition-colors ${
+                        isSelected
+                          ? "bg-[var(--accent)] text-[var(--accent-foreground)]"
+                          : "bg-[var(--surface-elevated)] text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      <Icon className="size-3.5" name={cmd.icon} />
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="flex items-center gap-1.5 font-semibold">
-                        <span>{cmd.command}</span>
-                        <span className="font-normal text-[var(--text-secondary)]">·</span>
-                        <span className="truncate font-medium">
+                      <span className="flex items-center gap-1.5">
+                        <span className="truncate text-[13px] font-semibold leading-tight">
                           <LocalizedText text={cmd.label} />
                         </span>
+                        <span className="shrink-0 rounded bg-[var(--surface-input)] px-1.5 py-px font-mono text-[10.5px] font-medium text-[var(--text-secondary)]">
+                          {cmd.command}
+                        </span>
                       </span>
-                      <span className="block truncate text-[11px] text-[var(--text-secondary)]">
+                      <span className="mt-0.5 block truncate text-[11px] leading-tight text-[var(--text-secondary)]">
                         <LocalizedText text={cmd.description} />
                       </span>
                     </span>
+                    {cmd.shortcut ? (
+                      <kbd className="hidden shrink-0 rounded border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)] sm:inline-block">
+                        {cmd.shortcut}
+                      </kbd>
+                    ) : isSelected ? (
+                      <kbd className="hidden shrink-0 rounded border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)] sm:inline-block">
+                        Enter
+                      </kbd>
+                    ) : null}
                   </button>
                 );
               })}
@@ -543,15 +561,15 @@ export function ChatComposer({
 
           {isScheduleOpen && onScheduleMessage ? (
             <div
-              aria-label={translateCurrentUiText("Hẹn giờ gửi tin nhắn")}
-              className="absolute bottom-[calc(100%+0.5rem)] left-0 right-0 z-50 max-w-sm rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-3.5 text-xs shadow-2xl"
+              aria-label={translateCurrentUiText("Hẹn giờ gửi")}
+              className="absolute bottom-[calc(100%+0.5rem)] left-0 z-50 w-[min(22rem,100%)] rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-3 text-xs shadow-xl backdrop-blur-md"
               ref={schedulePopoverRef}
               role="dialog"
             >
               <div className="mb-2.5 flex items-center justify-between gap-2">
-                <span className="flex items-center gap-1.5 font-semibold text-[var(--foreground)]">
+                <span className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--foreground)]">
                   <Icon className="size-4 text-[var(--accent)]" name="clock" />
-                  <LocalizedText text="Hẹn giờ gửi tin nhắn" />
+                  <LocalizedText text="Hẹn giờ gửi" />
                 </span>
                 <button
                   aria-label={translateCurrentUiText("Đóng")}
@@ -563,39 +581,91 @@ export function ChatComposer({
                 </button>
               </div>
               <div className="space-y-2.5">
-                <div>
-                  <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]" htmlFor={`schedule-body-${conversationId}`}>
-                    <LocalizedText text="Nội dung tin nhắn" />
-                  </label>
-                  <textarea
-                    autoFocus
-                    className="w-full resize-none rounded-xl bg-[var(--surface-input)] px-3 py-2 text-xs text-[var(--foreground)] placeholder:text-[var(--text-muted)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-                    id={`schedule-body-${conversationId}`}
-                    maxLength={2000}
-                    onChange={(event) => setScheduleBody(event.target.value)}
-                    placeholder={translateCurrentUiText("Nhập nội dung cần hẹn gửi...")}
-                    rows={2}
-                    value={scheduleBody}
-                  />
+                <textarea
+                  aria-label={translateCurrentUiText("Nội dung tin nhắn")}
+                  autoFocus
+                  className="w-full resize-none rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-input)] px-3 py-2 text-[13px] text-[var(--foreground)] placeholder:text-[var(--text-muted)] outline-none focus-visible:border-[var(--border-strong)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                  id={`schedule-body-${conversationId}`}
+                  maxLength={2000}
+                  onChange={(event) => setScheduleBody(event.target.value)}
+                  placeholder={translateCurrentUiText("Nội dung hẹn gửi...")}
+                  rows={2}
+                  value={scheduleBody}
+                />
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:text-[var(--foreground)]"
+                    onClick={() => setScheduleDateTime(formatLocalDateTimeInput(new Date(Date.now() + 15 * 60_000)))}
+                    type="button"
+                  >
+                    <LocalizedText text="+15 phút" />
+                  </button>
+                  <button
+                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:text-[var(--foreground)]"
+                    onClick={() => setScheduleDateTime(formatLocalDateTimeInput(new Date(Date.now() + 60 * 60_000)))}
+                    type="button"
+                  >
+                    <LocalizedText text="+1 giờ" />
+                  </button>
+                  <button
+                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:text-[var(--foreground)]"
+                    onClick={() => {
+                      const target = new Date();
+                      if (target.getHours() >= 20) {
+                        target.setDate(target.getDate() + 1);
+                        target.setHours(8, 0, 0, 0);
+                      } else {
+                        target.setHours(20, 0, 0, 0);
+                      }
+                      setScheduleDateTime(formatLocalDateTimeInput(target));
+                    }}
+                    type="button"
+                  >
+                    <LocalizedText text={schedulePresetLabel} />
+                  </button>
                 </div>
-                <div>
-                  <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]" htmlFor={`schedule-dt-${conversationId}`}>
-                    <LocalizedText text="Ngày và giờ gửi" />
-                  </label>
-                  <input
-                    className="w-full rounded-xl bg-[var(--surface-input)] px-3 py-2 text-xs text-[var(--foreground)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-                    id={`schedule-dt-${conversationId}`}
-                    onChange={(event) => setScheduleDateTime(event.target.value)}
-                    type="datetime-local"
-                    value={scheduleDateTime}
-                  />
+                <input
+                  aria-label={translateCurrentUiText("Ngày và giờ gửi")}
+                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-input)] px-3 py-1.5 text-xs text-[var(--foreground)] outline-none focus-visible:border-[var(--border-strong)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                  id={`schedule-dt-${conversationId}`}
+                  onChange={(event) => setScheduleDateTime(event.target.value)}
+                  type="datetime-local"
+                  value={scheduleDateTime}
+                />
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    aria-pressed={isSpoilerActive}
+                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                      isSpoilerActive
+                        ? "border-[var(--accent)]/40 bg-[var(--accent)]/15 text-[var(--foreground)]"
+                        : "border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--foreground)]"
+                    }`}
+                    onClick={() => setConversationSlashFlag("spoiler", !isSpoilerActive)}
+                    type="button"
+                  >
+                    <Icon className="size-3" name="eye-off" />
+                    <LocalizedText text="Tin nhắn ẩn" />
+                  </button>
+                  <button
+                    aria-pressed={isSilentActive}
+                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                      isSilentActive
+                        ? "border-[var(--accent)]/40 bg-[var(--accent)]/15 text-[var(--foreground)]"
+                        : "border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--foreground)]"
+                    }`}
+                    onClick={() => setConversationSlashFlag("silent", !isSilentActive)}
+                    type="button"
+                  >
+                    <Icon className="size-3" name="bell-off" />
+                    <LocalizedText text="Im lặng" />
+                  </button>
                 </div>
                 {scheduleError ? (
                   <p className="text-[11px] text-[var(--status-error)]" role="alert">
                     {scheduleError}
                   </p>
                 ) : null}
-                <div className="flex items-center justify-end gap-2 pt-1">
+                <div className="flex items-center justify-end gap-2 pt-0.5">
                   <button
                     className="rounded-xl px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)]"
                     disabled={isScheduling}
@@ -646,7 +716,7 @@ export function ChatComposer({
                     type="button"
                   >
                     <Icon className="size-3.5" name="clock" />
-                    <LocalizedText text="Hẹn giờ gửi" />
+                    <LocalizedText text="Đặt lịch" />
                   </button>
                 </div>
               </div>
@@ -1115,7 +1185,7 @@ export function ChatComposer({
                   <div className="relative order-3 shrink-0">
                     {isSilentMenuOpen ? (
                       <div
-                        className="absolute bottom-[calc(100%+0.65rem)] right-0 z-50 w-52 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-1 shadow-2xl"
+                        className="absolute bottom-[calc(100%+0.5rem)] right-0 z-50 w-48 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-1 shadow-xl backdrop-blur-md"
                         ref={silentMenuRef}
                         role="menu"
                       >
@@ -1129,8 +1199,8 @@ export function ChatComposer({
                           role="menuitem"
                           type="button"
                         >
-                          <Icon className="size-4 text-[var(--accent)]" name="bell-off" />
-                          <LocalizedText text="Gửi không thông báo" />
+                          <Icon className="size-3.5 text-[var(--accent)]" name="bell-off" />
+                          <LocalizedText text="Gửi im lặng" />
                         </button>
                         {onScheduleMessage && draft.trim() ? (
                           <button
@@ -1143,7 +1213,7 @@ export function ChatComposer({
                             role="menuitem"
                             type="button"
                           >
-                            <Icon className="size-4 text-[var(--accent)]" name="clock" />
+                            <Icon className="size-3.5 text-[var(--accent)]" name="clock" />
                             <LocalizedText text="Hẹn giờ gửi" />
                           </button>
                         ) : null}

@@ -53,7 +53,13 @@ export function ScheduledMessagesBar({
             <Icon className="size-3.5" name="clock" />
           </span>
           <span className="min-w-0 flex-1 truncate font-medium">
-            <LocalizedText text="Tin nhắn hẹn giờ" /> ({items.length})
+            <LocalizedText text="Hẹn giờ gửi" />
+            <span className="ml-1.5 rounded-full bg-[var(--surface-elevated)] px-1.5 py-px text-[10px] font-semibold text-[var(--text-secondary)]">
+              {items.length}
+            </span>
+            <span className="ml-2 font-normal text-[var(--text-secondary)]">
+              {items[0].body}
+            </span>
           </span>
           <span className="shrink-0 text-[11px] text-[var(--text-secondary)]">
             {new Intl.DateTimeFormat(locale, {
@@ -165,7 +171,7 @@ export function ScheduledMessagesBar({
                         {item.is_spoiler ? (
                           <span className="inline-flex items-center gap-0.5 rounded-full bg-[var(--surface-panel)] px-1.5 py-0.5">
                             <Icon className="size-2.5" name="eye-off" />
-                            <span>Spoiler</span>
+                            <LocalizedText text="Tin nhắn ẩn" />
                           </span>
                         ) : null}
                         {item.is_silent ? (
