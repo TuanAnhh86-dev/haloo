@@ -166,6 +166,8 @@ export type KeywordEffectRule = {
   id: string;
   keyword: string;
   effect: KeywordEffectType;
+  /** Optional for backwards compatibility with previously saved rules. */
+  icon?: string;
 };
 
 export type ConversationKeywordEffectsConfig = {
@@ -223,7 +225,10 @@ export type FriendRelationshipState =
 export type UserNotificationKind =
   | "friend_request"
   | "friend_accepted"
-  | "message_request";
+  | "message_request"
+  | "group_join_request"
+  | "mention"
+  | "missed_call";
 
 export type UserNotificationRecord = {
   id: string;

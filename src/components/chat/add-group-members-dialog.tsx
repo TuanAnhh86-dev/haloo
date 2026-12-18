@@ -15,6 +15,7 @@ export function AddGroupMembersDialog({
   conversationId,
   conversationTitle,
   currentUserId,
+  friendUserIds,
   existingMemberIds,
   pendingRequestUserIds = [],
   requireMemberApproval = false,
@@ -28,6 +29,7 @@ export function AddGroupMembersDialog({
   conversationId: string;
   conversationTitle: string;
   currentUserId: string;
+  friendUserIds: string[];
   existingMemberIds: string[];
   pendingRequestUserIds?: string[];
   requireMemberApproval?: boolean;
@@ -45,6 +47,7 @@ export function AddGroupMembersDialog({
   const [error, setError] = useState<string | null>(null);
 
   const existingMemberSet = useMemo(() => new Set(existingMemberIds), [existingMemberIds]);
+  const friendUserIdSet = useMemo(() => new Set(friendUserIds), [friendUserIds]);
   const pendingRequestSet = useMemo(() => new Set(pendingRequestUserIds), [pendingRequestUserIds]);
   const requiresApprovalForActor = requireMemberApproval && !isGroupAdmin;
 
@@ -107,19 +110,19 @@ export function AddGroupMembersDialog({
   const mergedContacts = useMemo(() => {
     const byId = new Map<string, UserProfile>();
     for (const contact of recentContacts) {
-      if (contact.id && contact.id !== currentUserId) {
+      if (contact.id && contact.id !== currentUserId && friendUserIdSet.has(contact.id)) {
         byId.set(contact.id, contact);
       }
     }
     for (const profile of allProfiles) {
-      if (profile.id && profile.id !== currentUserId) {
+      if (profile.id && profile.id !== currentUserId && friendUserIdSet.has(profile.id)) {
         byId.set(profile.id, profile);
       }
     }
     return [...byId.values()].sort((a, b) =>
       a.display_name.localeCompare(b.display_name, "vi"),
     );
-  }, [allProfiles, currentUserId, recentContacts]);
+  }, [allProfiles, currentUserId, friendUserIdSet, recentContacts]);
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const filteredContacts = useMemo(() => {
@@ -163,72 +166,6 @@ export function AddGroupMembersDialog({
 
       if (rpcError) {
         if (rpcError.code === "42883" || rpcError.code === "PGRST202") {
-          // Graceful fallback if PostgREST schema cache is stale or older DB only allows direct RLS insert
-          const candidateIds = selectedUserIds.filter((id) => !existingMemberSet.has(id) && id !== currentUserId);
-          if (requiresApprovalForActor) {
-            const { error: requestInsertError } = await client
-              .from("group_join_requests")
-              .insert(
-                candidateIds.map((targetId) => ({
-                  conversation_id: conversationId,
-                  target_user_id: targetId,
-                  invited_by: currentUserId,
-                  status: "pending",
-                })),
-              );
-            if (!requestInsertError) {
-              onRequested?.(candidateIds.length, 0);
-              resetDialogState();
-              onClose();
-              return;
-            }
-          } else {
-            const { error: memberInsertError } = await client
-              .from("conversation_members")
-              .insert(
-                candidateIds.map((targetId) => ({
-                  conversation_id: conversationId,
-                  user_id: targetId,
-                  role: "member",
-                })),
-              );
-            if (!memberInsertError) {
-              const addedProfiles = candidateIds
-                .map((id) => profilesById.get(id))
-                .filter((profile): profile is UserProfile => Boolean(profile));
-              const { data: actorProfile } = await client
-                .from("profiles")
-                .select("display_name")
-                .eq("id", currentUserId)
-                .maybeSingle();
-              const actorName = actorProfile?.display_name?.trim() || translateCurrentUiText("Thành viên");
-              const addedNames = addedProfiles.map((p) => p.display_name);
-              const summaryNames =
-                addedNames.length <= 3
-                  ? addedNames.join(", ")
-                  : `${addedNames[0]}, ${addedNames[1]} và ${addedNames.length - 2} người khác`;
-              let createdNotice: ChatMessage | null = null;
-              if (summaryNames) {
-                const { data: noticeRow } = await client
-                  .from("messages")
-                  .insert({
-                    conversation_id: conversationId,
-                    sender_id: null,
-                    client_message_id: crypto.randomUUID(),
-                    body: `${actorName} đã thêm ${summaryNames} vào nhóm`,
-                  })
-                  .select("*")
-                  .maybeSingle();
-                if (noticeRow) {
-                  createdNotice = noticeRow as ChatMessage;
-                }
-              }
-              onAdded(addedProfiles, createdNotice);
-              resetDialogState();
-              onClose();
-              return;
-            }
-          }
           setError(translateCurrentUiText("Cơ sở dữ liệu chưa cập nhật hàm thêm thành viên. Hãy chạy migration mới."));
           return;
         }

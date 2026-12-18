@@ -30,7 +30,7 @@ function normalizeStoredPhoneNumber(value: string) {
 
 function isValidPhoneNumber(value: string) {
   if (!value.trim()) return true;
-  return /^(?:0\d{9}|\+84\d{9})$/.test(value.trim());
+  return /^(?:(?:03|05|07|08|09)\d{8}|\+84(?:3|5|7|8|9)\d{8})$/.test(value.trim());
 }
 
 function getDisplayNameError(value: string) {
@@ -40,25 +40,53 @@ function getDisplayNameError(value: string) {
   return null;
 }
 
+function birthDateInputToIso(value: string) {
+  const text = value.trim();
+  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  const local = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(text);
+  const year = Number(iso?.[1] ?? local?.[3]);
+  const month = Number(iso?.[2] ?? local?.[2]);
+  const day = Number(iso?.[3] ?? local?.[1]);
+  if (!year || !month || !day) return null;
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+function birthDateIsoToDisplay(value: string) {
+  const iso = birthDateInputToIso(value);
+  if (!iso) return value;
+  const [year, month, day] = iso.split("-");
+  return `${day}/${month}/${year}`;
+}
+
 function getBirthDateError(value: string, today: string) {
   if (!value) return null;
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  if (!match) return "Chọn ngày sinh hợp lệ.";
+  const iso = birthDateInputToIso(value);
+  if (!iso) return "Chọn ngày sinh hợp lệ.";
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso)!;
   const [, yearText, monthText, dayText] = match;
   const year = Number(yearText);
   const month = Number(monthText);
   const day = Number(dayText);
   const parsed = new Date(Date.UTC(year, month - 1, day));
+  const oldestAllowed = new Date(`${today}T00:00:00`);
+  oldestAllowed.setFullYear(oldestAllowed.getFullYear() - 120);
+  const oldestAllowedValue = `${oldestAllowed.getFullYear()}-${String(oldestAllowed.getMonth() + 1).padStart(2, "0")}-${String(oldestAllowed.getDate()).padStart(2, "0")}`;
+  const youngestAllowed = new Date(`${today}T00:00:00`);
+  youngestAllowed.setFullYear(youngestAllowed.getFullYear() - 13);
+  const youngestAllowedValue = `${youngestAllowed.getFullYear()}-${String(youngestAllowed.getMonth() + 1).padStart(2, "0")}-${String(youngestAllowed.getDate()).padStart(2, "0")}`;
   if (
-    year < 1900 ||
+    iso < oldestAllowedValue ||
     year > Number(today.slice(0, 4)) ||
     parsed.getUTCFullYear() !== year ||
     parsed.getUTCMonth() !== month - 1 ||
     parsed.getUTCDate() !== day
   ) {
-    return "Ngày sinh phải nằm trong khoảng từ 01/01/1900 đến hôm nay.";
+    return "Tuổi phải nằm trong khoảng từ 13 đến 120 tuổi.";
   }
-  if (value > today) return "Ngày sinh không thể ở trong tương lai.";
+  if (iso > today) return "Ngày sinh không thể ở trong tương lai.";
+  if (iso > youngestAllowedValue) return "Tuổi phải nằm trong khoảng từ 13 đến 120 tuổi.";
   return null;
 }
 
@@ -77,6 +105,7 @@ export function AccountProfileDialog({
   const { language } = useAppSettings();
   const { isClosing, closeWithAnimation } = useAnimatedClose(onClose);
   const [details, setDetails] = useState(EMPTY_DETAILS);
+  const [birthDateDraft, setBirthDateDraft] = useState("");
   const [isLoadingDetails, setIsLoadingDetails] = useState(Boolean(profile));
   const [isEditing, setIsEditing] = useState(false);
   const [isEditingName, setIsEditingName] = useState(false);
@@ -139,6 +168,7 @@ export function AccountProfileDialog({
             ? dataCoverUrl
             : current.cover_url,
         }));
+        setBirthDateDraft(birthDateIsoToDisplay(data.birth_date ?? ""));
       }
       if (loadError) {
         setError("Không tải được thông tin cá nhân. Hãy kiểm tra migration hồ sơ mới nhất.");
@@ -223,14 +253,15 @@ export function AccountProfileDialog({
     const client = createClient();
     if (!client) { setError("Chưa kết nối được Supabase."); return; }
     setBusy(true); setError(null); setNotice(null);
-    const { error: saveError } = await client.from("user_private_profiles").upsert({ user_id: profile.id, bio: details.bio.trim(), gender: details.gender, birth_date: details.birth_date || null, phone_number: details.phone_number.trim(), ...(details.cover_url ? { cover_url: details.cover_url } : {}) }, { onConflict: "user_id" });
+    const { error: saveError } = await client.from("user_private_profiles").upsert({ user_id: profile.id, bio: details.bio.trim(), gender: details.gender, birth_date: birthDateInputToIso(details.birth_date) || null, phone_number: details.phone_number.trim(), ...(details.cover_url ? { cover_url: details.cover_url } : {}) }, { onConflict: "user_id" });
     if (saveError) { setError(describeSupabaseError(saveError)); setBusy(false); return; }
     setIsEditing(false); setNotice("Đã cập nhật thông tin cá nhân."); setBusy(false);
   }
 
   const loadingLabel = isLoadingDetails ? "Đang tải…" : "Chưa cập nhật";
-  const dateLabel = details.birth_date
-    ? new Intl.DateTimeFormat(language === "en" ? "en-US" : "vi-VN", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${details.birth_date}T00:00:00Z`))
+  const normalizedBirthDate = birthDateInputToIso(details.birth_date);
+  const dateLabel = normalizedBirthDate
+    ? new Intl.DateTimeFormat(language === "en" ? "en-US" : "vi-VN", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${normalizedBirthDate}T00:00:00Z`))
     : loadingLabel;
 
   return (
@@ -328,16 +359,42 @@ export function AccountProfileDialog({
                   {genderError ? <span className="mt-1 block text-xs font-normal text-[var(--status-error)]" id="profile-gender-error" role="alert"><LocalizedText text={genderError} /></span> : null}
                 </label>
 
-                <label className="block text-sm font-medium" htmlFor="profile-birth-date"><LocalizedText text={"Ngày sinh"} /><input
+                <label className="block text-sm font-medium" htmlFor="profile-birth-date-text"><LocalizedText text={"Ngày sinh"} /><input
                     aria-describedby={birthDateError ? "profile-birth-date-error" : undefined}
                     aria-invalid={Boolean(birthDateError)}
                     className="mt-1.5 min-h-11 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-input)] px-3 text-sm font-normal outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] aria-[invalid=true]:border-[var(--status-error)]"
+                    id="profile-birth-date-text"
+                    inputMode="numeric"
+                    onChange={(event) => {
+                      const draft = event.target.value;
+                      setBirthDateDraft(draft);
+                      setDetails((value) => ({ ...value, birth_date: birthDateInputToIso(draft) ?? draft }));
+                    }}
+                    placeholder="dd/MM/yyyy"
+                    type="text"
+                    value={birthDateDraft}
+                  />
+                  <input
+                    aria-label={translateCurrentUiText("Chọn ngày sinh từ lịch")}
+                    className="mt-2 min-h-10 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-input)] px-3 text-sm font-normal outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                     id="profile-birth-date"
-                    max={today}
-                    min="1900-01-01"
-                    onChange={(event) => setDetails((value) => ({ ...value, birth_date: event.target.value }))}
+                    max={(() => {
+                      const youngestAllowed = new Date(`${today}T00:00:00`);
+                      youngestAllowed.setFullYear(youngestAllowed.getFullYear() - 13);
+                      return `${youngestAllowed.getFullYear()}-${String(youngestAllowed.getMonth() + 1).padStart(2, "0")}-${String(youngestAllowed.getDate()).padStart(2, "0")}`;
+                    })()}
+                    min={(() => {
+                      const oldestAllowed = new Date(`${today}T00:00:00`);
+                      oldestAllowed.setFullYear(oldestAllowed.getFullYear() - 120);
+                      return `${oldestAllowed.getFullYear()}-${String(oldestAllowed.getMonth() + 1).padStart(2, "0")}-${String(oldestAllowed.getDate()).padStart(2, "0")}`;
+                    })()}
+                    onChange={(event) => {
+                      const iso = event.target.value;
+                      setBirthDateDraft(birthDateIsoToDisplay(iso));
+                      setDetails((value) => ({ ...value, birth_date: iso }));
+                    }}
                     type="date"
-                    value={details.birth_date}
+                    value={normalizedBirthDate ?? ""}
                   />
                   {birthDateError ? <span className="mt-1 block text-xs font-normal text-[var(--status-error)]" id="profile-birth-date-error" role="alert"><LocalizedText text={birthDateError} /></span> : null}
                 </label>
@@ -350,7 +407,7 @@ export function AccountProfileDialog({
                     id="profile-phone"
                     inputMode="tel"
                     onChange={(event) => setDetails((value) => ({ ...value, phone_number: event.target.value }))}
-                    pattern="(?:0[0-9]{9}|\+84[0-9]{9})"
+                    pattern="(?:(?:03|05|07|08|09)[0-9]{8}|\+84(?:3|5|7|8|9)[0-9]{8})"
                     placeholder="0912345678 hoặc +84912345678"
                     type="tel"
                     value={details.phone_number}

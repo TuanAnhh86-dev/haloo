@@ -14,9 +14,11 @@ import { useChatController, type IncomingMessageNotification } from "@/hooks/cha
 import { useVoiceRecorder } from "@/hooks/chat/use-voice-recorder";
 import { ChatComposer } from "@/components/chat/shared/chat-composer";
 import { FriendRequestsPanel } from "@/components/chat/friend-requests-panel";
+import { NotificationCenter } from "@/components/chat/notification-center";
 import { SplitChatPane } from "@/components/chat/split-chat-pane";
 import { isConversationMuted, playMessageNotificationChime } from "@/lib/chat/mute-and-notification";
 import { createClient } from "@/lib/supabase/client";
+import { subscribeToPasswordChange } from "@/lib/auth/session-invalidation";
 import { startHalooCall, type CallMedia } from "@/lib/chat/call-launcher";
 import { Icon } from "@/components/chat/shared/chat-icons";
 import { ProfileAvatar } from "@/components/chat/shared/user-avatar";
@@ -490,7 +492,7 @@ export function ChatHome() {
   const [isForwardingMessage, setIsForwardingMessage] = useState(false);
   const [forwardError, setForwardError] = useState<string | null>(null);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
-  const [activeNavView, setActiveNavView] = useState<"chats" | "requests" | "archived" | "friends">("chats");
+  const [activeNavView, setActiveNavView] = useState<"chats" | "requests" | "archived" | "friends" | "notifications">("chats");
   const [chatFilterTab, setChatFilterTab] = useState<"all" | "unread" | "groups">("all");
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [editingDraft, setEditingDraft] = useState("");
@@ -740,6 +742,7 @@ export function ChatHome() {
     updateConversationKeywordEffects,
     scheduledMessages, scheduleMessageForConversation, updateScheduledMessage,
     cancelScheduledMessage, sendScheduledMessageNow,
+    userNotifications, isLoadingUserNotifications, markNotificationRead,
     revealSpoilerMessage, consumeViewOnceMessage,
     editMessage, toggleBookmark, removeBookmarkById,
     setConversationPin, setConversationDisappearing, openSavedConversation,
@@ -750,6 +753,16 @@ export function ChatHome() {
     onIncomingMessageNotification: handleIncomingMessageNotification,
     onIncomingUserNotification: handleIncomingUserNotification,
   });
+
+  useEffect(() => {
+    if (!callClient || !currentUserId) return;
+    return subscribeToPasswordChange(callClient, currentUserId, () => {
+      void (async () => {
+        await callClient.auth.signOut({ scope: "local" });
+        router.replace("/login?session=revoked");
+      })();
+    });
+  }, [callClient, currentUserId, router]);
 
   const handleMobileThreadBack = useCallback(() => {
     if (typeof window === "undefined") {
@@ -1891,10 +1904,6 @@ export function ChatHome() {
     () => new Map(messages.map((message) => [message.id, message])),
     [messages],
   );
-  const bookmarkedIdSet = useMemo(
-    () => new Set(bookmarkedMessages.map((item) => item.message_id)),
-    [bookmarkedMessages],
-  );
   const groupMentionNames = useMemo(
     () =>
       activeConversationView?.kind === "group"
@@ -2394,7 +2403,6 @@ export function ChatHome() {
             message.body?.trim() &&
             Date.now() - Date.parse(message.created_at) <= 15 * 60 * 1000,
         );
-        const isBookmarked = bookmarkedIdSet.has(message.id);
         const isAttachmentOnly =
           !isViewOnceMessage &&
           !isPollMessage &&
@@ -2985,11 +2993,6 @@ export function ChatHome() {
                       setEditingError(null);
                       stableUiActions.setActiveMessageActionsId(null);
                     }}
-                    isBookmarked={isBookmarked}
-                    onToggleBookmark={() => {
-                      void stableUiActions.toggleBookmark(message);
-                      stableUiActions.setActiveMessageActionsId(null);
-                    }}
                     canReact={activeBlockStatus === "none"}
                     canUnpin={pinEntry?.pinned_by === currentUserId}
                     currentUserId={currentUserId}
@@ -3118,7 +3121,6 @@ export function ChatHome() {
       activePreferences.emoji,
       activePreferences.wallpaper_url,
       appSettings.language,
-      bookmarkedIdSet,
       closeGroupPoll,
       consumeViewOnceMessage,
       currentProfile?.display_name,
@@ -3501,6 +3503,25 @@ export function ChatHome() {
               ) : null}
             </button>
             <button
+              aria-current={activeNavView === "notifications" ? "page" : undefined}
+              aria-label={translateCurrentUiText("Thông báo")}
+              className={`relative grid size-10 place-items-center rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${activeNavView === "notifications" ? "bg-[var(--active-surface)] text-[var(--foreground)]" : "text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)]"}`}
+              onClick={() => {
+                setActiveNavView("notifications");
+                setLayoutCount(1);
+                setIsSidebarCollapsed(false);
+              }}
+              title={translateCurrentUiText("Thông báo")}
+              type="button"
+            >
+              <Icon className="size-[20px]" name="bell" />
+              {userNotifications.filter((item) => !item.read_at).length > 0 ? (
+                <span className="absolute -right-1 -top-1 min-w-4 rounded-full bg-[var(--accent)] px-1 text-center text-[10px] font-bold leading-4 text-[var(--accent-foreground)]">
+                  {userNotifications.filter((item) => !item.read_at).length > 99 ? "99+" : userNotifications.filter((item) => !item.read_at).length}
+                </span>
+              ) : null}
+            </button>
+            <button
               aria-current={activeConversationView?.kind === "saved" ? "page" : undefined}
               aria-label={translateCurrentUiText("Tin nhắn đã lưu")}
               className={`relative grid size-10 place-items-center rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
@@ -3537,7 +3558,9 @@ export function ChatHome() {
                       ? "Lưu trữ"
                       : activeNavView === "friends"
                         ? "Bạn bè"
-                        : "Đoạn chat"
+                        : activeNavView === "notifications"
+                          ? "Thông báo"
+                          : "Đoạn chat"
                 }
               />
             </h1>
@@ -3635,6 +3658,7 @@ export function ChatHome() {
                 { id: "requests", label: "Tin nhắn chờ", badge: requestConversations.length, highlight: unreadRequestCount > 0 },
                 { id: "archived", label: "Lưu trữ", badge: archivedConversations.length, highlight: false },
                 { id: "friends", label: "Bạn bè", badge: incomingFriendRequestCount, highlight: incomingFriendRequestCount > 0 },
+                { id: "notifications", label: "Thông báo", badge: userNotifications.filter((item) => !item.read_at).length, highlight: userNotifications.some((item) => !item.read_at) },
               ] as const).map((tabItem) => (
                 <button
                   className={`flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
@@ -3774,6 +3798,45 @@ export function ChatHome() {
                 onSendFriendRequest={sendFriendRequest}
                 openingUserId={openingUserId}
                 query={normalizedSearch}
+              />
+            ) : activeNavView === "notifications" ? (
+              <NotificationCenter
+                isLoading={isLoadingUserNotifications}
+                items={userNotifications}
+                onMarkAllRead={() => void markNotificationsReadByKind()}
+                onOpen={(item) => {
+                  void markNotificationRead(item.id);
+                  if (item.kind === "message_request" && item.conversation_id) {
+                    setActiveNavView("requests");
+                    setIsThreadOpen(true);
+                    openConversation(item.conversation_id);
+                    return;
+                  }
+                  if (item.kind === "group_join_request" && item.conversation_id) {
+                    setActiveNavView("chats");
+                    setIsThreadOpen(true);
+                    openConversation(item.conversation_id);
+                    setDetailsRequestedView((current) => ({
+                      view: "join-requests",
+                      seq: (current?.seq ?? 0) + 1,
+                    }));
+                    setIsConversationDetailsOpen(true);
+                    return;
+                  }
+                  if ((item.kind === "mention" || item.kind === "missed_call") && item.conversation_id) {
+                    setActiveNavView("chats");
+                    setIsThreadOpen(true);
+                    if (item.kind === "mention" && item.reference_id) {
+                      pendingSearchTargetRef.current = { conversationId: item.conversation_id, messageId: item.reference_id };
+                    }
+                    openConversation(item.conversation_id);
+                    return;
+                  }
+                  if (item.actor) {
+                    setActiveNavView("friends");
+                    setPeerProfileTarget(item.actor);
+                  }
+                }}
               />
             ) : activeNavView === "friends" ? (
               <>
@@ -4536,6 +4599,7 @@ export function ChatHome() {
             {activeKeywordEffect && activeKeywordEffect.conversationId === activeConversation?.id ? (
               <KeywordEffectOverlay
                 effect={activeKeywordEffect.effect}
+                icon={activeKeywordEffect.icon}
                 onComplete={() => setActiveKeywordEffect(null)}
                 triggerKey={activeKeywordEffect.key}
               />
@@ -5907,6 +5971,7 @@ export function ChatHome() {
         <CreateGroupDialog
           conversations={conversations}
           currentUserId={currentUserId}
+          friendUserIds={[...acceptedFriendIds]}
           isOpen={isCreateGroupOpen}
           onClose={() => setIsCreateGroupOpen(false)}
           onGroupCreated={(newConversationId) => {

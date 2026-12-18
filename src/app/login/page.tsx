@@ -25,7 +25,7 @@ export default function LoginPage({ searchParams }: LoginPageProps) {
 async function LoginForm({
   searchParams,
 }: LoginPageProps) {
-  const { error, confirmed, registered, "add-account": addAccount } = await searchParams;
+  const { error, confirmed, registered, session, "add-account": addAccount } = await searchParams;
 
   return (
     <AuthForm
@@ -43,7 +43,9 @@ async function LoginForm({
           ? "Email đã xác nhận thành công. Đăng nhập để vào đoạn chat."
           : registered === "1"
             ? "Tài khoản đã tạo. Đăng nhập để bắt đầu trò chuyện."
-            : null
+            : session === "revoked"
+              ? "Mật khẩu tài khoản vừa được đổi. Hãy đăng nhập lại trên thiết bị này."
+              : null
       }
       mode="login"
       prefillPendingEmail={confirmed === "1" || registered === "1"}

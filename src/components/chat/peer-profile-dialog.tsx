@@ -13,6 +13,14 @@ import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
 import { createClient } from "@/lib/supabase/client";
 import type { FriendRelationshipState, FriendshipRecord, UserProfile } from "@/types/chat";
 
+type PeerPrivateDetails = {
+  is_private: boolean;
+  bio: string;
+  gender: string;
+  birth_date: string | null;
+  phone_number: string;
+};
+
 export function PeerProfileDialog({
   peer,
   currentUserId,
@@ -46,6 +54,7 @@ export function PeerProfileDialog({
   const appSettings = useAppSettings();
   const { isClosing, closeWithAnimation } = useAnimatedClose(onClose);
   const [fetchedPeer, setFetchedPeer] = useState<UserProfile | null>(null);
+  const [privateDetails, setPrivateDetails] = useState<PeerPrivateDetails | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
 
@@ -75,6 +84,24 @@ export function PeerProfileDialog({
     return () => {
       active = false;
     };
+  }, [peer.id]);
+
+  useEffect(() => {
+    const client = createClient();
+    if (!client || !peer.id) return;
+    let active = true;
+    void client.rpc("get_profile_details", { p_profile_id: peer.id }).then(({ data, error }) => {
+      if (!active || error || !data || typeof data !== "object") return;
+      const row = data as Record<string, unknown>;
+      setPrivateDetails({
+        is_private: row.is_private === true,
+        bio: typeof row.bio === "string" ? row.bio : "",
+        gender: typeof row.gender === "string" ? row.gender : "",
+        birth_date: typeof row.birth_date === "string" ? row.birth_date : null,
+        phone_number: typeof row.phone_number === "string" ? row.phone_number : "",
+      });
+    });
+    return () => { active = false; };
   }, [peer.id]);
 
   useEffect(() => {
@@ -255,6 +282,19 @@ export function PeerProfileDialog({
             ) : null}
           </div>
 
+          {privateDetails?.is_private ? (
+            <p className="mt-3 w-full rounded-xl bg-[var(--surface-elevated)] px-3 py-2.5 text-left text-xs text-[var(--text-secondary)]">
+              <LocalizedText text="Hồ sơ cá nhân đang ở chế độ riêng tư." />
+            </p>
+          ) : privateDetails ? (
+            <div className="mt-3 w-full space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)]/65 p-3 text-left text-xs">
+              {privateDetails.bio ? <ProfileDetail label="Giới thiệu" value={privateDetails.bio} /> : null}
+              {privateDetails.birth_date ? <ProfileDetail label="Ngày sinh" value={new Intl.DateTimeFormat(appSettings.language === "en" ? "en-US" : "vi-VN", { dateStyle: "long", timeZone: "UTC" }).format(new Date(`${privateDetails.birth_date}T00:00:00Z`))} /> : null}
+              {privateDetails.phone_number ? <ProfileDetail label="Điện thoại" value={privateDetails.phone_number} /> : null}
+              {privateDetails.gender ? <ProfileDetail label="Giới tính" value={privateDetails.gender} /> : null}
+            </div>
+          ) : null}
+
           {!isSelf ? (
             <div className="mt-3 flex w-full flex-wrap items-center justify-center gap-2">
               {relationship.state === "none" && onSendFriendRequest ? (
@@ -330,4 +370,13 @@ export function PeerProfileDialog({
 
   if (typeof document === "undefined") return null;
   return createPortal(modal, document.body);
+}
+
+function ProfileDetail({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex items-start justify-between gap-3">
+      <span className="shrink-0 text-[var(--text-secondary)]"><LocalizedText text={label} /></span>
+      <span className="min-w-0 break-words text-right font-medium text-[var(--foreground)]">{value}</span>
+    </div>
+  );
 }

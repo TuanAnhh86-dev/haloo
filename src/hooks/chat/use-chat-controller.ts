@@ -46,7 +46,7 @@ import {
 } from "@/lib/chat/block-service";
 import {
   fetchConversationKeywordEffects,
-  matchKeywordEffect,
+  matchKeywordEffectRule,
 } from "@/lib/chat/keyword-effects";
 import {
   cancelScheduledMessageRecord,
@@ -285,10 +285,13 @@ export function useChatController(options?: {
   const [activeKeywordEffect, setActiveKeywordEffect] = useState<{
     conversationId: string;
     effect: KeywordEffectType;
+    icon?: string;
     key: number;
   } | null>(null);
   const triggeredKeywordClientIdsRef = useRef(new Set<string>());
   const [scheduledMessages, setScheduledMessages] = useState<ScheduledMessageRecord[]>([]);
+  const [userNotifications, setUserNotifications] = useState<UserNotificationRecord[]>([]);
+  const [isLoadingUserNotifications, setIsLoadingUserNotifications] = useState(false);
   const [joinRequestsState, setJoinRequestsState] = useState<{
     conversationId: string;
     items: GroupJoinRequest[];
@@ -312,9 +315,9 @@ export function useChatController(options?: {
           if (oldest) triggeredKeywordClientIdsRef.current.delete(oldest);
         }
       }
-      const effect = matchKeywordEffect(body, keywordEffectsRef.current[conversationId] ?? null);
-      if (effect) {
-        setActiveKeywordEffect({ conversationId, effect, key: Date.now() + Math.random() });
+      const rule = matchKeywordEffectRule(body, keywordEffectsRef.current[conversationId] ?? null);
+      if (rule) {
+        setActiveKeywordEffect({ conversationId, effect: rule.effect, icon: rule.icon, key: Date.now() + Math.random() });
       }
     },
     [],
@@ -1016,7 +1019,16 @@ export function useChatController(options?: {
       setIsLoadingFriendships(false);
     };
 
+    const reloadNotifications = async () => {
+      setIsLoadingUserNotifications(true);
+      const result = await loadUserNotifications(client, currentUserId);
+      if (!isActive) return;
+      if (!result.error) setUserNotifications(result.notifications);
+      setIsLoadingUserNotifications(false);
+    };
+
     void reloadFriendships();
+    void reloadNotifications();
 
     const friendshipChannel = client
       .channel(`user-friendships-notifications:${currentUserId}`)
@@ -1054,6 +1066,7 @@ export function useChatController(options?: {
           if (!isActive) return;
           void loadUserNotifications(client, currentUserId).then(({ notifications, error }) => {
             if (!isActive || error) return;
+            setUserNotifications(notifications);
             const insertedId = (payload.new as { id?: unknown } | null)?.id;
             const matched = notifications.find((item) => item.id === insertedId);
             if (matched) {
@@ -5621,6 +5634,27 @@ export function useChatController(options?: {
     const client = createClient();
     if (!client) return;
     await markUserNotificationsRead(client, currentUserId, kinds);
+    const readAt = new Date().toISOString();
+    setUserNotifications((current) => current.map((item) =>
+      !item.read_at && (!kinds || kinds.includes(item.kind)) ? { ...item, read_at: readAt } : item,
+    ));
+  }, [currentUserId]);
+
+  const markNotificationRead = useCallback(async (notificationId: string) => {
+    if (!currentUserId || !notificationId) return;
+    const client = createClient();
+    if (!client) return;
+    const readAt = new Date().toISOString();
+    const { error } = await client.from("user_notifications")
+      .update({ read_at: readAt })
+      .eq("id", notificationId)
+      .eq("user_id", currentUserId)
+      .is("read_at", null);
+    if (!error) {
+      setUserNotifications((current) => current.map((item) =>
+        item.id === notificationId && !item.read_at ? { ...item, read_at: readAt } : item,
+      ));
+    }
   }, [currentUserId]);
 
   useEffect(() => {
@@ -6322,6 +6356,7 @@ export function useChatController(options?: {
     updateConversationKeywordEffects, triggerKeywordEffectIfMatched,
     scheduledMessages, scheduleMessageForConversation, updateScheduledMessage,
     cancelScheduledMessage, sendScheduledMessageNow,
+    userNotifications, isLoadingUserNotifications, markNotificationRead,
     revealSpoilerMessage, consumeViewOnceMessage,
     editMessage, toggleBookmark, removeBookmarkById,
     setConversationPin, setConversationDisappearing, openSavedConversation,

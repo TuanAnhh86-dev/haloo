@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/chat/shared/chat-icons";
 import { LocalizedText } from "@/components/common/localized-text";
 import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
@@ -16,6 +16,24 @@ export type ScheduleDialogSubmitPayload = {
 function toDateInputValue(date: Date) {
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function toDateDisplayValue(value: string) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : "";
+}
+
+function parseDateDisplayValue(value: string): string | null {
+  const text = value.trim();
+  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  const local = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(text);
+  const year = Number(iso?.[1] ?? local?.[3]);
+  const month = Number(iso?.[2] ?? local?.[2]);
+  const day = Number(iso?.[3] ?? local?.[1]);
+  if (!year || !month || !day) return null;
+  const date = new Date(year, month - 1, day);
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return null;
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
 function toTimeInputValue(date: Date) {
@@ -64,11 +82,13 @@ export function ScheduleMessageDialog({
 }) {
   const [body, setBody] = useState(initialBody);
   const [dateValue, setDateValue] = useState("");
+  const [dateText, setDateText] = useState("");
   const [timeValue, setTimeValue] = useState("");
   const [minDateValue, setMinDateValue] = useState("");
   const [isBusy, setIsBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(0);
+  const datePickerRef = useRef<HTMLInputElement>(null);
   const targetDate = parseLocalDateTime(dateValue, timeValue);
   const isTargetTooSoon = !targetDate || targetDate.getTime() <= nowMs + 30_000;
 
@@ -87,6 +107,7 @@ export function ScheduleMessageDialog({
     setMinDateValue(toDateInputValue(now));
     setBody(initialBody);
     setDateValue(toDateInputValue(initialDate));
+    setDateText(toDateDisplayValue(toDateInputValue(initialDate)));
     setTimeValue(toTimeInputValue(initialDate));
     setError(null);
     setIsBusy(false);
@@ -110,7 +131,9 @@ export function ScheduleMessageDialog({
 
   const applyDate = (date: Date) => {
     setNowMs(Date.now());
-    setDateValue(toDateInputValue(date));
+    const nextDateValue = toDateInputValue(date);
+    setDateValue(nextDateValue);
+    setDateText(toDateDisplayValue(nextDateValue));
     setTimeValue(toTimeInputValue(date));
     setError(null);
   };
@@ -214,27 +237,62 @@ export function ScheduleMessageDialog({
           </div>
 
           <div className="grid grid-cols-2 gap-2">
-            <input
-              aria-label={translateCurrentUiText("Ngày gửi")}
-              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-input)] px-2.5 py-1.5 text-xs text-[var(--foreground)] outline-none focus-visible:border-[var(--border-strong)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-              min={minDateValue}
-              onChange={(event) => {
-                setNowMs(Date.now());
-                setDateValue(event.target.value);
-                setError(null);
-              }}
-              type="date"
-              value={dateValue}
-            />
+            <div className="relative flex min-w-0 items-center rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-input)] pr-1.5 focus-within:border-[var(--border-strong)] focus-within:ring-2 focus-within:ring-[var(--focus-ring)]">
+              <input
+                aria-label={translateCurrentUiText("Ngày gửi")}
+                className="min-w-0 w-full bg-transparent px-2.5 py-2 text-xs text-[var(--foreground)] outline-none"
+                inputMode="numeric"
+                onChange={(event) => {
+                  const nextText = event.target.value;
+                  setDateText(nextText);
+                  setDateValue(parseDateDisplayValue(nextText) ?? "");
+                  setNowMs(Date.now());
+                  setError(null);
+                }}
+                placeholder="dd/MM/yyyy"
+                value={dateText}
+              />
+              <button
+                aria-label={translateCurrentUiText("Chọn ngày từ lịch")}
+                className="grid size-8 shrink-0 place-items-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
+                onClick={() => {
+                  const picker = datePickerRef.current;
+                  if (!picker) return;
+                  if (typeof picker.showPicker === "function") picker.showPicker();
+                  else picker.focus();
+                }}
+                type="button"
+              >
+                <Icon className="size-4" name="calendar" />
+              </button>
+              <input
+                aria-label={translateCurrentUiText("Chọn ngày từ lịch")}
+                className="pointer-events-none absolute size-px opacity-0"
+                min={minDateValue}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setDateValue(value);
+                  setDateText(toDateDisplayValue(value));
+                  setNowMs(Date.now());
+                  setError(null);
+                }}
+                ref={datePickerRef}
+                tabIndex={-1}
+                type="date"
+                value={dateValue}
+              />
+            </div>
             <input
               aria-label={translateCurrentUiText("Giờ gửi")}
               className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-input)] px-2.5 py-1.5 text-xs text-[var(--foreground)] outline-none focus-visible:border-[var(--border-strong)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+              inputMode="numeric"
               onChange={(event) => {
                 setNowMs(Date.now());
                 setTimeValue(event.target.value);
                 setError(null);
               }}
-              type="time"
+              placeholder="HH:mm"
+              type="text"
               value={timeValue}
             />
           </div>

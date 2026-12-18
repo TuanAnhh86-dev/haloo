@@ -88,6 +88,7 @@ export type IconName =
   | "columns-3"
   | "minus"
   | "clock"
+  | "calendar"
   | "sparkles"
   | "view-once"
   | "picture-in-picture"
@@ -210,6 +211,7 @@ const icons: Record<IconName, ReactNode> = {
   "columns-3": <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16M15 4v16" /></>,
   minus: <><path d="M5 12h14" /></>,
   clock: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3.2 2" /></>,
+  calendar: <><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M16 3v4M8 3v4M3 10h18M8 14h.01M12 14h.01M16 14h.01M8 17h.01M12 17h.01" /></>,
   sparkles: <><path d="m12 3 1.7 4.6L18.3 9.3l-4.6 1.7L12 15.6l-1.7-4.6L5.7 9.3l4.6-1.7L12 3Z" /><path d="m19 15 .9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15Z" /></>,
   "view-once": (
     <>

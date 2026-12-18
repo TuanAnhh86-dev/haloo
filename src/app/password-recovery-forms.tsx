@@ -15,6 +15,7 @@ import {
 import { LocalizedText } from "@/components/common/localized-text";
 import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
 import { useAppSettings } from "@/hooks/use-app-settings";
+import { notifyOtherSessionsOfPasswordChange } from "@/lib/auth/session-invalidation";
 
 const inputClassName =
   "min-h-11 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-input)] px-4 font-normal text-[var(--foreground)] outline-none transition placeholder:text-[var(--text-muted)] focus:border-[var(--focus-ring)] focus:ring-2 focus:ring-[var(--focus-ring)]/20";
@@ -279,6 +280,11 @@ export function NewPasswordForm() {
       const { error: updateError } = await supabase.auth.updateUser({ password });
 
       if (updateError) throw updateError;
+      const { data: currentUserResult } = await supabase.auth.getUser();
+      if (currentUserResult.user) {
+        await supabase.auth.signOut({ scope: "others" });
+        await notifyOtherSessionsOfPasswordChange(supabase, currentUserResult.user.id);
+      }
       setPassword("");
       setConfirmPassword("");
       setNotice("Mật khẩu đã được cập nhật thành công. Đang chuyển hướng…");

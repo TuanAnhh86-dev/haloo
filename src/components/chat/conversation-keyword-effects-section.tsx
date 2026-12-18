@@ -30,6 +30,7 @@ export function ConversationKeywordEffectsSection({
 }) {
   const [newKeyword, setNewKeyword] = useState("");
   const [newEffect, setNewEffect] = useState<KeywordEffectType>("confetti");
+  const [newIcon, setNewIcon] = useState("🎉");
   const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -78,7 +79,7 @@ export function ConversationKeywordEffectsSection({
     if (editingRuleId) {
       nextRules = rules.map((item) =>
         item.id === editingRuleId
-          ? { ...item, keyword: trimmed.slice(0, 60), effect: newEffect }
+          ? { ...item, keyword: trimmed.slice(0, 60), effect: newEffect, icon: newIcon }
           : item,
       );
     } else {
@@ -87,7 +88,7 @@ export function ConversationKeywordEffectsSection({
       );
       if (existingIndex >= 0) {
         nextRules = rules.map((item, idx) =>
-          idx === existingIndex ? { ...item, effect: newEffect } : item,
+          idx === existingIndex ? { ...item, effect: newEffect, icon: newIcon } : item,
         );
       } else {
         const newRule: KeywordEffectRule = {
@@ -97,6 +98,7 @@ export function ConversationKeywordEffectsSection({
               : `kw-${Date.now()}`,
           keyword: trimmed.slice(0, 60),
           effect: newEffect,
+          icon: newIcon,
         };
         nextRules = [...rules, newRule];
       }
@@ -106,6 +108,7 @@ export function ConversationKeywordEffectsSection({
     if (ok) {
       setNewKeyword("");
       setEditingRuleId(null);
+      setNewIcon("🎉");
     }
   }
 
@@ -177,6 +180,17 @@ export function ConversationKeywordEffectsSection({
               </option>
             ))}
           </select>
+          <select
+            aria-label={translateCurrentUiText("Icon cho hiệu ứng")}
+            className="w-16 rounded-lg bg-[var(--surface-input)] px-2 py-1.5 text-center text-base text-[var(--foreground)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+            disabled={isSaving}
+            onChange={(event) => setNewIcon(event.target.value)}
+            value={newIcon}
+          >
+            {["🎉", "🎊", "✨", "💖", "🎂", "❄️", "🌟", "🔥", "🌸", "👍"].map((icon) => (
+              <option key={icon} value={icon}>{icon}</option>
+            ))}
+          </select>
         </div>
 
         <div className="flex items-center justify-between gap-2">
@@ -239,12 +253,13 @@ export function ConversationKeywordEffectsSection({
                       setEditingRuleId(rule.id);
                       setNewKeyword(rule.keyword);
                       setNewEffect(rule.effect);
+                      setNewIcon(rule.icon ?? "🎉");
                     }}
                     title={translateCurrentUiText("Nhấn để sửa")}
                     type="button"
                   >
                     <span className="block truncate font-medium text-[var(--foreground)]">
-                      {rule.keyword}
+                      <span className="mr-1.5" aria-hidden="true">{rule.icon ?? "🎉"}</span>{rule.keyword}
                     </span>
                     <span className="block text-[10px] text-[var(--text-secondary)]">
                       <LocalizedText text={effectLabel} />

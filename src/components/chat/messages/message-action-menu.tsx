@@ -37,8 +37,6 @@ export function MessageActionMenu({
   canReact = true,
   canEdit = false,
   onEdit,
-  isBookmarked = false,
-  onToggleBookmark,
   scope = "message",
   supportsSaveOverride,
   supportsCopyOverride,
@@ -71,8 +69,6 @@ export function MessageActionMenu({
   canReact?: boolean;
   canEdit?: boolean;
   onEdit?: () => void;
-  isBookmarked?: boolean;
-  onToggleBookmark?: () => void;
   scope?: "message" | "attachment";
   supportsSaveOverride?: boolean;
   supportsCopyOverride?: boolean;
@@ -97,7 +93,6 @@ export function MessageActionMenu({
   const [menuPosition, setMenuPosition] = useState<{
     left: number;
     top: number;
-    maxHeight: number;
     placement: "below" | "above";
   } | null>(null);
   const [isBursting, setIsBursting] = useState(false);
@@ -227,12 +222,10 @@ export function MessageActionMenu({
       const bottomLimit = Math.min(viewportHeight - 8, scrollRect?.bottom ?? viewportHeight - 8);
       const spaceAbove = Math.max(0, anchorRect.top - topLimit - 6);
       const spaceBelow = Math.max(0, bottomLimit - anchorRect.bottom - 6);
-      const measuredHeight = Math.min(352, Math.max(menuEl.scrollHeight || 0, menuRect.height || 0));
+      const measuredHeight = Math.max(menuEl.scrollHeight || 0, menuRect.height || 0);
       const placement: "below" | "above" =
         spaceBelow >= measuredHeight || spaceBelow >= spaceAbove ? "below" : "above";
-      const availableSpace = placement === "below" ? spaceBelow : spaceAbove;
-      const maxHeight = Math.max(96, Math.min(352, availableSpace));
-      const actualRenderedHeight = Math.min(measuredHeight || maxHeight, maxHeight);
+      const actualRenderedHeight = measuredHeight;
 
       const rawTop =
         placement === "below"
@@ -245,7 +238,7 @@ export function MessageActionMenu({
         : anchorRect.left;
       const left = Math.max(8, Math.min(preferredLeft, viewportWidth - menuWidth - 8));
 
-      setMenuPosition({ left, top, maxHeight, placement });
+      setMenuPosition({ left, top, placement });
     };
 
     const frame = window.requestAnimationFrame(updateMenuPosition);
@@ -350,7 +343,7 @@ export function MessageActionMenu({
                 <div
                   aria-label={translateCurrentUiText(isAttachmentScope ? "Thao tác tệp đính kèm" : "Thao tác tin nhắn")}
                   data-message-action-menu="true"
-                  className={`chat-action-menu-open fixed z-[9999] min-w-[168px] w-max max-w-[min(14rem,calc(100vw-1rem))] overflow-y-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-1 shadow-2xl ${
+                  className={`chat-action-menu-open fixed z-[9999] min-w-[168px] w-max max-w-[min(14rem,calc(100vw-1rem))] overflow-visible rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-1 shadow-2xl ${
                     menuPosition?.placement === "above"
                       ? isOwn ? "origin-bottom-right" : "origin-bottom-left"
                       : isOwn ? "origin-top-right" : "origin-top-left"
@@ -361,7 +354,6 @@ export function MessageActionMenu({
                   style={{
                     left: menuPosition?.left ?? -9999,
                     top: menuPosition?.top ?? -9999,
-                    maxHeight: menuPosition?.maxHeight ?? 352,
                     visibility: menuPosition ? "visible" : "hidden",
                   }}
                 >
@@ -369,9 +361,6 @@ export function MessageActionMenu({
                   {canEdit && onEdit ? <Action label="Chỉnh sửa" onClick={() => { setPickerOpen(false); onEdit(); }} /> : null}
                   {supportsCopy ? <Action label={translateCurrentUiText("Sao chép")} onClick={() => { setPickerOpen(false); onCopy(); }} /> : null}
                   {supportsSave ? <Action label={saveLabel} onClick={() => { setPickerOpen(false); onSave(); }} /> : null}
-                  {onToggleBookmark && !isAttachmentScope && !message.is_view_once ? (
-                    <Action label={isBookmarked ? "Bỏ đánh dấu" : "Đánh dấu tin nhắn"} onClick={() => { setPickerOpen(false); onToggleBookmark(); }} />
-                  ) : null}
                   {canSelectForBulk ? <Action label="Chọn nhiều tin nhắn" onClick={() => { setPickerOpen(false); onSelectForForward(); }} /> : null}
                   {supportsPin ? <Action disabled={isPinned && !canUnpin} label={isPinned ? canUnpin ? "Bỏ ghim" : "Đã ghim bởi thành viên khác" : "Ghim tin nhắn"} onClick={() => { setPickerOpen(false); onPin(); }} /> : null}
                   {isOwn ? <Action label="Thu hồi" onClick={() => { setPickerOpen(false); onRecall(); }} /> : null}

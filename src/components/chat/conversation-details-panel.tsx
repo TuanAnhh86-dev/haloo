@@ -2653,6 +2653,11 @@ export function ConversationDetailsPanel({
             conversationId={conversation.id}
             conversationTitle={displayName}
             currentUserId={currentUserId}
+              friendUserIds={friendships
+                .filter((friendship) => friendship.status === "accepted")
+                .map((friendship) => friendship.requester_id === currentUserId
+                  ? friendship.addressee_id
+                  : friendship.requester_id)}
             existingMemberIds={members.map((member) => member.id)}
             isGroupAdmin={isGroupAdmin || isGroupCreator}
             isOpen={isAddMembersOpen}

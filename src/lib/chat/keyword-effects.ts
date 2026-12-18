@@ -16,10 +16,17 @@ export const KEYWORD_EFFECT_OPTIONS: Array<{
 ];
 
 export const DEFAULT_KEYWORD_RULES: KeywordEffectRule[] = [
-  { id: "default-congrats", keyword: "chúc mừng", effect: "confetti" },
-  { id: "default-birthday", keyword: "sinh nhật", effect: "confetti" },
-  { id: "default-snow", keyword: "tuyết rơi", effect: "snow" },
+  { id: "default-congrats", keyword: "chúc mừng", effect: "confetti", icon: "🎉" },
+  { id: "default-birthday", keyword: "sinh nhật", effect: "confetti", icon: "🎂" },
+  { id: "default-snow", keyword: "tuyết rơi", effect: "snow", icon: "❄️" },
 ];
+
+const DEFAULT_ICON_BY_EFFECT: Record<KeywordEffectType, string> = {
+  confetti: "🎉",
+  snow: "❄️",
+  hearts: "💖",
+  sparkles: "✨",
+};
 
 export function getEffectiveKeywordRules(
   config: ConversationKeywordEffectsConfig | null,
@@ -28,21 +35,17 @@ export function getEffectiveKeywordRules(
   return Array.isArray(config.rules) ? config.rules : DEFAULT_KEYWORD_RULES;
 }
 
-export function matchKeywordEffect(
+export function matchKeywordEffectRule(
   text: string,
   config: ConversationKeywordEffectsConfig | null,
-): KeywordEffectType | null {
+): KeywordEffectRule | null {
   if (config && !config.enabled) return null;
   const normalizedText = text.trim().toLocaleLowerCase("vi");
   if (!normalizedText) return null;
-  const rules = getEffectiveKeywordRules(config);
-  for (const rule of rules) {
-    const kw = rule.keyword.trim().toLocaleLowerCase("vi");
-    if (kw && normalizedText.includes(kw)) {
-      return rule.effect;
-    }
-  }
-  return null;
+  return getEffectiveKeywordRules(config).find((rule) => {
+    const keyword = rule.keyword.trim().toLocaleLowerCase("vi");
+    return keyword.length > 0 && normalizedText.includes(keyword);
+  }) ?? null;
 }
 
 function normalizeRules(raw: unknown): KeywordEffectRule[] {
@@ -65,6 +68,9 @@ function normalizeRules(raw: unknown): KeywordEffectRule[] {
       id: typeof row.id === "string" && row.id.trim() ? row.id : `${keyLower}-${out.length}`,
       keyword: keyword.slice(0, 60),
       effect,
+      icon: typeof row.icon === "string" && row.icon.trim()
+        ? row.icon.trim().slice(0, 16)
+        : DEFAULT_ICON_BY_EFFECT[effect],
     });
   }
   return out.slice(0, 30);

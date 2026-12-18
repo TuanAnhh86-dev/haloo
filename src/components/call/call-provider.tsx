@@ -41,6 +41,7 @@ import {
   subscribeCrossTabCallEvents,
 } from "@/lib/call/realtime-helpers";
 import { isBlockedBetweenUsers } from "@/lib/chat/block-service";
+import { isConversationMuted } from "@/lib/chat/mute-and-notification";
 import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
 import {
   registerHalooServiceWorker,
@@ -518,8 +519,16 @@ export function HalooCallProvider({
         return;
       }
 
+      const mutedConversation = conversationsRef.current.find(
+        (conversation) => conversation.id === nextInvite.conversationId,
+      );
+      const isCallMuted = Boolean(mutedConversation && isConversationMuted(
+        mutedConversation.mutedUntil,
+        mutedConversation.preferences?.muted,
+      ));
+
       clearIncomingState();
-      setIsIncomingMinimized(false);
+      setIsIncomingMinimized(isCallMuted);
       setIncomingInvite(nextInvite);
 
       // Acknowledge ringing immediately so caller updates from "Đang gọi..." -> "Đang đổ chuông..."
@@ -543,7 +552,7 @@ export function HalooCallProvider({
         ringingPayload,
       );
 
-      stopIncomingRingRef.current = startIncomingRing();
+      if (!isCallMuted) stopIncomingRingRef.current = startIncomingRing();
       incomingTimeoutRef.current = window.setTimeout(() => {
         dismissedCallIdsRef.current.add(nextInvite.callId);
         if (incomingInviteRef.current?.callId === nextInvite.callId) {
@@ -555,6 +564,7 @@ export function HalooCallProvider({
       // (both desktop and mobile, using ServiceWorker showNotification with accept/decline actions).
       if (
         typeof document !== "undefined" &&
+        !isCallMuted &&
         (document.hidden || !document.hasFocus()) &&
         "Notification" in window &&
         Notification.permission === "granted"

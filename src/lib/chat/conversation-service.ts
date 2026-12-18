@@ -812,7 +812,6 @@ export async function loadDirectConversations(
       }];
     }
     if (row.kind === "group") {
-      const groupTitle = row.title?.trim() || (isEnglish ? "Group chat" : "Nhóm trò chuyện");
       const avatarUrl = row.avatar_path
         ? signedAvatarByPath.get(row.avatar_path) ?? row.avatar_url ?? null
         : row.avatar_url ?? null;
@@ -822,6 +821,14 @@ export async function loadDirectConversations(
           return profile ? [profile] : [];
         })
         .sort((a, b) => a.display_name.localeCompare(b.display_name, isEnglish ? "en" : "vi"));
+      const memberNames = members
+        .filter((member) => member.id !== currentUserId)
+        .map((member) => member.display_name.trim())
+        .filter(Boolean);
+      const generatedGroupTitle = memberNames.length > 3
+        ? `${memberNames.slice(0, 3).join(", ")} +${memberNames.length - 3}`
+        : memberNames.join(", ");
+      const groupTitle = row.title?.trim() || generatedGroupTitle || (isEnglish ? "Group chat" : "Nhóm trò chuyện");
       return [{
         id: row.id,
         kind: "group",

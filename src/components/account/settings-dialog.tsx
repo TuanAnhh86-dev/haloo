@@ -27,6 +27,7 @@ import {
   unsubscribeBrowserPushSubscription,
 } from "@/lib/push/push-client";
 import { createClient } from "@/lib/supabase/client";
+import { notifyOtherSessionsOfPasswordChange } from "@/lib/auth/session-invalidation";
 import type { UserProfile } from "@/types/chat";
 import { LocalizedText } from "@/components/common/localized-text";
 
@@ -69,6 +70,7 @@ const settingsTranslations = {
     passwordSameAsOld: "Mật khẩu mới phải khác mật khẩu cũ.",
     passwordUpdated: "Đã cập nhật mật khẩu thành công.",
     messagesCalls: "Tin nhắn và cuộc gọi",
+    showProfileDetails: "Cho phép người khác xem hồ sơ cá nhân",
     readReceipts: 'Hiện trạng thái "Đã xem"',
     activityStatus: "Hiển thị trạng thái hoạt động",
     activityOn: "Đang bật",
@@ -165,6 +167,7 @@ const settingsTranslations = {
     passwordSameAsOld: "New password must be different from your current password.",
     passwordUpdated: "Password updated successfully.",
     messagesCalls: "Messages and calls",
+    showProfileDetails: "Allow others to view my profile details",
     readReceipts: "Show read receipts",
     activityStatus: "Show activity status",
     activityOn: "On",
@@ -719,6 +722,11 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         setPasswordError(getPasswordUpdateErrorMessage(updateError, settings.language));
         return;
       }
+      const { data: currentUserResult } = await client.auth.getUser();
+      if (currentUserResult.user) {
+        await client.auth.signOut({ scope: "others" });
+        await notifyOtherSessionsOfPasswordChange(client, currentUserResult.user.id);
+      }
       setHasPasswordIdentity(true);
       setOldPassword("");
       setNewPassword("");
@@ -862,6 +870,14 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
       <div>
         <h4 className="mb-3 text-base font-semibold">{t("messagesCalls")}</h4>
         <SettingCard>
+          <SettingRow title={t("showProfileDetails")}>
+            <SettingSwitch
+              checked={privacy.show_profile_details}
+              disabled={isLoadingPrivacy || busySetting !== null}
+              label={t("showProfileDetails")}
+              onChange={(checked) => void savePrivacy("show_profile_details", checked)}
+            />
+          </SettingRow>
           <SettingRow title={t("readReceipts")}>
             <SettingSwitch checked={privacy.show_read_receipts} disabled={isLoadingPrivacy || busySetting !== null} label={t("readReceipts")} onChange={(checked) => void savePrivacy("show_read_receipts", checked)} />
           </SettingRow>

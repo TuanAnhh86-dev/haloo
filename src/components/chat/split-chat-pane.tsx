@@ -71,7 +71,7 @@ import {
   markSpoilerRevealedClient,
   openViewOnceMessageClient,
 } from "@/lib/chat/message-service";
-import { fetchConversationKeywordEffects, matchKeywordEffect } from "@/lib/chat/keyword-effects";
+import { fetchConversationKeywordEffects, matchKeywordEffectRule } from "@/lib/chat/keyword-effects";
 import { getPresenceForUser, isPresenceVisibleStatus, type UserPresence } from "@/lib/chat/presence";
 import { uploadChatAttachmentWithProgress } from "@/lib/chat/resumable-upload";
 import { translateCurrentUiText, translateUiText } from "@/lib/i18n/ui-translations";
@@ -218,6 +218,7 @@ export function SplitChatPane({
   );
   const [activeKeywordEffect, setActiveKeywordEffect] = useState<{
     effect: KeywordEffectType;
+    icon?: string;
     key: number;
   } | null>(null);
   const triggeredKeywordIdsRef = useRef(new Set<string>());
@@ -434,9 +435,9 @@ export function SplitChatPane({
             const dedupKey = incoming.client_message_id ?? incoming.id;
             if (!triggeredKeywordIdsRef.current.has(dedupKey)) {
               triggeredKeywordIdsRef.current.add(dedupKey);
-              const matchedEffect = matchKeywordEffect(incoming.body, keywordConfigRef.current);
-              if (matchedEffect) {
-                setActiveKeywordEffect({ effect: matchedEffect, key: Date.now() + Math.random() });
+              const matchedRule = matchKeywordEffectRule(incoming.body, keywordConfigRef.current);
+              if (matchedRule) {
+                setActiveKeywordEffect({ effect: matchedRule.effect, icon: matchedRule.icon, key: Date.now() + Math.random() });
               }
             }
           }
@@ -669,9 +670,9 @@ export function SplitChatPane({
     };
     if (!isViewOnce && !isSpoiler && !triggeredKeywordIdsRef.current.has(clientMessageId)) {
       triggeredKeywordIdsRef.current.add(clientMessageId);
-      const matched = matchKeywordEffect(body, keywordConfigRef.current);
-      if (matched) {
-        setActiveKeywordEffect({ effect: matched, key: Date.now() + Math.random() });
+      const matchedRule = matchKeywordEffectRule(body, keywordConfigRef.current);
+      if (matchedRule) {
+        setActiveKeywordEffect({ effect: matchedRule.effect, icon: matchedRule.icon, key: Date.now() + Math.random() });
       }
     }
     setDraft("");
@@ -1196,6 +1197,7 @@ export function SplitChatPane({
             {activeKeywordEffect ? (
               <KeywordEffectOverlay
                 effect={activeKeywordEffect.effect}
+                icon={activeKeywordEffect.icon}
                 onComplete={() => setActiveKeywordEffect(null)}
                 triggerKey={activeKeywordEffect.key}
               />

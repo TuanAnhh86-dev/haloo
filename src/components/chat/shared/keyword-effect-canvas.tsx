@@ -25,10 +25,12 @@ const PALETTES: Record<KeywordEffectType, string[]> = {
 
 export function KeywordEffectOverlay({
   effect,
+  icon,
   triggerKey,
   onComplete,
 }: {
   effect: KeywordEffectType | null;
+  icon?: string;
   triggerKey: number;
   onComplete?: () => void;
 }) {
@@ -140,6 +142,15 @@ export function KeywordEffectOverlay({
         ctx.rotate(p.rotation);
         ctx.fillStyle = p.color;
 
+        if (icon) {
+          ctx.font = `${Math.max(16, p.size * 2.4)}px system-ui, sans-serif`;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(icon, 0, 0);
+          ctx.restore();
+          continue;
+        }
+
         if (effect === "confetti") {
           ctx.fillRect(-p.size * 0.5, -p.size * 0.25, p.size, p.size * 0.5);
         } else if (effect === "snow") {
@@ -168,7 +179,7 @@ export function KeywordEffectOverlay({
       window.cancelAnimationFrame(frameId);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
     };
-  }, [effect, triggerKey]);
+  }, [effect, icon, triggerKey]);
 
   if (!effect || triggerKey <= 0) return null;
 

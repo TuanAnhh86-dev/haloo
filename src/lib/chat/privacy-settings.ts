@@ -19,6 +19,7 @@ export type UserPrivacySettings = {
   show_message_preview: boolean;
   friend_request_notifications_enabled: boolean;
   message_request_notifications_enabled: boolean;
+  show_profile_details: boolean;
   theme_preference: PersistedThemePreference;
 };
 
@@ -35,6 +36,7 @@ export const DEFAULT_USER_PRIVACY_SETTINGS: UserPrivacySettings = {
   show_message_preview: true,
   friend_request_notifications_enabled: true,
   message_request_notifications_enabled: true,
+  show_profile_details: true,
   theme_preference: "system",
 };
 
@@ -42,6 +44,7 @@ const BASE_PRIVACY_COLUMNS =
   "show_read_receipts, direct_message_policy, call_policy, discoverable, discoverable_by_phone";
 const EXTENDED_PRIVACY_COLUMNS = `${BASE_PRIVACY_COLUMNS}, language, message_sound_enabled, browser_notifications_enabled, show_message_preview, theme_preference`;
 const FULL_PRIVACY_COLUMNS = `${EXTENDED_PRIVACY_COLUMNS}, friend_request_policy, friend_request_notifications_enabled, message_request_notifications_enabled`;
+const PROFILE_PRIVACY_COLUMNS = `${FULL_PRIVACY_COLUMNS}, show_profile_details`;
 
 const BASE_KEYS = new Set<string>([
   "show_read_receipts",
@@ -49,6 +52,7 @@ const BASE_KEYS = new Set<string>([
   "call_policy",
   "discoverable",
   "discoverable_by_phone",
+  "show_profile_details",
 ]);
 
 function isMissingColumnError(error: unknown): boolean {
@@ -114,6 +118,9 @@ export function normalizeUserPrivacySettings(
     typeof row?.message_request_notifications_enabled === "boolean"
       ? row.message_request_notifications_enabled
       : DEFAULT_USER_PRIVACY_SETTINGS.message_request_notifications_enabled;
+  const showProfileDetails = typeof row?.show_profile_details === "boolean"
+    ? row.show_profile_details
+    : DEFAULT_USER_PRIVACY_SETTINGS.show_profile_details;
   const themePreference: PersistedThemePreference =
     row?.theme_preference === "light" ||
     row?.theme_preference === "dark" ||
@@ -134,6 +141,7 @@ export function normalizeUserPrivacySettings(
     show_message_preview: showMessagePreview,
     friend_request_notifications_enabled: friendRequestNotificationsEnabled,
     message_request_notifications_enabled: messageRequestNotificationsEnabled,
+    show_profile_details: showProfileDetails,
     theme_preference: themePreference,
   };
 }
@@ -148,7 +156,7 @@ export async function loadUserPrivacySettings(
 }> {
   const full = await client
     .from("user_privacy_settings")
-    .select(FULL_PRIVACY_COLUMNS)
+    .select(PROFILE_PRIVACY_COLUMNS)
     .eq("user_id", userId)
     .maybeSingle();
 
@@ -168,6 +176,22 @@ export async function loadUserPrivacySettings(
       hasExtendedPreferences: false,
       error: full.error,
     };
+  }
+
+  const current = await client
+    .from("user_privacy_settings")
+    .select(FULL_PRIVACY_COLUMNS)
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (!current.error) {
+    return {
+      settings: normalizeUserPrivacySettings(current.data as Partial<Record<string, unknown>> | null),
+      hasExtendedPreferences: Boolean(current.data),
+      error: null,
+    };
+  }
+  if (!isMissingColumnError(current.error)) {
+    return { settings: DEFAULT_USER_PRIVACY_SETTINGS, hasExtendedPreferences: false, error: current.error };
   }
 
   const extended = await client
@@ -233,7 +257,7 @@ export async function saveUserPrivacySettings(
   }
 
   if (isMissingColumnError(error)) {
-    if ("friend_request_policy" in patch) {
+    if ("friend_request_policy" in patch || "show_profile_details" in patch) {
       return { saved: false, error };
     }
     const basePatch = Object.fromEntries(

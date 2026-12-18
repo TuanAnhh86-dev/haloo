@@ -22,12 +22,14 @@ export function CreateGroupDialog({
   onClose,
   currentUserId,
   conversations,
+  friendUserIds,
   onGroupCreated,
 }: {
   isOpen: boolean;
   onClose: () => void;
   currentUserId: string | null;
   conversations: Conversation[];
+  friendUserIds: string[];
   onGroupCreated: (conversationId: string) => void;
 }) {
   const [groupName, setGroupName] = useState("");
@@ -39,6 +41,7 @@ export function CreateGroupDialog({
   const [isLoadingProfiles, setIsLoadingProfiles] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const friendUserIdSet = useMemo(() => new Set(friendUserIds), [friendUserIds]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { isClosing, closeWithAnimation } = useAnimatedClose(onClose, isOpen);
@@ -48,13 +51,13 @@ export function CreateGroupDialog({
     const list: UserProfile[] = [];
     const seen = new Set<string>();
     for (const conv of conversations) {
-      if (conv.kind === "direct" && conv.participant && !seen.has(conv.participant.id)) {
+      if (conv.kind === "direct" && conv.participant && friendUserIdSet.has(conv.participant.id) && !seen.has(conv.participant.id)) {
         seen.add(conv.participant.id);
         list.push(conv.participant);
       }
     }
     return list;
-  }, [conversations]);
+  }, [conversations, friendUserIdSet]);
 
   // Load directory profiles when dialog opens
   useEffect(() => {
@@ -137,14 +140,14 @@ export function CreateGroupDialog({
   // Other contacts (excluding those already in recent contacts)
   const otherContacts = useMemo(() => {
     const recentIds = new Set(recentContacts.map((c) => c.id));
-    const list = allProfiles.filter((p) => !recentIds.has(p.id));
+    const list = allProfiles.filter((p) => friendUserIdSet.has(p.id) && !recentIds.has(p.id));
     if (!normalizedQuery) return list;
     return list.filter(
       (contact) =>
         contact.display_name.toLowerCase().includes(normalizedQuery) ||
         contact.username?.toLowerCase().includes(normalizedQuery),
     );
-  }, [allProfiles, recentContacts, normalizedQuery]);
+  }, [allProfiles, friendUserIdSet, recentContacts, normalizedQuery]);
 
   // Group other contacts alphabetically
   const groupedOtherContacts = useMemo(() => {
@@ -223,20 +226,7 @@ export function CreateGroupDialog({
       }
 
       // Default group name if left empty
-      let finalGroupName = groupName.trim();
-      if (!finalGroupName) {
-        const profilesById = new Map(
-          [...recentContacts, ...allProfiles].map((profile) => [profile.id, profile]),
-        );
-        const selectedNames = selectedUserIds
-          .map((userId) => profilesById.get(userId)?.display_name)
-          .filter((name): name is string => Boolean(name));
-        const visibleNames = selectedNames.slice(0, 3);
-        finalGroupName = ["Bạn", ...visibleNames].join(", ");
-        if (selectedNames.length > visibleNames.length) {
-          finalGroupName += ` và ${selectedNames.length - visibleNames.length} người khác`;
-        }
-      }
+      const finalGroupName = groupName.trim() || null;
       
 
       // 2. Call RPC to create group conversation and add members
