@@ -1135,6 +1135,9 @@ const englishUiText: Record<string, string> = {
   "Xem yêu cầu": "Review",
   "Chưa có yêu cầu tham gia nào.": "No pending join requests.",
   "Cơ sở dữ liệu chưa cập nhật tính năng duyệt thành viên. Hãy chạy migration mới.": "Database has not updated member approval. Please run the latest migration.",
+  "Hết thời gian nhận diện giọng nói. Bản ghi chưa có sẵn văn bản và trình duyệt không thu được âm thanh rõ từ loa.": "Speech recognition timed out. No saved transcript was available and your browser could not capture clear audio.",
+  "Không nhận diện được lời nói trong bản ghi âm.": "No speech detected in the voice recording.",
+  "Bạn được nhắc tên trong tin nhắn mới": "You were mentioned in a new message",
 };
 
 export function translateUiText(text: string, language: UiLanguage) {

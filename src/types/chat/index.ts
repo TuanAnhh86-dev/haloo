@@ -33,6 +33,7 @@ export type Conversation = {
   lastMessageAt: string | null;
   lastMessageSenderId?: string | null;
   hasUnreadMessage?: boolean;
+  hasUnreadMention?: boolean;
   unreadMessageCount?: number;
 };
 
@@ -63,6 +64,7 @@ export type ChatAttachment = {
   storage_path: string;
   file_kind: AttachmentKind;
   duration_seconds?: number | null;
+  transcript?: string | null;
   folder_name?: string | null;
   relative_path?: string | null;
   created_at?: string;

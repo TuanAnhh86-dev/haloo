@@ -83,6 +83,7 @@ export function MessageActionMenu({
   const rootRef = useRef<HTMLDivElement>(null);
   useAppSettings();
   const menuAnchorRef = useRef<HTMLDivElement>(null);
+  const menuPortalRef = useRef<HTMLDivElement>(null);
   const quickReactionButtonRef = useRef<HTMLButtonElement>(null);
   const reactionBarRef = useRef<HTMLDivElement>(null);
   const pickerRef = useRef<HTMLDivElement>(null);
@@ -93,11 +94,16 @@ export function MessageActionMenu({
   const [pickerPosition, setPickerPosition] = useState<{ left: number; top: number; maxHeight: number } | null>(null);
   const [isQuickReactionPickerOpen, setIsQuickReactionPickerOpen] = useState(false);
   const [reactionBarPosition, setReactionBarPosition] = useState<{ left: number; top: number } | null>(null);
+  const [menuPosition, setMenuPosition] = useState<{
+    left: number;
+    top: number;
+    maxHeight: number;
+    placement: "below" | "above";
+  } | null>(null);
   const [isBursting, setIsBursting] = useState(false);
   const [burstId, setBurstId] = useState(0);
   const [burstPosition, setBurstPosition] = useState<{ left: number; top: number } | null>(null);
   const [burstEmoji, setBurstEmoji] = useState<string | null>(null);
-  const [menuPlacement, setMenuPlacement] = useState<"below" | "above">("below");
   const isFolderMessage = Boolean(message.attachments?.some((attachment) => attachment.folder_name));
   const imageCount = message.attachments?.filter((attachment) => attachment.file_kind === "image").length ?? 0;
   const isAttachmentScope = scope === "attachment";
@@ -128,6 +134,7 @@ export function MessageActionMenu({
         target instanceof Node &&
         (
           interactionRegion?.contains(target) ||
+          menuPortalRef.current?.contains(target) ||
           reactionBarRef.current?.contains(target) ||
           pickerRef.current?.contains(target)
         )
@@ -135,6 +142,7 @@ export function MessageActionMenu({
       setPickerOpen(false);
       setIsQuickReactionPickerOpen(false);
       setReactionBarPosition(null);
+      setMenuPosition(null);
       onClose();
     }
     function onKeyDown(event: KeyboardEvent) {
@@ -201,27 +209,58 @@ export function MessageActionMenu({
     };
   }, [isQuickReactionPickerOpen, quickReactions.length]);
 
+  useLayoutEffect(() => {
+    if (!isOpen) return;
+    const scroll = rootRef.current?.closest<HTMLElement>("[data-message-scroll]");
+    const updateMenuPosition = () => {
+      const anchor = menuAnchorRef.current?.querySelector("button") ?? menuAnchorRef.current;
+      const menuEl = menuPortalRef.current;
+      if (!anchor || !menuEl) return;
+
+      const anchorRect = anchor.getBoundingClientRect();
+      const menuRect = menuEl.getBoundingClientRect();
+      const menuWidth = Math.max(168, menuRect.width || 184);
+      const viewportHeight = window.innerHeight;
+      const viewportWidth = window.innerWidth;
+      const scrollRect = scroll?.getBoundingClientRect();
+      const topLimit = Math.max(8, scrollRect?.top ?? 8);
+      const bottomLimit = Math.min(viewportHeight - 8, scrollRect?.bottom ?? viewportHeight - 8);
+      const spaceAbove = Math.max(0, anchorRect.top - topLimit - 6);
+      const spaceBelow = Math.max(0, bottomLimit - anchorRect.bottom - 6);
+      const measuredHeight = Math.min(352, Math.max(menuEl.scrollHeight || 0, menuRect.height || 0));
+      const placement: "below" | "above" =
+        spaceBelow >= measuredHeight || spaceBelow >= spaceAbove ? "below" : "above";
+      const availableSpace = placement === "below" ? spaceBelow : spaceAbove;
+      const maxHeight = Math.max(96, Math.min(352, availableSpace));
+      const actualRenderedHeight = Math.min(measuredHeight || maxHeight, maxHeight);
+
+      const rawTop =
+        placement === "below"
+          ? anchorRect.bottom + 6
+          : anchorRect.top - actualRenderedHeight - 6;
+      const top = Math.max(8, Math.min(rawTop, viewportHeight - actualRenderedHeight - 8));
+
+      const preferredLeft = isOwn
+        ? anchorRect.right - menuWidth
+        : anchorRect.left;
+      const left = Math.max(8, Math.min(preferredLeft, viewportWidth - menuWidth - 8));
+
+      setMenuPosition({ left, top, maxHeight, placement });
+    };
+
+    const frame = window.requestAnimationFrame(updateMenuPosition);
+    window.addEventListener("resize", updateMenuPosition);
+    scroll?.addEventListener("scroll", updateMenuPosition, true);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener("resize", updateMenuPosition);
+      scroll?.removeEventListener("scroll", updateMenuPosition, true);
+    };
+  }, [isOpen, isOwn]);
+
   if (message.local_send_state || message.recalled_at) return null;
 
   function toggleActionsMenu() {
-    const region = rootRef.current?.closest<HTMLElement>(
-      isAttachmentScope ? "[data-attachment-item]" : "[data-message-interaction]",
-    );
-    const scroll = region?.closest<HTMLElement>("[data-message-scroll]");
-    const anchor = menuAnchorRef.current?.querySelector("button");
-    if (region && anchor) {
-      const viewport = scroll
-        ? scroll.getBoundingClientRect()
-        : { top: 0, bottom: window.innerHeight };
-      const rect = anchor.getBoundingClientRect();
-      const spaceAbove = Math.max(0, rect.top - viewport.top - 8);
-      const spaceBelow = Math.max(0, viewport.bottom - rect.bottom - 8);
-      const placement = spaceBelow >= 220 || spaceBelow >= spaceAbove ? "below" : "above";
-      const availableSpace = placement === "below" ? spaceBelow : spaceAbove;
-      setMenuPlacement(placement);
-      region.dataset.menuPlacement = placement;
-      region.style.setProperty("--message-menu-max-height", `${Math.max(64, Math.min(352, availableSpace))}px`);
-    }
     onToggleMenu();
   }
 
@@ -306,33 +345,41 @@ export function MessageActionMenu({
           <ActionButton ariaExpanded={isOpen} label={translateCurrentUiText("Thao tác khác")} onClick={() => { if (isOpen) setPickerOpen(false); toggleActionsMenu(); }}>
             <Icon className="size-[18px]" name="more" />
           </ActionButton>
-          {isOpen ? (
-            <div
-              aria-label={translateCurrentUiText(isAttachmentScope ? "Thao tác tệp đính kèm" : "Thao tác tin nhắn")}
-              data-message-action-menu="true"
-              className={`chat-action-menu-open absolute ${
-                isOwn ? "right-0" : "left-0"
-              } ${
-                menuPlacement === "above"
-                  ? `bottom-full mb-1.5 ${isOwn ? "origin-bottom-right" : "origin-bottom-left"}`
-                  : `top-full mt-1.5 ${isOwn ? "origin-top-right" : "origin-top-left"}`
-              } z-50 min-w-[168px] w-max max-w-[min(14rem,calc(100vw-2rem))] overflow-y-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-1 shadow-xl`}
-              role="menu"
-              style={{ maxHeight: "var(--message-menu-max-height, 22rem)" }}
-            >
-              <Action label="Trả lời tin nhắn" onClick={() => { setPickerOpen(false); onReply(); }} />
-              {canEdit && onEdit ? <Action label="Chỉnh sửa" onClick={() => { setPickerOpen(false); onEdit(); }} /> : null}
-              {supportsCopy ? <Action label={translateCurrentUiText("Sao chép")} onClick={() => { setPickerOpen(false); onCopy(); }} /> : null}
-              {supportsSave ? <Action label={saveLabel} onClick={() => { setPickerOpen(false); onSave(); }} /> : null}
-              {onToggleBookmark && !isAttachmentScope && !message.is_view_once ? (
-                <Action label={isBookmarked ? "Bỏ đánh dấu" : "Đánh dấu tin nhắn"} onClick={() => { setPickerOpen(false); onToggleBookmark(); }} />
-              ) : null}
-              {canSelectForBulk ? <Action label="Chọn nhiều tin nhắn" onClick={() => { setPickerOpen(false); onSelectForForward(); }} /> : null}
-              {supportsPin ? <Action disabled={isPinned && !canUnpin} label={isPinned ? canUnpin ? "Bỏ ghim" : "Đã ghim bởi thành viên khác" : "Ghim tin nhắn"} onClick={() => { setPickerOpen(false); onPin(); }} /> : null}
-              {isOwn ? <Action label="Thu hồi" onClick={() => { setPickerOpen(false); onRecall(); }} /> : null}
-              <Action label={resolvedDeleteLabel} onClick={() => { setPickerOpen(false); onDelete(); }} />
-            </div>
-          ) : null}
+          {isOpen && typeof document !== "undefined"
+            ? createPortal(
+                <div
+                  aria-label={translateCurrentUiText(isAttachmentScope ? "Thao tác tệp đính kèm" : "Thao tác tin nhắn")}
+                  data-message-action-menu="true"
+                  className={`chat-action-menu-open fixed z-[9999] min-w-[168px] w-max max-w-[min(14rem,calc(100vw-1rem))] overflow-y-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-1 shadow-2xl ${
+                    menuPosition?.placement === "above"
+                      ? isOwn ? "origin-bottom-right" : "origin-bottom-left"
+                      : isOwn ? "origin-top-right" : "origin-top-left"
+                  }`}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  ref={menuPortalRef}
+                  role="menu"
+                  style={{
+                    left: menuPosition?.left ?? -9999,
+                    top: menuPosition?.top ?? -9999,
+                    maxHeight: menuPosition?.maxHeight ?? 352,
+                    visibility: menuPosition ? "visible" : "hidden",
+                  }}
+                >
+                  <Action label="Trả lời tin nhắn" onClick={() => { setPickerOpen(false); onReply(); }} />
+                  {canEdit && onEdit ? <Action label="Chỉnh sửa" onClick={() => { setPickerOpen(false); onEdit(); }} /> : null}
+                  {supportsCopy ? <Action label={translateCurrentUiText("Sao chép")} onClick={() => { setPickerOpen(false); onCopy(); }} /> : null}
+                  {supportsSave ? <Action label={saveLabel} onClick={() => { setPickerOpen(false); onSave(); }} /> : null}
+                  {onToggleBookmark && !isAttachmentScope && !message.is_view_once ? (
+                    <Action label={isBookmarked ? "Bỏ đánh dấu" : "Đánh dấu tin nhắn"} onClick={() => { setPickerOpen(false); onToggleBookmark(); }} />
+                  ) : null}
+                  {canSelectForBulk ? <Action label="Chọn nhiều tin nhắn" onClick={() => { setPickerOpen(false); onSelectForForward(); }} /> : null}
+                  {supportsPin ? <Action disabled={isPinned && !canUnpin} label={isPinned ? canUnpin ? "Bỏ ghim" : "Đã ghim bởi thành viên khác" : "Ghim tin nhắn"} onClick={() => { setPickerOpen(false); onPin(); }} /> : null}
+                  {isOwn ? <Action label="Thu hồi" onClick={() => { setPickerOpen(false); onRecall(); }} /> : null}
+                  <Action label={resolvedDeleteLabel} onClick={() => { setPickerOpen(false); onDelete(); }} />
+                </div>,
+                document.body,
+              )
+            : null}
         </div>
         {supportsForward ? (
           <ActionButton label="Chuyển tiếp" onClick={onForward}>

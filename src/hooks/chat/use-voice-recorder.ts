@@ -9,7 +9,43 @@ export type VoicePreviewDraft = {
   duration: number;
   currentTime: number;
   isPlaying: boolean;
+  transcript?: string | null;
 };
+
+interface RecorderSpeechRecognitionAlternative {
+  transcript: string;
+}
+
+interface RecorderSpeechRecognitionResult {
+  0: RecorderSpeechRecognitionAlternative;
+}
+
+interface RecorderSpeechRecognitionEvent extends Event {
+  results: ArrayLike<RecorderSpeechRecognitionResult>;
+}
+
+interface RecorderSpeechRecognition extends EventTarget {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  onresult: ((event: RecorderSpeechRecognitionEvent) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+}
+
+type RecorderSpeechRecognitionCtor = new () => RecorderSpeechRecognition;
+
+function getRecorderSpeechRecognitionCtor(): RecorderSpeechRecognitionCtor | null {
+  if (typeof window === "undefined") return null;
+  const win = window as unknown as {
+    SpeechRecognition?: RecorderSpeechRecognitionCtor;
+    webkitSpeechRecognition?: RecorderSpeechRecognitionCtor;
+  };
+  return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null;
+}
 
 const PREFERRED_VOICE_MIME_TYPES = [
   "audio/webm;codecs=opus",
@@ -42,6 +78,7 @@ type UseVoiceRecorderOptions = {
     file: File,
     durationSeconds: number,
     targetConversationId: string,
+    transcript?: string | null,
   ) => string | null | void | Promise<string | null | void>;
 };
 
@@ -69,6 +106,23 @@ export function useVoiceRecorder({
   const shouldSendOnRecordStopRef = useRef(false);
   const voicePreviewAudioRef = useRef<HTMLAudioElement | null>(null);
   const voicePreviewUrlsRef = useRef(new Map<string, string>());
+  const liveSpeechRecognitionRef = useRef<RecorderSpeechRecognition | null>(null);
+  const liveTranscriptRef = useRef("");
+
+  const stopLiveSpeechRecognition = useCallback((abortImmediately = false) => {
+    const recognition = liveSpeechRecognitionRef.current;
+    liveSpeechRecognitionRef.current = null;
+    if (!recognition) return;
+    recognition.onresult = null;
+    recognition.onerror = null;
+    recognition.onend = null;
+    try {
+      if (abortImmediately) recognition.abort();
+      else recognition.stop();
+    } catch {
+      // Ignore speech cleanup errors
+    }
+  }, []);
 
   useEffect(() => {
     conversationIdRef.current = conversationId;
@@ -89,6 +143,7 @@ export function useVoiceRecorder({
     return () => {
       isMountedRef.current = false;
       shouldDiscardVoiceRef.current = true;
+      stopLiveSpeechRecognition(true);
       if (voiceRecorderRef.current?.state === "recording") {
         try {
           voiceRecorderRef.current.stop();
@@ -104,7 +159,7 @@ export function useVoiceRecorder({
       }
       voicePreviewUrlsRef.current.clear();
     };
-  }, []);
+  }, [stopLiveSpeechRecognition]);
 
   useEffect(() => {
     if (!isRecordingVoice) return;
@@ -152,6 +207,8 @@ export function useVoiceRecorder({
   const discardCurrentRecording = useCallback(() => {
     shouldDiscardVoiceRef.current = true;
     shouldSendOnRecordStopRef.current = false;
+    stopLiveSpeechRecognition(true);
+    liveTranscriptRef.current = "";
     const recorder = voiceRecorderRef.current;
     if (recorder?.state === "recording") {
       try {
@@ -167,7 +224,7 @@ export function useVoiceRecorder({
     setIsRecordingVoice(false);
     setVoiceRecordingSeconds(0);
     setVoiceError(null);
-  }, [stopActiveStream]);
+  }, [stopActiveStream, stopLiveSpeechRecognition]);
 
   useEffect(() => {
     if (!isRecordingVoice) return;
@@ -194,7 +251,7 @@ export function useVoiceRecorder({
     const preview = voicePreviewsByConversation[targetConversationId];
     if (!preview) return;
     const sendError = await Promise.resolve(
-      onSendVoiceRef.current(preview.file, preview.duration, targetConversationId),
+      onSendVoiceRef.current(preview.file, preview.duration, targetConversationId, preview.transcript ?? null),
     );
     if (sendError) {
       setVoiceError(sendError);
@@ -273,6 +330,8 @@ export function useVoiceRecorder({
       };
 
       recorder.onerror = () => {
+        stopLiveSpeechRecognition(true);
+        liveTranscriptRef.current = "";
         stream?.getTracks().forEach((track) => track.stop());
         voiceStreamRef.current = null;
         voiceRecorderRef.current = null;
@@ -286,6 +345,9 @@ export function useVoiceRecorder({
       };
 
       recorder.onstop = () => {
+        stopLiveSpeechRecognition(false);
+        const capturedTranscript = liveTranscriptRef.current.trim() || null;
+        liveTranscriptRef.current = "";
         stream?.getTracks().forEach((track) => track.stop());
         voiceStreamRef.current = null;
         voiceRecorderRef.current = null;
@@ -320,7 +382,7 @@ export function useVoiceRecorder({
 
         if (shouldSend) {
           void Promise.resolve(
-            onSendVoiceRef.current(file, duration, targetConversationId),
+            onSendVoiceRef.current(file, duration, targetConversationId, capturedTranscript),
           ).then((sendError) => {
             if (sendError && isMountedRef.current) {
               setVoiceError(sendError);
@@ -337,9 +399,40 @@ export function useVoiceRecorder({
             duration,
             currentTime: 0,
             isPlaying: false,
+            transcript: capturedTranscript,
           },
         }));
       };
+
+      liveTranscriptRef.current = "";
+      stopLiveSpeechRecognition(true);
+      const SpeechCtor = getRecorderSpeechRecognitionCtor();
+      if (SpeechCtor) {
+        try {
+          const speech = new SpeechCtor();
+          speech.lang = typeof document !== "undefined" && document.documentElement.lang === "en" ? "en-US" : "vi-VN";
+          speech.continuous = true;
+          speech.interimResults = true;
+          speech.onresult = (event) => {
+            const parts: string[] = [];
+            for (let i = 0; i < event.results.length; i += 1) {
+              const seg = event.results[i]?.[0]?.transcript ?? "";
+              if (seg.trim()) parts.push(seg.trim());
+            }
+            liveTranscriptRef.current = parts.join(" ").trim();
+          };
+          speech.onerror = () => {};
+          speech.onend = () => {
+            if (liveSpeechRecognitionRef.current === speech) {
+              liveSpeechRecognitionRef.current = null;
+            }
+          };
+          liveSpeechRecognitionRef.current = speech;
+          speech.start();
+        } catch {
+          liveSpeechRecognitionRef.current = null;
+        }
+      }
 
       recorder.start(100);
       setIsRecordingVoice(true);
@@ -364,7 +457,7 @@ export function useVoiceRecorder({
     } finally {
       if (isMountedRef.current) setIsStartingVoiceRecording(false);
     }
-  }, []);
+  }, [stopLiveSpeechRecognition]);
 
   return {
     isRecordingVoice,

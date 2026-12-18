@@ -66,7 +66,7 @@ function inferViewOnceKind(attachments: ChatAttachment[]): ChatMessage["view_onc
 
 function hasMissingAudioDurationColumn(error: { code?: string; message?: string } | null) {
   if (error?.code !== "42703" && error?.code !== "PGRST204") return false;
-  return /duration_seconds|recalled_at/.test(error.message ?? "");
+  return /transcript|duration_seconds|recalled_at/.test(error.message ?? "");
 }
 
 export async function fetchMessageAttachments(
@@ -78,7 +78,7 @@ export async function fetchMessageAttachments(
 
   const result = await supabase
     .from("message_attachments")
-    .select("id, conversation_id, message_id, sender_id, sort_order, file_name, file_size, mime_type, storage_path, file_kind, duration_seconds, folder_name, relative_path, created_at, recalled_at")
+    .select("id, conversation_id, message_id, sender_id, sort_order, file_name, file_size, mime_type, storage_path, file_kind, duration_seconds, transcript, folder_name, relative_path, created_at, recalled_at")
     .eq("conversation_id", conversationId)
     .in("message_id", messageIds)
     .order("sort_order", { ascending: true });

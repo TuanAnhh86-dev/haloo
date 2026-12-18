@@ -1244,6 +1244,7 @@ export function AttachmentFileBadge({
 export function ChatAttachmentView({
   attachment,
   isPending,
+  isOwnMessage = false,
   senderName,
   onOpenImage,
   onDoubleClickImage,
@@ -1280,10 +1281,14 @@ export function ChatAttachmentView({
   const sttTranscriptRef = useRef("");
   const sttErrorRef = useRef(false);
   const wasPlayingForSttRef = useRef(false);
+  const sttTimeoutRef = useRef<number | null>(null);
+  const sttAbortControllerRef = useRef<AbortController | null>(null);
   const [isTranscriptOpen, setIsTranscriptOpen] = useState(false);
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [transcriptText, setTranscriptText] = useState("");
   const [transcriptNotice, setTranscriptNotice] = useState<string | null>(null);
+  const savedAttachmentTranscript = attachment.transcript?.trim() ?? "";
+  const effectiveTranscriptText = transcriptText.trim() || savedAttachmentTranscript;
   const voiceTrackRef = useRef<HTMLDivElement>(null);
   const scrubPointerIdRef = useRef<number | null>(null);
   const openImageTimerRef = useRef<number | null>(null);
@@ -1349,6 +1354,14 @@ export function ChatAttachmentView({
   const stopVoiceTranscription = useCallback(() => {
     sttAttemptActiveRef.current = false;
     wasPlayingForSttRef.current = false;
+    if (sttTimeoutRef.current !== null) {
+      window.clearTimeout(sttTimeoutRef.current);
+      sttTimeoutRef.current = null;
+    }
+    if (sttAbortControllerRef.current) {
+      sttAbortControllerRef.current.abort();
+      sttAbortControllerRef.current = null;
+    }
     const recognition = recognitionRef.current;
     recognitionRef.current = null;
     if (recognition) {
@@ -1391,16 +1404,15 @@ export function ChatAttachmentView({
     }
   }, [isTranscribing, sttShouldListenPlaying]);
 
-  const startVoiceTranscription = useCallback(() => {
+  const startVoiceTranscription = useCallback(async (forceRetry = false) => {
     if (!resolvedAudioSrc || isPending || isRecalled) return;
     stopVoiceTranscription();
 
-    const SpeechRecognitionCtor = getSpeechRecognitionConstructor();
-    if (!SpeechRecognitionCtor) {
+    if (!forceRetry && savedAttachmentTranscript) {
       setIsTranscriptOpen(true);
-      setTranscriptNotice(
-        translateCurrentUiText("Trình duyệt chưa hỗ trợ nhận diện giọng nói trực tiếp."),
-      );
+      setTranscriptText(savedAttachmentTranscript);
+      setTranscriptNotice(null);
+      setIsTranscribing(false);
       return;
     }
 
@@ -1412,10 +1424,93 @@ export function ChatAttachmentView({
     setTranscriptNotice(null);
     setIsTranscribing(true);
 
+    // 1. Try server Speech-to-Text API first if configured (OPENAI_API_KEY / GEMINI_API_KEY)
+    try {
+      const controller = new AbortController();
+      sttAbortControllerRef.current = controller;
+      const audioRes = await fetch(resolvedAudioSrc, { signal: controller.signal });
+      if (audioRes.ok && sttAttemptActiveRef.current) {
+        const audioBlob = await audioRes.blob();
+        const formData = new FormData();
+        formData.append("file", audioBlob, attachment.file_name || "voice.webm");
+        formData.append("language", language === "en" ? "en" : "vi");
+
+        const sttRes = await fetch("/api/voice/transcribe", {
+          method: "POST",
+          body: formData,
+          signal: controller.signal,
+        });
+        if (sttRes.ok && sttAttemptActiveRef.current) {
+          const sttData = (await sttRes.json()) as { transcript?: unknown };
+          const text = typeof sttData.transcript === "string" ? sttData.transcript.trim() : "";
+          sttAttemptActiveRef.current = false;
+          sttAbortControllerRef.current = null;
+          setIsTranscribing(false);
+          if (text) {
+            setTranscriptText(text);
+            setTranscriptNotice(null);
+          } else {
+            setTranscriptNotice(translateCurrentUiText("Không nhận diện được lời nói trong bản ghi âm."));
+          }
+          return;
+        }
+      }
+    } catch (caught) {
+      if (caught instanceof DOMException && caught.name === "AbortError") {
+        return;
+      }
+      // Fall through cleanly to browser SpeechRecognition + strict timeout when server STT is unavailable
+    } finally {
+      sttAbortControllerRef.current = null;
+    }
+
+    if (!sttAttemptActiveRef.current) return;
+
+    // 2. Fallback to browser Web Speech API with strict 12s timeout so UI never hangs
+    const SpeechRecognitionCtor = getSpeechRecognitionConstructor();
+    if (!SpeechRecognitionCtor) {
+      sttAttemptActiveRef.current = false;
+      setIsTranscribing(false);
+      setTranscriptNotice(
+        translateCurrentUiText("Trình duyệt chưa hỗ trợ nhận diện giọng nói trực tiếp."),
+      );
+      return;
+    }
+
     const recognition = new SpeechRecognitionCtor();
     recognition.lang = language === "en" ? "en-US" : "vi-VN";
     recognition.continuous = true;
     recognition.interimResults = true;
+
+    const clearSttTimeout = () => {
+      if (sttTimeoutRef.current !== null) {
+        window.clearTimeout(sttTimeoutRef.current);
+        sttTimeoutRef.current = null;
+      }
+    };
+
+    sttTimeoutRef.current = window.setTimeout(() => {
+      sttTimeoutRef.current = null;
+      if (!sttAttemptActiveRef.current) return;
+      sttAttemptActiveRef.current = false;
+      sttErrorRef.current = true;
+      if (recognitionRef.current === recognition) {
+        recognitionRef.current = null;
+      }
+      try {
+        recognition.abort();
+      } catch {
+        // Ignore abort errors on timeout
+      }
+      setIsTranscribing(false);
+      if (!sttTranscriptRef.current.trim()) {
+        setTranscriptNotice(
+          translateCurrentUiText(
+            "Hết thời gian nhận diện giọng nói. Bản ghi chưa có sẵn văn bản và trình duyệt không thu được âm thanh rõ từ loa.",
+          ),
+        );
+      }
+    }, 12_000);
 
     recognition.onresult = (event) => {
       const parts: string[] = [];
@@ -1434,6 +1529,7 @@ export function ChatAttachmentView({
     };
 
     recognition.onerror = (event) => {
+      clearSttTimeout();
       sttErrorRef.current = true;
       if (recognitionRef.current === recognition) {
         recognitionRef.current = null;
@@ -1456,6 +1552,7 @@ export function ChatAttachmentView({
     };
 
     recognition.onend = () => {
+      clearSttTimeout();
       if (recognitionRef.current === recognition) {
         recognitionRef.current = null;
       }
@@ -1474,6 +1571,7 @@ export function ChatAttachmentView({
     try {
       recognition.start();
     } catch {
+      clearSttTimeout();
       recognitionRef.current = null;
       sttAttemptActiveRef.current = false;
       setIsTranscribing(false);
@@ -1515,6 +1613,7 @@ export function ChatAttachmentView({
     isRecalled,
     language,
     resolvedAudioSrc,
+    savedAttachmentTranscript,
     senderName,
     stopVoiceTranscription,
   ]);
@@ -1573,7 +1672,6 @@ export function ChatAttachmentView({
 
   const isAudioPlayingGlobalMatch =
     globalMedia.activeAudio?.attachmentId === attachment.id;
-  const { setVoiceTileVisible } = globalMedia;
   const effectiveAudioPlaying = isAudioPlayingGlobalMatch
     ? globalMedia.isAudioPlaying
     : isAudioPlaying;
@@ -1588,28 +1686,6 @@ export function ChatAttachmentView({
   const effectiveAudioPlaybackError = isAudioPlayingGlobalMatch
     ? globalMedia.audioError
     : audioPlaybackError;
-
-  useEffect(() => {
-    if (!isAudio || !isAudioPlayingGlobalMatch || !previewRef.current) {
-      return;
-    }
-    const el = previewRef.current;
-    if (typeof IntersectionObserver === "undefined") {
-      setVoiceTileVisible(attachment.id, true);
-      return () => setVoiceTileVisible(attachment.id, false);
-    }
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        setVoiceTileVisible(attachment.id, entry.isIntersecting);
-      },
-      { threshold: 0.1 },
-    );
-    observer.observe(el);
-    return () => {
-      observer.disconnect();
-      setVoiceTileVisible(attachment.id, false);
-    };
-  }, [attachment.id, isAudio, isAudioPlayingGlobalMatch, setVoiceTileVisible]);
 
   async function downloadAttachment() {
     if (attachment.local_file) {
@@ -1918,7 +1994,7 @@ export function ChatAttachmentView({
 
     return (
       <div
-        className={`flex flex-col gap-1 ${fillWidth || compact ? "w-full" : "w-fit"} max-w-full`}
+        className={`flex flex-col gap-1.5 ${fillWidth || compact ? "w-full" : "w-fit"} max-w-full ${isOwnMessage ? "items-end" : "items-start"}`}
         ref={previewRef}
       >
         <div
@@ -2319,11 +2395,11 @@ export function ChatAttachmentView({
         )}
         </div>
         {resolvedAudioSrc && !isPending && !isRecalled && !effectiveAudioPlaybackError ? (
-          <div className="flex flex-col gap-1">
-            <div className="flex items-center gap-1.5">
+          <div className={`flex w-full max-w-[min(18rem,100%)] flex-col gap-1.5 ${isOwnMessage ? "items-end" : "items-start"}`}>
+            <div className={`flex w-full items-center gap-1.5 ${isOwnMessage ? "justify-end" : "justify-start"}`}>
               <button
                 aria-expanded={isTranscriptOpen}
-                className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                 onClick={() => {
                   if (isTranscriptOpen) {
                     if (isTranscribing) {
@@ -2332,11 +2408,11 @@ export function ChatAttachmentView({
                     setIsTranscriptOpen(false);
                     return;
                   }
-                  if (transcriptText.trim()) {
+                  if (effectiveTranscriptText) {
                     setIsTranscriptOpen(true);
                     return;
                   }
-                  startVoiceTranscription();
+                  void startVoiceTranscription(false);
                 }}
                 type="button"
               >
@@ -2357,24 +2433,23 @@ export function ChatAttachmentView({
             {isTranscriptOpen ? (
               <div
                 aria-live="polite"
-                className="max-w-[18rem] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 py-2 text-xs text-[var(--foreground)] shadow-sm"
+                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 py-2 text-left text-xs text-[var(--foreground)] shadow-sm"
               >
                 <div className="mb-1 flex items-center justify-between gap-2 text-[10px] font-medium text-[var(--text-secondary)]">
                   <span>
                     <LocalizedText text={"Chuyển thành văn bản"} />
                   </span>
                   <button
-                    className="rounded px-1.5 py-0.5 text-[var(--accent)] hover:bg-[var(--surface-hover)] disabled:opacity-50"
-                    disabled={isTranscribing}
-                    onClick={startVoiceTranscription}
+                    className="rounded px-1.5 py-0.5 text-[var(--accent)] hover:bg-[var(--surface-hover)]"
+                    onClick={() => void startVoiceTranscription(true)}
                     type="button"
                   >
                     <LocalizedText text={"Thử lại"} />
                   </button>
                 </div>
-                {transcriptText ? (
+                {effectiveTranscriptText ? (
                   <p className="select-text whitespace-pre-wrap break-words leading-relaxed">
-                    {transcriptText}
+                    {effectiveTranscriptText}
                   </p>
                 ) : isTranscribing ? (
                   <p className="text-[var(--text-secondary)]">

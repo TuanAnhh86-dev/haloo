@@ -3,8 +3,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { Icon } from "@/components/chat/shared/chat-icons";
-import { LocalizedText } from "@/components/common/localized-text";
-import { formatMediaDuration } from "@/lib/chat/chat-utils";
 import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
 import { useGlobalMedia } from "@/lib/media/global-media-context";
 
@@ -168,172 +166,15 @@ function FallbackVideoPipWindow({
 }
 
 export function GlobalMediaDock() {
-  const {
-    activeAudio,
-    audioCurrentTime,
-    audioDuration,
-    isAudioPlaying,
-    audioPlaybackRate,
-    audioError,
-    isActiveVoiceVisible,
-    toggleVoicePlayPause,
-    seekVoice,
-    cycleVoicePlaybackRate,
-    stopVoice,
-    jumpToActiveVoice,
-    videoPip,
-    closeFallbackVideoPip,
-  } = useGlobalMedia();
+  const { videoPip, closeFallbackVideoPip } = useGlobalMedia();
 
-  const scrubTrackRef = useRef<HTMLDivElement | null>(null);
-  const scrubPointerIdRef = useRef<number | null>(null);
-
-  const barVisible = Boolean(activeAudio && !isActiveVoiceVisible);
-
-  const progressRatio =
-    audioDuration > 0 ? Math.max(0, Math.min(1, audioCurrentTime / audioDuration)) : 0;
-
-  const seekFromClientX = (clientX: number) => {
-    const el = scrubTrackRef.current;
-    if (!el || audioDuration <= 0) return;
-    const rect = el.getBoundingClientRect();
-    if (rect.width <= 0) return;
-    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-    seekVoice(ratio * audioDuration);
-  };
+  if (!videoPip) return null;
 
   return (
-    <>
-      {barVisible && activeAudio ? (
-        <aside
-          aria-label={translateCurrentUiText("Trình phát tin nhắn thoại toàn cục")}
-          className="fixed left-1/2 top-3 z-[88] flex w-[min(34rem,calc(100vw-24px))] -translate-x-1/2 items-center gap-2.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)]/95 px-3 py-2 text-[var(--foreground)] shadow-xl backdrop-blur-md"
-        >
-          <button
-            aria-label={translateCurrentUiText(isAudioPlaying ? "Tạm dừng" : "Phát")}
-            className="grid size-8 shrink-0 place-items-center rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-            onClick={toggleVoicePlayPause}
-            type="button"
-          >
-            <Icon className="size-4" name={isAudioPlaying ? "pause" : "play"} />
-          </button>
-
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center justify-between gap-2 text-xs">
-              <button
-                className="truncate font-semibold text-[var(--foreground)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-                onClick={jumpToActiveVoice}
-                title={translateCurrentUiText("Đi tới tin nhắn")}
-                type="button"
-              >
-                {activeAudio.senderName}
-              </button>
-              <span className="shrink-0 tabular-nums text-[11px] text-[var(--text-secondary)]">
-                {audioError ? (
-                  <LocalizedText text="Lỗi phát âm thanh" />
-                ) : (
-                  `${formatMediaDuration(audioCurrentTime)} / ${formatMediaDuration(audioDuration)}`
-                )}
-              </span>
-            </div>
-            <div
-              aria-label={translateCurrentUiText("Thanh tua tin nhắn thoại")}
-              aria-valuemax={Math.round(audioDuration || 1)}
-              aria-valuemin={0}
-              aria-valuenow={Math.round(audioCurrentTime)}
-              className="mt-1.5 flex h-3 cursor-pointer touch-none items-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] rounded"
-              onKeyDown={(event) => {
-                if (audioDuration <= 0) return;
-                if (event.key === "ArrowLeft") {
-                  event.preventDefault();
-                  seekVoice(Math.max(0, audioCurrentTime - 3));
-                } else if (event.key === "ArrowRight") {
-                  event.preventDefault();
-                  seekVoice(Math.min(audioDuration, audioCurrentTime + 3));
-                }
-              }}
-              onPointerCancel={(event) => {
-                if (scrubPointerIdRef.current !== event.pointerId) return;
-                scrubPointerIdRef.current = null;
-                if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-                  event.currentTarget.releasePointerCapture(event.pointerId);
-                }
-              }}
-              onPointerDown={(event) => {
-                if (audioDuration <= 0) return;
-                scrubPointerIdRef.current = event.pointerId;
-                try {
-                  event.currentTarget.setPointerCapture(event.pointerId);
-                } catch {
-                  // Ignore
-                }
-                seekFromClientX(event.clientX);
-              }}
-              onPointerMove={(event) => {
-                if (scrubPointerIdRef.current !== event.pointerId) return;
-                seekFromClientX(event.clientX);
-              }}
-              onPointerUp={(event) => {
-                if (scrubPointerIdRef.current !== event.pointerId) return;
-                scrubPointerIdRef.current = null;
-                if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-                  event.currentTarget.releasePointerCapture(event.pointerId);
-                }
-                seekFromClientX(event.clientX);
-              }}
-              ref={scrubTrackRef}
-              role="slider"
-              tabIndex={0}
-            >
-              <div className="relative h-1 w-full overflow-hidden rounded-full bg-[var(--surface-hover)]">
-                <div
-                  className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-75"
-                  style={{ width: `${progressRatio * 100}%` }}
-                />
-              </div>
-            </div>
-          </div>
-
-          <button
-            aria-label={translateCurrentUiText("Tốc độ phát")}
-            className="h-7 shrink-0 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-2 text-[11px] font-semibold tabular-nums text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)]"
-            onClick={cycleVoicePlaybackRate}
-            type="button"
-          >
-            {audioPlaybackRate}x
-          </button>
-
-          {activeAudio.messageId ? (
-            <button
-              aria-label={translateCurrentUiText("Đi tới tin nhắn")}
-              className="grid size-7 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)]"
-              onClick={jumpToActiveVoice}
-              title={translateCurrentUiText("Đi tới tin nhắn")}
-              type="button"
-            >
-              <Icon className="size-3.5" name="forward" />
-            </button>
-          ) : null}
-
-          <button
-            aria-label={translateCurrentUiText("Đóng")}
-            className="grid size-7 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)]"
-            onClick={stopVoice}
-            title={translateCurrentUiText("Đóng")}
-            type="button"
-          >
-            <Icon className="size-3.5" name="close" />
-          </button>
-        </aside>
-      ) : null}
-
-      {videoPip ? (
-        <FallbackVideoPipWindow
-          closeFallbackVideoPip={closeFallbackVideoPip}
-          key={videoPip.id}
-          videoPip={videoPip}
-        />
-      ) : null}
-    </>
+    <FallbackVideoPipWindow
+      closeFallbackVideoPip={closeFallbackVideoPip}
+      key={videoPip.id}
+      videoPip={videoPip}
+    />
   );
 }

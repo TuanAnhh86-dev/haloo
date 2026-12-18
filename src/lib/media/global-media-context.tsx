@@ -10,6 +10,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { resolveSafeAudioDuration } from "@/lib/chat/chat-utils";
 import { encodeAudioBufferToWavBlob } from "@/lib/media/audio-wav-fallback";
 
 export type VoicePlaybackRate = 1 | 1.5 | 2;
@@ -23,6 +24,8 @@ export type GlobalAudioTrack = {
   mimeType: string;
   src: string;
   duration: number;
+  storedDuration?: number | null;
+  fileSize?: number | null;
 };
 
 export type GlobalVideoPipTrack = {
@@ -37,8 +40,6 @@ export type GlobalVideoPipTrack = {
   volume: number;
 };
 
-type JumpToMessageHandler = (conversationId: string, messageId: string | null) => void;
-
 type GlobalMediaContextValue = {
   activeAudio: GlobalAudioTrack | null;
   audioCurrentTime: number;
@@ -46,12 +47,8 @@ type GlobalMediaContextValue = {
   isAudioPlaying: boolean;
   audioPlaybackRate: VoicePlaybackRate;
   audioError: boolean;
-  isActiveVoiceVisible: boolean;
   activeMainConversationId: string | null;
   setActiveMainConversationId: (conversationId: string | null) => void;
-  setVoiceTileVisible: (attachmentId: string, visible: boolean) => void;
-  registerJumpHandler: (handler: JumpToMessageHandler | null) => void;
-  jumpToActiveVoice: () => void;
   playVoice: (track: GlobalAudioTrack, startTime?: number) => void;
   toggleVoicePlayPause: () => void;
   seekVoice: (time: number) => void;
@@ -60,6 +57,11 @@ type GlobalMediaContextValue = {
   videoPip: GlobalVideoPipTrack | null;
   openFallbackVideoPip: (track: GlobalVideoPipTrack) => void;
   closeFallbackVideoPip: () => void;
+  activeMiniVideoId: string | null;
+  miniVideoPortalElement: HTMLDivElement | null;
+  setMiniVideoPortalElement: (element: HTMLDivElement | null) => void;
+  activateMiniVideo: (id: string) => void;
+  deactivateMiniVideo: (id: string) => void;
 };
 
 const GlobalMediaContext = createContext<GlobalMediaContextValue | null>(null);
@@ -72,8 +74,6 @@ export function GlobalMediaProvider({ children }: { children: ReactNode }) {
     blobTried: false,
     wavTried: false,
   });
-  const jumpHandlerRef = useRef<JumpToMessageHandler | null>(null);
-  const visibleVoiceIdsRef = useRef<Set<string>>(new Set());
 
   const [activeAudio, setActiveAudio] = useState<GlobalAudioTrack | null>(null);
   const [resolvedSrc, setResolvedSrc] = useState<string | null>(null);
@@ -82,9 +82,11 @@ export function GlobalMediaProvider({ children }: { children: ReactNode }) {
   const [isAudioPlaying, setIsAudioPlaying] = useState(false);
   const [audioPlaybackRate, setAudioPlaybackRate] = useState<VoicePlaybackRate>(1);
   const [audioError, setAudioError] = useState(false);
-  const [isActiveVoiceVisible, setIsActiveVoiceVisible] = useState(false);
   const [activeMainConversationId, setActiveMainConversationIdState] = useState<string | null>(null);
+  const prevMainConversationIdRef = useRef<string | null>(null);
   const [videoPip, setVideoPip] = useState<GlobalVideoPipTrack | null>(null);
+  const [activeMiniVideoId, setActiveMiniVideoId] = useState<string | null>(null);
+  const [miniVideoPortalElement, setMiniVideoPortalElement] = useState<HTMLDivElement | null>(null);
 
   const revokeObjectUrls = useCallback(() => {
     for (const url of objectUrlsRef.current) {
@@ -99,36 +101,9 @@ export function GlobalMediaProvider({ children }: { children: ReactNode }) {
     };
   }, [revokeObjectUrls]);
 
-  const activeAudioIdRef = useRef<string | null>(null);
-  useEffect(() => {
-    activeAudioIdRef.current = activeAudio?.attachmentId ?? null;
-    setIsActiveVoiceVisible(
-      Boolean(activeAudio?.attachmentId && visibleVoiceIdsRef.current.has(activeAudio.attachmentId)),
-    );
-  }, [activeAudio?.attachmentId]);
-
-  const setVoiceTileVisible = useCallback((attachmentId: string, visible: boolean) => {
-    if (visible) visibleVoiceIdsRef.current.add(attachmentId);
-    else visibleVoiceIdsRef.current.delete(attachmentId);
-    setIsActiveVoiceVisible((current) => {
-      const activeId = activeAudioIdRef.current;
-      const next = activeId ? visibleVoiceIdsRef.current.has(activeId) : false;
-      return current === next ? current : next;
-    });
-  }, []);
-
   const setActiveMainConversationId = useCallback((conversationId: string | null) => {
     setActiveMainConversationIdState((current) => (current === conversationId ? current : conversationId));
   }, []);
-
-  const registerJumpHandler = useCallback((handler: JumpToMessageHandler | null) => {
-    jumpHandlerRef.current = handler;
-  }, []);
-
-  const jumpToActiveVoice = useCallback(() => {
-    if (!activeAudio || !jumpHandlerRef.current) return;
-    jumpHandlerRef.current(activeAudio.conversationId, activeAudio.messageId);
-  }, [activeAudio]);
 
   const stopVoice = useCallback(() => {
     const audio = audioRef.current;
@@ -145,6 +120,22 @@ export function GlobalMediaProvider({ children }: { children: ReactNode }) {
     setAudioError(false);
     revokeObjectUrls();
   }, [revokeObjectUrls]);
+
+  useEffect(() => {
+    const previousId = prevMainConversationIdRef.current;
+    prevMainConversationIdRef.current = activeMainConversationId;
+    if (
+      activeAudio &&
+      previousId &&
+      previousId === activeAudio.conversationId &&
+      activeMainConversationId !== activeAudio.conversationId
+    ) {
+      const resetId = window.setTimeout(() => {
+        stopVoice();
+      }, 0);
+      return () => window.clearTimeout(resetId);
+    }
+  }, [activeAudio, activeMainConversationId, stopVoice]);
 
   const playVoice = useCallback(
     (track: GlobalAudioTrack, startTime?: number) => {
@@ -175,12 +166,14 @@ export function GlobalMediaProvider({ children }: { children: ReactNode }) {
         blobTried: false,
         wavTried: false,
       };
-      activeAudioIdRef.current = track.attachmentId;
-      visibleVoiceIdsRef.current.add(track.attachmentId);
-      setIsActiveVoiceVisible(true);
+      const initialSafeDuration = resolveSafeAudioDuration(
+        track.duration,
+        track.storedDuration ?? (track.duration > 0 ? track.duration : null),
+        track.fileSize ?? null,
+      );
       setActiveAudio(track);
       setResolvedSrc(track.src);
-      setAudioDuration(track.duration > 0 ? track.duration : 0);
+      setAudioDuration(initialSafeDuration);
       setAudioCurrentTime(typeof startTime === "number" ? Math.max(0, startTime) : 0);
       setAudioError(false);
 
@@ -204,7 +197,12 @@ export function GlobalMediaProvider({ children }: { children: ReactNode }) {
     if (isAudioPlaying) {
       audio.pause();
     } else {
-      const maxDuration = audioDuration || (Number.isFinite(audio.duration) ? audio.duration : 0);
+      const safeReported = resolveSafeAudioDuration(
+        audio.duration,
+        activeAudio.storedDuration ?? activeAudio.duration,
+        activeAudio.fileSize,
+      );
+      const maxDuration = audioDuration || safeReported;
       if (audio.ended || (maxDuration > 0 && audio.currentTime >= maxDuration - 0.15)) {
         try {
           audio.currentTime = 0;
@@ -252,6 +250,14 @@ export function GlobalMediaProvider({ children }: { children: ReactNode }) {
 
   const closeFallbackVideoPip = useCallback(() => {
     setVideoPip(null);
+  }, []);
+
+  const activateMiniVideo = useCallback((id: string) => {
+    setActiveMiniVideoId((current) => (current === id ? current : id));
+  }, []);
+
+  const deactivateMiniVideo = useCallback((id: string) => {
+    setActiveMiniVideoId((current) => (current === id ? null : current));
   }, []);
 
   useEffect(() => {
@@ -339,6 +345,8 @@ export function GlobalMediaProvider({ children }: { children: ReactNode }) {
     setIsAudioPlaying(false);
   }, [activeAudio]);
 
+  const durationProbeKeyRef = useRef<string | null>(null);
+
   const value = useMemo<GlobalMediaContextValue>(
     () => ({
       activeAudio,
@@ -347,12 +355,8 @@ export function GlobalMediaProvider({ children }: { children: ReactNode }) {
       isAudioPlaying,
       audioPlaybackRate,
       audioError,
-      isActiveVoiceVisible,
       activeMainConversationId,
       setActiveMainConversationId,
-      setVoiceTileVisible,
-      registerJumpHandler,
-      jumpToActiveVoice,
       playVoice,
       toggleVoicePlayPause,
       seekVoice,
@@ -361,30 +365,68 @@ export function GlobalMediaProvider({ children }: { children: ReactNode }) {
       videoPip,
       openFallbackVideoPip,
       closeFallbackVideoPip,
+      activeMiniVideoId,
+      miniVideoPortalElement,
+      setMiniVideoPortalElement,
+      activateMiniVideo,
+      deactivateMiniVideo,
     }),
     [
       activeAudio,
       activeMainConversationId,
+      activeMiniVideoId,
+      activateMiniVideo,
       audioCurrentTime,
       audioDuration,
       audioError,
       audioPlaybackRate,
       closeFallbackVideoPip,
       cycleVoicePlaybackRate,
-      isActiveVoiceVisible,
+      deactivateMiniVideo,
       isAudioPlaying,
-      jumpToActiveVoice,
+      miniVideoPortalElement,
       openFallbackVideoPip,
       playVoice,
-      registerJumpHandler,
       seekVoice,
       setActiveMainConversationId,
-      setVoiceTileVisible,
       stopVoice,
       toggleVoicePlayPause,
       videoPip,
     ],
   );
+
+  const syncSafeDurationFromAudio = (audioEl: HTMLAudioElement) => {
+    if (!activeAudio) return;
+    const stored = activeAudio.storedDuration ?? (activeAudio.duration > 0 ? activeAudio.duration : null);
+    const resolved = resolveSafeAudioDuration(audioEl.duration, stored, activeAudio.fileSize ?? null);
+    if (resolved > 0) {
+      setAudioDuration(resolved);
+      return;
+    }
+    const probeKey = `${activeAudio.attachmentId}:${resolvedSrc ?? activeAudio.src}`;
+    const targetSrc = resolvedSrc || activeAudio.src;
+    const isSmallAudio = !activeAudio.fileSize || activeAudio.fileSize <= 8 * 1024 * 1024;
+    if (!targetSrc || !isSmallAudio || durationProbeKeyRef.current === probeKey) return;
+    durationProbeKeyRef.current = probeKey;
+    void fetch(targetSrc)
+      .then((res) => (res.ok ? res.arrayBuffer() : Promise.reject(new Error("fetch failed"))))
+      .then((buffer) => {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (!AudioCtx) return null;
+        const ctx = new AudioCtx();
+        return ctx.decodeAudioData(buffer).finally(() => void ctx.close().catch(() => {}));
+      })
+      .then((decoded) => {
+        if (decoded && Number.isFinite(decoded.duration) && decoded.duration > 0) {
+          setAudioDuration((prev) =>
+            resolveSafeAudioDuration(decoded.duration, prev > 0 ? prev : stored, activeAudio.fileSize ?? null),
+          );
+        }
+      })
+      .catch(() => {});
+  };
 
   return (
     <GlobalMediaContext.Provider value={value}>
@@ -394,20 +436,20 @@ export function GlobalMediaProvider({ children }: { children: ReactNode }) {
         aria-hidden="true"
         className="hidden"
         onDurationChange={(event) => {
-          const d = event.currentTarget.duration;
-          if (Number.isFinite(d) && d > 0) {
-            setAudioDuration(d);
-          }
+          syncSafeDurationFromAudio(event.currentTarget);
         }}
         onEnded={() => {
           const played = audioRef.current?.currentTime ?? 0;
-          if (audioDuration <= 0 && played > 0) {
+          if (audioDuration <= 0 && Number.isFinite(played) && played > 0) {
             setAudioDuration(played);
           }
           setIsAudioPlaying(false);
           setAudioCurrentTime(0);
         }}
         onError={handleGlobalAudioError}
+        onLoadedMetadata={(event) => {
+          syncSafeDurationFromAudio(event.currentTarget);
+        }}
         onPause={() => setIsAudioPlaying(false)}
         onPlay={() => setAudioError(false)}
         onPlaying={() => setIsAudioPlaying(true)}

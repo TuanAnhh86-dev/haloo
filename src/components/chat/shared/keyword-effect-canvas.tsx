@@ -175,7 +175,7 @@ export function KeywordEffectOverlay({
   return (
     <canvas
       aria-hidden="true"
-      className="pointer-events-none absolute inset-0 z-30 size-full"
+      className="pointer-events-none absolute inset-0 z-[75] size-full"
       ref={canvasRef}
     />
   );

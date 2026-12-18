@@ -124,12 +124,12 @@ export function ScheduleMessageDialog({
     <div
       aria-label={translateCurrentUiText("Hẹn giờ gửi tin nhắn")}
       aria-modal="true"
-      className="fixed inset-0 z-[92] flex items-center justify-center bg-black/50 p-3 backdrop-blur-[1px]"
+      className="fixed inset-0 z-[115] flex items-center justify-center bg-black/50 p-3 backdrop-blur-[1px]"
       onClick={onClose}
       role="dialog"
     >
       <div
-        className="w-full max-w-[21.5rem] overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--foreground)] shadow-2xl"
+        className="max-h-[90dvh] w-full max-w-[21.5rem] overflow-y-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--foreground)] shadow-2xl"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-2.5">

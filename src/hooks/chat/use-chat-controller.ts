@@ -686,8 +686,8 @@ export function useChatController(options?: {
         setConversations((current) =>
           current.map((conversation) =>
             conversation.id === targetConversationId &&
-            (conversation.hasUnreadMessage || (conversation.unreadMessageCount ?? 0) > 0)
-              ? { ...conversation, hasUnreadMessage: false, unreadMessageCount: 0 }
+            (conversation.hasUnreadMessage || conversation.hasUnreadMention || (conversation.unreadMessageCount ?? 0) > 0)
+              ? { ...conversation, hasUnreadMessage: false, hasUnreadMention: false, unreadMessageCount: 0 }
               : conversation,
           ),
         );
@@ -1301,6 +1301,14 @@ export function useChatController(options?: {
                 lastMessageAt: incomingMessage.created_at,
                 lastMessageSenderId: incomingMessage.sender_id,
                 hasUnreadMessage: unreadMessageCount > 0,
+                hasUnreadMention: isOpen
+                  ? false
+                  : Boolean(
+                      existing.hasUnreadMention ||
+                        (isIncomingFromOtherUser &&
+                          Array.isArray(incomingMessage.mentions) &&
+                          incomingMessage.mentions.includes(userId)),
+                    ),
                 unreadMessageCount,
               },
               ...current.filter(
@@ -1566,6 +1574,7 @@ export function useChatController(options?: {
                     ...conversation,
                     unreadMessageCount: resolvedCount,
                     hasUnreadMessage: resolvedCount > 0,
+                    ...(resolvedCount === 0 ? { hasUnreadMention: false } : {}),
                   }
                 : conversation,
             ));
@@ -1644,7 +1653,7 @@ export function useChatController(options?: {
             merged.set(conversation.id, conversation);
           }
         }
-        return [...merged.values()];
+        return sortConversationsWithPins([...merged.values()]);
       });
       setConversationListError(
         result.error
@@ -2104,6 +2113,14 @@ export function useChatController(options?: {
                 lastMessageAt: incomingMessage.created_at,
                 lastMessageSenderId: incomingMessage.sender_id,
                 hasUnreadMessage: unreadMessageCount > 0,
+                hasUnreadMention: isOpen
+                  ? false
+                  : Boolean(
+                      existing.hasUnreadMention ||
+                        (isIncomingFromOtherUser &&
+                          Array.isArray(incomingMessage.mentions) &&
+                          incomingMessage.mentions.includes(userId)),
+                    ),
                 unreadMessageCount,
               },
               ...current.filter((conversation) => conversation.id !== conversationId),
@@ -2651,8 +2668,8 @@ export function useChatController(options?: {
     setConversations((current) =>
       current.map((conversation) =>
         conversation.id === id &&
-        (conversation.hasUnreadMessage || (conversation.unreadMessageCount ?? 0) > 0)
-          ? { ...conversation, hasUnreadMessage: false, unreadMessageCount: 0 }
+        (conversation.hasUnreadMessage || conversation.hasUnreadMention || (conversation.unreadMessageCount ?? 0) > 0)
+          ? { ...conversation, hasUnreadMessage: false, hasUnreadMention: false, unreadMessageCount: 0 }
           : conversation,
       ),
     );
@@ -3034,6 +3051,7 @@ export function useChatController(options?: {
         file_kind: attachment.file_kind,
         folder_name: attachment.folder_name ?? null,
         relative_path: attachment.relative_path ?? null,
+        ...(attachment.transcript?.trim() ? { transcript: attachment.transcript.trim() } : {}),
       }));
       const voiceAttachment = attachments.find(
         (attachment) =>
@@ -4968,7 +4986,11 @@ export function useChatController(options?: {
     return null;
   }
 
-  function sendVoiceMessage(file: File, durationSeconds: number): string | null {
+  function sendVoiceMessage(
+    file: File,
+    durationSeconds: number,
+    transcript?: string | null,
+  ): string | null {
     if (!activeId || !currentUserId) return "Không có cuộc trò chuyện để gửi tin nhắn thoại.";
     if (activeConversation?.dissolved_at) return "Nhóm đã bị giải tán, không thể gửi tin nhắn thoại.";
     if (activeBlockStatus !== "none") return "Cuộc trò chuyện đang bị chặn, không thể gửi tin nhắn thoại.";
@@ -5002,6 +5024,7 @@ export function useChatController(options?: {
       storage_path: `${activeId}/${currentUserId}/${clientMessageId}/${attachmentId}`,
       file_kind: getAttachmentKind(mimeType),
       duration_seconds: durationSeconds > 0 ? Math.max(1, Math.round(durationSeconds)) : 0,
+      ...(transcript?.trim() ? { transcript: transcript.trim() } : {}),
       local_file: file,
       local_send_state: "selected",
     };

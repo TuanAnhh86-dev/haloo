@@ -292,6 +292,53 @@ export function formatMediaDuration(seconds: number) {
     : `${minutes}:${remainder}`;
 }
 
+const MAX_REASONABLE_AUDIO_DURATION_SECONDS = 36000;
+const MIN_REASONABLE_AUDIO_BYTES_PER_SECOND = 350;
+
+export function resolveSafeAudioDuration(
+  reportedDuration: number,
+  storedDuration?: number | null,
+  fileSizeBytes?: number | null,
+): number {
+  const normalizedStored =
+    typeof storedDuration === "number" &&
+    Number.isFinite(storedDuration) &&
+    storedDuration > 0 &&
+    storedDuration <= MAX_REASONABLE_AUDIO_DURATION_SECONDS
+      ? storedDuration
+      : 0;
+
+  let normalizedReported =
+    Number.isFinite(reportedDuration) &&
+    reportedDuration > 0 &&
+    reportedDuration <= MAX_REASONABLE_AUDIO_DURATION_SECONDS
+      ? reportedDuration
+      : 0;
+
+  if (
+    normalizedReported > 20 &&
+    typeof fileSizeBytes === "number" &&
+    Number.isFinite(fileSizeBytes) &&
+    fileSizeBytes > 0 &&
+    fileSizeBytes / normalizedReported < MIN_REASONABLE_AUDIO_BYTES_PER_SECOND
+  ) {
+    // Reject corrupt WebM container durations (e.g. 30:20 on a few-KB voice note)
+    normalizedReported = 0;
+  }
+
+  if (normalizedStored > 0) {
+    if (normalizedReported <= 0) {
+      return normalizedStored;
+    }
+    const tolerance = Math.max(1.5, normalizedStored * 0.2);
+    return Math.abs(normalizedReported - normalizedStored) <= tolerance
+      ? normalizedReported
+      : normalizedStored;
+  }
+
+  return normalizedReported;
+}
+
 type AttachmentBadgeTone =
   | "pdf"
   | "word"

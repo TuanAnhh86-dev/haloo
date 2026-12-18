@@ -244,6 +244,7 @@ function MessageTimelineMarker({
   hasUnreadMessage,
   unreadMessageCount,
   isMuted,
+  hasUnreadMention,
   hasDraft,
   peerPresence,
   onOpen,
@@ -260,6 +261,7 @@ function MessageTimelineMarker({
   hasUnreadMessage: boolean;
   unreadMessageCount: number;
   isMuted: boolean;
+  hasUnreadMention?: boolean;
   hasDraft: boolean;
   peerPresence: UserPresence | null;
   onOpen: (id: string) => void;
@@ -275,12 +277,14 @@ function MessageTimelineMarker({
   const isPinned = Boolean(conversation.pinnedAt);
   const isSaved = conversation.kind === "saved";
   return (
-    <div className="group/conv-row relative flex min-w-0 items-center">
+    <div
+      className={`group/conv-row motion-card relative flex min-h-[72px] w-full min-w-0 items-center gap-1 rounded-lg px-2 transition-colors ${
+        active ? "bg-[var(--active-surface)]" : "hover:bg-[var(--surface-elevated)]"
+      }`}
+    >
       <button
         aria-pressed={active}
-        className={`motion-card flex min-h-[72px] w-full items-center gap-3 rounded-lg px-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)] ${
-          active ? "bg-[var(--active-surface)]" : "hover:bg-[var(--surface-elevated)]"
-        }`}
+        className="flex min-h-[72px] min-w-0 flex-1 items-center gap-3 rounded-lg py-2 pl-1 pr-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)]"
         onClick={() => onOpen(conversation.id)}
         onPointerDown={(event) => onDragSplitArm?.(conversation, displayName, avatarUrl, event)}
         type="button"
@@ -312,13 +316,8 @@ function MessageTimelineMarker({
           ) : null}
         </span>
         <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1">
-          <span className="flex min-w-0 items-center gap-1.5">
-            {isPinned ? (
-              <Icon className="size-3 shrink-0 text-[var(--accent)]" name="pin" />
-            ) : null}
-            <span className="block min-w-0 flex-1 truncate text-[15px] font-semibold leading-5 text-[var(--foreground)]">
-              {displayName}
-            </span>
+          <span className="block min-w-0 truncate text-[15px] font-semibold leading-5 text-[var(--foreground)]">
+            {displayName}
           </span>
           <time
             className="justify-self-end whitespace-nowrap text-xs leading-5 text-[var(--text-secondary)]"
@@ -328,7 +327,7 @@ function MessageTimelineMarker({
           </time>
           <span className="flex min-w-0 items-center gap-2">
             <span
-              className={`block min-w-0 flex-1 truncate text-sm leading-5 ${
+              className={`haloo-privacy-blur block min-w-0 flex-1 truncate text-sm leading-5 ${
                 hasUnreadMessage && !(isOwnLastMessage && unreadMessageCount <= 3)
                   ? "text-[var(--foreground)]"
                   : "text-[var(--text-secondary)]"
@@ -343,16 +342,25 @@ function MessageTimelineMarker({
               </span>
             ) : null}
           </span>
-          <span className="flex min-h-5 items-center justify-end gap-2">
+          <span className="flex min-h-5 shrink-0 items-center justify-end gap-1.5">
             {isMuted ? (
-              <span aria-label={translateCurrentUiText("Đã tắt thông báo")} className="grid size-4 place-items-center text-[var(--text-muted)]" role="img" title={translateCurrentUiText("Đã tắt thông báo")}>
+              <span aria-label={translateCurrentUiText("Đã tắt thông báo")} className="grid size-4 shrink-0 place-items-center text-[var(--text-muted)]" role="img" title={translateCurrentUiText("Đã tắt thông báo")}>
                 <Icon className="size-3.5" name="bell-off" />
+              </span>
+            ) : null}
+            {hasUnreadMention && hasUnreadMessage ? (
+              <span
+                aria-label={translateCurrentUiText("Bạn được nhắc tên trong tin nhắn mới")}
+                className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] px-1 text-[10px] font-bold leading-none text-[var(--accent-foreground)]"
+                title={translateCurrentUiText("Bạn được nhắc tên trong tin nhắn mới")}
+              >
+                @
               </span>
             ) : null}
             {hasUnreadMessage ? (
               <span
                 aria-label={`${unreadMessageCount} ${translateCurrentUiText("tin nhắn mới")}`}
-                className="size-2 rounded-full bg-[var(--accent)]"
+                className="size-2 shrink-0 rounded-full bg-[var(--accent)]"
                 title={`${unreadMessageCount} ${translateCurrentUiText("tin nhắn mới")}`}
               />
             ) : null}
@@ -362,8 +370,11 @@ function MessageTimelineMarker({
       {onTogglePin ? (
         <button
           aria-label={translateCurrentUiText(isPinned ? "Bỏ ghim hội thoại" : "Ghim hội thoại")}
-          className={`absolute right-2 top-1/2 grid size-7 -translate-y-1/2 place-items-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-panel)]/95 text-[var(--text-secondary)] shadow-sm transition-opacity hover:bg-[var(--surface-elevated)] hover:text-[var(--accent)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
-            isPinned ? "opacity-0 group-hover/conv-row:opacity-100 text-[var(--accent)]" : "opacity-0 group-hover/conv-row:opacity-100"
+          aria-pressed={isPinned}
+          className={`grid size-7 shrink-0 place-items-center rounded-full border border-transparent transition-opacity focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
+            isPinned
+              ? "border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--accent)] opacity-100 hover:bg-[var(--surface-hover)]"
+              : "text-[var(--text-secondary)] opacity-0 group-hover/conv-row:opacity-100 hover:border-[var(--border-subtle)] hover:bg-[var(--surface-panel)] hover:text-[var(--accent)]"
           }`}
           onClick={(event) => {
             event.stopPropagation();
@@ -380,6 +391,7 @@ function MessageTimelineMarker({
   );
 }, (previous, next) => (
   previous.conversation === next.conversation &&
+  previous.conversation.pinnedAt === next.conversation.pinnedAt &&
   previous.active === next.active &&
   previous.displayName === next.displayName &&
   previous.avatarUrl === next.avatarUrl &&
@@ -387,6 +399,7 @@ function MessageTimelineMarker({
   previous.statusTag === next.statusTag &&
   previous.isOwnLastMessage === next.isOwnLastMessage &&
   previous.hasUnreadMessage === next.hasUnreadMessage &&
+  previous.hasUnreadMention === next.hasUnreadMention &&
   previous.unreadMessageCount === next.unreadMessageCount &&
   previous.isMuted === next.isMuted &&
   previous.hasDraft === next.hasDraft &&
@@ -752,30 +765,22 @@ export function ChatHome() {
     const timer = window.setTimeout(() => setGroupToast(null), 4500);
     return () => window.clearTimeout(timer);
   }, [groupToast]);
-  const globalMedia = useGlobalMedia();
+  const { setActiveMainConversationId, setMiniVideoPortalElement } = useGlobalMedia();
+  const handleMiniVideoPortalRef = useCallback(
+    (element: HTMLDivElement | null) => {
+      setMiniVideoPortalElement(element);
+    },
+    [setMiniVideoPortalElement],
+  );
 
   useEffect(() => {
-    globalMedia.setActiveMainConversationId(isThreadOpen ? activeId : null);
-  }, [activeId, globalMedia, isThreadOpen]);
-
-  useEffect(() => {
-    globalMedia.registerJumpHandler((conversationId, messageId) => {
-      setActiveNavView("chats");
-      openConversation(conversationId);
-      if (messageId) {
-        window.setTimeout(() => {
-          void navigateToMessage(messageId);
-        }, 160);
-      }
-    });
-    return () => {
-      globalMedia.registerJumpHandler(null);
-    };
-  }, [globalMedia, navigateToMessage, openConversation]);
+    setActiveMainConversationId(isThreadOpen ? activeId : null);
+  }, [activeId, isThreadOpen, setActiveMainConversationId]);
 
   const voiceRecorder = useVoiceRecorder({
     conversationId: activeId,
-    onSendVoice: (file, durationSeconds) => sendVoiceMessage(file, durationSeconds),
+    onSendVoice: (file, durationSeconds, _targetConversationId, transcript) =>
+      sendVoiceMessage(file, durationSeconds, transcript),
   });
 
   useEffect(() => {
@@ -793,6 +798,18 @@ export function ChatHome() {
   useEffect(() => {
     latestConversationDragRef.current = conversationDrag;
   }, [conversationDrag]);
+
+  const [isPrivacyBlurActive, setIsPrivacyBlurActive] = useState(false);
+  useEffect(() => {
+    const handlePrivacyKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === "x") {
+        event.preventDefault();
+        setIsPrivacyBlurActive((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", handlePrivacyKeyDown);
+    return () => window.removeEventListener("keydown", handlePrivacyKeyDown);
+  }, []);
 
   const callContext = useOptionalHalooCall();
   const syncChatCallState = callContext?.syncChatCallState;
@@ -1840,9 +1857,12 @@ export function ChatHome() {
   const groupMentionNames = useMemo(
     () =>
       activeConversationView?.kind === "group"
-        ? buildGroupMentionCandidates(activeConversationView.members ?? [])
+        ? buildGroupMentionCandidates([
+            ...(activeConversationView.members ?? []),
+            ...(currentProfile ? [currentProfile] : []),
+          ])
         : [],
-    [activeConversationView],
+    [activeConversationView, currentProfile],
   );
   const recentContactCandidates = useMemo(() => {
     const byId = new Map<string, UserProfile>();
@@ -2068,6 +2088,7 @@ export function ChatHome() {
             conversation={conversation}
             displayName={displayName}
             hasDraft={conversation.id !== activeId && Boolean(draftsByConversation[conversation.id]?.trim())}
+            hasUnreadMention={Boolean(conversation.hasUnreadMention)}
             hasUnreadMessage={hasUnreadMessage}
             isMuted={
               Boolean(conversation.archivedAt) ||
@@ -2521,15 +2542,6 @@ export function ChatHome() {
                     onSentBubble={isOwnMessage}
                     text={message.body}
                   />
-                  {message.edited_at && !message.recalled_at ? (
-                    <span
-                      className={`ml-1.5 inline-block text-[10px] italic ${
-                        isOwnMessage ? "text-[var(--bubble-sent-text)]/75" : "text-[var(--text-secondary)]"
-                      }`}
-                    >
-                      (<LocalizedText text={"Đã chỉnh sửa"} />)
-                    </span>
-                  ) : null}
                   {message.is_silent ? (
                     <span className="ml-1 inline-flex align-middle opacity-75" title={translateCurrentUiText("Tin nhắn im lặng")}>
                       <Icon className="size-3.5" name="bell-off" />
@@ -2635,6 +2647,15 @@ export function ChatHome() {
                     {incomingSenderProfile.display_name}
                   </span>
                 ) : null}
+                {message.edited_at && !message.recalled_at ? (
+                  <span
+                    className={`mb-0.5 block text-[11px] font-medium leading-tight text-[var(--text-muted)] ${
+                      isOwnMessage ? "mr-1 text-right" : "ml-1 text-left"
+                    }`}
+                  >
+                    <LocalizedText text={"Đã chỉnh sửa"} />
+                  </span>
+                ) : null}
                 <div className="relative w-fit min-w-0 max-w-full">
                 <div
                   data-message-bubble="true"
@@ -2646,7 +2667,14 @@ export function ChatHome() {
                         } ${
                           endsGroup ? "rounded-br-[5px]" : "rounded-br-[18px]"
                         }`
-                      : `rounded-[18px] border border-[var(--border-subtle)] bg-[var(--message-incoming)] text-[var(--foreground)] shadow-[0_1px_2px_rgb(var(--pattern-color)/0.04)] ${
+                      : `rounded-[18px] border ${
+                          !message.recalled_at &&
+                          currentUserId &&
+                          Array.isArray(message.mentions) &&
+                          message.mentions.includes(currentUserId)
+                            ? "border-[var(--accent)]/65 bg-[var(--accent)]/12 ring-1 ring-[var(--accent)]/35"
+                            : "border-[var(--border-subtle)] bg-[var(--message-incoming)]"
+                        } text-[var(--foreground)] shadow-[0_1px_2px_rgb(var(--pattern-color)/0.04)] ${
                           !startsNewGroup ? "rounded-tl-[5px]" : ""
                         } ${endsGroup ? "rounded-bl-[5px]" : "rounded-bl-[18px]"}`
                   } ${
@@ -3319,6 +3347,7 @@ export function ChatHome() {
     <main
       className={`chat-ui-scale h-dvh overflow-hidden bg-[var(--background)] text-[var(--foreground)] ${isResizingSidebar ? "select-none" : ""}`}
       data-font-size={appSettings.messageFontSize}
+      data-privacy-blur={isPrivacyBlurActive ? "true" : undefined}
       ref={chatRootRef}
     >
       <div className="chat-mobile-stage relative flex h-full min-w-0 w-full">
@@ -3484,6 +3513,20 @@ export function ChatHome() {
               </button>
               {activeNavView === "chats" ? (
                 <>
+                  <button
+                    aria-label={translateCurrentUiText(isPrivacyBlurActive ? "Tắt chế độ riêng tư" : "Che màn hình")}
+                    aria-pressed={isPrivacyBlurActive}
+                    className={`relative grid size-9 place-items-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] md:hidden ${
+                      isPrivacyBlurActive
+                        ? "bg-[var(--active-surface)] text-[var(--accent)]"
+                        : "text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)]"
+                    }`}
+                    onClick={() => setIsPrivacyBlurActive((prev) => !prev)}
+                    title={translateCurrentUiText(isPrivacyBlurActive ? "Tắt chế độ riêng tư" : "Che màn hình")}
+                    type="button"
+                  >
+                    <Icon className="size-[18px]" name={isPrivacyBlurActive ? "eye-off" : "blur"} />
+                  </button>
                   <button
                     aria-label={translateCurrentUiText("Tin nhắn đã lưu")}
                     className="relative grid size-9 place-items-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] md:hidden"
@@ -4191,6 +4234,21 @@ export function ChatHome() {
               {activeConversationView ? (
                 <>
                   <button
+                    aria-label={translateCurrentUiText(isPrivacyBlurActive ? "Tắt chế độ riêng tư" : "Che màn hình")}
+                    aria-pressed={isPrivacyBlurActive}
+                    className={`chat-header-icon-btn relative grid shrink-0 place-items-center rounded-full transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
+                      isPrivacyBlurActive
+                        ? "bg-[var(--active-surface)] text-[var(--accent)]"
+                        : "text-[var(--text-secondary)] hover:text-[var(--foreground)]"
+                    }`}
+                    data-tooltip={translateCurrentUiText(isPrivacyBlurActive ? "Tắt chế độ riêng tư" : "Che màn hình")}
+                    data-tooltip-pos="bottom"
+                    onClick={() => setIsPrivacyBlurActive((prev) => !prev)}
+                    type="button"
+                  >
+                    <Icon className="chat-header-icon-svg" name={isPrivacyBlurActive ? "eye-off" : "blur"} />
+                  </button>
+                  <button
                     aria-expanded={isConversationDetailsOpen}
                     aria-label={translateCurrentUiText("Thông tin đoạn chat")}
                     className="chat-header-icon-btn relative grid shrink-0 place-items-center rounded-full text-[var(--call-info)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
@@ -4373,6 +4431,10 @@ export function ChatHome() {
           ) : null}
 
           <div className="relative min-h-0 flex-1 isolate overflow-hidden bg-[var(--chat-canvas)]">
+            <div
+              className="pointer-events-none absolute inset-0 z-[68] overflow-hidden"
+              ref={handleMiniVideoPortalRef}
+            />
             {activeKeywordEffect && activeKeywordEffect.conversationId === activeConversation?.id ? (
               <KeywordEffectOverlay
                 effect={activeKeywordEffect.effect}
@@ -4424,15 +4486,15 @@ export function ChatHome() {
                 }
                 const distanceFromBottom =
                   element.scrollHeight - element.scrollTop - element.clientHeight;
-                const isNearBottom = distanceFromBottom < 120;
+                const isNearBottom = distanceFromBottom < 140;
                 shouldScrollToLatestRef.current = isNearBottom;
                 setShowJumpToLatest((visible) =>
-                  isNearBottom ? false : visible || distanceFromBottom > 120,
+                  isNearBottom ? false : visible || distanceFromBottom > 280,
                 );
               }}
               role="region"
             >
-            <div className="mx-0 flex w-full flex-1 flex-col justify-end gap-[3px] md:gap-1">
+            <div className="haloo-privacy-blur mx-0 flex w-full flex-1 flex-col justify-end gap-[3px] md:gap-1">
               {hasOlderMessages || isLoadingOlderMessages || olderMessagesError ? (
                 <div className="flex min-h-10 items-center justify-center gap-3 py-2">
                   {hasOlderMessages || olderMessagesError ? (
@@ -4515,7 +4577,7 @@ export function ChatHome() {
             {showJumpToLatest ? (
               <button
                 aria-label={translateCurrentUiText("Cuộn đến tin nhắn mới nhất")}
-                className="absolute bottom-2.5 left-1/2 z-20 grid size-9 -translate-x-1/2 place-items-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--foreground)] shadow-lg transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] md:bottom-4 md:size-12"
+                className="absolute bottom-3 right-3 z-20 grid size-9 place-items-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-elevated)]/95 text-[var(--foreground)] shadow-lg backdrop-blur-sm transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] md:bottom-4 md:right-6 md:size-11"
                 data-tooltip={translateCurrentUiText("Tin nhắn mới")}
                 title={translateCurrentUiText("Tin nhắn mới")}
                 onClick={() => {
@@ -4750,6 +4812,35 @@ export function ChatHome() {
               </div>
             ) : (
               <>
+            {activeTypers.length > 0 ? (
+              <div
+                aria-live="polite"
+                className="mb-1.5 flex items-center gap-2 px-1 text-xs font-medium text-[var(--accent)]"
+                role="status"
+              >
+                <span aria-hidden="true" className="inline-flex items-center gap-0.5">
+                  <span className="size-1.5 animate-bounce rounded-full bg-[var(--accent)] [animation-delay:-0.25s]" />
+                  <span className="size-1.5 animate-bounce rounded-full bg-[var(--accent)] [animation-delay:-0.12s]" />
+                  <span className="size-1.5 animate-bounce rounded-full bg-[var(--accent)]" />
+                </span>
+                <span className="truncate">
+                  {(() => {
+                    const isRecording = activeTypers.some((entry) => entry.kind === "recording");
+                    const primaryName =
+                      membersById.get(activeTypers[0].userId)?.display_name ??
+                      (activeConversationView?.kind === "direct"
+                        ? activeConversationView.participant.display_name
+                        : undefined);
+                    if (primaryName) {
+                      return isRecording
+                        ? `${primaryName} ${translateCurrentUiText("đang ghi âm…")}`
+                        : `${primaryName} ${translateCurrentUiText("đang nhập…")}`;
+                    }
+                    return translateCurrentUiText(isRecording ? "Đang ghi âm…" : "Đang nhập…");
+                  })()}
+                </span>
+              </div>
+            ) : null}
             {isOutgoingRequest ? (
               <p className="mb-1.5 text-center text-[11px] font-medium text-[var(--text-secondary)]">
                 {`${translateCurrentUiText("Bạn có thể gửi tối đa 3 tin nhắn khi chưa kết bạn")} (${activeRequestMessageCount}/3)`}
@@ -4997,6 +5088,8 @@ export function ChatHome() {
                   ? () => setIsPollCreatorOpen(true)
                   : undefined
               }
+              isPrivacyBlurActive={isPrivacyBlurActive}
+              onTogglePrivacyBlur={() => setIsPrivacyBlurActive((prev) => !prev)}
               onTypingActivity={notifyTypingActivity}
               onScheduleMessage={
                 activeId
@@ -5835,7 +5928,7 @@ export function ChatHome() {
               <span className="block truncate text-sm font-semibold text-[var(--foreground)]">
                 {incomingToast.senderName}
               </span>
-              <span className="mt-0.5 block truncate text-xs text-[var(--text-secondary)]">
+              <span className="haloo-privacy-blur mt-0.5 block truncate text-xs text-[var(--text-secondary)]">
                 <OpenMojiText text={incomingToast.preview} />
               </span>
             </span>
@@ -5954,6 +6047,16 @@ export function ChatHome() {
           presence={getPresenceForUser(presenceByUserId, presenceSynced, peerProfileTarget.id)}
           relationship={getFriendRelationship(friendships, currentUserId, peerProfileTarget.id)}
         />
+      ) : null}
+      {isPrivacyBlurActive ? (
+        <button
+          className="fixed bottom-4 left-1/2 z-[110] flex -translate-x-1/2 items-center gap-2 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-panel)]/95 px-3.5 py-2 text-xs font-semibold text-[var(--foreground)] shadow-xl backdrop-blur-md transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+          onClick={() => setIsPrivacyBlurActive(false)}
+          type="button"
+        >
+          <Icon className="size-4 text-[var(--accent)]" name="eye-off" />
+          <LocalizedText text="Tắt chế độ riêng tư" />
+        </button>
       ) : null}
     </main>
   );

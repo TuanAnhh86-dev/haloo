@@ -15,7 +15,7 @@ import type { VoicePreviewDraft } from "@/hooks/chat/use-voice-recorder";
 import type { UserProfile } from "@/types/chat";
 
 type SlashCommandOption = {
-  id: "spoiler" | "once" | "silent" | "schedule" | "poll";
+  id: "spoiler" | "once" | "silent" | "schedule" | "poll" | "blur";
   command: string;
   label: string;
   description: string;
@@ -174,6 +174,8 @@ type ChatComposerProps = {
   mentionMembers?: UserProfile[];
   currentUserId?: string | null;
   onTypingActivity?: (kind: "typing" | "recording" | "idle") => void;
+  onTogglePrivacyBlur?: () => void;
+  isPrivacyBlurActive?: boolean;
 };
 
 export function ChatComposer({
@@ -213,6 +215,8 @@ export function ChatComposer({
   mentionMembers = [],
   currentUserId = null,
   onTypingActivity,
+  onTogglePrivacyBlur,
+  isPrivacyBlurActive = false,
 }: ChatComposerProps) {
   const [openPopover, setOpenPopover] = useState<{
     kind: "attachment" | "emoji" | "silent-send" | "schedule";
@@ -326,13 +330,24 @@ export function ChatComposer({
             },
           ]
         : []),
+      ...(onTogglePrivacyBlur
+        ? [
+            {
+              id: "blur" as const,
+              command: "/blur",
+              label: isPrivacyBlurActive ? "Tắt chế độ riêng tư" : "Che màn hình",
+              description: "Chế độ riêng tư nhanh (Ctrl+Shift+X)",
+              icon: "blur" as const,
+            },
+          ]
+        : []),
     ];
     return items.filter(
       (item) =>
         item.id.includes(slashQuery) ||
         item.command.slice(1).includes(slashQuery),
     );
-  }, [onOpenPollCreator, onScheduleMessage, slashQuery]);
+  }, [isPrivacyBlurActive, onOpenPollCreator, onScheduleMessage, onTogglePrivacyBlur, slashQuery]);
 
   const isSlashMenuOpen = !isDisabled && slashQuery !== null && slashCommands.length > 0;
   const clampedSlashIndex = isSlashMenuOpen
@@ -409,7 +424,7 @@ export function ChatComposer({
   }, [activeInputRef]);
 
   const executeSlashCommand = useCallback(
-    (commandId: "spoiler" | "once" | "silent" | "schedule" | "poll") => {
+    (commandId: "spoiler" | "once" | "silent" | "schedule" | "poll" | "blur") => {
       setSlashSelectedIndex(0);
       if (commandId === "spoiler") {
         onDraftChange("");
@@ -428,9 +443,13 @@ export function ChatComposer({
       } else if (commandId === "poll") {
         onDraftChange("");
         onOpenPollCreator?.();
+      } else if (commandId === "blur") {
+        onDraftChange("");
+        onTogglePrivacyBlur?.();
+        activeInputRef.current?.focus({ preventScroll: true });
       }
     },
-    [activeInputRef, focusInputAtEnd, onDraftChange, onOpenPollCreator, openSchedulePicker, setConversationSlashFlag],
+    [activeInputRef, focusInputAtEnd, onDraftChange, onOpenPollCreator, onTogglePrivacyBlur, openSchedulePicker, setConversationSlashFlag],
   );
 
   const insertMentionCandidate = useCallback(
@@ -446,15 +465,34 @@ export function ChatComposer({
 
   useEffect(() => {
     if (!onTypingActivity || isDisabled) return;
+
     if (isRecordingVoice) {
       onTypingActivity("recording");
+      const intervalId = window.setInterval(() => {
+        onTypingActivity("recording");
+      }, 2200);
+      return () => {
+        window.clearInterval(intervalId);
+      };
+    }
+
+    const trimmed = draft.trim();
+    if (!trimmed || draft.trimStart().startsWith("/")) {
+      onTypingActivity("idle");
       return;
     }
-    if (draft.trim().length > 0 && !draft.trimStart().startsWith("/")) {
+
+    const debounceTimer = window.setTimeout(() => {
       onTypingActivity("typing");
-    } else {
+    }, 350);
+    const idleTimer = window.setTimeout(() => {
       onTypingActivity("idle");
-    }
+    }, 2800);
+
+    return () => {
+      window.clearTimeout(debounceTimer);
+      window.clearTimeout(idleTimer);
+    };
   }, [draft, isDisabled, isRecordingVoice, onTypingActivity]);
 
   const clearActiveConversationFlags = useCallback(() => {
@@ -623,7 +661,7 @@ export function ChatComposer({
           {isMentionMenuOpen && mentionMatch ? (
             <div
               aria-label={translateCurrentUiText("Nhắc tên thành viên")}
-              className="absolute bottom-[calc(100%+0.5rem)] left-0 z-50 w-[min(20rem,100%)] overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)]/98 p-1 shadow-xl backdrop-blur-md"
+              className="chat-scrollbar absolute bottom-[calc(100%+0.5rem)] left-0 z-50 max-h-[min(15rem,calc(var(--chat-mobile-viewport-height,100dvh)-9rem))] w-[min(20rem,calc(100vw-1.5rem))] max-w-full overflow-y-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)]/98 p-1 shadow-xl backdrop-blur-md"
               role="listbox"
             >
               {mentionMatch.candidates.map((member, idx) => {
@@ -663,7 +701,7 @@ export function ChatComposer({
           {isSlashMenuOpen ? (
             <div
               aria-label={translateCurrentUiText("Lệnh nhanh")}
-              className="absolute bottom-[calc(100%+0.5rem)] left-0 z-50 w-[min(21.5rem,100%)] overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)]/98 p-1 shadow-xl backdrop-blur-md"
+              className="chat-scrollbar absolute bottom-[calc(100%+0.5rem)] left-0 z-50 max-h-[min(16.5rem,calc(var(--chat-mobile-viewport-height,100dvh)-9rem))] w-[min(21.5rem,calc(100vw-1.5rem))] max-w-full overflow-y-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)]/98 p-1 shadow-xl backdrop-blur-md"
               role="listbox"
             >
               {slashCommands.map((cmd, idx) => {
@@ -1220,10 +1258,10 @@ export function ChatComposer({
                 </div>
 
                 {canSend ? (
-                  <div className="relative order-3 shrink-0">
+                  <div className="relative order-3 flex shrink-0 items-center gap-1">
                     {isSilentMenuOpen ? (
                       <div
-                        className="absolute bottom-[calc(100%+0.5rem)] right-0 z-50 w-48 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-1 shadow-xl backdrop-blur-md"
+                        className="absolute bottom-[calc(100%+0.5rem)] right-0 z-50 w-48 max-w-[calc(100vw-1.5rem)] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-1 shadow-xl backdrop-blur-md"
                         ref={silentMenuRef}
                         role="menu"
                       >
@@ -1240,7 +1278,7 @@ export function ChatComposer({
                           <Icon className="size-3.5 text-[var(--accent)]" name="bell-off" />
                           <LocalizedText text="Gửi im lặng" />
                         </button>
-                        {onScheduleMessage && parsedSilent.cleanBody.trim() ? (
+                        {onScheduleMessage ? (
                           <button
                             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)]"
                             onClick={() => {
@@ -1259,10 +1297,29 @@ export function ChatComposer({
                     ) : null}
 
                     <button
+                      aria-expanded={isSilentMenuOpen}
+                      aria-haspopup="menu"
+                      aria-label={translateCurrentUiText("Tùy chọn gửi")}
+                      className="grid size-7 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-40"
+                      disabled={isDisabled}
+                      onClick={() => {
+                        if (!conversationId) return;
+                        setOpenPopover((prev) =>
+                          prev?.kind === "silent-send" ? null : { kind: "silent-send", conversationId },
+                        );
+                      }}
+                      onMouseDown={(event) => event.preventDefault()}
+                      title={translateCurrentUiText("Tùy chọn gửi")}
+                      type="button"
+                    >
+                      <Icon className="size-3.5" name="more" />
+                    </button>
+
+                    <button
                       aria-label={translateCurrentUiText(
                         isSilentActive ? "Gửi tin nhắn im lặng" : "Gửi tin nhắn",
                       )}
-                      className="chat-composer-send-btn relative grid shrink-0 place-items-center rounded-full bg-[var(--composer-accent)] text-[var(--bubble-sent-text)] transition-colors hover:bg-[var(--composer-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-not-allowed disabled:bg-[var(--surface-elevated)] disabled:text-[var(--text-muted)]"
+                      className="chat-composer-send-btn relative grid shrink-0 touch-manipulation select-none place-items-center rounded-full bg-[var(--composer-accent)] text-[var(--bubble-sent-text)] transition-colors hover:bg-[var(--composer-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-not-allowed disabled:bg-[var(--surface-elevated)] disabled:text-[var(--text-muted)]"
                       data-tooltip={translateCurrentUiText(
                         isSilentActive ? "Gửi im lặng (Chuột phải để tùy chọn)" : "Gửi tin nhắn (Giữ hoặc chuột phải để gửi im lặng)",
                       )}

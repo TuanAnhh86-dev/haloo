@@ -125,7 +125,7 @@ export function PeerProfileDialog({
       <section
         aria-labelledby="peer-profile-dialog-title"
         aria-modal="true"
-        className="motion-card flex w-full max-w-[380px] flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--foreground)] shadow-2xl"
+        className="motion-card flex max-h-[90dvh] w-full max-w-[380px] flex-col overflow-y-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--foreground)] shadow-2xl"
         data-motion-closing={isClosing || undefined}
         role="dialog"
       >

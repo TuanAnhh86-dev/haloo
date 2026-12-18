@@ -67,7 +67,7 @@ export function useTypingBroadcast({
         }
 
         if (kind !== "typing" && kind !== "recording") return;
-        const ttlMs = kind === "recording" ? 5500 : 3800;
+        const ttlMs = kind === "recording" ? 4500 : 3200;
         const expiresAt = Date.now() + ttlMs;
         setActivityByUserId((current) => ({
           ...current,
@@ -78,7 +78,12 @@ export function useTypingBroadcast({
 
     handleRef.current = handle;
     void handle.waitForReady(3500).then((ok) => {
-      if (isActive) readyRef.current = ok;
+      if (isActive) {
+        readyRef.current = ok;
+        if (!ok && process.env.NODE_ENV === "development") {
+          console.warn(`[chat] typing channel not ready (${conversationId}); ensure chat-typing RLS migration is applied.`);
+        }
+      }
     });
 
     const cleanupInterval = window.setInterval(() => {
@@ -97,7 +102,7 @@ export function useTypingBroadcast({
         }
         return changed ? next : current;
       });
-    }, 1000);
+    }, 500);
 
     return () => {
       isActive = false;
@@ -126,7 +131,7 @@ export function useTypingBroadcast({
         if (prev.kind === "idle") return;
         lastSentAtRef.current = { kind: "idle", ts: now };
       } else {
-        if (prev.kind === kind && now - prev.ts < 1400) return;
+        if (prev.kind === kind && now - prev.ts < 400) return;
         lastSentAtRef.current = { kind, ts: now };
       }
 

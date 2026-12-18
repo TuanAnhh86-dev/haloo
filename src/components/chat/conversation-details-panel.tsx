@@ -1375,6 +1375,21 @@ export function ConversationDetailsPanel({
               </span>
               <span><LocalizedText text={"Tìm kiếm"} /></span>
             </button>
+            {isGroup && !isGroupDissolved ? (
+              <button
+                className="flex w-20 flex-col items-center gap-2 text-xs text-[var(--text-secondary)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                onClick={() => {
+                  setError(null);
+                  setIsAddMembersOpen(true);
+                }}
+                type="button"
+              >
+                <span className="grid size-12 place-items-center rounded-full bg-[var(--surface-elevated)]">
+                  <Icon className="size-5" name="user-plus" />
+                </span>
+                <span><LocalizedText text={"Thêm thành viên"} /></span>
+              </button>
+            ) : null}
           </div>
         </div>
             <div className="space-y-1 border-t border-[var(--border-subtle)] pt-3">

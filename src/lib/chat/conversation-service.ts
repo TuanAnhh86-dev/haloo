@@ -194,11 +194,26 @@ export function sortConversationsWithPins(list: Conversation[]) {
       return aPinned ? -1 : 1;
     }
     if (aPinned && bPinned && aPinned !== bPinned) {
-      return bPinned.localeCompare(aPinned);
+      const aPinMs = Date.parse(aPinned);
+      const bPinMs = Date.parse(bPinned);
+      if (Number.isFinite(aPinMs) && Number.isFinite(bPinMs) && aPinMs !== bPinMs) {
+        return bPinMs - aPinMs;
+      }
+      const pinCmp = bPinned.localeCompare(aPinned);
+      if (pinCmp !== 0) return pinCmp;
     }
     const aTime = a.lastMessageAt ?? "";
     const bTime = b.lastMessageAt ?? "";
-    return bTime.localeCompare(aTime);
+    if (aTime !== bTime) {
+      const aTimeMs = Date.parse(aTime);
+      const bTimeMs = Date.parse(bTime);
+      if (Number.isFinite(aTimeMs) && Number.isFinite(bTimeMs) && aTimeMs !== bTimeMs) {
+        return bTimeMs - aTimeMs;
+      }
+      const timeCmp = bTime.localeCompare(aTime);
+      if (timeCmp !== 0) return timeCmp;
+    }
+    return a.id.localeCompare(b.id);
   });
 }
 
@@ -375,7 +390,7 @@ export async function loadDirectConversations(
 
   const conversationResult = await supabase
     .from("conversations")
-    .select("id, kind, created_by, inbox_status, request_initiator_id, request_message_count, title, avatar_url, avatar_path, created_at, last_message_at, dissolved_at, dissolved_by, disappearing_seconds, require_member_approval, messages(body, sender_id, created_at, recalled_at)")
+    .select("id, kind, created_by, inbox_status, request_initiator_id, request_message_count, title, avatar_url, avatar_path, created_at, last_message_at, dissolved_at, dissolved_by, disappearing_seconds, require_member_approval, messages(body, sender_id, created_at, recalled_at, mentions)")
     .in("id", conversationIds)
     .order("created_at", { ascending: false, referencedTable: "messages" })
     .limit(1, { referencedTable: "messages" });
@@ -401,44 +416,55 @@ export async function loadDirectConversations(
       sender_id: string | null;
       created_at: string;
       recalled_at?: string | null;
+      mentions?: string[] | null;
     }>;
   }>;
   if (conversationResult.error) {
-    const preApprovalResult = await supabase
+    const preMentionResult = await supabase
       .from("conversations")
-      .select("id, kind, created_by, inbox_status, request_initiator_id, request_message_count, title, avatar_url, avatar_path, created_at, last_message_at, dissolved_at, dissolved_by, disappearing_seconds, messages(body, sender_id, created_at, recalled_at)")
+      .select("id, kind, created_by, inbox_status, request_initiator_id, request_message_count, title, avatar_url, avatar_path, created_at, last_message_at, dissolved_at, dissolved_by, disappearing_seconds, require_member_approval, messages(body, sender_id, created_at, recalled_at)")
       .in("id", conversationIds)
       .order("created_at", { ascending: false, referencedTable: "messages" })
       .limit(1, { referencedTable: "messages" });
-    if (!preApprovalResult.error) {
-      conversationData = preApprovalResult.data ?? [];
+    if (!preMentionResult.error) {
+      conversationData = preMentionResult.data ?? [];
     } else {
-      const preSuiteResult = await supabase
+      const preApprovalResult = await supabase
         .from("conversations")
-        .select("id, kind, created_by, inbox_status, request_initiator_id, request_message_count, title, avatar_url, avatar_path, created_at, last_message_at, dissolved_at, dissolved_by, messages(body, sender_id, created_at, recalled_at)")
+        .select("id, kind, created_by, inbox_status, request_initiator_id, request_message_count, title, avatar_url, avatar_path, created_at, last_message_at, dissolved_at, dissolved_by, disappearing_seconds, messages(body, sender_id, created_at, recalled_at)")
         .in("id", conversationIds)
         .order("created_at", { ascending: false, referencedTable: "messages" })
         .limit(1, { referencedTable: "messages" });
-      if (!preSuiteResult.error) {
-        conversationData = preSuiteResult.data ?? [];
+      if (!preApprovalResult.error) {
+        conversationData = preApprovalResult.data ?? [];
       } else {
-        const legacyConversationResult = await supabase
+        const preSuiteResult = await supabase
           .from("conversations")
-          .select("id, kind, created_by, title, avatar_url, avatar_path, created_at, last_message_at, dissolved_at, dissolved_by, messages(body, sender_id, created_at, recalled_at)")
+          .select("id, kind, created_by, inbox_status, request_initiator_id, request_message_count, title, avatar_url, avatar_path, created_at, last_message_at, dissolved_at, dissolved_by, messages(body, sender_id, created_at, recalled_at)")
           .in("id", conversationIds)
           .order("created_at", { ascending: false, referencedTable: "messages" })
           .limit(1, { referencedTable: "messages" });
-        if (legacyConversationResult.error) {
-          const oldestConversationResult = await supabase
+        if (!preSuiteResult.error) {
+          conversationData = preSuiteResult.data ?? [];
+        } else {
+          const legacyConversationResult = await supabase
             .from("conversations")
-            .select("id, kind, created_by, title, avatar_url, created_at, last_message_at, messages(body, sender_id, created_at, recalled_at)")
+            .select("id, kind, created_by, title, avatar_url, avatar_path, created_at, last_message_at, dissolved_at, dissolved_by, messages(body, sender_id, created_at, recalled_at)")
             .in("id", conversationIds)
             .order("created_at", { ascending: false, referencedTable: "messages" })
             .limit(1, { referencedTable: "messages" });
-          if (oldestConversationResult.error) return { conversations: [], error: true };
-          conversationData = oldestConversationResult.data ?? [];
-        } else {
-          conversationData = legacyConversationResult.data ?? [];
+          if (legacyConversationResult.error) {
+            const oldestConversationResult = await supabase
+              .from("conversations")
+              .select("id, kind, created_by, title, avatar_url, created_at, last_message_at, messages(body, sender_id, created_at, recalled_at)")
+              .in("id", conversationIds)
+              .order("created_at", { ascending: false, referencedTable: "messages" })
+              .limit(1, { referencedTable: "messages" });
+            if (oldestConversationResult.error) return { conversations: [], error: true };
+            conversationData = oldestConversationResult.data ?? [];
+          } else {
+            conversationData = legacyConversationResult.data ?? [];
+          }
         }
       }
     }
@@ -457,6 +483,7 @@ export async function loadDirectConversations(
     dissolved_by: row.dissolved_by ?? null,
   }));
   const unreadCountByConversation = new Map<string, number>();
+  const unreadMentionConversations = new Set<string>();
   const conversationIdsNeedingCount = conversationRows
     .filter((row) => {
       const latestMessage = row.messages?.[0];
@@ -472,10 +499,14 @@ export async function loadDirectConversations(
   const loadUnreadCounts = async () => {
     if (conversationIdsNeedingCount.length === 0) return;
 
-    const { data: unreadRows, error: unreadError } = await supabase.rpc(
-      "get_unread_message_counts",
-      { p_conversation_ids: conversationIdsNeedingCount },
-    );
+    const [{ data: unreadRows, error: unreadError }, { data: mentionRows, error: mentionError }] =
+      await Promise.all([
+        supabase.rpc("get_unread_message_counts", { p_conversation_ids: conversationIdsNeedingCount }),
+        supabase.rpc("get_unread_mention_conversation_ids", {
+          p_conversation_ids: conversationIdsNeedingCount,
+        }),
+      ]);
+
     if (!unreadError && Array.isArray(unreadRows)) {
       for (const row of unreadRows as Array<{ conversation_id: string; unread_count: number | string }>) {
         if (typeof row.conversation_id === "string") {
@@ -488,22 +519,32 @@ export async function loadDirectConversations(
       }
     } else {
       // Keep the list usable on projects where the new batch RPC has not been migrated yet.
-      const fallbackRows = await Promise.all(conversationIdsNeedingCount.map(async (conversationId) => {
-        const result = await countUnreadMessages(
-          supabase,
-          conversationId,
-          currentUserId,
-          effectiveReadAtByConversation.get(conversationId) ?? null,
-        );
-        return [conversationId, result.error ? 0 : result.count] as const;
-      }));
-      for (const [conversationId, count] of fallbackRows) {
-        unreadCountByConversation.set(conversationId, count);
-      }
       if (unreadError && process.env.NODE_ENV === "development") {
         console.error(
           `[chat] failed to count unread messages: ${describeSupabaseError(unreadError)}`,
         );
+      }
+    }
+
+    if (!mentionError && Array.isArray(mentionRows)) {
+      for (const row of mentionRows as Array<{ conversation_id?: unknown }>) {
+        if (typeof row.conversation_id === "string") {
+          unreadMentionConversations.add(row.conversation_id);
+        }
+      }
+    } else {
+      for (const row of conversationRows) {
+        if (!conversationIdsNeedingCount.includes(row.id)) continue;
+        const latestMessage = row.messages?.[0];
+        if (
+          latestMessage &&
+          latestMessage.sender_id !== currentUserId &&
+          !latestMessage.recalled_at &&
+          Array.isArray(latestMessage.mentions) &&
+          latestMessage.mentions.includes(currentUserId)
+        ) {
+          unreadMentionConversations.add(row.id);
+        }
       }
     }
   };
@@ -737,6 +778,7 @@ export async function loadDirectConversations(
       (row.kind === "group" || row.kind === "saved" ? row.created_at : null);
     const unreadMessageCount = row.kind === "saved" ? 0 : unreadCountByConversation.get(row.id) ?? 0;
     const hasUnreadMessage = unreadMessageCount > 0;
+    const hasUnreadMention = hasUnreadMessage && unreadMentionConversations.has(row.id);
     const pinnedAt = rawPreference?.pinned_at ?? null;
     if (row.kind === "saved") {
       const savedTitle = isEnglish ? "Saved Messages" : "Tin nhắn đã lưu";
@@ -765,6 +807,7 @@ export async function loadDirectConversations(
         lastMessageAt,
         lastMessageSenderId: latestMessage?.sender_id ?? null,
         hasUnreadMessage: false,
+        hasUnreadMention: false,
         unreadMessageCount: 0,
       }];
     }
@@ -810,6 +853,7 @@ export async function loadDirectConversations(
         lastMessageAt,
         lastMessageSenderId: latestMessage?.sender_id ?? null,
         hasUnreadMessage,
+        hasUnreadMention,
         unreadMessageCount,
       }];
     }
@@ -841,6 +885,7 @@ export async function loadDirectConversations(
       lastMessageAt,
       lastMessageSenderId: latestMessage?.sender_id ?? null,
       hasUnreadMessage,
+      hasUnreadMention: false,
       unreadMessageCount,
     }];
   });

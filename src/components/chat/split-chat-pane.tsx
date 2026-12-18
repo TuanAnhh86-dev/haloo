@@ -768,6 +768,7 @@ export function SplitChatPane({
     isFolder = false,
     durationSeconds?: number,
     options?: { isSpoiler?: boolean; isSilent?: boolean; isViewOnce?: boolean },
+    voiceTranscript?: string | null,
   ): Promise<string | null> {
     const rawFiles = Array.from(inputFiles ?? []);
     if (!rawFiles.length || !client || isSending || isLimitReached || blockStatus !== "none" || conversation.dissolved_at) {
@@ -789,6 +790,7 @@ export function SplitChatPane({
         file_kind: string;
         folder_name: string | null;
         relative_path: string | null;
+        transcript?: string | null;
       }> = [];
 
       for (let index = 0; index < targetFiles.length; index += 1) {
@@ -847,6 +849,7 @@ export function SplitChatPane({
           file_kind: getAttachmentKind(mimeType),
           folder_name: folderName,
           relative_path: relativePath,
+          ...(isVoiceFile && voiceTranscript?.trim() ? { transcript: voiceTranscript.trim() } : {}),
         });
       }
 
@@ -951,7 +954,8 @@ export function SplitChatPane({
 
   const voiceRecorder = useVoiceRecorder({
     conversationId: conversation.id,
-    onSendVoice: (file, durationSeconds) => sendQuickFiles([file], false, durationSeconds),
+    onSendVoice: (file, durationSeconds, _targetConversationId, transcript) =>
+      sendQuickFiles([file], false, durationSeconds, undefined, transcript),
   });
 
   return (
@@ -1363,6 +1367,15 @@ export function SplitChatPane({
                         ) : null}
 
                         <div className={`flex min-w-0 max-w-[85%] flex-col gap-1 ${isOwn ? "items-end" : "items-start"}`}>
+                          {message.edited_at && !isRecalled ? (
+                            <span
+                              className={`block text-[11px] font-medium leading-tight text-[var(--text-muted)] ${
+                                isOwn ? "mr-1 text-right" : "ml-1 text-left"
+                              }`}
+                            >
+                              <LocalizedText text={"Đã chỉnh sửa"} />
+                            </span>
+                          ) : null}
                           {!isRecalled && message.poll ? (
                             <PollCard
                               canClose={Boolean(
@@ -1516,6 +1529,7 @@ export function SplitChatPane({
                                 <ChatAttachmentView
                                   attachment={att}
                                   compact
+                                  isOwnMessage={isOwn}
                                   isPending={Boolean(message.local_send_state)}
                                   onOpenImage={onOpenAttachment}
                                   senderName={senderProfile.display_name}
@@ -1527,6 +1541,7 @@ export function SplitChatPane({
                               <ChatAttachmentView
                                 attachment={att}
                                 compact
+                                isOwnMessage={isOwn}
                                 isPending={Boolean(message.local_send_state)}
                                 key={att.id}
                                 onOpenImage={onOpenAttachment}
@@ -1541,7 +1556,13 @@ export function SplitChatPane({
                                   ? "border border-[var(--border-subtle)] bg-[var(--surface-panel)] italic text-[var(--text-secondary)]"
                                   : isOwn
                                     ? `bg-[var(--message-outgoing)] text-[var(--bubble-sent-text)] ${isFirstInGroup ? "rounded-tr-[5px]" : ""} ${isLastInGroup ? "" : "rounded-br-[5px]"}`
-                                    : `border border-[var(--border-subtle)] bg-[var(--message-incoming)] text-[var(--foreground)] shadow-[0_1px_2px_rgb(var(--pattern-color)/0.04)] ${isFirstInGroup ? "rounded-tl-[5px]" : ""} ${isLastInGroup ? "" : "rounded-bl-[5px]"}`
+                                    : `border ${
+                                        currentUserId &&
+                                        Array.isArray(message.mentions) &&
+                                        message.mentions.includes(currentUserId)
+                                          ? "border-[var(--accent)]/65 bg-[var(--accent)]/12 ring-1 ring-[var(--accent)]/35"
+                                          : "border-[var(--border-subtle)] bg-[var(--message-incoming)]"
+                                      } text-[var(--foreground)] shadow-[0_1px_2px_rgb(var(--pattern-color)/0.04)] ${isFirstInGroup ? "rounded-tl-[5px]" : ""} ${isLastInGroup ? "" : "rounded-bl-[5px]"}`
                               }`}
                               title={formatMessageTime(message.created_at, language)}
                             >
@@ -1569,15 +1590,6 @@ export function SplitChatPane({
                                       onSentBubble={isOwn}
                                       text={message.body}
                                     />
-                                    {message.edited_at ? (
-                                      <span
-                                        className={`ml-1 inline-block text-[9.5px] italic ${
-                                          isOwn ? "text-[var(--bubble-sent-text)]/75" : "text-[var(--text-secondary)]"
-                                        }`}
-                                      >
-                                        (<LocalizedText text={"Đã chỉnh sửa"} />)
-                                      </span>
-                                    ) : null}
                                   </span>
                                 </SpoilerShield>
                               )}
@@ -1721,6 +1733,33 @@ export function SplitChatPane({
               setVoiceError={voiceRecorder.setVoiceError}
               topSlot={
                 <>
+                  {activeTypers.length > 0 ? (
+                    <div
+                      aria-live="polite"
+                      className="mb-1 flex items-center gap-1.5 px-1 text-[11px] font-medium text-[var(--accent)]"
+                      role="status"
+                    >
+                      <span aria-hidden="true" className="inline-flex items-center gap-0.5">
+                        <span className="size-1 animate-bounce rounded-full bg-[var(--accent)] [animation-delay:-0.25s]" />
+                        <span className="size-1 animate-bounce rounded-full bg-[var(--accent)] [animation-delay:-0.12s]" />
+                        <span className="size-1 animate-bounce rounded-full bg-[var(--accent)]" />
+                      </span>
+                      <span className="truncate">
+                        {(() => {
+                          const isRecording = activeTypers.some((entry) => entry.kind === "recording");
+                          const primaryName =
+                            membersById.get(activeTypers[0].userId)?.display_name ??
+                            (isDirect ? displayName : undefined);
+                          if (primaryName) {
+                            return isRecording
+                              ? `${primaryName} ${translateCurrentUiText("đang ghi âm…")}`
+                              : `${primaryName} ${translateCurrentUiText("đang nhập…")}`;
+                          }
+                          return translateCurrentUiText(isRecording ? "Đang ghi âm…" : "Đang nhập…");
+                        })()}
+                      </span>
+                    </div>
+                  ) : null}
                   {isIncomingRequest && blockStatus === "none" && !conversation.dissolved_at ? (
                     <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5 rounded-xl bg-[var(--surface-elevated)] px-2.5 py-2 text-[11px]">
                       <span className="text-[var(--text-secondary)]">
