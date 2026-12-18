@@ -14,6 +14,7 @@ export type Conversation = {
   dissolved_at?: string | null;
   dissolved_by?: string | null;
   disappearing_seconds?: number | null;
+  require_member_approval?: boolean;
   inbox_status?: "normal" | "request";
   request_initiator_id?: string | null;
   request_message_count?: number;
@@ -114,6 +115,21 @@ export type TypingActivityState = {
   userId: string;
   kind: "typing" | "recording";
   expiresAt: number;
+};
+
+export type GroupJoinRequestStatus = "pending" | "approved" | "rejected";
+
+export type GroupJoinRequest = {
+  id: string;
+  conversation_id: string;
+  target_user_id: string;
+  invited_by: string;
+  status: GroupJoinRequestStatus;
+  reviewed_by?: string | null;
+  reviewed_at?: string | null;
+  created_at: string;
+  target_profile?: UserProfile | null;
+  inviter_profile?: UserProfile | null;
 };
 
 export type ChatMessage = {

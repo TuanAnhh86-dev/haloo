@@ -75,7 +75,7 @@ import {
 import { fetchConversationKeywordEffects, matchKeywordEffect } from "@/lib/chat/keyword-effects";
 import { getPresenceForUser, isPresenceVisibleStatus, type UserPresence } from "@/lib/chat/presence";
 import { uploadChatAttachmentWithProgress } from "@/lib/chat/resumable-upload";
-import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
+import { translateCurrentUiText, translateUiText } from "@/lib/i18n/ui-translations";
 import { createClient } from "@/lib/supabase/client";
 import type {
   ChatAttachment,
@@ -1276,11 +1276,33 @@ export function SplitChatPane({
                   );
 
                   if (message.sender_id === null && !message.body?.startsWith("📞 Cuộc gọi ") && !isGroupDissolvedMessage(message)) {
+                    const noticeText = translateUiText(message.body, language);
                     return (
-                      <div className="my-1 flex w-full justify-center px-2" key={message.client_message_id ?? message.id}>
-                        <span className="inline-flex max-w-[90%] items-center rounded-full border border-[var(--border-subtle)]/70 bg-[var(--surface-panel)]/85 px-2.5 py-0.5 text-center text-[10px] text-[var(--text-secondary)]">
-                          {message.body}
-                        </span>
+                      <div className="flex w-full flex-col gap-1" key={message.client_message_id ?? message.id}>
+                        {timelineMarker ? (
+                          <div className="my-1.5 flex justify-center text-[10px] font-medium">
+                            <span
+                              className={
+                                wallpaperUrl
+                                  ? "rounded-full border border-[var(--border-subtle)] bg-[var(--surface-panel)]/85 px-2.5 py-0.5 text-[var(--foreground)] backdrop-blur-sm"
+                                  : "text-[var(--text-muted)]"
+                              }
+                            >
+                              {timelineMarker}
+                            </span>
+                          </div>
+                        ) : null}
+                        <div aria-label={noticeText} className="my-1 flex w-full justify-center px-2" role="status">
+                          <span
+                            className={`max-w-[90%] text-center text-[11px] font-medium ${
+                              wallpaperUrl
+                                ? "rounded-full border border-[var(--border-subtle)] bg-[var(--surface-panel)]/85 px-2.5 py-0.5 text-[var(--foreground)] backdrop-blur-sm"
+                                : "text-[var(--text-muted)]"
+                            }`}
+                          >
+                            {noticeText}
+                          </span>
+                        </div>
                       </div>
                     );
                   }

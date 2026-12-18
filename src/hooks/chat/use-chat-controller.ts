@@ -7,12 +7,15 @@ import {
   clearConversationForMe,
   countUnreadMessages,
   deleteGroupConversation,
+  fetchGroupJoinRequests,
   getOrCreateSavedConversation,
   leaveGroupConversation,
   loadDirectConversations,
   maxIsoTimestamp,
+  reviewGroupJoinRequest,
   setConversationArchived,
   setConversationPinned,
+  setGroupMemberApproval,
   sortConversationsWithPins,
   updateConversationMute,
 } from "@/lib/chat/conversation-service";
@@ -127,6 +130,7 @@ import type {
   ConversationKeywordEffectsConfig,
   FriendRelationshipState,
   FriendshipRecord,
+  GroupJoinRequest,
   KeywordEffectType,
   MessageBookmarkRecord,
   PollSummary,
@@ -285,6 +289,18 @@ export function useChatController(options?: {
   } | null>(null);
   const triggeredKeywordClientIdsRef = useRef(new Set<string>());
   const [scheduledMessages, setScheduledMessages] = useState<ScheduledMessageRecord[]>([]);
+  const [joinRequestsState, setJoinRequestsState] = useState<{
+    conversationId: string;
+    items: GroupJoinRequest[];
+    isAdmin: boolean;
+  }>({
+    conversationId: "",
+    items: [],
+    isAdmin: false,
+  });
+  const refreshGroupJoinRequestsRef = useRef<(targetConversationId?: string | null) => Promise<void>>(
+    async () => {},
+  );
   const triggerKeywordEffectIfMatched = useCallback(
     (conversationId: string, body: string, dedupKey?: string | null) => {
       if (!conversationId || !body.trim()) return;
@@ -1363,13 +1379,18 @@ export function useChatController(options?: {
                   ? null
                   : undefined
               : undefined;
+          const nextRequireApproval =
+            "require_member_approval" in row && typeof row.require_member_approval === "boolean"
+              ? row.require_member_approval
+              : undefined;
 
           if (
             nextInboxStatus !== undefined ||
             nextInitiatorId !== undefined ||
             nextRequestCount !== undefined ||
             dissolvedAt !== undefined ||
-            disappearingSeconds !== undefined
+            disappearingSeconds !== undefined ||
+            nextRequireApproval !== undefined
           ) {
             setConversations((current) => current.map((conversation) =>
               conversation.id === row.id
@@ -1386,6 +1407,9 @@ export function useChatController(options?: {
                       : {}),
                     ...(disappearingSeconds !== undefined
                       ? { disappearing_seconds: disappearingSeconds }
+                      : {}),
+                    ...(nextRequireApproval !== undefined
+                      ? { require_member_approval: nextRequireApproval }
                       : {}),
                   }
                 : conversation,
@@ -1546,6 +1570,22 @@ export function useChatController(options?: {
                 : conversation,
             ));
           })();
+        },
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "group_join_requests",
+        },
+        (payload) => {
+          if (!isActive) return;
+          const row = (payload.new ?? payload.old) as { conversation_id?: unknown } | null;
+          const changedConvId = typeof row?.conversation_id === "string" ? row.conversation_id : null;
+          if (changedConvId && changedConvId === activeIdRef.current) {
+            void refreshGroupJoinRequestsRef.current(changedConvId);
+          }
         },
       )
       .subscribe();
@@ -1961,7 +2001,13 @@ export function useChatController(options?: {
           const latestClearedAt =
             conversationsRef.current.find((conversation) => conversation.id === conversationId)?.clearedAt ?? clearedAt;
           if (!isMessageAfterClearTime(incomingMessage, latestClearedAt)) return;
-          if (!incomingMessage.recalled_at && !incomingMessage.is_view_once && !incomingMessage.is_spoiler && incomingMessage.body.trim()) {
+          if (
+            incomingMessage.sender_id !== null &&
+            !incomingMessage.recalled_at &&
+            !incomingMessage.is_view_once &&
+            !incomingMessage.is_spoiler &&
+            incomingMessage.body.trim()
+          ) {
             triggerKeywordEffectIfMatched(
               conversationId,
               incomingMessage.body,
@@ -2497,6 +2543,19 @@ export function useChatController(options?: {
             removedConversationIdsRef.current.delete(insertedConvId);
           }
           setConversationReloadAttempt((attempt) => attempt + 1);
+        },
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "group_join_requests",
+          filter: `conversation_id=eq.${conversationId}`,
+        },
+        () => {
+          if (!isActive) return;
+          void refreshGroupJoinRequestsRef.current(conversationId);
         },
       )
       .subscribe((status) => {
@@ -6077,6 +6136,123 @@ export function useChatController(options?: {
     [],
   );
 
+  const refreshActiveGroupJoinRequests = useCallback(
+    async (targetConversationId: string | null = activeIdRef.current) => {
+      if (!targetConversationId || !currentUserId) return;
+      const targetConv = conversationsRef.current.find((c) => c.id === targetConversationId);
+      if (!targetConv || targetConv.kind !== "group" || targetConv.dissolved_at) {
+        setJoinRequestsState({ conversationId: targetConversationId, items: [], isAdmin: false });
+        return;
+      }
+      const client = createClient();
+      if (!client) return;
+      const [memberRes, requestsRes] = await Promise.all([
+        client
+          .from("conversation_members")
+          .select("role")
+          .eq("conversation_id", targetConversationId)
+          .eq("user_id", currentUserId)
+          .maybeSingle(),
+        fetchGroupJoinRequests(client, targetConversationId),
+      ]);
+      if (activeIdRef.current !== targetConversationId) return;
+      const isCreator = targetConv.created_by === currentUserId;
+      const isAdmin = isCreator || memberRes.data?.role === "admin";
+      setJoinRequestsState({
+        conversationId: targetConversationId,
+        items: requestsRes.requests,
+        isAdmin,
+      });
+    },
+    [currentUserId],
+  );
+
+  useEffect(() => {
+    refreshGroupJoinRequestsRef.current = refreshActiveGroupJoinRequests;
+  }, [refreshActiveGroupJoinRequests]);
+
+  useEffect(() => {
+    if (!activeId || !currentUserId || activeConversation?.kind !== "group" || activeConversation.dissolved_at) {
+      return;
+    }
+    const targetId = activeId;
+    let active = true;
+    void Promise.resolve().then(async () => {
+      if (!active) return;
+      await refreshActiveGroupJoinRequests(targetId);
+    });
+    return () => {
+      active = false;
+    };
+  }, [activeConversation?.dissolved_at, activeConversation?.kind, activeId, currentUserId, refreshActiveGroupJoinRequests]);
+
+  const activeGroupJoinRequests = useMemo(
+    () =>
+      activeId && activeConversation?.kind === "group" && !activeConversation.dissolved_at && joinRequestsState.conversationId === activeId
+        ? joinRequestsState.items
+        : [],
+    [activeConversation, activeId, joinRequestsState],
+  );
+
+  const isActiveGroupAdmin = Boolean(
+    activeId &&
+      currentUserId &&
+      activeConversation?.kind === "group" &&
+      !activeConversation.dissolved_at &&
+      (activeConversation.created_by === currentUserId ||
+        (joinRequestsState.conversationId === activeId && joinRequestsState.isAdmin)),
+  );
+
+  const toggleGroupMemberApproval = useCallback(
+    async (conversationId: string, nextValue: boolean): Promise<{ error: string | null }> => {
+      const client = createClient();
+      if (!client) return { error: SUPABASE_CONFIG_ERROR };
+      const res = await setGroupMemberApproval(client, conversationId, nextValue);
+      if (res.error) return { error: res.error };
+      const resolvedValue =
+        typeof res.require_member_approval === "boolean" ? res.require_member_approval : nextValue;
+      setConversations((current) =>
+        current.map((conv) =>
+          conv.id === conversationId
+            ? { ...conv, require_member_approval: resolvedValue }
+            : conv,
+        ),
+      );
+      return { error: null };
+    },
+    [],
+  );
+
+  const reviewPendingGroupJoinRequest = useCallback(
+    async (requestId: string, decision: "approved" | "rejected"): Promise<{ error: string | null }> => {
+      const client = createClient();
+      if (!client) return { error: SUPABASE_CONFIG_ERROR };
+      const result = await reviewGroupJoinRequest(client, requestId, decision);
+      if (result.error) return { error: result.error };
+
+      setJoinRequestsState((current) => ({
+        ...current,
+        items: current.items.filter((req) => req.id !== requestId),
+      }));
+
+      if (result.status === "approved") {
+        if (result.systemMessage && activeIdRef.current === result.systemMessage.conversation_id) {
+          loadedMessagesRef.current = mergeConversationMessages(
+            loadedMessagesRef.current ?? [],
+            [result.systemMessage],
+            result.systemMessage.conversation_id,
+          );
+          setMessages((current) =>
+            mergeConversationMessages(current, [result.systemMessage!], result.systemMessage!.conversation_id),
+          );
+        }
+        setConversationReloadAttempt((attempt) => attempt + 1);
+      }
+      return { error: null };
+    },
+    [],
+  );
+
   return {
     currentUserId, currentProfile, isLoadingProfile,
     conversations, isLoadingConversations, conversationListError,
@@ -6099,6 +6275,8 @@ export function useChatController(options?: {
     editMessage, toggleBookmark, removeBookmarkById,
     setConversationPin, setConversationDisappearing, openSavedConversation,
     createGroupPoll, voteGroupPoll, closeGroupPoll, handleGroupMembersAdded,
+    activeGroupJoinRequests, isActiveGroupAdmin,
+    toggleGroupMemberApproval, reviewPendingGroupJoinRequest, refreshActiveGroupJoinRequests,
     searchInputRef, messageInputRef, mediaFileInputRef, documentFileInputRef, folderFileInputRef,
     messagesEndRef, messagesScrollRef, shouldScrollToLatestRef, activeIdRef,
     loadingOlderRef, showJumpToLatest,

@@ -68,7 +68,7 @@ import {
   isGroupDissolvedMessage,
 } from "@/lib/chat/chat-utils";
 import { LocalizedText } from "@/components/common/localized-text";
-import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
+import { translateCurrentUiText, translateUiText } from "@/lib/i18n/ui-translations";
 
 function canSelectForBulkActions(message: ChatMessage) {
   if (
@@ -727,6 +727,8 @@ export function ChatHome() {
     editMessage, toggleBookmark, removeBookmarkById,
     setConversationPin, setConversationDisappearing, openSavedConversation,
     createGroupPoll, voteGroupPoll, closeGroupPoll, handleGroupMembersAdded,
+    activeGroupJoinRequests, isActiveGroupAdmin,
+    toggleGroupMemberApproval, reviewPendingGroupJoinRequest, refreshActiveGroupJoinRequests,
   } = useChatController({
     onIncomingMessageNotification: handleIncomingMessageNotification,
     onIncomingUserNotification: handleIncomingUserNotification,
@@ -740,6 +742,16 @@ export function ChatHome() {
     if (activeViewOnce) setActiveViewOnce(null);
   }
   const [openingViewOnceId, setOpeningViewOnceId] = useState<string | null>(null);
+  const [detailsRequestedView, setDetailsRequestedView] = useState<{
+    view: "main" | "join-requests";
+    seq: number;
+  } | null>(null);
+  const [groupToast, setGroupToast] = useState<string | null>(null);
+  useEffect(() => {
+    if (!groupToast) return;
+    const timer = window.setTimeout(() => setGroupToast(null), 4500);
+    return () => window.clearTimeout(timer);
+  }, [groupToast]);
   const globalMedia = useGlobalMedia();
 
   useEffect(() => {
@@ -1565,33 +1577,6 @@ export function ChatHome() {
     [],
   );
 
-  const handleChangeSplitLayout = useCallback(
-    (nextCount: 1 | 2 | 3) => {
-      setLayoutCount(nextCount);
-      if (nextCount === 1) {
-        setFocusedSlotIndex(0);
-        return;
-      }
-      setIsConversationDetailsOpen(false);
-      const pool = visibleSidebarConversations.length > 0 ? visibleSidebarConversations : chatConversations;
-      setSplitSlots((current) => {
-        const picked = new Set<string>();
-        if (activeId) picked.add(activeId);
-        let slot1 = current[0] && conversationsById.has(current[0]) ? current[0] : null;
-        if (!slot1) {
-          slot1 = pool.find((item) => !picked.has(item.id))?.id ?? null;
-        }
-        if (slot1) picked.add(slot1);
-        let slot2 = current[1] && conversationsById.has(current[1]) ? current[1] : null;
-        if (nextCount === 3 && !slot2) {
-          slot2 = pool.find((item) => !picked.has(item.id))?.id ?? null;
-        }
-        return [slot1, slot2];
-      });
-    },
-    [activeId, chatConversations, conversationsById, visibleSidebarConversations],
-  );
-
   const handleSidebarOpenConversation = useCallback(
     (conversationId: string) => {
       if (Date.now() < suppressRowClickUntilRef.current) return;
@@ -2228,12 +2213,24 @@ export function ChatHome() {
         }
 
         if (message.sender_id === null && !message.body?.startsWith("📞 Cuộc gọi ")) {
+          const noticeText = translateUiText(message.body, appSettings.language);
           return (
             <div className="flex w-full flex-col gap-1.5" key={message.client_message_id ?? message.id}>
               {timelineMarker ? <MessageTimelineMarker hasWallpaper={hasActiveWallpaper} label={timelineMarker} /> : null}
-              <div className="my-1.5 flex w-full justify-center px-2" id={`message-${message.id}`}>
-                <span className="inline-flex max-w-[min(26rem,88vw)] items-center rounded-full border border-[var(--border-subtle)]/70 bg-[var(--surface-panel)]/85 px-3 py-1 text-center text-[11px] text-[var(--text-secondary)]">
-                  {message.body}
+              <div
+                aria-label={noticeText}
+                className="my-2 flex w-full justify-center px-2"
+                id={`message-${message.id}`}
+                role="status"
+              >
+                <span
+                  className={`max-w-[min(26rem,88vw)] text-center text-xs font-medium ${
+                    hasActiveWallpaper
+                      ? "rounded-full border border-[var(--border-subtle)] bg-[var(--surface-panel)]/85 px-3 py-1 text-[var(--foreground)] backdrop-blur-sm"
+                      : "text-[var(--text-muted)]"
+                  }`}
+                >
+                  {noticeText}
                 </span>
               </div>
             </div>
@@ -3856,63 +3853,6 @@ export function ChatHome() {
         <div
           className={`motion-mobile-panel ${isThreadOpen ? "motion-mobile-panel-visible" : "motion-mobile-panel-hidden"} relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--chat-canvas)] ${isResizingSplitPane ? "select-none" : ""}`}
         >
-          <div className="hidden h-9 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)]/95 px-3 text-xs md:flex">
-            <div className="flex min-w-0 items-center gap-2 text-[var(--text-secondary)]">
-              <span className="truncate font-semibold text-[var(--foreground)]">
-                <LocalizedText
-                  text={
-                    layoutCount === 2
-                      ? "2 màn hình"
-                      : layoutCount === 3
-                        ? "3 màn hình"
-                        : activeNavView === "friends"
-                          ? "Bạn bè"
-                          : activeNavView === "requests"
-                            ? "Tin nhắn chờ"
-                            : activeNavView === "archived"
-                              ? "Lưu trữ"
-                              : "Đoạn chat"
-                  }
-                />
-              </span>
-              {layoutCount > 1 ? (
-                <span className="hidden truncate text-[11px] text-[var(--text-muted)] lg:inline">
-                  <LocalizedText text={"Kéo đoạn chat để chia hoặc thả vào màn hình"} />
-                </span>
-              ) : null}
-            </div>
-            <div className="flex shrink-0 items-center gap-2">
-              <div
-                aria-label={translateCurrentUiText("Chọn số màn hình")}
-                className="flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)]/70 p-0.5"
-                role="group"
-              >
-                {([
-                  { count: 1 as const, label: "1 màn hình", icon: "chat" as const },
-                  { count: 2 as const, label: "2 màn hình", icon: "columns-2" as const },
-                  { count: 3 as const, label: "3 màn hình", icon: "columns-3" as const },
-                ]).map((option) => (
-                  <button
-                    aria-label={translateCurrentUiText(option.label)}
-                    aria-pressed={layoutCount === option.count}
-                    className={`inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
-                      layoutCount === option.count
-                        ? "bg-[var(--active-surface)] text-[var(--foreground)] shadow-sm"
-                        : "text-[var(--text-secondary)] hover:text-[var(--foreground)]"
-                    }`}
-                    key={option.count}
-                    onClick={() => handleChangeSplitLayout(option.count)}
-                    title={translateCurrentUiText(option.label)}
-                    type="button"
-                  >
-                    <Icon className="size-3.5" name={option.icon} />
-                    <span>{option.count}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-
           <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
             <div
               ref={splitContainerRef}
@@ -4316,6 +4256,35 @@ export function ChatHome() {
           ) : null}
 
           {renderReturnToCallBanner()}
+
+          {activeConversationView?.kind === "group" &&
+          !activeConversationView.dissolved_at &&
+          isActiveGroupAdmin &&
+          activeGroupJoinRequests.length > 0 ? (
+            <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--surface-elevated)]/75 px-3 py-2 text-xs md:px-5">
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="grid size-6 shrink-0 place-items-center rounded-full bg-[var(--accent)]/15 text-[var(--accent)]">
+                  <Icon className="size-3.5" name="user-plus" />
+                </span>
+                <span className="min-w-0 truncate font-medium text-[var(--foreground)]">
+                  {translateCurrentUiText(`Có ${activeGroupJoinRequests.length} yêu cầu tham gia nhóm đang chờ duyệt`)}
+                </span>
+              </div>
+              <button
+                className="shrink-0 rounded-lg bg-[var(--accent-strong)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-foreground)] transition-opacity hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                onClick={() => {
+                  setIsConversationDetailsOpen(true);
+                  setDetailsRequestedView((prev) => ({
+                    view: "join-requests",
+                    seq: (prev?.seq ?? 0) + 1,
+                  }));
+                }}
+                type="button"
+              >
+                <LocalizedText text={"Xem yêu cầu"} />
+              </button>
+            </div>
+          ) : null}
 
           {visiblePins.length > 0 ? (
             <section aria-label={translateCurrentUiText("Tin nhắn đã ghim")} className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)]">
@@ -5572,6 +5541,14 @@ export function ChatHome() {
             friendships={friendships}
             recentContacts={recentContactCandidates}
             onMembersAdded={handleGroupMembersAdded}
+            requestedPanelView={detailsRequestedView}
+            pendingJoinRequests={activeGroupJoinRequests}
+            onToggleMemberApproval={toggleGroupMemberApproval}
+            onReviewJoinRequest={reviewPendingGroupJoinRequest}
+            onJoinRequestsCreated={(convId) => {
+              setGroupToast(translateCurrentUiText("Đã gửi yêu cầu duyệt thành viên tới quản trị viên"));
+              void refreshActiveGroupJoinRequests(convId);
+            }}
             bookmarkedMessages={bookmarkedMessages}
             onRemoveBookmark={removeBookmarkById}
             onSetDisappearingTimer={setConversationDisappearing}
@@ -5706,6 +5683,16 @@ export function ChatHome() {
           />
         );
       })() : null}
+      {groupToast ? (
+        <div
+          aria-live="polite"
+          className="fixed bottom-6 left-1/2 z-[120] flex max-w-[min(92vw,420px)] -translate-x-1/2 items-center gap-2 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-4 py-2 text-xs font-medium text-[var(--foreground)] shadow-xl"
+          role="status"
+        >
+          <Icon className="size-4 shrink-0 text-[var(--accent)]" name="check" />
+          <span className="truncate">{groupToast}</span>
+        </div>
+      ) : null}
       {forwardTarget ? (
         <MessageForwardDialog
           busy={isForwardingMessage}

@@ -1122,6 +1122,19 @@ const englishUiText: Record<string, string> = {
   "Không gửi được tin nhắn.": "Unable to send message.",
   "Không tải được lịch sử tin nhắn.": "Unable to load message history.",
   "Chưa kết nối Supabase.": "Supabase is not connected.",
+  "Duyệt thành viên": "Member approval",
+  "Yêu cầu tham gia": "Join requests",
+  "Phê duyệt": "Approve",
+  "Chờ duyệt": "Pending",
+  "Đang tắt": "Off",
+  "Cần quản trị viên phê duyệt thành viên mới": "Admins must approve new member invitations",
+  "Mọi thành viên có thể thêm người ngay": "Any member can add people immediately",
+  "Đã gửi yêu cầu duyệt thành viên tới quản trị viên": "Sent member approval request to group admins",
+  "Gửi yêu cầu duyệt": "Request approval",
+  "Nhóm đang bật duyệt thành viên: lời mời sẽ cần quản trị viên phê duyệt": "Member approval is enabled: new invites require admin approval",
+  "Xem yêu cầu": "Review",
+  "Chưa có yêu cầu tham gia nào.": "No pending join requests.",
+  "Cơ sở dữ liệu chưa cập nhật tính năng duyệt thành viên. Hãy chạy migration mới.": "Database has not updated member approval. Please run the latest migration.",
 };
 
 export function translateUiText(text: string, language: UiLanguage) {
@@ -1151,6 +1164,27 @@ export function translateUiText(text: string, language: UiLanguage) {
   if (viewerMatch) {
     const kindLabel = viewerMatch[1] === "video" ? "Video viewer" : "Photo viewer";
     return `${leading}${kindLabel}: ${viewerMatch[2]}${trailing}`;
+  }
+  const addedGroupMatch = /^(.+) đã thêm (.+) vào nhóm$/.exec(key);
+  if (addedGroupMatch) {
+    return `${leading}${addedGroupMatch[1]} added ${addedGroupMatch[2]} to the group${trailing}`;
+  }
+  const approvedGroupMatch = /^(.+) đã phê duyệt (.+) tham gia nhóm$/.exec(key);
+  if (approvedGroupMatch) {
+    return `${leading}${approvedGroupMatch[1]} approved ${approvedGroupMatch[2]} to join the group${trailing}`;
+  }
+  const leftGroupMatch = /^(.+) đã rời khỏi nhóm$/.exec(key);
+  if (leftGroupMatch) {
+    return `${leading}${leftGroupMatch[1]} left the group${trailing}`;
+  }
+  const invitedByMatch = /^Được mời bởi (.+)$/.exec(key);
+  if (invitedByMatch) {
+    return `${leading}Invited by ${invitedByMatch[1]}${trailing}`;
+  }
+  const pendingApprovalBannerMatch = /^Có (\d+) yêu cầu tham gia nhóm đang chờ duyệt$/.exec(key);
+  if (pendingApprovalBannerMatch) {
+    const count = Number(pendingApprovalBannerMatch[1]);
+    return `${leading}${count} pending group join ${count === 1 ? "request" : "requests"}${trailing}`;
   }
   if (language === "en" && key.startsWith("Micrô và loa được kết nối: ")) {
     return `Microphone and speakers connected: ${key.slice("Micrô và loa được kết nối: ".length)}${trailing}`;

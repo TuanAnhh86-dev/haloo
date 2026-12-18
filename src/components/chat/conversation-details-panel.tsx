@@ -43,6 +43,7 @@ import type {
   ConversationPreferences,
   FriendRelationshipState,
   FriendshipRecord,
+  GroupJoinRequest,
   MessageBookmarkRecord,
   UserProfile,
 } from "@/types/chat";
@@ -60,7 +61,7 @@ const DEFAULT_PREFERENCES: ConversationPreferences = {
 };
 
 type SharedTab = "media" | "files" | "links";
-type RightPanelView = "main" | "search" | "pinned" | "bookmarks" | "customize" | "members" | "media" | "privacy";
+type RightPanelView = "main" | "search" | "pinned" | "bookmarks" | "customize" | "members" | "join-requests" | "media" | "privacy";
 
 type MessageSearchResult = {
   message: Pick<ChatMessage, "id" | "conversation_id" | "sender_id" | "body" | "created_at" | "is_spoiler" | "is_view_once">;
@@ -188,6 +189,11 @@ export function ConversationDetailsPanel({
   bookmarkedMessages = [],
   onRemoveBookmark,
   onSetDisappearingTimer,
+  requestedPanelView = null,
+  pendingJoinRequests = [],
+  onToggleMemberApproval,
+  onReviewJoinRequest,
+  onJoinRequestsCreated,
 }: {
   conversation: Conversation;
   currentUserId: string;
@@ -228,6 +234,11 @@ export function ConversationDetailsPanel({
   bookmarkedMessages?: MessageBookmarkRecord[];
   onRemoveBookmark?: (messageId: string) => void | Promise<void>;
   onSetDisappearingTimer?: (conversationId: string, seconds: number | null) => Promise<{ error: string | null }>;
+  requestedPanelView?: { view: RightPanelView; seq: number } | null;
+  pendingJoinRequests?: GroupJoinRequest[];
+  onToggleMemberApproval?: (conversationId: string, nextValue: boolean) => Promise<{ error: string | null }>;
+  onReviewJoinRequest?: (requestId: string, decision: "approved" | "rejected") => Promise<{ error: string | null }>;
+  onJoinRequestsCreated?: (conversationId: string, requestedCount: number) => void;
 }) {
   const client = useMemo(() => createClient(), []);
   const photoInputRef = useRef<HTMLInputElement>(null);
@@ -291,6 +302,8 @@ export function ConversationDetailsPanel({
   const [isSavingFriendAction, setIsSavingFriendAction] = useState(false);
   const [busyMemberFriendId, setBusyMemberFriendId] = useState<string | null>(null);
   const [isAddMembersOpen, setIsAddMembersOpen] = useState(false);
+  const [isSavingMemberApproval, setIsSavingMemberApproval] = useState(false);
+  const [busyReviewRequestId, setBusyReviewRequestId] = useState<string | null>(null);
   const [isSavingDisappearing, setIsSavingDisappearing] = useState(false);
   const [isSavingArchive, setIsSavingArchive] = useState(false);
   const [isSavingMute, setIsSavingMute] = useState(false);
@@ -302,7 +315,13 @@ export function ConversationDetailsPanel({
   );
   const [isEditingName, setIsEditingName] = useState(false);
   const [isThemePickerOpen, setIsThemePickerOpen] = useState(false);
-  const [rightPanelView, setRightPanelView] = useState<RightPanelView>("main");
+  const [rightPanelView, setRightPanelView] = useState<RightPanelView>(() => requestedPanelView?.view ?? "main");
+  const requestedPanelSeq = requestedPanelView?.seq ?? 0;
+  const requestedPanelTarget = requestedPanelView?.view ?? null;
+  useEffect(() => {
+    if (!requestedPanelSeq || !requestedPanelTarget) return;
+    queueMicrotask(() => setRightPanelView(requestedPanelTarget));
+  }, [requestedPanelSeq, requestedPanelTarget]);
   const [search, setSearch] = useState("");
   const [searchResults, setSearchResults] = useState<MessageSearchResult[]>([]);
   const [searchResultCount, setSearchResultCount] = useState(0);
@@ -596,7 +615,7 @@ export function ConversationDetailsPanel({
     return () => {
       active = false;
     };
-  }, [client, conversation.id, currentUserId]);
+  }, [client, conversation.id, currentUserId, conversation.members]);
 
   async function savePreferences(patch: Partial<ConversationPreferences>) {
     if (!client) {
@@ -1221,6 +1240,7 @@ export function ConversationDetailsPanel({
     bookmarks: "Tin nhắn đã đánh dấu",
     customize: "Tùy chỉnh đoạn chat",
     members: `Thành viên (${members.length})`,
+    "join-requests": `Yêu cầu tham gia (${pendingJoinRequests.length})`,
     media: "File phương tiện, file và liên kết",
     privacy: "Quyền riêng tư & hỗ trợ",
   };
@@ -1257,7 +1277,7 @@ export function ConversationDetailsPanel({
           </button>
         ) : null}
         <h2 className="min-w-0 flex-1 truncate text-base font-semibold text-[var(--foreground)]">{panelTitle[rightPanelView]}</h2>
-        {rightPanelView === "members" && isGroup && !isGroupDissolved && (isGroupAdmin || isGroupCreator) ? (
+        {rightPanelView === "members" && isGroup && !isGroupDissolved ? (
           <button
             aria-label={translateCurrentUiText("Thêm thành viên")}
             className="grid size-10 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
@@ -1516,6 +1536,96 @@ export function ConversationDetailsPanel({
                   <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)]"><Icon className="size-4" name="users" /></span>
                   <span className="min-w-0 flex-1 text-sm font-medium text-[var(--foreground)]"><LocalizedText text={"Thành viên trong đoạn chat"} /></span>
                   <span className="text-xs tabular-nums text-[var(--text-secondary)]">{members.length}</span>
+                  <Icon className="size-4 shrink-0 text-[var(--text-secondary)]" name="chevron" />
+                </button>
+              ) : null}
+              {isGroup && !isGroupDissolved ? (
+                <div className="flex min-h-12 items-center gap-3 rounded-xl px-2.5 py-2">
+                  <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)] text-[var(--foreground)]">
+                    <Icon className="size-4" name="user-check" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-medium text-[var(--foreground)]">
+                      <LocalizedText text={"Duyệt thành viên"} />
+                    </span>
+                    <span className="block text-xs text-[var(--text-secondary)]">
+                      <LocalizedText
+                        text={
+                          conversation.require_member_approval
+                            ? "Cần quản trị viên phê duyệt thành viên mới"
+                            : "Mọi thành viên có thể thêm người ngay"
+                        }
+                      />
+                    </span>
+                  </span>
+                  {isGroupAdmin || isGroupCreator ? (
+                    <button
+                      aria-checked={Boolean(conversation.require_member_approval)}
+                      aria-label={translateCurrentUiText("Duyệt thành viên")}
+                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-50 ${
+                        conversation.require_member_approval
+                          ? "border-[var(--accent)] bg-[var(--accent)]"
+                          : "border-[var(--border-subtle)] bg-[var(--surface-input)]"
+                      }`}
+                      disabled={isSavingMemberApproval || !onToggleMemberApproval}
+                      onClick={() => {
+                        if (isSavingMemberApproval || !onToggleMemberApproval) return;
+                        setIsSavingMemberApproval(true);
+                        setError(null);
+                        setNotice(null);
+                        void onToggleMemberApproval(
+                          conversation.id,
+                          !Boolean(conversation.require_member_approval),
+                        )
+                          .then((res) => {
+                            if (res.error) setError(res.error);
+                          })
+                          .finally(() => setIsSavingMemberApproval(false));
+                      }}
+                      role="switch"
+                      type="button"
+                    >
+                      <span
+                        className={`pointer-events-none inline-block size-4 rounded-full bg-white shadow transition-transform ${
+                          conversation.require_member_approval ? "translate-x-5" : "translate-x-1"
+                        }`}
+                      />
+                    </button>
+                  ) : (
+                    <span
+                      className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                        conversation.require_member_approval
+                          ? "bg-[var(--accent)]/15 text-[var(--accent)]"
+                          : "bg-[var(--surface-elevated)] text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      <LocalizedText text={conversation.require_member_approval ? "Đang bật" : "Đang tắt"} />
+                    </span>
+                  )}
+                </div>
+              ) : null}
+              {isGroup &&
+              !isGroupDissolved &&
+              (isGroupAdmin || isGroupCreator) &&
+              (pendingJoinRequests.length > 0 || conversation.require_member_approval) ? (
+                <button
+                  className="flex min-h-12 w-full items-center gap-3 rounded-xl px-2.5 text-left transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                  onClick={() => setRightPanelView("join-requests")}
+                  type="button"
+                >
+                  <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)]">
+                    <Icon className="size-4" name="user-plus" />
+                  </span>
+                  <span className="min-w-0 flex-1 text-sm font-medium text-[var(--foreground)]">
+                    <LocalizedText text={"Yêu cầu tham gia"} />
+                  </span>
+                  {pendingJoinRequests.length > 0 ? (
+                    <span className="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-[var(--accent)] px-1.5 text-[11px] font-semibold tabular-nums text-[var(--accent-foreground)]">
+                      {pendingJoinRequests.length}
+                    </span>
+                  ) : (
+                    <span className="text-xs tabular-nums text-[var(--text-secondary)]">0</span>
+                  )}
                   <Icon className="size-4 shrink-0 text-[var(--text-secondary)]" name="chevron" />
                 </button>
               ) : null}
@@ -1911,6 +2021,20 @@ export function ConversationDetailsPanel({
 
           {rightPanelView === "members" && isGroup ? (
             <section className="right-panel-view pb-4">
+              {(isGroupAdmin || isGroupCreator) && pendingJoinRequests.length > 0 ? (
+                <button
+                  className="mb-2 flex w-full items-center justify-between gap-2 rounded-xl border border-[var(--accent)]/30 bg-[var(--accent)]/10 px-3 py-2 text-left transition-colors hover:bg-[var(--accent)]/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                  onClick={() => setRightPanelView("join-requests")}
+                  type="button"
+                >
+                  <span className="min-w-0 flex-1 truncate text-xs font-semibold text-[var(--foreground)]">
+                    {translateCurrentUiText(`Có ${pendingJoinRequests.length} yêu cầu tham gia nhóm đang chờ duyệt`)}
+                  </span>
+                  <span className="shrink-0 text-xs font-semibold text-[var(--accent)]">
+                    <LocalizedText text={"Xem yêu cầu"} />
+                  </span>
+                </button>
+              ) : null}
               <div className="mt-1 space-y-1 pb-2">
                 {members.map((member) => {
                   const presence = getPresenceForUser(presenceByUserId, presenceSynced, member.id);
@@ -2025,6 +2149,83 @@ export function ConversationDetailsPanel({
                   );
                 })}
               </div>
+            </section>
+          ) : null}
+
+          {rightPanelView === "join-requests" && isGroup && (isGroupAdmin || isGroupCreator) ? (
+            <section className="right-panel-view pb-4">
+              {pendingJoinRequests.length === 0 ? (
+                <div className="py-10 text-center text-sm text-[var(--text-secondary)]">
+                  <LocalizedText text={"Chưa có yêu cầu tham gia nào."} />
+                </div>
+              ) : (
+                <div className="mt-1 space-y-2 pb-2">
+                  {pendingJoinRequests.map((req) => {
+                    const targetProfile: UserProfile = req.target_profile ?? {
+                      id: req.target_user_id,
+                      username: null,
+                      display_name: translateCurrentUiText("Thành viên"),
+                      avatar_url: null,
+                    };
+                    const inviterName = req.inviter_profile?.display_name ?? translateCurrentUiText("Thành viên");
+                    const isBusyRequest = busyReviewRequestId === req.id;
+                    return (
+                      <div
+                        className="flex flex-col gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)]/65 p-3"
+                        key={req.id}
+                      >
+                        <div className="flex min-w-0 items-center gap-3">
+                          <ProfileAvatar className="size-9 shrink-0 text-xs" profile={targetProfile} />
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-medium text-[var(--foreground)]">
+                              {targetProfile.display_name}
+                            </p>
+                            <p className="truncate text-xs text-[var(--text-secondary)]">
+                              {translateCurrentUiText(`Được mời bởi ${inviterName}`)}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            className="min-h-8 rounded-lg bg-[var(--surface-elevated)] px-3 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-50"
+                            disabled={isBusyRequest || !onReviewJoinRequest}
+                            onClick={() => {
+                              if (isBusyRequest || !onReviewJoinRequest) return;
+                              setBusyReviewRequestId(req.id);
+                              setError(null);
+                              void onReviewJoinRequest(req.id, "rejected")
+                                .then((res) => {
+                                  if (res.error) setError(res.error);
+                                })
+                                .finally(() => setBusyReviewRequestId((cur) => (cur === req.id ? null : cur)));
+                            }}
+                            type="button"
+                          >
+                            <LocalizedText text={"Từ chối"} />
+                          </button>
+                          <button
+                            className="min-h-8 rounded-lg bg-[var(--accent-strong)] px-3 text-xs font-semibold text-[var(--accent-foreground)] transition-opacity hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-50"
+                            disabled={isBusyRequest || !onReviewJoinRequest}
+                            onClick={() => {
+                              if (isBusyRequest || !onReviewJoinRequest) return;
+                              setBusyReviewRequestId(req.id);
+                              setError(null);
+                              void onReviewJoinRequest(req.id, "approved")
+                                .then((res) => {
+                                  if (res.error) setError(res.error);
+                                })
+                                .finally(() => setBusyReviewRequestId((cur) => (cur === req.id ? null : cur)));
+                            }}
+                            type="button"
+                          >
+                            <LocalizedText text={"Phê duyệt"} />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </section>
           ) : null}
 
@@ -2438,7 +2639,10 @@ export function ConversationDetailsPanel({
             conversationTitle={displayName}
             currentUserId={currentUserId}
             existingMemberIds={members.map((member) => member.id)}
+            isGroupAdmin={isGroupAdmin || isGroupCreator}
             isOpen={isAddMembersOpen}
+            pendingRequestUserIds={pendingJoinRequests.map((req) => req.target_user_id)}
+            requireMemberApproval={Boolean(conversation.require_member_approval)}
             onAdded={(addedProfiles, systemMessage) => {
               if (addedProfiles.length > 0) {
                 setMemberState((prev) => {
@@ -2454,6 +2658,10 @@ export function ConversationDetailsPanel({
                 });
               }
               onMembersAdded?.(conversation.id, addedProfiles, systemMessage);
+            }}
+            onRequested={(requestedCount) => {
+              setNotice(translateCurrentUiText("Đã gửi yêu cầu duyệt thành viên tới quản trị viên"));
+              onJoinRequestsCreated?.(conversation.id, requestedCount);
             }}
             onClose={() => setIsAddMembersOpen(false)}
             recentContacts={recentContacts}

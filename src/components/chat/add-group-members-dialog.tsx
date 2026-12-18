@@ -16,8 +16,12 @@ export function AddGroupMembersDialog({
   conversationTitle,
   currentUserId,
   existingMemberIds,
+  pendingRequestUserIds = [],
+  requireMemberApproval = false,
+  isGroupAdmin = false,
   recentContacts = [],
   onAdded,
+  onRequested,
   onClose,
 }: {
   isOpen: boolean;
@@ -25,8 +29,12 @@ export function AddGroupMembersDialog({
   conversationTitle: string;
   currentUserId: string;
   existingMemberIds: string[];
+  pendingRequestUserIds?: string[];
+  requireMemberApproval?: boolean;
+  isGroupAdmin?: boolean;
   recentContacts?: UserProfile[];
   onAdded: (addedProfiles: UserProfile[], systemMessage?: ChatMessage | null) => void;
+  onRequested?: (requestedCount: number, alreadyPendingCount: number) => void;
   onClose: () => void;
 }) {
   const [searchQuery, setSearchQuery] = useState("");
@@ -37,6 +45,8 @@ export function AddGroupMembersDialog({
   const [error, setError] = useState<string | null>(null);
 
   const existingMemberSet = useMemo(() => new Set(existingMemberIds), [existingMemberIds]);
+  const pendingRequestSet = useMemo(() => new Set(pendingRequestUserIds), [pendingRequestUserIds]);
+  const requiresApprovalForActor = requireMemberApproval && !isGroupAdmin;
 
   const resetDialogState = useCallback(() => {
     setSearchQuery("");
@@ -127,7 +137,7 @@ export function AddGroupMembersDialog({
   );
 
   function toggleSelection(userId: string) {
-    if (existingMemberSet.has(userId) || isSubmitting) return;
+    if (existingMemberSet.has(userId) || pendingRequestSet.has(userId) || isSubmitting) return;
     setSelectedUserIds((current) =>
       current.includes(userId)
         ? current.filter((id) => id !== userId)
@@ -169,9 +179,24 @@ export function AddGroupMembersDialog({
       }
 
       const payload = (data && typeof data === "object" ? data : {}) as {
+        mode?: unknown;
         added_user_ids?: unknown;
+        requested_user_ids?: unknown;
+        already_pending_user_ids?: unknown;
         message?: unknown;
       };
+      if (payload.mode === "pending_approval") {
+        const requestedIds = Array.isArray(payload.requested_user_ids)
+          ? payload.requested_user_ids.filter((id): id is string => typeof id === "string")
+          : [];
+        const alreadyPendingIds = Array.isArray(payload.already_pending_user_ids)
+          ? payload.already_pending_user_ids.filter((id): id is string => typeof id === "string")
+          : [];
+        onRequested?.(requestedIds.length, alreadyPendingIds.length);
+        handleClose();
+        return;
+      }
+
       const addedIds = Array.isArray(payload.added_user_ids)
         ? payload.added_user_ids.filter((id): id is string => typeof id === "string")
         : selectedUserIds;
@@ -290,18 +315,20 @@ export function AddGroupMembersDialog({
             <div className="space-y-1">
               {filteredContacts.map((contact) => {
                 const alreadyJoined = existingMemberSet.has(contact.id);
+                const alreadyPending = !alreadyJoined && pendingRequestSet.has(contact.id);
+                const isDisabledRow = alreadyJoined || alreadyPending;
                 const isSelected = selectedUserIds.includes(contact.id);
                 return (
                   <button
-                    aria-pressed={alreadyJoined ? undefined : isSelected}
+                    aria-pressed={isDisabledRow ? undefined : isSelected}
                     className={`flex min-h-[54px] w-full min-w-0 items-center gap-3 rounded-xl px-2.5 py-1.5 text-left transition-colors ${
-                      alreadyJoined
+                      isDisabledRow
                         ? "cursor-default opacity-65"
                         : isSelected
                           ? "bg-[var(--active-surface)]"
                           : "hover:bg-[var(--surface-elevated)]"
                     } focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]`}
-                    disabled={alreadyJoined || isSubmitting}
+                    disabled={isDisabledRow || isSubmitting}
                     key={contact.id}
                     onClick={() => toggleSelection(contact.id)}
                     type="button"
@@ -321,6 +348,10 @@ export function AddGroupMembersDialog({
                       <span className="shrink-0 rounded-full bg-[var(--surface-elevated)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
                         <LocalizedText text={"Đã tham gia"} />
                       </span>
+                    ) : alreadyPending ? (
+                      <span className="shrink-0 rounded-full bg-[var(--accent)]/15 px-2.5 py-0.5 text-[11px] font-medium text-[var(--accent)]">
+                        <LocalizedText text={"Chờ duyệt"} />
+                      </span>
                     ) : (
                       <span
                         className={`grid size-5 shrink-0 place-items-center rounded-full border transition-colors ${
@@ -338,6 +369,12 @@ export function AddGroupMembersDialog({
             </div>
           )}
         </div>
+
+        {requiresApprovalForActor ? (
+          <p className="border-t border-[var(--border-subtle)] bg-[var(--surface-elevated)]/60 px-4 py-2 text-xs text-[var(--text-secondary)]">
+            <LocalizedText text={"Nhóm đang bật duyệt thành viên: lời mời sẽ cần quản trị viên phê duyệt"} />
+          </p>
+        ) : null}
 
         {error ? (
           <p className="border-t border-[var(--border-subtle)] bg-[var(--status-error)]/10 px-4 py-2 text-xs text-[var(--status-error)]" role="alert">
@@ -362,7 +399,7 @@ export function AddGroupMembersDialog({
           >
             {isSubmitting
               ? translateCurrentUiText("Đang thêm…")
-              : `${translateCurrentUiText("Thêm thành viên")}${selectedUserIds.length > 0 ? ` (${selectedUserIds.length})` : ""}`}
+              : `${translateCurrentUiText(requiresApprovalForActor ? "Gửi yêu cầu duyệt" : "Thêm thành viên")}${selectedUserIds.length > 0 ? ` (${selectedUserIds.length})` : ""}`}
           </button>
         </footer>
       </section>

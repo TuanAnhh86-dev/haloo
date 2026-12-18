@@ -7,7 +7,13 @@ import {
   getLocalConversationWallpaperPath,
   setLocalConversationWallpaperPath,
 } from "@/lib/chat/conversation-wallpaper";
-import type { Conversation, ConversationPreferences, UserProfile } from "@/types/chat";
+import type {
+  ChatMessage,
+  Conversation,
+  ConversationPreferences,
+  GroupJoinRequest,
+  UserProfile,
+} from "@/types/chat";
 
 function formatGroupActionError(error: unknown, fallback: string) {
   const detail = describeSupabaseError(error);
@@ -369,7 +375,7 @@ export async function loadDirectConversations(
 
   const conversationResult = await supabase
     .from("conversations")
-    .select("id, kind, created_by, inbox_status, request_initiator_id, request_message_count, title, avatar_url, avatar_path, created_at, last_message_at, dissolved_at, dissolved_by, disappearing_seconds, messages(body, sender_id, created_at, recalled_at)")
+    .select("id, kind, created_by, inbox_status, request_initiator_id, request_message_count, title, avatar_url, avatar_path, created_at, last_message_at, dissolved_at, dissolved_by, disappearing_seconds, require_member_approval, messages(body, sender_id, created_at, recalled_at)")
     .in("id", conversationIds)
     .order("created_at", { ascending: false, referencedTable: "messages" })
     .limit(1, { referencedTable: "messages" });
@@ -389,6 +395,7 @@ export async function loadDirectConversations(
     dissolved_at?: string | null;
     dissolved_by?: string | null;
     disappearing_seconds?: number | null;
+    require_member_approval?: boolean | null;
     messages?: Array<{
       body: string;
       sender_id: string | null;
@@ -397,32 +404,42 @@ export async function loadDirectConversations(
     }>;
   }>;
   if (conversationResult.error) {
-    const preSuiteResult = await supabase
+    const preApprovalResult = await supabase
       .from("conversations")
-      .select("id, kind, created_by, inbox_status, request_initiator_id, request_message_count, title, avatar_url, avatar_path, created_at, last_message_at, dissolved_at, dissolved_by, messages(body, sender_id, created_at, recalled_at)")
+      .select("id, kind, created_by, inbox_status, request_initiator_id, request_message_count, title, avatar_url, avatar_path, created_at, last_message_at, dissolved_at, dissolved_by, disappearing_seconds, messages(body, sender_id, created_at, recalled_at)")
       .in("id", conversationIds)
       .order("created_at", { ascending: false, referencedTable: "messages" })
       .limit(1, { referencedTable: "messages" });
-    if (!preSuiteResult.error) {
-      conversationData = preSuiteResult.data ?? [];
+    if (!preApprovalResult.error) {
+      conversationData = preApprovalResult.data ?? [];
     } else {
-      const legacyConversationResult = await supabase
+      const preSuiteResult = await supabase
         .from("conversations")
-        .select("id, kind, created_by, title, avatar_url, avatar_path, created_at, last_message_at, dissolved_at, dissolved_by, messages(body, sender_id, created_at, recalled_at)")
+        .select("id, kind, created_by, inbox_status, request_initiator_id, request_message_count, title, avatar_url, avatar_path, created_at, last_message_at, dissolved_at, dissolved_by, messages(body, sender_id, created_at, recalled_at)")
         .in("id", conversationIds)
         .order("created_at", { ascending: false, referencedTable: "messages" })
         .limit(1, { referencedTable: "messages" });
-      if (legacyConversationResult.error) {
-        const oldestConversationResult = await supabase
+      if (!preSuiteResult.error) {
+        conversationData = preSuiteResult.data ?? [];
+      } else {
+        const legacyConversationResult = await supabase
           .from("conversations")
-          .select("id, kind, created_by, title, avatar_url, created_at, last_message_at, messages(body, sender_id, created_at, recalled_at)")
+          .select("id, kind, created_by, title, avatar_url, avatar_path, created_at, last_message_at, dissolved_at, dissolved_by, messages(body, sender_id, created_at, recalled_at)")
           .in("id", conversationIds)
           .order("created_at", { ascending: false, referencedTable: "messages" })
           .limit(1, { referencedTable: "messages" });
-        if (oldestConversationResult.error) return { conversations: [], error: true };
-        conversationData = oldestConversationResult.data ?? [];
-      } else {
-        conversationData = legacyConversationResult.data ?? [];
+        if (legacyConversationResult.error) {
+          const oldestConversationResult = await supabase
+            .from("conversations")
+            .select("id, kind, created_by, title, avatar_url, created_at, last_message_at, messages(body, sender_id, created_at, recalled_at)")
+            .in("id", conversationIds)
+            .order("created_at", { ascending: false, referencedTable: "messages" })
+            .limit(1, { referencedTable: "messages" });
+          if (oldestConversationResult.error) return { conversations: [], error: true };
+          conversationData = oldestConversationResult.data ?? [];
+        } else {
+          conversationData = legacyConversationResult.data ?? [];
+        }
       }
     }
   } else {
@@ -769,6 +786,7 @@ export async function loadDirectConversations(
         dissolved_at: row.dissolved_at ?? null,
         dissolved_by: row.dissolved_by ?? null,
         disappearing_seconds: row.disappearing_seconds ?? null,
+        require_member_approval: Boolean(row.require_member_approval),
         inbox_status: "normal",
         request_initiator_id: null,
         request_message_count: 0,
@@ -830,4 +848,116 @@ export async function loadDirectConversations(
   const sortedConversations = sortConversationsWithPins(conversations);
 
   return { conversations: sortedConversations, error: false };
+}
+
+export async function setGroupMemberApproval(
+  supabase: SupabaseBrowserClient,
+  conversationId: string,
+  requireApproval: boolean,
+): Promise<{ require_member_approval?: boolean; error: string | null }> {
+  const { data, error } = await supabase.rpc("set_group_member_approval", {
+    p_conversation_id: conversationId,
+    p_require_approval: requireApproval,
+  });
+  if (error) {
+    if (error.code === "42883" || error.code === "PGRST202") {
+      return { error: "Cơ sở dữ liệu chưa cập nhật tính năng duyệt thành viên. Hãy chạy migration mới." };
+    }
+    return { error: describeSupabaseError(error) || "Không thể cập nhật cài đặt duyệt thành viên." };
+  }
+  const payload = (data && typeof data === "object" ? data : {}) as {
+    require_member_approval?: unknown;
+  };
+  return {
+    require_member_approval:
+      typeof payload.require_member_approval === "boolean"
+        ? payload.require_member_approval
+        : requireApproval,
+    error: null,
+  };
+}
+
+export async function fetchGroupJoinRequests(
+  supabase: SupabaseBrowserClient,
+  conversationId: string,
+): Promise<{ requests: GroupJoinRequest[]; error: string | null }> {
+  const { data, error } = await supabase
+    .from("group_join_requests")
+    .select("id, conversation_id, target_user_id, invited_by, status, reviewed_by, reviewed_at, created_at")
+    .eq("conversation_id", conversationId)
+    .eq("status", "pending")
+    .order("created_at", { ascending: false });
+
+  if (error) {
+    if (error.code === "42P01" || error.code === "PGRST205") {
+      return { requests: [], error: null };
+    }
+    return { requests: [], error: describeSupabaseError(error) };
+  }
+
+  const rows = (data ?? []) as GroupJoinRequest[];
+  if (rows.length === 0) return { requests: [], error: null };
+
+  const profileIds = [
+    ...new Set(
+      rows.flatMap((row) => [row.target_user_id, row.invited_by]).filter(Boolean),
+    ),
+  ];
+  const profileMap = new Map<string, UserProfile>();
+  if (profileIds.length > 0) {
+    const { data: profiles } = await supabase
+      .from("profiles")
+      .select("id, username, display_name, avatar_url")
+      .in("id", profileIds);
+    for (const profile of (profiles ?? []) as UserProfile[]) {
+      profileMap.set(profile.id, profile);
+    }
+  }
+
+  return {
+    requests: rows.map((row) => ({
+      ...row,
+      target_profile: profileMap.get(row.target_user_id) ?? null,
+      inviter_profile: profileMap.get(row.invited_by) ?? null,
+    })),
+    error: null,
+  };
+}
+
+export async function reviewGroupJoinRequest(
+  supabase: SupabaseBrowserClient,
+  requestId: string,
+  decision: "approved" | "rejected",
+): Promise<{
+  status: "approved" | "rejected";
+  targetUserId: string | null;
+  systemMessage: ChatMessage | null;
+  error: string | null;
+}> {
+  const { data, error } = await supabase.rpc("review_group_join_request", {
+    p_request_id: requestId,
+    p_decision: decision,
+  });
+  if (error) {
+    return {
+      status: decision,
+      targetUserId: null,
+      systemMessage: null,
+      error: describeSupabaseError(error) || "Không thể xử lý yêu cầu tham gia.",
+    };
+  }
+  const payload = (data && typeof data === "object" ? data : {}) as {
+    status?: unknown;
+    target_user_id?: unknown;
+    message?: unknown;
+  };
+  return {
+    status: payload.status === "rejected" ? "rejected" : "approved",
+    targetUserId: typeof payload.target_user_id === "string" ? payload.target_user_id : null,
+    systemMessage:
+      payload.message && typeof payload.message === "object"
+        ? (payload.message as ChatMessage)
+        : null,
+    error: null,
+  };
 }
