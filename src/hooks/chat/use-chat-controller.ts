@@ -518,6 +518,17 @@ export function useChatController(options?: {
     });
 
     if (activeIdRef.current === conversationId) {
+      if (
+        typeof window !== "undefined" &&
+        window.matchMedia("(max-width: 767px)").matches &&
+        window.history.state &&
+        typeof window.history.state === "object" &&
+        window.history.state.halooMobileThread
+      ) {
+        const nextHistoryState = { ...window.history.state };
+        delete nextHistoryState.halooMobileThread;
+        window.history.replaceState(nextHistoryState, "", window.location.href);
+      }
       activeIdRef.current = null;
       loadedMessagesRef.current = null;
       loadingOlderRef.current = false;
@@ -544,6 +555,17 @@ export function useChatController(options?: {
   }, []);
 
   const closeActiveConversation = useCallback(() => {
+    if (
+      typeof window !== "undefined" &&
+      window.matchMedia("(max-width: 767px)").matches &&
+      window.history.state &&
+      typeof window.history.state === "object" &&
+      window.history.state.halooMobileThread
+    ) {
+      const nextHistoryState = { ...window.history.state };
+      delete nextHistoryState.halooMobileThread;
+      window.history.replaceState(nextHistoryState, "", window.location.href);
+    }
     activeIdRef.current = null;
     loadedMessagesRef.current = null;
     loadingOlderRef.current = false;
@@ -2665,6 +2687,17 @@ export function useChatController(options?: {
   }, [activeId, isThreadOpen]);
 
   function openConversation(id: string) {
+    if (
+      typeof window !== "undefined" &&
+      window.matchMedia("(max-width: 767px)").matches &&
+      !isThreadOpenRef.current
+    ) {
+      window.history.pushState(
+        { ...((window.history.state && typeof window.history.state === "object") ? window.history.state : {}), halooMobileThread: true },
+        "",
+        window.location.href,
+      );
+    }
     setConversations((current) =>
       current.map((conversation) =>
         conversation.id === id &&

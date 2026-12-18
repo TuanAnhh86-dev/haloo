@@ -558,6 +558,10 @@ export function ChatHome() {
     startY: number;
     timer: number | null;
   } | null>(null);
+  const mobileThreadEdgeTouchRef = useRef<{
+    startX: number;
+    startY: number;
+  } | null>(null);
   const conversationSidebarRef = useRef<HTMLElement>(null);
   const sidebarResizePointerRef = useRef<number | null>(null);
   const initialLoadedMessageIdsRef = useRef<Set<string>>(new Set());
@@ -746,6 +750,36 @@ export function ChatHome() {
     onIncomingMessageNotification: handleIncomingMessageNotification,
     onIncomingUserNotification: handleIncomingUserNotification,
   });
+
+  const handleMobileThreadBack = useCallback(() => {
+    if (typeof window === "undefined") {
+      setIsThreadOpen(false);
+      return;
+    }
+    if (!window.matchMedia("(max-width: 767px)").matches) {
+      setIsThreadOpen(false);
+      return;
+    }
+    if (
+      window.history.state &&
+      typeof window.history.state === "object" &&
+      window.history.state.halooMobileThread
+    ) {
+      window.history.back();
+      return;
+    }
+    setIsThreadOpen(false);
+  }, [setIsThreadOpen]);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      if (!window.matchMedia("(max-width: 767px)").matches) return;
+      setIsThreadOpen(false);
+      setIsConversationDetailsOpen(false);
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, [setIsThreadOpen]);
 
   const [peerProfileTarget, setPeerProfileTarget] = useState<UserProfile | null>(null);
   const [activeViewOnce, setActiveViewOnce] = useState<ActiveViewOnceContent | null>(null);
@@ -3902,6 +3936,34 @@ export function ChatHome() {
 
         <div
           className={`motion-mobile-panel ${isThreadOpen ? "motion-mobile-panel-visible" : "motion-mobile-panel-hidden"} relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--chat-canvas)] ${isResizingSplitPane ? "select-none" : ""}`}
+          onTouchCancel={() => {
+            mobileThreadEdgeTouchRef.current = null;
+          }}
+          onTouchEnd={(event) => {
+            const start = mobileThreadEdgeTouchRef.current;
+            mobileThreadEdgeTouchRef.current = null;
+            if (!start) return;
+            const touch = event.changedTouches[0];
+            if (!touch) return;
+            const deltaX = touch.clientX - start.startX;
+            const deltaY = touch.clientY - start.startY;
+            if (deltaX >= 72 && Math.abs(deltaY) <= 96) {
+              handleMobileThreadBack();
+            }
+          }}
+          onTouchStart={(event) => {
+            if (!window.matchMedia("(max-width: 767px)").matches) return;
+            const touch = event.touches[0];
+            if (!touch) return;
+            if (touch.clientX <= 32) {
+              mobileThreadEdgeTouchRef.current = {
+                startX: touch.clientX,
+                startY: touch.clientY,
+              };
+            } else {
+              mobileThreadEdgeTouchRef.current = null;
+            }
+          }}
         >
           <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
             <div
@@ -4046,7 +4108,7 @@ export function ChatHome() {
               <button
                 aria-label={translateCurrentUiText("Quay lại danh sách")}
                 className="grid size-9 shrink-0 place-items-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] md:hidden"
-                onClick={() => setIsThreadOpen(false)}
+                onClick={handleMobileThreadBack}
                 title={translateCurrentUiText("Quay lại danh sách hội thoại")}
                 type="button"
               >
