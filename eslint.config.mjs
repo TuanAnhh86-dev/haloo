@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // MediaPipe ships a generated, minified browser runtime in public assets.
+    "public/mediapipe/**",
   ]),
 ]);
 

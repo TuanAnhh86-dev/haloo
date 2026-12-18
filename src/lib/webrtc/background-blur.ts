@@ -1,35 +1,67 @@
 export interface VideoBackgroundBlurProcessor {
   readonly outputTrack: MediaStreamTrack;
+  readonly ready: Promise<void>;
   updateSourceTrack: (nextRawTrack: MediaStreamTrack) => void;
   dispose: () => void;
 }
 
+type SelfieSegmentationResults = {
+  image: CanvasImageSource;
+  segmentationMask: CanvasImageSource;
+};
+
+type SelfieSegmentationModel = {
+  initialize: () => Promise<void>;
+  setOptions: (options: { modelSelection: number; selfieMode: boolean }) => void;
+  onResults: (callback: (results: SelfieSegmentationResults) => void) => void;
+  send: (input: { image: HTMLVideoElement }) => Promise<void>;
+  close: () => Promise<void>;
+};
+
+type MediaPipeWindow = Window & {
+  SelfieSegmentation?: new (config: { locateFile: (file: string) => string }) => SelfieSegmentationModel;
+  __halooSelfieSegmentationLoader?: Promise<void>;
+};
+
 const TARGET_FPS = 24;
-const FRAME_INTERVAL_MS = Math.round(1000 / TARGET_FPS);
 const DEFAULT_WIDTH = 640;
 const DEFAULT_HEIGHT = 480;
+const ASSET_BASE = "/mediapipe/selfie_segmentation/";
+
+function loadSelfieSegmentationScript(): Promise<void> {
+  const mediaPipeWindow = window as MediaPipeWindow;
+  if (mediaPipeWindow.SelfieSegmentation) return Promise.resolve();
+  if (mediaPipeWindow.__halooSelfieSegmentationLoader) {
+    return mediaPipeWindow.__halooSelfieSegmentationLoader;
+  }
+
+  mediaPipeWindow.__halooSelfieSegmentationLoader = new Promise<void>((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = `${ASSET_BASE}selfie_segmentation.js`;
+    script.async = true;
+    script.onload = () => mediaPipeWindow.SelfieSegmentation
+      ? resolve()
+      : reject(new Error("Không tải được mô hình làm mờ nền."));
+    script.onerror = () => reject(new Error("Không tải được mô hình làm mờ nền."));
+    document.head.append(script);
+  });
+  return mediaPipeWindow.__halooSelfieSegmentationLoader;
+}
 
 export function supportsVideoBackgroundBlur(): boolean {
-  if (
-    typeof window === "undefined" ||
-    typeof document === "undefined" ||
-    typeof HTMLCanvasElement === "undefined"
-  ) {
-    return false;
-  }
-  return typeof HTMLCanvasElement.prototype.captureStream === "function";
+  return typeof window !== "undefined" &&
+    typeof document !== "undefined" &&
+    typeof HTMLCanvasElement !== "undefined" &&
+    typeof HTMLCanvasElement.prototype.captureStream === "function";
 }
 
 function resolveInitialDimensions(track: MediaStreamTrack): { width: number; height: number } {
   const settings = typeof track.getSettings === "function" ? track.getSettings() : {};
   const rawW = typeof settings.width === "number" && settings.width > 0 ? settings.width : DEFAULT_WIDTH;
   const rawH = typeof settings.height === "number" && settings.height > 0 ? settings.height : DEFAULT_HEIGHT;
-  // Cap canvas dimensions slightly so real-time 2D blur stays crisp without taxing low-end CPUs
-  const maxDimension = 960;
+  const maxDimension = 1280;
   const longestSide = Math.max(rawW, rawH);
-  if (longestSide <= maxDimension) {
-    return { width: rawW, height: rawH };
-  }
+  if (longestSide <= maxDimension) return { width: rawW, height: rawH };
   const scale = maxDimension / longestSide;
   return {
     width: Math.max(2, Math.round((rawW * scale) / 2) * 2),
@@ -40,34 +72,25 @@ function resolveInitialDimensions(track: MediaStreamTrack): { width: number; hei
 export function createVideoBackgroundBlurProcessor(
   rawTrack: MediaStreamTrack,
 ): VideoBackgroundBlurProcessor {
-  if (!supportsVideoBackgroundBlur()) {
-    throw new Error("Video background blur is not supported in this browser");
-  }
+  if (!supportsVideoBackgroundBlur()) throw new Error("Làm mờ nền không được trình duyệt này hỗ trợ.");
 
   const initialSize = resolveInitialDimensions(rawTrack);
   const outputCanvas = document.createElement("canvas");
   outputCanvas.width = initialSize.width;
   outputCanvas.height = initialSize.height;
-
-  const sharpCanvas = document.createElement("canvas");
-  sharpCanvas.width = initialSize.width;
-  sharpCanvas.height = initialSize.height;
-
-  const downscaleCanvas = document.createElement("canvas");
-  downscaleCanvas.width = Math.max(24, Math.round(initialSize.width / 14));
-  downscaleCanvas.height = Math.max(18, Math.round(initialSize.height / 14));
+  const foregroundCanvas = document.createElement("canvas");
+  foregroundCanvas.width = initialSize.width;
+  foregroundCanvas.height = initialSize.height;
+  const maskCanvas = document.createElement("canvas");
+  maskCanvas.width = initialSize.width;
+  maskCanvas.height = initialSize.height;
 
   const outputCtx = outputCanvas.getContext("2d", { alpha: false });
-  const sharpCtx = sharpCanvas.getContext("2d");
-  const downscaleCtx = downscaleCanvas.getContext("2d", { alpha: false });
-
-  if (!outputCtx || !sharpCtx) {
-    throw new Error("Unable to initialize canvas 2D contexts for background blur");
+  const foregroundCtx = foregroundCanvas.getContext("2d");
+  const maskCtx = maskCanvas.getContext("2d");
+  if (!outputCtx || !foregroundCtx || !maskCtx) {
+    throw new Error("Không khởi tạo được xử lý hình ảnh cho chế độ làm mờ nền.");
   }
-
-  const supportsCtxFilter =
-    typeof CanvasRenderingContext2D !== "undefined" &&
-    "filter" in CanvasRenderingContext2D.prototype;
 
   const sourceVideo = document.createElement("video");
   sourceVideo.muted = true;
@@ -76,86 +99,52 @@ export function createVideoBackgroundBlurProcessor(
 
   let disposed = false;
   let currentRawTrack = rawTrack;
-  let timerId: number | null = null;
+  let model: SelfieSegmentationModel | null = null;
+  let frameRequestId: number | null = null;
+  let isProcessingFrame = false;
+  let lastFrameAt = 0;
 
   const syncCanvasDimensions = () => {
     const videoW = sourceVideo.videoWidth;
     const videoH = sourceVideo.videoHeight;
     if (!videoW || !videoH) return;
-
-    const maxDimension = 960;
     const longestSide = Math.max(videoW, videoH);
-    const scale = longestSide > maxDimension ? maxDimension / longestSide : 1;
-    const targetW = Math.max(2, Math.round((videoW * scale) / 2) * 2);
-    const targetH = Math.max(2, Math.round((videoH * scale) / 2) * 2);
-
-    if (outputCanvas.width !== targetW || outputCanvas.height !== targetH) {
-      outputCanvas.width = targetW;
-      outputCanvas.height = targetH;
-      sharpCanvas.width = targetW;
-      sharpCanvas.height = targetH;
-      downscaleCanvas.width = Math.max(24, Math.round(targetW / 14));
-      downscaleCanvas.height = Math.max(18, Math.round(targetH / 14));
+    const scale = longestSide > 1280 ? 1280 / longestSide : 1;
+    const width = Math.max(2, Math.round((videoW * scale) / 2) * 2);
+    const height = Math.max(2, Math.round((videoH * scale) / 2) * 2);
+    for (const canvas of [outputCanvas, foregroundCanvas, maskCanvas]) {
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+      }
     }
   };
 
-  const renderFrame = () => {
-    if (disposed) return;
-    if (
-      sourceVideo.readyState < HTMLMediaElement.HAVE_CURRENT_DATA ||
-      sourceVideo.videoWidth === 0 ||
-      sourceVideo.videoHeight === 0
-    ) {
-      return;
-    }
-
+  const renderSegmentedFrame = (results: SelfieSegmentationResults) => {
+    if (disposed || !sourceVideo.videoWidth || !sourceVideo.videoHeight) return;
     syncCanvasDimensions();
     const width = outputCanvas.width;
     const height = outputCanvas.height;
 
-    // 1. Render blurred background layer across the full frame (slight overscan avoids transparent fringe)
     outputCtx.save();
-    const overscan = 1.05;
-    const drawW = width * overscan;
-    const drawH = height * overscan;
-    const drawX = (width - drawW) / 2;
-    const drawY = (height - drawH) / 2;
-
-    if (supportsCtxFilter) {
-      outputCtx.filter = "blur(12px)";
-      outputCtx.drawImage(sourceVideo, drawX, drawY, drawW, drawH);
-    } else if (downscaleCtx) {
-      downscaleCtx.drawImage(sourceVideo, 0, 0, downscaleCanvas.width, downscaleCanvas.height);
-      outputCtx.imageSmoothingEnabled = true;
-      outputCtx.imageSmoothingQuality = "high";
-      outputCtx.drawImage(downscaleCanvas, drawX, drawY, drawW, drawH);
-    } else {
-      outputCtx.drawImage(sourceVideo, 0, 0, width, height);
-    }
+    outputCtx.filter = "blur(20px)";
+    outputCtx.drawImage(sourceVideo, -12, -12, width + 24, height + 24);
     outputCtx.restore();
 
-    // 2. Render crisp centered portrait cutout with soft radial feathered mask
-    sharpCtx.save();
-    sharpCtx.globalCompositeOperation = "source-over";
-    sharpCtx.clearRect(0, 0, width, height);
-    sharpCtx.drawImage(sourceVideo, 0, 0, width, height);
+    maskCtx.save();
+    maskCtx.clearRect(0, 0, width, height);
+    maskCtx.filter = "blur(2px)";
+    maskCtx.drawImage(results.segmentationMask, 0, 0, width, height);
+    maskCtx.restore();
 
-    sharpCtx.globalCompositeOperation = "destination-in";
-    sharpCtx.translate(width * 0.5, height * 0.48);
-    sharpCtx.scale(width * 0.38, height * 0.48);
+    foregroundCtx.save();
+    foregroundCtx.clearRect(0, 0, width, height);
+    foregroundCtx.drawImage(results.image, 0, 0, width, height);
+    foregroundCtx.globalCompositeOperation = "destination-in";
+    foregroundCtx.drawImage(maskCanvas, 0, 0, width, height);
+    foregroundCtx.restore();
 
-    const maskGradient = sharpCtx.createRadialGradient(0, 0, 0.28, 0, 0, 1);
-    maskGradient.addColorStop(0, "rgba(0, 0, 0, 1)");
-    maskGradient.addColorStop(0.55, "rgba(0, 0, 0, 0.98)");
-    maskGradient.addColorStop(0.82, "rgba(0, 0, 0, 0.48)");
-    maskGradient.addColorStop(1, "rgba(0, 0, 0, 0)");
-
-    sharpCtx.fillStyle = maskGradient;
-    sharpCtx.fillRect(-1.5, -1.5, 3, 3);
-    sharpCtx.restore();
-
-    // 3. Composite foreground cutout onto blurred background
-    outputCtx.drawImage(sharpCanvas, 0, 0, width, height);
+    outputCtx.drawImage(foregroundCanvas, 0, 0, width, height);
   };
 
   const attachSourceTrack = (nextTrack: MediaStreamTrack) => {
@@ -164,54 +153,58 @@ export function createVideoBackgroundBlurProcessor(
     void sourceVideo.play().catch(() => {});
   };
 
-  const handleLoadedMetadata = () => {
-    if (disposed) return;
-    syncCanvasDimensions();
-    renderFrame();
-  };
-
-  sourceVideo.addEventListener("loadedmetadata", handleLoadedMetadata);
-  attachSourceTrack(currentRawTrack);
-
-  // Paint initial neutral background so captureStream emits an active video track immediately
+  attachSourceTrack(rawTrack);
   outputCtx.fillStyle = "#131314";
   outputCtx.fillRect(0, 0, outputCanvas.width, outputCanvas.height);
+  const outputTrack = outputCanvas.captureStream(TARGET_FPS).getVideoTracks()[0];
+  if (!outputTrack) throw new Error("Không tạo được video đã xử lý.");
 
-  const capturedStream = outputCanvas.captureStream(TARGET_FPS);
-  const outputTrack = capturedStream.getVideoTracks()[0];
-  if (!outputTrack) {
-    sourceVideo.removeEventListener("loadedmetadata", handleLoadedMetadata);
-    sourceVideo.srcObject = null;
-    throw new Error("Canvas captureStream did not return a video track");
-  }
+  const ready = (async () => {
+    await loadSelfieSegmentationScript();
+    if (disposed) throw new Error("Đã hủy khởi tạo làm mờ nền.");
+    const MediaPipeSelfieSegmentation = (window as MediaPipeWindow).SelfieSegmentation;
+    if (!MediaPipeSelfieSegmentation) throw new Error("Không tải được mô hình làm mờ nền.");
+    const instance = new MediaPipeSelfieSegmentation({ locateFile: (file) => `${ASSET_BASE}${file}` });
+    instance.setOptions({ modelSelection: 1, selfieMode: false });
+    instance.onResults(renderSegmentedFrame);
+    await instance.initialize();
+    if (disposed) {
+      await instance.close();
+      throw new Error("Đã hủy khởi tạo làm mờ nền.");
+    }
+    model = instance;
 
-  timerId = window.setInterval(renderFrame, FRAME_INTERVAL_MS);
+    const processFrames = (timestamp: number) => {
+      if (disposed) return;
+      frameRequestId = window.requestAnimationFrame(processFrames);
+      if (
+        isProcessingFrame ||
+        timestamp - lastFrameAt < 1000 / TARGET_FPS ||
+        sourceVideo.readyState < HTMLMediaElement.HAVE_CURRENT_DATA
+      ) return;
+      isProcessingFrame = true;
+      lastFrameAt = timestamp;
+      void instance.send({ image: sourceVideo }).catch(() => {}).finally(() => {
+        isProcessingFrame = false;
+      });
+    };
+    frameRequestId = window.requestAnimationFrame(processFrames);
+  })();
 
   return {
     outputTrack,
-    updateSourceTrack: (nextRawTrack: MediaStreamTrack) => {
-      if (disposed || nextRawTrack === currentRawTrack) return;
-      attachSourceTrack(nextRawTrack);
+    ready,
+    updateSourceTrack: (nextRawTrack) => {
+      if (!disposed && nextRawTrack !== currentRawTrack) attachSourceTrack(nextRawTrack);
     },
     dispose: () => {
       if (disposed) return;
       disposed = true;
-      if (timerId !== null) {
-        window.clearInterval(timerId);
-        timerId = null;
-      }
-      sourceVideo.removeEventListener("loadedmetadata", handleLoadedMetadata);
-      try {
-        sourceVideo.pause();
-      } catch {
-        // Ignore pause cleanup errors
-      }
+      if (frameRequestId !== null) window.cancelAnimationFrame(frameRequestId);
+      sourceVideo.pause();
       sourceVideo.srcObject = null;
-      try {
-        outputTrack.stop();
-      } catch {
-        // Ignore track stop errors
-      }
+      void model?.close().catch(() => {});
+      outputTrack.stop();
     },
   };
 }

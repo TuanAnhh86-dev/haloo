@@ -110,6 +110,17 @@ function isMobileCallDevice(): boolean {
   );
 }
 
+async function createReadyBackgroundBlurProcessor(track: MediaStreamTrack) {
+  const processor = createVideoBackgroundBlurProcessor(track);
+  try {
+    await processor.ready;
+    return processor;
+  } catch (error) {
+    processor.dispose();
+    throw error;
+  }
+}
+
 function delayMs(ms: number): Promise<void> {
   return new Promise((resolve) => {
     window.setTimeout(resolve, ms);
@@ -766,7 +777,7 @@ export function useWebRtcCall({
         rawCameraTrackRef.current = rawCamTrack;
         if (rawCamTrack && isBackgroundBlurEnabledRef.current && supportsVideoBackgroundBlur()) {
           try {
-            const processor = createVideoBackgroundBlurProcessor(rawCamTrack);
+            const processor = await createReadyBackgroundBlurProcessor(rawCamTrack);
             blurProcessorRef.current = processor;
             acquired.removeTrack(rawCamTrack);
             acquired.addTrack(processor.outputTrack);
@@ -1196,7 +1207,7 @@ export function useWebRtcCall({
       let outgoingTrack: MediaStreamTrack = camTrack;
       if (isBackgroundBlurEnabledRef.current && supportsVideoBackgroundBlur()) {
         try {
-          const processor = createVideoBackgroundBlurProcessor(camTrack);
+          const processor = await createReadyBackgroundBlurProcessor(camTrack);
           blurProcessorRef.current = processor;
           outgoingTrack = processor.outputTrack;
         } catch {
@@ -1272,7 +1283,7 @@ export function useWebRtcCall({
         blurProcessorRef.current = null;
         prevProcessor?.dispose();
 
-        const processor = createVideoBackgroundBlurProcessor(rawTrack);
+        const processor = await createReadyBackgroundBlurProcessor(rawTrack);
         blurProcessorRef.current = processor;
 
         for (const existingVideo of stream.getVideoTracks()) {
@@ -1435,7 +1446,7 @@ export function useWebRtcCall({
         let outgoingTrack: MediaStreamTrack = nextTrack;
         if (isBackgroundBlurEnabledRef.current && supportsVideoBackgroundBlur()) {
           try {
-            const processor = createVideoBackgroundBlurProcessor(nextTrack);
+            const processor = await createReadyBackgroundBlurProcessor(nextTrack);
             blurProcessorRef.current = processor;
             outgoingTrack = processor.outputTrack;
           } catch {
@@ -1476,7 +1487,7 @@ export function useWebRtcCall({
               let outgoingFallback: MediaStreamTrack = fallbackTrack;
               if (isBackgroundBlurEnabledRef.current && supportsVideoBackgroundBlur()) {
                 try {
-                  const processor = createVideoBackgroundBlurProcessor(fallbackTrack);
+                  const processor = await createReadyBackgroundBlurProcessor(fallbackTrack);
                   blurProcessorRef.current = processor;
                   outgoingFallback = processor.outputTrack;
                 } catch {
@@ -1620,7 +1631,7 @@ export function useWebRtcCall({
           let outgoingTrack: MediaStreamTrack = camTrack;
           if (isBackgroundBlurEnabledRef.current && supportsVideoBackgroundBlur()) {
             try {
-              const processor = createVideoBackgroundBlurProcessor(camTrack);
+              const processor = await createReadyBackgroundBlurProcessor(camTrack);
               blurProcessorRef.current = processor;
               outgoingTrack = processor.outputTrack;
             } catch {

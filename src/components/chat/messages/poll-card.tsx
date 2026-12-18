@@ -93,7 +93,7 @@ export function PollCard({
       : null;
 
   return (
-    <div className="w-[min(18.5rem,78vw)] rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-3.5 text-[var(--foreground)] shadow-sm sm:w-[320px]">
+    <div className="box-border w-full min-w-0 max-w-[320px] overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-3.5 text-[var(--foreground)] shadow-sm">
       <div className="flex items-start gap-2.5">
         <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-[var(--accent)]/15 text-[var(--accent)]">
           <Icon className="size-4" name="poll" />
@@ -149,7 +149,7 @@ export function PollCard({
               />
               <button
                 aria-pressed={isSelected}
-                className="relative z-10 flex w-full items-center justify-between gap-2 px-3 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)] disabled:cursor-default"
+                className="relative z-10 flex min-w-0 w-full items-center justify-between gap-2 px-2.5 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)] disabled:cursor-default sm:px-3"
                 disabled={!allowAction || isBusy}
                 onClick={() => {
                   if (!allowAction || busyOptionId) return;
@@ -174,7 +174,7 @@ export function PollCard({
                     {option.text}
                   </span>
                 </span>
-                <span className="shrink-0 text-xs font-semibold tabular-nums text-[var(--text-secondary)]">
+                <span className="max-w-[42%] shrink text-right text-[11px] font-semibold tabular-nums text-[var(--text-secondary)] sm:text-xs">
                   {voteCount}
                   {totalVotesCast > 0 ? ` (${percent}%)` : ""}
                 </span>
