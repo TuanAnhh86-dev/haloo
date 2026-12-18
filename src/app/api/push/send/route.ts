@@ -179,6 +179,9 @@ export async function POST(request: Request) {
       typeof data.preview === "string" && data.preview.trim()
         ? data.preview.trim().slice(0, 140)
         : "Tin nhắn mới";
+    const mentionedUserIds = Array.isArray(data.mentionedUserIds)
+      ? data.mentionedUserIds.filter((id): id is string => typeof id === "string" && UUID_PATTERN.test(id))
+      : undefined;
     const pushPayload: WebPushPayload = {
       type: "message",
       conversationId,
@@ -192,6 +195,7 @@ export async function POST(request: Request) {
       conversationId,
       isCall: false,
       targetUserId,
+      mentionedUserIds,
       payload: pushPayload,
       urgency: "normal",
       ttl: 86400,

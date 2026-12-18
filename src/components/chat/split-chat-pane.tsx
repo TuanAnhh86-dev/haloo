@@ -26,7 +26,12 @@ import {
   ViewOnceViewerModal,
   type ActiveViewOnceContent,
 } from "@/components/chat/messages/view-once-message";
+import { PollCard } from "@/components/chat/messages/poll-card";
 import { ChatComposer } from "@/components/chat/shared/chat-composer";
+import { PollCreatorDialog } from "@/components/chat/shared/poll-creator-dialog";
+import { closePoll, createPollMessage, fetchConversationPolls, togglePollVote } from "@/lib/chat/poll-service";
+import { buildGroupMentionCandidates, resolveMentionedUserIds } from "@/lib/chat/mentions";
+import { useTypingBroadcast } from "@/lib/chat/typing-indicator";
 import { Icon } from "@/components/chat/shared/chat-icons";
 import { KeywordEffectOverlay } from "@/components/chat/shared/keyword-effect-canvas";
 import { ScheduledMessagesBar } from "@/components/chat/shared/scheduled-messages-bar";
@@ -208,6 +213,7 @@ export function SplitChatPane({
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   const [activeViewOnce, setActiveViewOnce] = useState<ActiveViewOnceContent | null>(null);
   const [openingViewOnceId, setOpeningViewOnceId] = useState<string | null>(null);
+  const [isPollCreatorOpen, setIsPollCreatorOpen] = useState(false);
   const [localKeywordConfig, setLocalKeywordConfig] = useState<ConversationKeywordEffectsConfig | null>(
     keywordEffectsConfig,
   );
@@ -264,20 +270,21 @@ export function SplitChatPane({
 
   const blockStatus = useMemo(
     () =>
-      conversation.kind === "group"
+      conversation.kind === "group" || conversation.kind === "saved"
         ? "none"
         : getDirectBlockStatus(blockedUsers, currentUserId, conversation.participant.id),
     [blockedUsers, conversation.kind, conversation.participant.id, currentUserId],
   );
 
   const friendRelationship = useMemo(() => {
-    if (conversation.kind === "group") {
+    if (conversation.kind === "group" || conversation.kind === "saved") {
       return { state: "none" as const, record: null };
     }
     return getFriendRelationship(friendships, currentUserId, conversation.participant.id);
   }, [conversation.kind, conversation.participant.id, currentUserId, friendships]);
 
   const isDirect = conversation.kind === "direct";
+  const isSaved = conversation.kind === "saved";
   const isFriend = friendRelationship.state === "friends";
   const isRequest = isDirect && conversation.inbox_status === "request" && !isFriend;
   const isIncomingRequest =
@@ -288,9 +295,24 @@ export function SplitChatPane({
   const requestCount = conversation.request_message_count ?? 0;
   const isLimitReached = isOutgoingRequest && requestCount >= 3;
   const canCall =
+    !isSaved &&
     !conversation.dissolved_at &&
     blockStatus === "none" &&
     (!isDirect || (isFriend && !isRequest));
+
+  const groupMentionNames = useMemo(
+    () =>
+      conversation.kind === "group"
+        ? buildGroupMentionCandidates(conversation.members ?? [])
+        : [],
+    [conversation.kind, conversation.members],
+  );
+
+  const { activeTypers, notifyActivity: notifyTypingActivity } = useTypingBroadcast({
+    conversationId: conversation.id,
+    currentUserId,
+    enabled: !isSaved && !conversation.dissolved_at && blockStatus === "none",
+  });
 
   const membersById = useMemo(() => {
     const map = new Map<string, UserProfile>();
@@ -398,6 +420,9 @@ export function SplitChatPane({
             client_message_id: typeof row.client_message_id === "string" ? row.client_message_id : null,
             body: isViewOnce ? "" : row.body,
             created_at: row.created_at,
+            edited_at: typeof row.edited_at === "string" ? row.edited_at : null,
+            expires_at: typeof row.expires_at === "string" ? row.expires_at : null,
+            mentions: Array.isArray(row.mentions) ? (row.mentions as string[]) : null,
             reply_to_message_id: typeof row.reply_to_message_id === "string" ? row.reply_to_message_id : null,
             forwarded_from_message_id: typeof row.forwarded_from_message_id === "string" ? row.forwarded_from_message_id : null,
             recalled_at: typeof row.recalled_at === "string" ? row.recalled_at : null,
@@ -417,6 +442,17 @@ export function SplitChatPane({
             }
           }
           setMessages((current) => mergeConversationMessages(current, [incoming], conversation.id));
+          if (incoming.body.startsWith("📊 ") && !incoming.recalled_at) {
+            void fetchConversationPolls(client, conversation.id, [incoming.id])
+              .then((pollMap) => {
+                const poll = pollMap.get(incoming.id);
+                if (!active || !poll) return;
+                setMessages((current) =>
+                  current.map((item) => (item.id === incoming.id ? { ...item, poll } : item)),
+                );
+              })
+              .catch(() => {});
+          }
           if (incoming.sender_id && incoming.sender_id !== currentUserId) {
             void attachMessageFiles(client, conversation.id, [incoming], currentUserId)
               .then(([resolved]) => {
@@ -461,11 +497,35 @@ export function SplitChatPane({
                 ? {
                     ...item,
                     recalled_at: typeof row.recalled_at === "string" ? row.recalled_at : item.recalled_at,
-                    body: typeof row.body === "string" ? row.body : item.body,
+                    body: typeof row.body === "string" && !row.is_view_once ? row.body : item.body,
+                    edited_at: typeof row.edited_at === "string" ? row.edited_at : item.edited_at,
                   }
                 : item,
             ),
           );
+        },
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "polls",
+          filter: `conversation_id=eq.${conversation.id}`,
+        },
+        () => {
+          if (!active) return;
+          void fetchConversationPolls(client, conversation.id)
+            .then((pollMap) => {
+              if (!active || pollMap.size === 0) return;
+              setMessages((current) =>
+                current.map((item) => {
+                  const poll = pollMap.get(item.id);
+                  return poll ? { ...item, poll } : item;
+                }),
+              );
+            })
+            .catch(() => {});
         },
       )
       .on(
@@ -623,6 +683,10 @@ export function SplitChatPane({
     window.requestAnimationFrame(() => scrollElementToLatest(scrollRef.current));
 
     try {
+      const mentions =
+        conversation.kind === "group" && conversation.members?.length
+          ? resolveMentionedUserIds(body, conversation.members, currentUserId)
+          : [];
       const insertPayload: Record<string, unknown> = {
         conversation_id: conversation.id,
         sender_id: currentUserId,
@@ -631,17 +695,18 @@ export function SplitChatPane({
         ...(isSpoiler ? { is_spoiler: true } : {}),
         ...(options?.isSilent ? { is_silent: true } : {}),
         ...(isViewOnce ? { is_view_once: true } : {}),
+        ...(mentions.length > 0 ? { mentions } : {}),
       };
       let { data, error } = await client
         .from("messages")
         .insert(insertPayload)
-        .select("id, conversation_id, sender_id, client_message_id, body, created_at, reply_to_message_id, forwarded_from_message_id, recalled_at, is_spoiler, is_silent, is_view_once")
+        .select("id, conversation_id, sender_id, client_message_id, body, created_at, edited_at, expires_at, mentions, reply_to_message_id, forwarded_from_message_id, recalled_at, is_spoiler, is_silent, is_view_once")
         .single();
 
       if (
         error &&
         (error.code === "42703" || error.code === "PGRST204") &&
-        /is_spoiler|is_silent|is_view_once/.test(error.message ?? "")
+        /is_spoiler|is_silent|is_view_once|edited_at|expires_at|mentions/.test(error.message ?? "")
       ) {
         const retry = await client
           .from("messages")
@@ -671,6 +736,10 @@ export function SplitChatPane({
       );
       onMessageSent?.(conversation.id, confirmed);
       if (!confirmed.is_silent) {
+        const mentioned =
+          conversation.kind === "group" && conversation.members?.length
+            ? resolveMentionedUserIds(body, conversation.members, currentUserId)
+            : [];
         void fetch("/api/push/send", {
           method: "POST",
           credentials: "include",
@@ -681,6 +750,7 @@ export function SplitChatPane({
             conversationId: conversation.id,
             preview: getMessagePreview(confirmed),
             isSilent: false,
+            ...(mentioned.length > 0 ? { mentionedUserIds: mentioned } : {}),
           }),
         }).catch(() => {});
       }
@@ -946,13 +1016,19 @@ export function SplitChatPane({
                   }
                 }}
               >
-                <ConversationAvatar
-                  className="size-7 text-[10px]"
-                  isGroup={conversation.kind === "group"}
-                  memberCount={conversation.memberCount}
-                  members={conversation.members}
-                  profile={{ ...conversation.participant, display_name: displayName, avatar_url: avatarUrl }}
-                />
+                {isSaved ? (
+                  <span className="grid size-7 place-items-center rounded-full bg-[var(--accent)]/15 text-[var(--accent)]">
+                    <Icon className="size-3.5" name="bookmark" />
+                  </span>
+                ) : (
+                  <ConversationAvatar
+                    className="size-7 text-[10px]"
+                    isGroup={conversation.kind === "group"}
+                    memberCount={conversation.memberCount}
+                    members={conversation.members}
+                    profile={{ ...conversation.participant, display_name: displayName, avatar_url: avatarUrl }}
+                  />
+                )}
                 {isDirect && isPresenceVisibleStatus(peerPresence) ? (
                   <span
                     className={`absolute bottom-0 right-0 size-2 rounded-full border border-[var(--surface-panel)] ${
@@ -965,7 +1041,15 @@ export function SplitChatPane({
                 <span className="block truncate text-xs font-semibold text-[var(--foreground)]">
                   {displayName}
                 </span>
-                {isDirect && isPresenceVisibleStatus(peerPresence) ? (
+                {activeTypers.length > 0 ? (
+                  <span className="block truncate animate-pulse text-[10px] font-medium text-[var(--accent)]">
+                    {translateCurrentUiText(
+                      activeTypers.some((entry) => entry.kind === "recording")
+                        ? "Đang ghi âm…"
+                        : "Đang nhập…",
+                    )}
+                  </span>
+                ) : isDirect && isPresenceVisibleStatus(peerPresence) ? (
                   <PresenceLabel className="block truncate text-[10px] text-[var(--text-secondary)]" presence={peerPresence} />
                 ) : null}
               </span>
@@ -1191,6 +1275,16 @@ export function SplitChatPane({
                     (att) => !isVideoAttachment(att) && (att.file_kind !== "image" || Boolean(att.recalled_at)),
                   );
 
+                  if (message.sender_id === null && !message.body?.startsWith("📞 Cuộc gọi ") && !isGroupDissolvedMessage(message)) {
+                    return (
+                      <div className="my-1 flex w-full justify-center px-2" key={message.client_message_id ?? message.id}>
+                        <span className="inline-flex max-w-[90%] items-center rounded-full border border-[var(--border-subtle)]/70 bg-[var(--surface-panel)]/85 px-2.5 py-0.5 text-center text-[10px] text-[var(--text-secondary)]">
+                          {message.body}
+                        </span>
+                      </div>
+                    );
+                  }
+
                   if (isGroupDissolvedMessage(message)) {
                     return (
                       <div className="my-1 text-center text-[11px] text-[var(--text-secondary)]" key={message.client_message_id ?? message.id}>
@@ -1247,7 +1341,35 @@ export function SplitChatPane({
                         ) : null}
 
                         <div className={`flex min-w-0 max-w-[85%] flex-col gap-1 ${isOwn ? "items-end" : "items-start"}`}>
-                          {!isRecalled && message.is_view_once ? (
+                          {!isRecalled && message.poll ? (
+                            <PollCard
+                              canClose={Boolean(
+                                message.poll.created_by === currentUserId ||
+                                  (conversation.kind === "group" && conversation.created_by === currentUserId),
+                              )}
+                              currentUserId={currentUserId}
+                              isDisabled={Boolean(conversation.dissolved_at)}
+                              onClosePoll={async (pollId) => {
+                                if (!client) return;
+                                const updated = await closePoll(client, pollId);
+                                setMessages((cur) =>
+                                  cur.map((item) =>
+                                    item.id === updated.message_id ? { ...item, poll: updated } : item,
+                                  ),
+                                );
+                              }}
+                              onVote={async (pollId, optionId) => {
+                                if (!client) return;
+                                const updated = await togglePollVote(client, pollId, optionId);
+                                setMessages((cur) =>
+                                  cur.map((item) =>
+                                    item.id === updated.message_id ? { ...item, poll: updated } : item,
+                                  ),
+                                );
+                              }}
+                              poll={message.poll}
+                            />
+                          ) : !isRecalled && message.is_view_once ? (
                             <div
                               className={`flex min-w-0 max-w-full items-end gap-1 overflow-hidden rounded-[18px] px-3 py-2 text-[13px] leading-[1.4] ${
                                 isOwn
@@ -1420,7 +1542,20 @@ export function SplitChatPane({
                                   variant="bubble"
                                 >
                                   <span className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">
-                                    <OpenMojiText text={message.body} />
+                                    <OpenMojiText
+                                      mentionNames={groupMentionNames}
+                                      onSentBubble={isOwn}
+                                      text={message.body}
+                                    />
+                                    {message.edited_at ? (
+                                      <span
+                                        className={`ml-1 inline-block text-[9.5px] italic ${
+                                          isOwn ? "text-[var(--bubble-sent-text)]/75" : "text-[var(--text-secondary)]"
+                                        }`}
+                                      >
+                                        (<LocalizedText text={"Đã chỉnh sửa"} />)
+                                      </span>
+                                    ) : null}
                                   </span>
                                 </SpoilerShield>
                               )}
@@ -1527,15 +1662,25 @@ export function SplitChatPane({
               className="relative z-20 border-t border-[var(--border-subtle)]"
               compactEmojiGrid
               conversationId={conversation.id}
+              currentUserId={currentUserId}
               disabled={isSending}
               draft={draft}
               errorText={sendError}
               innerClassName=""
               isRecordingVoice={voiceRecorder.isRecordingVoice}
               isStartingVoiceRecording={voiceRecorder.isStartingVoiceRecording}
+              mentionMembers={
+                conversation.kind === "group" ? conversation.members ?? [] : []
+              }
               onDiscardCurrentRecording={voiceRecorder.discardCurrentRecording}
               onDiscardVoicePreview={voiceRecorder.discardVoicePreview}
               onDraftChange={setDraft}
+              onOpenPollCreator={
+                conversation.kind === "group" && !conversation.dissolved_at
+                  ? () => setIsPollCreatorOpen(true)
+                  : undefined
+              }
+              onTypingActivity={notifyTypingActivity}
               clearFlagsOnSelectFiles
               onScheduleMessage={
                 onScheduleMessage
@@ -1623,6 +1768,23 @@ export function SplitChatPane({
           )}
         </>
       )}
+      <PollCreatorDialog
+        isOpen={isPollCreatorOpen}
+        onClose={() => setIsPollCreatorOpen(false)}
+        onSubmit={async (payload) => {
+          if (!client) throw new Error("Chưa kết nối Supabase.");
+          const { message: createdMsg } = await createPollMessage(
+            client,
+            conversation.id,
+            payload.question,
+            payload.options,
+            payload.allowMultiple,
+            payload.isAnonymous,
+          );
+          setMessages((cur) => mergeConversationMessages(cur, [createdMsg], conversation.id));
+          onMessageSent?.(conversation.id, createdMsg);
+        }}
+      />
       <ViewOnceViewerModal
         content={activeViewOnce}
         onClose={() => setActiveViewOnce(null)}

@@ -91,6 +91,12 @@ export type IconName =
   | "sparkles"
   | "view-once"
   | "picture-in-picture"
+  | "bookmark"
+  | "bookmark-filled"
+  | "timer"
+  | "poll"
+  | "blur"
+  | "transcript"
   | "logout";
 
 const icons: Record<IconName, ReactNode> = {
@@ -214,6 +220,12 @@ const icons: Record<IconName, ReactNode> = {
     </>
   ),
   "picture-in-picture": <><rect x="3" y="4" width="18" height="15" rx="2.5" /><rect x="12" y="11" width="7" height="5" rx="1" fill="currentColor" stroke="none" /></>,
+  bookmark: <><path d="M6 4.5A1.5 1.5 0 0 1 7.5 3h9A1.5 1.5 0 0 1 18 4.5V21l-6-4-6 4V4.5Z" /></>,
+  "bookmark-filled": <><path d="M6 4.5A1.5 1.5 0 0 1 7.5 3h9A1.5 1.5 0 0 1 18 4.5V21l-6-4-6 4V4.5Z" fill="currentColor" stroke="none" /></>,
+  timer: <><circle cx="12" cy="13" r="8" /><path d="M12 9v4l2.5 2.5" /><path d="M9.5 2h5M12 2v3" /></>,
+  poll: <><rect x="4" y="4" width="16" height="16" rx="2.5" /><path d="M8 15v-3M12 15V8M16 15v-5" strokeWidth="2.2" /></>,
+  blur: <><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="3.5" /><path d="M4.6 7.5h4.2M15.2 7.5h4.2M3.5 12h5M15.5 12h5M4.6 16.5h4.2M15.2 16.5h4.2" opacity="0.65" /></>,
+  transcript: <><rect x="3" y="4" width="18" height="16" rx="2.5" /><path d="M7 9h10M7 13h7M7 17h4" /></>,
   link: <><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.8 1.7" /><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.8-1.7" /></>,
   logout: <><path d="M10 4H5v16h5M14 8l4 4-4 4M8 12h10" /></>,
 };

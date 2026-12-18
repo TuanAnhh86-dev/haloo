@@ -39,6 +39,9 @@ import { KeywordEffectOverlay } from "@/components/chat/shared/keyword-effect-ca
 import { ScheduledMessagesBar } from "@/components/chat/shared/scheduled-messages-bar";
 import { PeerProfileDialog } from "@/components/chat/peer-profile-dialog";
 import { CreateGroupDialog } from "@/components/chat/create-group-dialog";
+import { PollCard } from "@/components/chat/messages/poll-card";
+import { PollCreatorDialog } from "@/components/chat/shared/poll-creator-dialog";
+import { buildGroupMentionCandidates } from "@/lib/chat/mentions";
 import { useGlobalMedia } from "@/lib/media/global-media-context";
 import { getFriendRelationship } from "@/lib/chat/friendship-service";
 import { useOptionalHalooCall } from "@/lib/call/call-context";
@@ -245,6 +248,7 @@ function MessageTimelineMarker({
   peerPresence,
   onOpen,
   onDragSplitArm,
+  onTogglePin,
 }: {
   conversation: Conversation;
   active: boolean;
@@ -265,8 +269,11 @@ function MessageTimelineMarker({
     avatarUrl: string | null,
     event: ReactPointerEvent<HTMLButtonElement>,
   ) => void;
+  onTogglePin?: (conversation: Conversation) => void;
 }) {
   useAppSettings();
+  const isPinned = Boolean(conversation.pinnedAt);
+  const isSaved = conversation.kind === "saved";
   return (
     <div className="group/conv-row relative flex min-w-0 items-center">
       <button
@@ -279,14 +286,20 @@ function MessageTimelineMarker({
         type="button"
       >
         <span className="relative shrink-0">
-          <ConversationAvatar
-            className="size-12 text-sm"
-            isGroup={conversation.kind === "group"}
-            memberCount={conversation.memberCount}
-            members={conversation.members}
-            profile={{ ...conversation.participant, display_name: displayName, avatar_url: avatarUrl }}
-          />
-          {isPresenceVisibleStatus(peerPresence) ? (
+          {isSaved ? (
+            <span className="grid size-12 place-items-center rounded-full bg-[var(--accent)]/15 text-[var(--accent)]">
+              <Icon className="size-5" name="bookmark" />
+            </span>
+          ) : (
+            <ConversationAvatar
+              className="size-12 text-sm"
+              isGroup={conversation.kind === "group"}
+              memberCount={conversation.memberCount}
+              members={conversation.members}
+              profile={{ ...conversation.participant, display_name: displayName, avatar_url: avatarUrl }}
+            />
+          )}
+          {!isSaved && isPresenceVisibleStatus(peerPresence) ? (
             <span
               aria-label={formatPresenceLabel(peerPresence)}
               className={`absolute bottom-0 right-0 size-[14.4px] rounded-full border-2 border-[var(--surface-panel)] ${
@@ -299,8 +312,13 @@ function MessageTimelineMarker({
           ) : null}
         </span>
         <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1">
-          <span className="block min-w-0 truncate text-[15px] font-semibold leading-5 text-[var(--foreground)]">
-            {displayName}
+          <span className="flex min-w-0 items-center gap-1.5">
+            {isPinned ? (
+              <Icon className="size-3 shrink-0 text-[var(--accent)]" name="pin" />
+            ) : null}
+            <span className="block min-w-0 flex-1 truncate text-[15px] font-semibold leading-5 text-[var(--foreground)]">
+              {displayName}
+            </span>
           </span>
           <time
             className="justify-self-end whitespace-nowrap text-xs leading-5 text-[var(--text-secondary)]"
@@ -341,6 +359,23 @@ function MessageTimelineMarker({
           </span>
         </span>
       </button>
+      {onTogglePin ? (
+        <button
+          aria-label={translateCurrentUiText(isPinned ? "Bỏ ghim hội thoại" : "Ghim hội thoại")}
+          className={`absolute right-2 top-1/2 grid size-7 -translate-y-1/2 place-items-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-panel)]/95 text-[var(--text-secondary)] shadow-sm transition-opacity hover:bg-[var(--surface-elevated)] hover:text-[var(--accent)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
+            isPinned ? "opacity-0 group-hover/conv-row:opacity-100 text-[var(--accent)]" : "opacity-0 group-hover/conv-row:opacity-100"
+          }`}
+          onClick={(event) => {
+            event.stopPropagation();
+            onTogglePin(conversation);
+          }}
+          onPointerDown={(event) => event.stopPropagation()}
+          title={translateCurrentUiText(isPinned ? "Bỏ ghim hội thoại" : "Ghim hội thoại")}
+          type="button"
+        >
+          <Icon className="size-3.5" name="pin" />
+        </button>
+      ) : null}
     </div>
   );
 }, (previous, next) => (
@@ -358,7 +393,8 @@ function MessageTimelineMarker({
   previous.peerPresence?.status === next.peerPresence?.status &&
   previous.peerPresence?.lastSeen === next.peerPresence?.lastSeen &&
   previous.onOpen === next.onOpen &&
-  previous.onDragSplitArm === next.onDragSplitArm
+  previous.onDragSplitArm === next.onDragSplitArm &&
+  previous.onTogglePin === next.onTogglePin
 ));
 
 function EmptySplitSlotPane({
@@ -442,6 +478,12 @@ export function ChatHome() {
   const [forwardError, setForwardError] = useState<string | null>(null);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [activeNavView, setActiveNavView] = useState<"chats" | "requests" | "archived" | "friends">("chats");
+  const [chatFilterTab, setChatFilterTab] = useState<"all" | "unread" | "groups">("all");
+  const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
+  const [editingDraft, setEditingDraft] = useState("");
+  const [editingError, setEditingError] = useState<string | null>(null);
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
+  const [isPollCreatorOpen, setIsPollCreatorOpen] = useState(false);
   const [isBusyFriendHeaderAction, setIsBusyFriendHeaderAction] = useState(false);
   const [isBusyRequestBannerAction, setIsBusyRequestBannerAction] = useState(false);
   const [isBusyArchiveBannerAction, setIsBusyArchiveBannerAction] = useState(false);
@@ -658,7 +700,8 @@ export function ChatHome() {
     showJumpToLatest, activeConversation, normalizedSearch,
     selectedAttachments, setIsThreadOpen, setActiveMessageActionsId,
     quickReactionEmojis, isSavingQuickReactions, quickReactionPreferencesError,
-    conversationPins, replyTarget, forwardTarget, actionError, highlightedMessageId,
+    conversationPins, bookmarkedMessages, replyTarget, forwardTarget, actionError, highlightedMessageId,
+    activeTypers, notifyTypingActivity,
     selectedForwardMessages, selectMessageForForward, startForwardSelectedMessages,
     setShowJumpToLatest, setLightboxAttachment,
     setSearch, setConversationError, setSearchResults,
@@ -681,6 +724,9 @@ export function ChatHome() {
     scheduledMessages, scheduleMessageForConversation, updateScheduledMessage,
     cancelScheduledMessage, sendScheduledMessageNow,
     revealSpoilerMessage, consumeViewOnceMessage,
+    editMessage, toggleBookmark, removeBookmarkById,
+    setConversationPin, setConversationDisappearing, openSavedConversation,
+    createGroupPoll, voteGroupPoll, closeGroupPoll, handleGroupMembersAdded,
   } = useChatController({
     onIncomingMessageNotification: handleIncomingMessageNotification,
     onIncomingUserNotification: handleIncomingUserNotification,
@@ -1197,8 +1243,16 @@ export function ChatHome() {
   const visibleSidebarConversations = useMemo(() => {
     if (activeNavView === "requests") return requestConversations;
     if (activeNavView === "archived") return archivedConversations;
+    if (chatFilterTab === "unread") {
+      return chatConversations.filter(
+        (c) => Boolean(c.hasUnreadMessage || (c.unreadMessageCount ?? 0) > 0),
+      );
+    }
+    if (chatFilterTab === "groups") {
+      return chatConversations.filter((c) => c.kind === "group");
+    }
     return chatConversations;
-  }, [activeNavView, archivedConversations, chatConversations, requestConversations]);
+  }, [activeNavView, archivedConversations, chatConversations, chatFilterTab, requestConversations]);
 
   const conversationsById = useMemo(() => {
     const map = new Map<string, Conversation>();
@@ -1693,6 +1747,7 @@ export function ChatHome() {
   const canCallActiveConversation = Boolean(
     activeConversationView &&
       currentUserId &&
+      activeConversationView.kind !== "saved" &&
       !activeConversationView.dissolved_at &&
       activeBlockStatus === "none" &&
       (!isDirectConversation || (activePeerIsFriend && !isActiveConversationRequest)),
@@ -1793,6 +1848,37 @@ export function ChatHome() {
     () => new Map(messages.map((message) => [message.id, message])),
     [messages],
   );
+  const bookmarkedIdSet = useMemo(
+    () => new Set(bookmarkedMessages.map((item) => item.message_id)),
+    [bookmarkedMessages],
+  );
+  const groupMentionNames = useMemo(
+    () =>
+      activeConversationView?.kind === "group"
+        ? buildGroupMentionCandidates(activeConversationView.members ?? [])
+        : [],
+    [activeConversationView],
+  );
+  const recentContactCandidates = useMemo(() => {
+    const byId = new Map<string, UserProfile>();
+    for (const conv of conversations) {
+      if (conv.kind === "direct" && conv.participant.id) {
+        byId.set(conv.participant.id, conv.participant);
+      } else if (conv.kind === "group" && conv.members) {
+        for (const member of conv.members) {
+          if (member.id && member.id !== currentUserId) {
+            byId.set(member.id, member);
+          }
+        }
+      }
+    }
+    for (const friend of Object.values(friendProfilesById)) {
+      if (friend.id && friend.id !== currentUserId) {
+        byId.set(friend.id, friend);
+      }
+    }
+    return [...byId.values()];
+  }, [conversations, currentUserId, friendProfilesById]);
   const pinsByMessageId = useMemo(
     () => new Map(conversationPins.map((pin) => [pin.message_id, pin])),
     [conversationPins],
@@ -1848,6 +1934,7 @@ export function ChatHome() {
     hideAttachmentForMe,
     recallAttachment,
     buildSingleAttachmentForwardTarget,
+    toggleBookmark,
   });
   useEffect(() => {
     latestUiActionsRef.current = {
@@ -1874,6 +1961,7 @@ export function ChatHome() {
       hideAttachmentForMe,
       recallAttachment,
       buildSingleAttachmentForwardTarget,
+      toggleBookmark,
     };
   }, [
     openConversation,
@@ -1898,6 +1986,7 @@ export function ChatHome() {
     hideAttachmentForMe,
     recallAttachment,
     buildSingleAttachmentForwardTarget,
+    toggleBookmark,
   ]);
 
   const stableUiActions = useMemo(
@@ -1943,6 +2032,8 @@ export function ChatHome() {
         attachment: ChatAttachment,
         parentMessage?: ChatMessage,
       ) => latestUiActionsRef.current.buildSingleAttachmentForwardTarget(attachment, parentMessage),
+      toggleBookmark: (message: ChatMessage) =>
+        latestUiActionsRef.current.toggleBookmark(message),
     }),
     [],
   );
@@ -2001,6 +2092,9 @@ export function ChatHome() {
             key={conversation.id}
             onDragSplitArm={armConversationDrag}
             onOpen={handleSidebarOpenConversation}
+            onTogglePin={(target) => {
+              void setConversationPin(target.id, !target.pinnedAt);
+            }}
             peerPresence={peerPresence}
             previewText={previewText}
             statusTag={isOutgoingWaitingRequest ? "Đang chờ phản hồi" : null}
@@ -2020,6 +2114,7 @@ export function ChatHome() {
       muteExpiryNow,
       presenceByUserId,
       presenceSynced,
+      setConversationPin,
       visibleSidebarConversations,
     ],
   );
@@ -2132,6 +2227,19 @@ export function ChatHome() {
           );
         }
 
+        if (message.sender_id === null && !message.body?.startsWith("📞 Cuộc gọi ")) {
+          return (
+            <div className="flex w-full flex-col gap-1.5" key={message.client_message_id ?? message.id}>
+              {timelineMarker ? <MessageTimelineMarker hasWallpaper={hasActiveWallpaper} label={timelineMarker} /> : null}
+              <div className="my-1.5 flex w-full justify-center px-2" id={`message-${message.id}`}>
+                <span className="inline-flex max-w-[min(26rem,88vw)] items-center rounded-full border border-[var(--border-subtle)]/70 bg-[var(--surface-panel)]/85 px-3 py-1 text-center text-[11px] text-[var(--text-secondary)]">
+                  {message.body}
+                </span>
+              </div>
+            </div>
+          );
+        }
+
         const startsNewGroup =
           !previousMessage || !areMessagesInSameGroup(previousMessage, message);
         const endsGroup =
@@ -2215,8 +2323,22 @@ export function ChatHome() {
                   : "Cuộc gọi thoại"
           : "";
         const isViewOnceMessage = Boolean(message.is_view_once && !message.recalled_at);
+        const isPollMessage = Boolean(message.poll && !message.recalled_at);
+        const isEditingThisMessage = editingMessageId === message.id;
+        const canEditThisMessage = Boolean(
+          isOwnMessage &&
+            !message.local_send_state &&
+            !message.recalled_at &&
+            !isViewOnceMessage &&
+            !isPollMessage &&
+            !isCallLog &&
+            message.body?.trim() &&
+            Date.now() - Date.parse(message.created_at) <= 15 * 60 * 1000,
+        );
+        const isBookmarked = bookmarkedIdSet.has(message.id);
         const isAttachmentOnly =
           !isViewOnceMessage &&
+          !isPollMessage &&
           !message.body &&
           Boolean(message.attachments?.length) &&
           !message.reply_to_message_id &&
@@ -2224,6 +2346,7 @@ export function ChatHome() {
           !message.recalled_at;
         const isEmojiOnlyMessage = Boolean(
           !isViewOnceMessage &&
+            !isPollMessage &&
             message.body &&
             isEmojiOnlyText(message.body) &&
             !message.attachments?.length &&
@@ -2231,7 +2354,84 @@ export function ChatHome() {
             !message.forwarded_from_message_id &&
             !message.recalled_at,
         );
-        const messageBody = isViewOnceMessage ? (
+        const isGroupAdminForPoll =
+          activeConversationView?.kind === "group" &&
+          activeConversationView.created_by === currentUserId;
+        const messageBody = isPollMessage && message.poll ? (
+          <PollCard
+            canClose={Boolean(
+              message.poll.created_by === currentUserId || isGroupAdminForPoll,
+            )}
+            currentUserId={currentUserId}
+            isDisabled={Boolean(activeConversationView?.dissolved_at)}
+            onClosePoll={closeGroupPoll}
+            onVote={voteGroupPoll}
+            poll={message.poll}
+          />
+        ) : isEditingThisMessage ? (
+          <form
+            className="flex min-w-[210px] max-w-[min(24rem,76vw)] flex-col gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (isSavingEdit || !editingDraft.trim()) return;
+              setIsSavingEdit(true);
+              setEditingError(null);
+              void editMessage(message, editingDraft)
+                .then((res) => {
+                  if (res.error) {
+                    setEditingError(res.error);
+                  } else {
+                    setEditingMessageId(null);
+                    setEditingDraft("");
+                  }
+                })
+                .finally(() => setIsSavingEdit(false));
+            }}
+          >
+            <textarea
+              aria-label={translateCurrentUiText("Chỉnh sửa tin nhắn")}
+              autoFocus
+              className="w-full resize-none rounded-xl border border-white/25 bg-black/20 px-2.5 py-2 text-sm text-[var(--bubble-sent-text)] outline-none placeholder:text-white/60 focus-visible:ring-2 focus-visible:ring-white/60"
+              disabled={isSavingEdit}
+              onChange={(event) => setEditingDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  setEditingMessageId(null);
+                  setEditingError(null);
+                } else if (event.key === "Enter" && !event.shiftKey) {
+                  event.preventDefault();
+                  event.currentTarget.form?.requestSubmit();
+                }
+              }}
+              rows={Math.min(5, Math.max(2, editingDraft.split("\n").length))}
+              value={editingDraft}
+            />
+            {editingError ? (
+              <p className="text-[11px] text-amber-200">{editingError}</p>
+            ) : null}
+            <div className="flex items-center justify-end gap-1.5">
+              <button
+                className="rounded-lg bg-black/20 px-2.5 py-1 text-xs font-medium text-[var(--bubble-sent-text)] hover:bg-black/30 disabled:opacity-50"
+                disabled={isSavingEdit}
+                onClick={() => {
+                  setEditingMessageId(null);
+                  setEditingError(null);
+                }}
+                type="button"
+              >
+                <LocalizedText text={"Hủy"} />
+              </button>
+              <button
+                className="rounded-lg bg-white/95 px-2.5 py-1 text-xs font-semibold text-slate-900 hover:bg-white disabled:opacity-50"
+                disabled={isSavingEdit || !editingDraft.trim()}
+                type="submit"
+              >
+                {isSavingEdit ? translateCurrentUiText("Đang lưu…") : translateCurrentUiText("Lưu")}
+              </button>
+            </div>
+          </form>
+        ) : isViewOnceMessage ? (
           <ViewOnceMessageCard
             deliveryStatus={
               isOwnMessage && !message.local_send_state ? (
@@ -2318,7 +2518,21 @@ export function ChatHome() {
             >
               <div className={isOwnMessage && !hasAudioAttachment && !hasNonAudioAttachment ? `flex items-end ${isEmojiOnlyMessage ? "gap-1" : "gap-2 md:gap-3"}` : ""}>
                 <p className="min-w-0 max-w-full whitespace-pre-wrap [overflow-wrap:anywhere] leading-[1.4] md:leading-relaxed" style={{ fontSize: "var(--chat-message-font-size, 1rem)" }}>
-                  <OpenMojiText enlargeEmojiOnly text={message.body} />
+                  <OpenMojiText
+                    enlargeEmojiOnly
+                    mentionNames={groupMentionNames}
+                    onSentBubble={isOwnMessage}
+                    text={message.body}
+                  />
+                  {message.edited_at && !message.recalled_at ? (
+                    <span
+                      className={`ml-1.5 inline-block text-[10px] italic ${
+                        isOwnMessage ? "text-[var(--bubble-sent-text)]/75" : "text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      (<LocalizedText text={"Đã chỉnh sửa"} />)
+                    </span>
+                  ) : null}
                   {message.is_silent ? (
                     <span className="ml-1 inline-flex align-middle opacity-75" title={translateCurrentUiText("Tin nhắn im lặng")}>
                       <Icon className="size-3.5" name="bell-off" />
@@ -2698,6 +2912,18 @@ export function ChatHome() {
                     isOpen={activeMessageActionsId === message.id}
                     isOwn={isOwnMessage}
                     isPinned={isPinned}
+                    canEdit={canEditThisMessage}
+                    onEdit={() => {
+                      setEditingMessageId(message.id);
+                      setEditingDraft(message.body);
+                      setEditingError(null);
+                      stableUiActions.setActiveMessageActionsId(null);
+                    }}
+                    isBookmarked={isBookmarked}
+                    onToggleBookmark={() => {
+                      void stableUiActions.toggleBookmark(message);
+                      stableUiActions.setActiveMessageActionsId(null);
+                    }}
                     canReact={activeBlockStatus === "none"}
                     canUnpin={pinEntry?.pinned_by === currentUserId}
                     currentUserId={currentUserId}
@@ -2821,15 +3047,24 @@ export function ChatHome() {
     [
       activeBlockStatus,
       activeConversation,
+      activeConversationView,
       activeMessageActionsId,
       activePreferences.emoji,
       activePreferences.wallpaper_url,
       appSettings.language,
+      bookmarkedIdSet,
+      closeGroupPoll,
       consumeViewOnceMessage,
       currentProfile?.display_name,
       currentUserId,
       deliveredMessageIds,
+      editMessage,
+      editingDraft,
+      editingError,
+      editingMessageId,
+      groupMentionNames,
       highlightedMessageId,
+      isSavingEdit,
       isSavingQuickReactions,
       membersById,
       messages,
@@ -2843,6 +3078,7 @@ export function ChatHome() {
       selectedForwardIdSet,
       selectedForwardMessages.length,
       stableUiActions,
+      voteGroupPoll,
     ],
   );
 
@@ -3197,6 +3433,23 @@ export function ChatHome() {
                 </span>
               ) : null}
             </button>
+            <button
+              aria-current={activeConversationView?.kind === "saved" ? "page" : undefined}
+              aria-label={translateCurrentUiText("Tin nhắn đã lưu")}
+              className={`relative grid size-10 place-items-center rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
+                activeConversationView?.kind === "saved"
+                  ? "bg-[var(--active-surface)] text-[var(--foreground)]"
+                  : "text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)]"
+              }`}
+              onClick={() => {
+                setActiveNavView("chats");
+                void openSavedConversation();
+              }}
+              title={translateCurrentUiText("Tin nhắn đã lưu")}
+              type="button"
+            >
+              <Icon className="size-[20px]" name="bookmark" />
+            </button>
           </nav>
 
           <AccountMenu compact presence={currentUserPresence} profile={currentProfile} />
@@ -3233,16 +3486,27 @@ export function ChatHome() {
                 <Icon className="size-[18px]" name="sidebar" />
               </button>
               {activeNavView === "chats" ? (
-                <button
-                  aria-label={translateCurrentUiText("Tạo nhóm chat mới")}
-                  className="relative grid size-9 place-items-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-                  data-tooltip={translateCurrentUiText("Tạo nhóm mới")}
-                  data-tooltip-pos="bottom"
-                  onClick={() => setIsCreateGroupOpen(true)}
-                  type="button"
-                >
-                  <Icon className="size-[18px]" name="users" />
-                </button>
+                <>
+                  <button
+                    aria-label={translateCurrentUiText("Tin nhắn đã lưu")}
+                    className="relative grid size-9 place-items-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] md:hidden"
+                    onClick={() => void openSavedConversation()}
+                    title={translateCurrentUiText("Tin nhắn đã lưu")}
+                    type="button"
+                  >
+                    <Icon className="size-[18px]" name="bookmark" />
+                  </button>
+                  <button
+                    aria-label={translateCurrentUiText("Tạo nhóm chat mới")}
+                    className="relative grid size-9 place-items-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                    data-tooltip={translateCurrentUiText("Tạo nhóm mới")}
+                    data-tooltip-pos="bottom"
+                    onClick={() => setIsCreateGroupOpen(true)}
+                    type="button"
+                  >
+                    <Icon className="size-[18px]" name="users" />
+                  </button>
+                </>
               ) : null}
             </div>
           </header>
@@ -3322,6 +3586,42 @@ export function ChatHome() {
                 </button>
               ))}
             </div>
+            {activeNavView === "chats" && !normalizedSearch ? (
+              <div className="mt-2.5 flex items-center gap-1.5" role="tablist" aria-label={translateCurrentUiText("Lọc hội thoại")}>
+                {([
+                  { id: "all", label: "Tất cả" },
+                  { id: "unread", label: "Chưa đọc", badge: unreadChatCount },
+                  { id: "groups", label: "Nhóm" },
+                ] as const).map((tab) => {
+                  const active = chatFilterTab === tab.id;
+                  return (
+                    <button
+                      aria-selected={active}
+                      className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
+                        active
+                          ? "bg-[var(--accent)] text-[var(--accent-foreground)]"
+                          : "bg-[var(--surface-elevated)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+                      }`}
+                      key={tab.id}
+                      onClick={() => setChatFilterTab(tab.id)}
+                      role="tab"
+                      type="button"
+                    >
+                      <LocalizedText text={tab.label} />
+                      {"badge" in tab && tab.badge && tab.badge > 0 ? (
+                        <span
+                          className={`rounded-full px-1.5 text-[10px] font-bold leading-4 ${
+                            active ? "bg-black/20 text-[var(--accent-foreground)]" : "bg-[var(--accent)]/20 text-[var(--accent)]"
+                          }`}
+                        >
+                          {tab.badge > 99 ? "99+" : tab.badge}
+                        </span>
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
           </div>
 
           <div aria-busy={isLoadingConversations} className="chat-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-3 sm:px-2.5">
@@ -3780,7 +4080,11 @@ export function ChatHome() {
                 </button>
               ) : null}
               {activeConversation ? (
-                activeConversationView!.kind === "direct" ? (
+                activeConversationView!.kind === "saved" ? (
+                  <span className={`grid shrink-0 place-items-center rounded-full bg-[var(--accent)]/15 text-[var(--accent)] ${layoutCount > 1 ? "size-7" : "chat-header-avatar"}`}>
+                    <Icon className="size-4" name="bookmark" />
+                  </span>
+                ) : activeConversationView!.kind === "direct" ? (
                   <button
                     aria-label={activeConversationView!.participant.display_name}
                     className="relative shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
@@ -3822,10 +4126,42 @@ export function ChatHome() {
                 </span>
               )}
               <span className="flex min-w-0 flex-1 flex-col justify-center">
-                <span className={`block truncate font-semibold text-[var(--foreground)] ${layoutCount > 1 ? "text-xs leading-tight" : "chat-header-title"}`}>
-                  {activeConversationView?.participant.display_name ?? translateCurrentUiText("Cuộc trò chuyện")}
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className={`block min-w-0 truncate font-semibold text-[var(--foreground)] ${layoutCount > 1 ? "text-xs leading-tight" : "chat-header-title"}`}>
+                    {activeConversationView?.participant.display_name ?? translateCurrentUiText("Cuộc trò chuyện")}
+                  </span>
+                  {activeConversationView?.disappearing_seconds ? (
+                    <span
+                      className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-[var(--accent)]/15 px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent)]"
+                      title={translateCurrentUiText(
+                        activeConversationView.disappearing_seconds === 86400
+                          ? "Tin nhắn tự hủy sau 24 giờ"
+                          : "Tin nhắn tự hủy sau 7 ngày",
+                      )}
+                    >
+                      <Icon className="size-2.5" name="timer" />
+                      <span>{activeConversationView.disappearing_seconds === 86400 ? "24h" : "7d"}</span>
+                    </span>
+                  ) : null}
                 </span>
-                {activeConversationView?.kind !== "group" && isPresenceVisibleStatus(activePeerPresence) ? (
+                {activeTypers.length > 0 ? (
+                  <span className="mt-0.5 block truncate animate-pulse text-[11px] font-medium leading-tight text-[var(--accent)]" role="status">
+                    {(() => {
+                      const isRecording = activeTypers.some((entry) => entry.kind === "recording");
+                      const primaryName = membersById.get(activeTypers[0].userId)?.display_name;
+                      if (activeConversationView?.kind === "group" && primaryName) {
+                        return isRecording
+                          ? `${primaryName} ${translateCurrentUiText("đang ghi âm…")}`
+                          : `${primaryName} ${translateCurrentUiText("đang nhập…")}`;
+                      }
+                      return translateCurrentUiText(isRecording ? "Đang ghi âm…" : "Đang nhập…");
+                    })()}
+                  </span>
+                ) : activeConversationView?.kind === "saved" ? (
+                  <span className="mt-0.5 block truncate text-[10px] leading-tight text-[var(--text-secondary)]">
+                    <LocalizedText text={"Ghi chú cá nhân đồng bộ"} />
+                  </span>
+                ) : activeConversationView?.kind !== "group" && isPresenceVisibleStatus(activePeerPresence) ? (
                   <PresenceLabel
                     className={`mt-0.5 block truncate text-[10px] leading-tight ${
                       activePeerPresence.status === "recent"
@@ -4670,6 +5006,7 @@ export function ChatHome() {
               className="bg-transparent"
               composerInputRef={messageInputRef}
               conversationId={activeId}
+              currentUserId={currentUserId}
               disabled={!activeConversation}
               draft={draft}
               errorText={attachmentNotice}
@@ -4678,9 +5015,20 @@ export function ChatHome() {
               innerClassName="!px-0 !pb-2 !pt-0"
               isRecordingVoice={voiceRecorder.isRecordingVoice}
               isStartingVoiceRecording={voiceRecorder.isStartingVoiceRecording}
+              mentionMembers={
+                activeConversationView?.kind === "group"
+                  ? activeConversationView.members ?? []
+                  : []
+              }
               onDiscardCurrentRecording={voiceRecorder.discardCurrentRecording}
               onDiscardVoicePreview={voiceRecorder.discardVoicePreview}
               onDraftChange={setDraft}
+              onOpenPollCreator={
+                activeConversationView?.kind === "group" && !activeConversationView.dissolved_at
+                  ? () => setIsPollCreatorOpen(true)
+                  : undefined
+              }
+              onTypingActivity={notifyTypingActivity}
               onScheduleMessage={
                 activeId
                   ? (params) => scheduleMessageForConversation(activeId, params)
@@ -5221,6 +5569,12 @@ export function ChatHome() {
               void navigateToMessage(messageId);
             }}
             friendRelationship={activeConversationView.kind === "direct" ? activeFriendRelationship : null}
+            friendships={friendships}
+            recentContacts={recentContactCandidates}
+            onMembersAdded={handleGroupMembersAdded}
+            bookmarkedMessages={bookmarkedMessages}
+            onRemoveBookmark={removeBookmarkById}
+            onSetDisappearingTimer={setConversationDisappearing}
             onSendFriendRequest={sendFriendRequest}
             onRespondFriendRequest={respondFriendRequest}
             onCancelFriendRequest={cancelFriendRequest}
@@ -5567,6 +5921,11 @@ export function ChatHome() {
           </button>
         </div>
       ) : null}
+      <PollCreatorDialog
+        isOpen={isPollCreatorOpen}
+        onClose={() => setIsPollCreatorOpen(false)}
+        onSubmit={createGroupPoll}
+      />
       <ViewOnceViewerModal
         content={activeViewOnce}
         onClose={() => setActiveViewOnce(null)}

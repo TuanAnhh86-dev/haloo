@@ -1566,6 +1566,8 @@ export function HalooCallProvider({
           effectiveCallType={webrtc.effectiveCallType}
           elapsedSeconds={webrtc.elapsedSeconds}
           facingMode={webrtc.facingMode}
+          isBackgroundBlurEnabled={webrtc.isBackgroundBlurEnabled}
+          isBackgroundBlurSupported={webrtc.isBackgroundBlurSupported}
           isCameraOff={webrtc.isCameraOff}
           isMicMuted={webrtc.isMicMuted}
           isMiniDismissed={isMiniWindowDismissed}
@@ -1581,6 +1583,7 @@ export function HalooCallProvider({
           onSelectMicrophone={webrtc.selectMicrophone}
           onSelectSpeaker={webrtc.selectSpeaker}
           onSwitchCamera={webrtc.switchCamera}
+          onToggleBackgroundBlur={webrtc.toggleBackgroundBlur}
           onToggleCamera={webrtc.toggleCamera}
           onToggleMic={webrtc.toggleMic}
           onToggleMinimize={() => {

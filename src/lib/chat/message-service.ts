@@ -1,8 +1,10 @@
+import { fetchConversationPolls } from "@/lib/chat/poll-service";
 import { describeSupabaseError, MESSAGE_PAGE_SIZE, sortMessages } from "@/lib/chat/chat-utils";
 import type { SupabaseBrowserClient } from "@/lib/supabase/client";
-import type { ChatAttachment, ChatMessage, MessageCursor } from "@/types/chat";
+import type { ChatAttachment, ChatMessage, MessageCursor, PollSummary } from "@/types/chat";
 
-const MESSAGE_FIELDS = "id, conversation_id, sender_id, client_message_id, body, created_at, reply_to_message_id, forwarded_from_message_id, recalled_at, is_spoiler, is_silent, is_view_once";
+const MESSAGE_FIELDS = "id, conversation_id, sender_id, client_message_id, body, created_at, edited_at, expires_at, mentions, reply_to_message_id, forwarded_from_message_id, recalled_at, is_spoiler, is_silent, is_view_once";
+const SUITE_FALLBACK_MESSAGE_FIELDS = "id, conversation_id, sender_id, client_message_id, body, created_at, reply_to_message_id, forwarded_from_message_id, recalled_at, is_spoiler, is_silent, is_view_once";
 const SLASH_V1_MESSAGE_FIELDS = "id, conversation_id, sender_id, client_message_id, body, created_at, reply_to_message_id, forwarded_from_message_id, recalled_at, is_spoiler, is_silent";
 const BASE_MESSAGE_FIELDS = "id, conversation_id, sender_id, client_message_id, body, created_at, reply_to_message_id, forwarded_from_message_id, recalled_at";
 const LEGACY_MESSAGE_FIELDS = "id, conversation_id, sender_id, client_message_id, body, created_at";
@@ -10,6 +12,9 @@ const LEGACY_MESSAGE_FIELDS = "id, conversation_id, sender_id, client_message_id
 function getFallbackMessageFields(error: { code?: string; message?: string } | null) {
   if (error?.code !== "42703" && error?.code !== "PGRST204") return null;
   const msg = error.message ?? "";
+  if (/edited_at|expires_at|mentions/.test(msg) && !/is_view_once|is_spoiler|is_silent|reply_to_message_id|recalled_at/.test(msg)) {
+    return SUITE_FALLBACK_MESSAGE_FIELDS;
+  }
   if (/is_view_once/.test(msg) && !/is_spoiler|is_silent|reply_to_message_id|recalled_at/.test(msg)) {
     return SLASH_V1_MESSAGE_FIELDS;
   }
@@ -22,21 +27,27 @@ function getFallbackMessageFields(error: { code?: string; message?: string } | n
   return null;
 }
 
-function hasMissingAudioDurationColumn(error: { code?: string; message?: string } | null) {
-  return (error?.code === "42703" || error?.code === "PGRST204") &&
-    /duration_seconds|recalled_at/.test(error.message ?? "");
-}
-
 function normalizeMessageRows(rows: unknown[] | null) {
-  return (rows ?? []).map((row) => ({
-    ...(row as ChatMessage),
-    reply_to_message_id: (row as ChatMessage).reply_to_message_id ?? null,
-    forwarded_from_message_id: (row as ChatMessage).forwarded_from_message_id ?? null,
-    recalled_at: (row as ChatMessage).recalled_at ?? null,
-    is_spoiler: Boolean((row as ChatMessage).is_spoiler),
-    is_silent: Boolean((row as ChatMessage).is_silent),
-    is_view_once: Boolean((row as ChatMessage).is_view_once),
-  }));
+  const now = Date.now();
+  return (rows ?? [])
+    .filter((row) => {
+      const expiresAt = (row as ChatMessage).expires_at;
+      if (!expiresAt) return true;
+      const ts = Date.parse(expiresAt);
+      return !Number.isFinite(ts) || ts > now;
+    })
+    .map((row) => ({
+      ...(row as ChatMessage),
+      edited_at: (row as ChatMessage).edited_at ?? null,
+      expires_at: (row as ChatMessage).expires_at ?? null,
+      mentions: Array.isArray((row as ChatMessage).mentions) ? (row as ChatMessage).mentions : null,
+      reply_to_message_id: (row as ChatMessage).reply_to_message_id ?? null,
+      forwarded_from_message_id: (row as ChatMessage).forwarded_from_message_id ?? null,
+      recalled_at: (row as ChatMessage).recalled_at ?? null,
+      is_spoiler: Boolean((row as ChatMessage).is_spoiler),
+      is_silent: Boolean((row as ChatMessage).is_silent),
+      is_view_once: Boolean((row as ChatMessage).is_view_once),
+    }));
 }
 
 function inferViewOnceKind(attachments: ChatAttachment[]): ChatMessage["view_once_media_kind"] {
@@ -51,6 +62,11 @@ function inferViewOnceKind(attachments: ChatAttachment[]): ChatMessage["view_onc
   }
   if (attachments.length > 0) return "file";
   return "text";
+}
+
+function hasMissingAudioDurationColumn(error: { code?: string; message?: string } | null) {
+  if (error?.code !== "42703" && error?.code !== "PGRST204") return false;
+  return /duration_seconds|recalled_at/.test(error.message ?? "");
 }
 
 export async function fetchMessageAttachments(
@@ -101,7 +117,7 @@ export async function attachMessageFiles(
   conversationId: string,
   messages: ChatMessage[],
   userId?: string | null,
-) {
+): Promise<ChatMessage[]> {
   if (messages.length === 0) return [];
 
   let hiddenMessagesQuery = supabase
@@ -181,7 +197,11 @@ export async function attachMessageFiles(
     return byMessage;
   };
 
-  const [hiddenResult, attachmentMap, hiddenAttachmentIds, spoilerRevealedIds, viewOnceReceipts] =
+  const pollCandidateIds = messages
+    .filter((message) => !message.recalled_at && message.body?.startsWith("📊 "))
+    .map((message) => message.id);
+
+  const [hiddenResult, attachmentMap, hiddenAttachmentIds, spoilerRevealedIds, viewOnceReceipts, pollMap] =
     await Promise.all([
       hiddenMessagesQuery,
       fetchMessageAttachments(
@@ -192,6 +212,9 @@ export async function attachMessageFiles(
       loadHiddenAttachmentIds(),
       loadSpoilerRevealIds(),
       loadViewOnceReceipts(),
+      pollCandidateIds.length > 0
+        ? fetchConversationPolls(supabase, conversationId, pollCandidateIds)
+        : Promise.resolve(new Map<string, PollSummary>()),
     ]);
 
   if (hiddenResult.error) {
@@ -201,7 +224,7 @@ export async function attachMessageFiles(
   const hiddenIds = new Set((hiddenResult.data ?? []).map((row) => row.message_id as string));
   const visibleMessages = messages.filter((message) => !hiddenIds.has(message.id));
 
-  return visibleMessages.flatMap((message) => {
+  return visibleMessages.flatMap((message): ChatMessage[] => {
     const allAttachments = attachmentMap.get(message.id) ?? [];
     const remainingAttachments = allAttachments.filter(
       (attachment) => !hiddenAttachmentIds.has(attachment.id),
@@ -232,12 +255,14 @@ export async function attachMessageFiles(
         spoiler_revealed: spoilerRevealed,
         view_once_consumed: consumed,
         view_once_media_kind: message.view_once_media_kind ?? inferViewOnceKind(remainingAttachments),
+        poll: null,
       }];
     }
     return [{
       ...message,
       attachments: remainingAttachments,
       spoiler_revealed: spoilerRevealed,
+      poll: pollMap.get(message.id) ?? message.poll ?? null,
     }];
   });
 }

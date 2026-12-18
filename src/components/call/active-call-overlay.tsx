@@ -234,6 +234,8 @@ export function ActiveCallOverlay({
   facingMode,
   canSwitchCamera = false,
   canShareScreen = false,
+  isBackgroundBlurEnabled = false,
+  isBackgroundBlurSupported = false,
   toasts,
   isMinimized,
   networkQuality,
@@ -251,6 +253,7 @@ export function ActiveCallOverlay({
   onToggleMinimize,
   onToggleMic,
   onToggleCamera,
+  onToggleBackgroundBlur,
   onUpgradeToVideoCall,
   onSwitchCamera,
   onSelectCamera,
@@ -273,6 +276,8 @@ export function ActiveCallOverlay({
   facingMode: "user" | "environment";
   canSwitchCamera?: boolean;
   canShareScreen?: boolean;
+  isBackgroundBlurEnabled?: boolean;
+  isBackgroundBlurSupported?: boolean;
   toasts: CallNoticeToast[];
   isMinimized: boolean;
   networkQuality: NetworkQualityLevel;
@@ -290,6 +295,7 @@ export function ActiveCallOverlay({
   onToggleMinimize: () => void;
   onToggleMic: () => void;
   onToggleCamera: () => Promise<void> | void;
+  onToggleBackgroundBlur?: () => Promise<void> | void;
   onUpgradeToVideoCall: () => Promise<void> | void;
   onSwitchCamera: () => Promise<void> | void;
   onSelectCamera?: (deviceId: string) => Promise<void> | void;
@@ -1070,6 +1076,38 @@ export function ActiveCallOverlay({
                         </button>
                       ) : null}
 
+                      {isVideoMode &&
+                      localHasActiveCamera &&
+                      !isScreenSharing &&
+                      isBackgroundBlurSupported &&
+                      onToggleBackgroundBlur ? (
+                        <button
+                          aria-checked={isBackgroundBlurEnabled}
+                          className="mt-0.5 flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--call-stage-text)] transition-colors hover:bg-[var(--call-stage-control)]"
+                          onClick={() => {
+                            setShowOptionsMenu(false);
+                            void onToggleBackgroundBlur();
+                          }}
+                          role="menuitemcheckbox"
+                          type="button"
+                        >
+                          <span
+                            className={`grid size-8 shrink-0 place-items-center rounded-full ${
+                              isBackgroundBlurEnabled
+                                ? "bg-[var(--call-stage-accent)] text-[#062e6f]"
+                                : "bg-[var(--call-stage-control)] text-[var(--call-stage-text)]"
+                            }`}
+                          >
+                            <Icon className="size-4" name="blur" />
+                          </span>
+                          <span className="flex-1 truncate">
+                            <LocalizedText
+                              text={isBackgroundBlurEnabled ? "Tắt làm mờ nền" : "Làm mờ nền"}
+                            />
+                          </span>
+                        </button>
+                      ) : null}
+
                       <div className="my-1 h-px bg-[var(--call-stage-border)]" role="separator" />
 
                       <div className="space-y-2 rounded-xl px-3 py-2">
@@ -1528,15 +1566,55 @@ export function ActiveCallOverlay({
                               ))
                             )}
                           </select>
-                          {isVideoMode && localHasActiveCamera && !isScreenSharing && canSwitchCamera ? (
-                            <button
-                              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--surface-elevated)] px-2.5 py-1.5 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--surface-hover)]"
-                              onClick={() => void onSwitchCamera()}
-                              type="button"
-                            >
-                              <Icon className="size-3.5" name="camera-switch" />
-                              <span><LocalizedText text={"Đổi camera trước/sau"} /></span>
-                            </button>
+                          {(isVideoMode &&
+                            localHasActiveCamera &&
+                            !isScreenSharing &&
+                            canSwitchCamera) ||
+                          (isVideoMode &&
+                            localHasActiveCamera &&
+                            !isScreenSharing &&
+                            isBackgroundBlurSupported &&
+                            onToggleBackgroundBlur) ? (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {isVideoMode &&
+                              localHasActiveCamera &&
+                              !isScreenSharing &&
+                              canSwitchCamera ? (
+                                <button
+                                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--surface-elevated)] px-2.5 py-1.5 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--surface-hover)]"
+                                  onClick={() => void onSwitchCamera()}
+                                  type="button"
+                                >
+                                  <Icon className="size-3.5" name="camera-switch" />
+                                  <span>
+                                    <LocalizedText text={"Đổi camera trước/sau"} />
+                                  </span>
+                                </button>
+                              ) : null}
+                              {isVideoMode &&
+                              localHasActiveCamera &&
+                              !isScreenSharing &&
+                              isBackgroundBlurSupported &&
+                              onToggleBackgroundBlur ? (
+                                <button
+                                  aria-pressed={isBackgroundBlurEnabled}
+                                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                                    isBackgroundBlurEnabled
+                                      ? "bg-[var(--accent)] text-[var(--accent-contrast)]"
+                                      : "bg-[var(--surface-elevated)] text-[var(--foreground)] hover:bg-[var(--surface-hover)]"
+                                  }`}
+                                  onClick={() => void onToggleBackgroundBlur()}
+                                  type="button"
+                                >
+                                  <Icon className="size-3.5" name="blur" />
+                                  <span>
+                                    <LocalizedText
+                                      text={isBackgroundBlurEnabled ? "Tắt làm mờ nền" : "Làm mờ nền"}
+                                    />
+                                  </span>
+                                </button>
+                              ) : null}
+                            </div>
                           ) : null}
                         </div>
                         <div className="grid h-16 w-24 shrink-0 place-items-center overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--call-stage-bg)]">

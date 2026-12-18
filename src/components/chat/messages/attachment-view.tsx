@@ -25,6 +25,46 @@ import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
 const signedUrlCache = new Map<string, { url: string; expiresAt: number }>();
 const CLOUDINARY_PROCESSING_RETRY_DELAYS_MS = [3_000, 6_000, 10_000, 16_000] as const;
 
+interface BrowserSpeechRecognitionAlternative {
+  transcript: string;
+}
+
+interface BrowserSpeechRecognitionResult {
+  isFinal: boolean;
+  0: BrowserSpeechRecognitionAlternative;
+}
+
+interface BrowserSpeechRecognitionEvent extends Event {
+  results: ArrayLike<BrowserSpeechRecognitionResult>;
+}
+
+interface BrowserSpeechRecognitionErrorEvent extends Event {
+  error: string;
+}
+
+interface BrowserSpeechRecognition extends EventTarget {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  onresult: ((event: BrowserSpeechRecognitionEvent) => void) | null;
+  onerror: ((event: BrowserSpeechRecognitionErrorEvent) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+}
+
+type BrowserSpeechRecognitionCtor = new () => BrowserSpeechRecognition;
+
+function getSpeechRecognitionConstructor(): BrowserSpeechRecognitionCtor | null {
+  if (typeof window === "undefined") return null;
+  const win = window as unknown as {
+    SpeechRecognition?: BrowserSpeechRecognitionCtor;
+    webkitSpeechRecognition?: BrowserSpeechRecognitionCtor;
+  };
+  return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null;
+}
+
 function getCachedSignedUrl(path: string): string | null {
   const cached = signedUrlCache.get(path);
   if (!cached) return null;
@@ -1232,9 +1272,18 @@ export function ChatAttachmentView({
   onRetryAttachment?: (attachment: ChatAttachment) => void;
 }) {
   const previewRef = useRef<HTMLDivElement>(null);
-  useAppSettings();
+  const { language } = useAppSettings();
   const globalMedia = useGlobalMedia();
   const audioRef = useRef<HTMLAudioElement>(null);
+  const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
+  const sttAttemptActiveRef = useRef(false);
+  const sttTranscriptRef = useRef("");
+  const sttErrorRef = useRef(false);
+  const wasPlayingForSttRef = useRef(false);
+  const [isTranscriptOpen, setIsTranscriptOpen] = useState(false);
+  const [isTranscribing, setIsTranscribing] = useState(false);
+  const [transcriptText, setTranscriptText] = useState("");
+  const [transcriptNotice, setTranscriptNotice] = useState<string | null>(null);
   const voiceTrackRef = useRef<HTMLDivElement>(null);
   const scrubPointerIdRef = useRef<number | null>(null);
   const openImageTimerRef = useRef<number | null>(null);
@@ -1296,6 +1345,179 @@ export function ChatAttachmentView({
       objectUrls.length = 0;
     };
   }, []);
+
+  const stopVoiceTranscription = useCallback(() => {
+    sttAttemptActiveRef.current = false;
+    wasPlayingForSttRef.current = false;
+    const recognition = recognitionRef.current;
+    recognitionRef.current = null;
+    if (recognition) {
+      recognition.onresult = null;
+      recognition.onerror = null;
+      recognition.onend = null;
+      try {
+        recognition.abort();
+      } catch {
+        // Ignore abort cleanup errors
+      }
+    }
+    setIsTranscribing(false);
+  }, []);
+
+  useEffect(() => stopVoiceTranscription, [stopVoiceTranscription]);
+
+  const sttShouldListenPlaying =
+    isAudio &&
+    (globalMedia.activeAudio?.attachmentId === attachment.id
+      ? globalMedia.isAudioPlaying
+      : isAudioPlaying);
+
+  useEffect(() => {
+    if (!isTranscribing) {
+      wasPlayingForSttRef.current = false;
+      return;
+    }
+    if (sttShouldListenPlaying) {
+      wasPlayingForSttRef.current = true;
+      return;
+    }
+    if (wasPlayingForSttRef.current && recognitionRef.current) {
+      wasPlayingForSttRef.current = false;
+      try {
+        recognitionRef.current.stop();
+      } catch {
+        // Ignore stop errors when audio finishes
+      }
+    }
+  }, [isTranscribing, sttShouldListenPlaying]);
+
+  const startVoiceTranscription = useCallback(() => {
+    if (!resolvedAudioSrc || isPending || isRecalled) return;
+    stopVoiceTranscription();
+
+    const SpeechRecognitionCtor = getSpeechRecognitionConstructor();
+    if (!SpeechRecognitionCtor) {
+      setIsTranscriptOpen(true);
+      setTranscriptNotice(
+        translateCurrentUiText("Trình duyệt chưa hỗ trợ nhận diện giọng nói trực tiếp."),
+      );
+      return;
+    }
+
+    sttTranscriptRef.current = "";
+    sttErrorRef.current = false;
+    sttAttemptActiveRef.current = true;
+    setIsTranscriptOpen(true);
+    setTranscriptText("");
+    setTranscriptNotice(null);
+    setIsTranscribing(true);
+
+    const recognition = new SpeechRecognitionCtor();
+    recognition.lang = language === "en" ? "en-US" : "vi-VN";
+    recognition.continuous = true;
+    recognition.interimResults = true;
+
+    recognition.onresult = (event) => {
+      const parts: string[] = [];
+      for (let idx = 0; idx < event.results.length; idx += 1) {
+        const piece = event.results[idx]?.[0]?.transcript ?? "";
+        if (piece.trim()) {
+          parts.push(piece.trim());
+        }
+      }
+      const nextTranscript = parts.join(" ").trim();
+      sttTranscriptRef.current = nextTranscript;
+      if (nextTranscript) {
+        setTranscriptText(nextTranscript);
+        setTranscriptNotice(null);
+      }
+    };
+
+    recognition.onerror = (event) => {
+      sttErrorRef.current = true;
+      if (recognitionRef.current === recognition) {
+        recognitionRef.current = null;
+      }
+      setIsTranscribing(false);
+      sttAttemptActiveRef.current = false;
+      if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+        setTranscriptNotice(
+          translateCurrentUiText("Cần cấp quyền micro để nhận diện giọng nói từ loa."),
+        );
+      } else if (event.error === "network") {
+        setTranscriptNotice(translateCurrentUiText("Lỗi kết nối dịch vụ nhận diện giọng nói."));
+      } else if (!sttTranscriptRef.current.trim()) {
+        setTranscriptNotice(
+          translateCurrentUiText(
+            "Không nhận diện được giọng nói rõ ràng (hãy bật loa ngoài và cho phép micro).",
+          ),
+        );
+      }
+    };
+
+    recognition.onend = () => {
+      if (recognitionRef.current === recognition) {
+        recognitionRef.current = null;
+      }
+      setIsTranscribing(false);
+      if (sttAttemptActiveRef.current && !sttTranscriptRef.current.trim() && !sttErrorRef.current) {
+        setTranscriptNotice(
+          translateCurrentUiText(
+            "Không nhận diện được giọng nói rõ ràng (hãy bật loa ngoài và cho phép micro).",
+          ),
+        );
+      }
+      sttAttemptActiveRef.current = false;
+    };
+
+    recognitionRef.current = recognition;
+    try {
+      recognition.start();
+    } catch {
+      recognitionRef.current = null;
+      sttAttemptActiveRef.current = false;
+      setIsTranscribing(false);
+      setTranscriptNotice(
+        translateCurrentUiText("Không thể khởi động trình nhận diện giọng nói."),
+      );
+      return;
+    }
+
+    const total = audioDuration > 0 ? audioDuration : 0;
+    if (globalMedia.activeAudio?.attachmentId === attachment.id) {
+      if (!globalMedia.isAudioPlaying) {
+        globalMedia.toggleVoicePlayPause();
+      }
+    } else {
+      globalMedia.playVoice(
+        {
+          attachmentId: attachment.id,
+          messageId: attachment.message_id ?? null,
+          conversationId: attachment.conversation_id,
+          senderName: senderName?.trim() || translateCurrentUiText("Tin nhắn thoại"),
+          fileName: attachment.file_name,
+          mimeType: attachment.mime_type,
+          src: resolvedAudioSrc,
+          duration: total,
+        },
+        0,
+      );
+    }
+  }, [
+    attachment.conversation_id,
+    attachment.file_name,
+    attachment.id,
+    attachment.message_id,
+    attachment.mime_type,
+    audioDuration,
+    globalMedia,
+    isPending,
+    isRecalled,
+    language,
+    resolvedAudioSrc,
+    senderName,
+    stopVoiceTranscription,
+  ]);
   const [isDownloading, setIsDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState(false);
   const uploadProgress =
@@ -1696,10 +1918,13 @@ export function ChatAttachmentView({
 
     return (
       <div
-        aria-label={`Tin nhắn thoại: ${attachment.file_name}`}
-        className={`group/voice relative flex ${fillWidth || compact ? "w-full" : "w-fit"} min-w-0 max-w-full overflow-hidden items-center ${compact ? "gap-1.5 py-1 pl-2 pr-2.5" : "gap-2 sm:gap-2.5 py-1.5 pl-2.5 pr-3.5"} rounded-full bg-[var(--voice-message)] text-[var(--bubble-sent-text)] shadow-sm ring-1 ring-black/10 select-none transition-colors`}
+        className={`flex flex-col gap-1 ${fillWidth || compact ? "w-full" : "w-fit"} max-w-full`}
         ref={previewRef}
       >
+        <div
+          aria-label={`Tin nhắn thoại: ${attachment.file_name}`}
+          className={`group/voice relative flex ${fillWidth || compact ? "w-full" : "w-fit"} min-w-0 max-w-full overflow-hidden items-center ${compact ? "gap-1.5 py-1 pl-2 pr-2.5" : "gap-2 sm:gap-2.5 py-1.5 pl-2.5 pr-3.5"} rounded-full bg-[var(--voice-message)] text-[var(--bubble-sent-text)] shadow-sm ring-1 ring-black/10 select-none transition-colors`}
+        >
         {resolvedAudioSrc ? (
           <>
             <audio
@@ -2092,6 +2317,81 @@ export function ChatAttachmentView({
             ) : null}
           </>
         )}
+        </div>
+        {resolvedAudioSrc && !isPending && !isRecalled && !effectiveAudioPlaybackError ? (
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center gap-1.5">
+              <button
+                aria-expanded={isTranscriptOpen}
+                className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                onClick={() => {
+                  if (isTranscriptOpen) {
+                    if (isTranscribing) {
+                      stopVoiceTranscription();
+                    }
+                    setIsTranscriptOpen(false);
+                    return;
+                  }
+                  if (transcriptText.trim()) {
+                    setIsTranscriptOpen(true);
+                    return;
+                  }
+                  startVoiceTranscription();
+                }}
+                type="button"
+              >
+                <Icon className="size-3 shrink-0" name="transcript" />
+                <span>
+                  <LocalizedText
+                    text={
+                      isTranscribing
+                        ? "Đang chuyển văn bản..."
+                        : isTranscriptOpen
+                          ? "Ẩn văn bản"
+                          : "Xem văn bản"
+                    }
+                  />
+                </span>
+              </button>
+            </div>
+            {isTranscriptOpen ? (
+              <div
+                aria-live="polite"
+                className="max-w-[18rem] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 py-2 text-xs text-[var(--foreground)] shadow-sm"
+              >
+                <div className="mb-1 flex items-center justify-between gap-2 text-[10px] font-medium text-[var(--text-secondary)]">
+                  <span>
+                    <LocalizedText text={"Chuyển thành văn bản"} />
+                  </span>
+                  <button
+                    className="rounded px-1.5 py-0.5 text-[var(--accent)] hover:bg-[var(--surface-hover)] disabled:opacity-50"
+                    disabled={isTranscribing}
+                    onClick={startVoiceTranscription}
+                    type="button"
+                  >
+                    <LocalizedText text={"Thử lại"} />
+                  </button>
+                </div>
+                {transcriptText ? (
+                  <p className="select-text whitespace-pre-wrap break-words leading-relaxed">
+                    {transcriptText}
+                  </p>
+                ) : isTranscribing ? (
+                  <p className="text-[var(--text-secondary)]">
+                    <LocalizedText text={"Đang lắng nghe âm thanh để chép văn bản…"} />
+                  </p>
+                ) : (
+                  <p className="text-[var(--text-secondary)]">
+                    {transcriptNotice ??
+                      translateCurrentUiText(
+                        "Không nhận diện được giọng nói rõ ràng (hãy bật loa ngoài và cho phép micro).",
+                      )}
+                  </p>
+                )}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     );
   }

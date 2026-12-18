@@ -35,6 +35,10 @@ export function MessageActionMenu({
   onToggleMenu,
   onClose,
   canReact = true,
+  canEdit = false,
+  onEdit,
+  isBookmarked = false,
+  onToggleBookmark,
   scope = "message",
   supportsSaveOverride,
   supportsCopyOverride,
@@ -65,6 +69,10 @@ export function MessageActionMenu({
   onToggleMenu: () => void;
   onClose: () => void;
   canReact?: boolean;
+  canEdit?: boolean;
+  onEdit?: () => void;
+  isBookmarked?: boolean;
+  onToggleBookmark?: () => void;
   scope?: "message" | "attachment";
   supportsSaveOverride?: boolean;
   supportsCopyOverride?: boolean;
@@ -313,8 +321,12 @@ export function MessageActionMenu({
               style={{ maxHeight: "var(--message-menu-max-height, 22rem)" }}
             >
               <Action label="Trả lời tin nhắn" onClick={() => { setPickerOpen(false); onReply(); }} />
+              {canEdit && onEdit ? <Action label="Chỉnh sửa" onClick={() => { setPickerOpen(false); onEdit(); }} /> : null}
               {supportsCopy ? <Action label={translateCurrentUiText("Sao chép")} onClick={() => { setPickerOpen(false); onCopy(); }} /> : null}
               {supportsSave ? <Action label={saveLabel} onClick={() => { setPickerOpen(false); onSave(); }} /> : null}
+              {onToggleBookmark && !isAttachmentScope && !message.is_view_once ? (
+                <Action label={isBookmarked ? "Bỏ đánh dấu" : "Đánh dấu tin nhắn"} onClick={() => { setPickerOpen(false); onToggleBookmark(); }} />
+              ) : null}
               {canSelectForBulk ? <Action label="Chọn nhiều tin nhắn" onClick={() => { setPickerOpen(false); onSelectForForward(); }} /> : null}
               {supportsPin ? <Action disabled={isPinned && !canUnpin} label={isPinned ? canUnpin ? "Bỏ ghim" : "Đã ghim bởi thành viên khác" : "Ghim tin nhắn"} onClick={() => { setPickerOpen(false); onPin(); }} /> : null}
               {isOwn ? <Action label="Thu hồi" onClick={() => { setPickerOpen(false); onRecall(); }} /> : null}

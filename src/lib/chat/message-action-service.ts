@@ -1,5 +1,5 @@
 import type { SupabaseBrowserClient } from "@/lib/supabase/client";
-import type { ChatMessage } from "@/types/chat";
+import type { ChatMessage, MessageBookmarkRecord } from "@/types/chat";
 
 export type MessageReaction = {
   id: string;
@@ -167,5 +167,98 @@ export async function hideAttachmentForUser(
     .from("attachment_hidden_for_users")
     .insert({ conversation_id: conversationId, attachment_id: attachmentId, user_id: userId });
   if (error && error.code !== "23505") throw error;
+}
+
+export async function editOwnMessage(
+  client: SupabaseBrowserClient,
+  messageId: string,
+  body: string,
+  mentions?: string[] | null,
+): Promise<ChatMessage> {
+  const { data, error } = await client.rpc("edit_own_message", {
+    p_message_id: messageId,
+    p_body: body,
+    p_mentions: mentions ?? null,
+  });
+  if (error) {
+    if (error.code === "42883" || error.code === "PGRST202") {
+      throw new Error("Cơ sở dữ liệu chưa hỗ trợ chỉnh sửa tin nhắn. Hãy chạy migration mới.");
+    }
+    if (/15 minutes/i.test(error.message ?? "")) {
+      throw new Error("Chỉ có thể chỉnh sửa tin nhắn trong vòng 15 phút sau khi gửi.");
+    }
+    throw error;
+  }
+  return data as ChatMessage;
+}
+
+export async function loadMessageBookmarks(
+  client: SupabaseBrowserClient,
+  conversationId: string,
+  userId: string,
+): Promise<MessageBookmarkRecord[]> {
+  const { data, error } = await client
+    .from("message_bookmarks")
+    .select("user_id, message_id, conversation_id, created_at, message:messages!message_bookmarks_message_id_fkey(id, sender_id, body, recalled_at, created_at, is_spoiler, is_view_once)")
+    .eq("conversation_id", conversationId)
+    .eq("user_id", userId)
+    .order("created_at", { ascending: false });
+  if (error) {
+    if (error.code === "42P01" || error.code === "PGRST205") return [];
+    throw error;
+  }
+  return ((data ?? []) as unknown as Array<
+    Omit<MessageBookmarkRecord, "message"> & {
+      message?: MessageBookmarkRecord["message"] | NonNullable<MessageBookmarkRecord["message"]>[] | null;
+    }
+  >).map((row) => ({
+    ...row,
+    message: Array.isArray(row.message) ? row.message[0] ?? null : row.message,
+  }));
+}
+
+export async function toggleMessageBookmark(
+  client: SupabaseBrowserClient,
+  conversationId: string,
+  messageId: string,
+  userId: string,
+  isCurrentlyBookmarked: boolean,
+): Promise<boolean> {
+  if (isCurrentlyBookmarked) {
+    const { error } = await client
+      .from("message_bookmarks")
+      .delete()
+      .eq("user_id", userId)
+      .eq("message_id", messageId);
+    if (error) throw error;
+    return false;
+  }
+  const { error } = await client
+    .from("message_bookmarks")
+    .insert({ user_id: userId, conversation_id: conversationId, message_id: messageId });
+  if (error && error.code !== "23505") throw error;
+  return true;
+}
+
+export async function setConversationDisappearingTimer(
+  client: SupabaseBrowserClient,
+  conversationId: string,
+  seconds: number | null,
+): Promise<{ disappearing_seconds: number | null; message: ChatMessage | null }> {
+  const { data, error } = await client.rpc("set_conversation_disappearing_timer", {
+    p_conversation_id: conversationId,
+    p_seconds: seconds,
+  });
+  if (error) {
+    if (error.code === "42883" || error.code === "PGRST202") {
+      throw new Error("Cơ sở dữ liệu chưa cập nhật tính năng tin nhắn tự hủy. Hãy chạy migration mới.");
+    }
+    throw error;
+  }
+  const res = (data ?? {}) as { disappearing_seconds?: number | null; message?: ChatMessage | null };
+  return {
+    disappearing_seconds: typeof res.disappearing_seconds === "number" ? res.disappearing_seconds : null,
+    message: res.message ?? null,
+  };
 }
 

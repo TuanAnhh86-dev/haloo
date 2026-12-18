@@ -6,6 +6,7 @@ import { OpenMojiText } from "@/components/chat/messages/openmoji-text";
 import { SharedMediaGallery } from "@/components/chat/shared-media-gallery";
 import { ConversationKeywordEffectsSection } from "@/components/chat/conversation-keyword-effects-section";
 import { ConversationWallpaperDialog } from "@/components/chat/conversation-wallpaper-dialog";
+import { AddGroupMembersDialog } from "@/components/chat/add-group-members-dialog";
 import {
   MAX_WALLPAPER_SOURCE_BYTES,
   getLocalConversationWallpaperPath,
@@ -28,6 +29,7 @@ import {
   isConversationMuted,
   type MuteDurationOptionId,
 } from "@/lib/chat/mute-and-notification";
+import { getFriendRelationship } from "@/lib/chat/friendship-service";
 import type { ConversationPin } from "@/lib/chat/message-action-service";
 import { PresenceLabel } from "@/components/chat/shared/presence-label";
 import { getPresenceForUser, isPresenceVisibleStatus, type UserPresence } from "@/lib/chat/presence";
@@ -41,6 +43,7 @@ import type {
   ConversationPreferences,
   FriendRelationshipState,
   FriendshipRecord,
+  MessageBookmarkRecord,
   UserProfile,
 } from "@/types/chat";
 import { LocalizedText } from "@/components/common/localized-text";
@@ -57,7 +60,7 @@ const DEFAULT_PREFERENCES: ConversationPreferences = {
 };
 
 type SharedTab = "media" | "files" | "links";
-type RightPanelView = "main" | "search" | "pinned" | "customize" | "members" | "media" | "privacy";
+type RightPanelView = "main" | "search" | "pinned" | "bookmarks" | "customize" | "members" | "media" | "privacy";
 
 type MessageSearchResult = {
   message: Pick<ChatMessage, "id" | "conversation_id" | "sender_id" | "body" | "created_at" | "is_spoiler" | "is_view_once">;
@@ -179,6 +182,12 @@ export function ConversationDetailsPanel({
   keywordEffectsConfig = null,
   onKeywordEffectsUpdated,
   onOpenPeerProfile,
+  friendships = [],
+  recentContacts = [],
+  onMembersAdded,
+  bookmarkedMessages = [],
+  onRemoveBookmark,
+  onSetDisappearingTimer,
 }: {
   conversation: Conversation;
   currentUserId: string;
@@ -213,6 +222,12 @@ export function ConversationDetailsPanel({
   keywordEffectsConfig?: ConversationKeywordEffectsConfig | null;
   onKeywordEffectsUpdated?: (config: ConversationKeywordEffectsConfig) => void;
   onOpenPeerProfile?: (peer: UserProfile) => void;
+  friendships?: FriendshipRecord[];
+  recentContacts?: UserProfile[];
+  onMembersAdded?: (conversationId: string, addedMembers: UserProfile[], systemMessage?: ChatMessage | null) => void;
+  bookmarkedMessages?: MessageBookmarkRecord[];
+  onRemoveBookmark?: (messageId: string) => void | Promise<void>;
+  onSetDisappearingTimer?: (conversationId: string, seconds: number | null) => Promise<{ error: string | null }>;
 }) {
   const client = useMemo(() => createClient(), []);
   const photoInputRef = useRef<HTMLInputElement>(null);
@@ -255,6 +270,7 @@ export function ConversationDetailsPanel({
     loaded: conversation.created_by !== undefined,
   });
   const isGroup = conversation.kind === "group";
+  const isSavedConversation = conversation.kind === "saved";
   const isGroupAdmin = groupAdminState.conversationId === conversation.id && groupAdminState.isAdmin;
   const resolvedCreatedBy =
     groupCreatorState.conversationId === conversation.id && groupCreatorState.loaded
@@ -273,6 +289,9 @@ export function ConversationDetailsPanel({
   const [isMuteModalOpen, setIsMuteModalOpen] = useState(false);
   const [selectedMuteOption, setSelectedMuteOption] = useState<MuteDurationOptionId>("1h");
   const [isSavingFriendAction, setIsSavingFriendAction] = useState(false);
+  const [busyMemberFriendId, setBusyMemberFriendId] = useState<string | null>(null);
+  const [isAddMembersOpen, setIsAddMembersOpen] = useState(false);
+  const [isSavingDisappearing, setIsSavingDisappearing] = useState(false);
   const [isSavingArchive, setIsSavingArchive] = useState(false);
   const [isSavingMute, setIsSavingMute] = useState(false);
   const [isUpdatingBlock, setIsUpdatingBlock] = useState(false);
@@ -1199,6 +1218,7 @@ export function ConversationDetailsPanel({
     main: "Thông tin đoạn chat",
     search: "Tìm kiếm",
     pinned: "Tin nhắn đã ghim",
+    bookmarks: "Tin nhắn đã đánh dấu",
     customize: "Tùy chỉnh đoạn chat",
     members: `Thành viên (${members.length})`,
     media: "File phương tiện, file và liên kết",
@@ -1237,6 +1257,20 @@ export function ConversationDetailsPanel({
           </button>
         ) : null}
         <h2 className="min-w-0 flex-1 truncate text-base font-semibold text-[var(--foreground)]">{panelTitle[rightPanelView]}</h2>
+        {rightPanelView === "members" && isGroup && !isGroupDissolved && (isGroupAdmin || isGroupCreator) ? (
+          <button
+            aria-label={translateCurrentUiText("Thêm thành viên")}
+            className="grid size-10 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+            onClick={() => {
+              setError(null);
+              setIsAddMembersOpen(true);
+            }}
+            title={translateCurrentUiText("Thêm thành viên")}
+            type="button"
+          >
+            <Icon className="size-5" name="user-plus" />
+          </button>
+        ) : null}
         <button
           aria-label={translateCurrentUiText("Đóng bảng thông tin đoạn chat")}
           className="grid size-10 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
@@ -1251,7 +1285,11 @@ export function ConversationDetailsPanel({
         {rightPanelView === "main" ? (
           <div className="right-panel-view">
         <div className="flex flex-col items-center text-center">
-          {!isGroup && onOpenPeerProfile ? (
+          {isSavedConversation ? (
+            <span className="grid size-24 place-items-center rounded-full bg-[var(--accent)]/15 text-[var(--accent)]">
+              <Icon className="size-9" name="bookmark" />
+            </span>
+          ) : !isGroup && onOpenPeerProfile ? (
             <button
               aria-label={displayName}
               className="rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
@@ -1320,7 +1358,7 @@ export function ConversationDetailsPanel({
           </div>
         </div>
             <div className="space-y-1 border-t border-[var(--border-subtle)] pt-3">
-              {!isGroup && blockStatus === "none" ? (
+              {!isGroup && !isSavedConversation && blockStatus === "none" ? (
                 friendRelationship?.state === "friends" ? (
                   <div className="flex min-h-12 w-full items-center gap-3 rounded-xl px-2.5 py-1.5">
                     <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--accent)]/15 text-[var(--accent)]">
@@ -1455,6 +1493,12 @@ export function ConversationDetailsPanel({
                 <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)]"><Icon className="size-4" name="pin" /></span>
                 <span className="min-w-0 flex-1 text-sm font-medium text-[var(--foreground)]"><LocalizedText text={"Tin nhắn đã ghim"} /></span>
                 <span className="text-xs tabular-nums text-[var(--text-secondary)]">{pinnedMessages.length}</span>
+                <Icon className="size-4 shrink-0 text-[var(--text-secondary)]" name="chevron" />
+              </button>
+              <button className="flex min-h-12 w-full items-center gap-3 rounded-xl px-2.5 text-left transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => setRightPanelView("bookmarks")} type="button">
+                <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)]"><Icon className="size-4" name="bookmark" /></span>
+                <span className="min-w-0 flex-1 text-sm font-medium text-[var(--foreground)]"><LocalizedText text={"Tin nhắn đã đánh dấu"} /></span>
+                <span className="text-xs tabular-nums text-[var(--text-secondary)]">{bookmarkedMessages.length}</span>
                 <Icon className="size-4 shrink-0 text-[var(--text-secondary)]" name="chevron" />
               </button>
               <button className="flex min-h-12 w-full items-center gap-3 rounded-xl px-2.5 text-left transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => setRightPanelView("customize")} type="button">
@@ -1625,6 +1669,48 @@ export function ConversationDetailsPanel({
               <div className="py-12 text-center">
                 <span className="mx-auto grid size-12 place-items-center rounded-full bg-[var(--surface-elevated)] text-[var(--text-secondary)]"><Icon className="size-5" name="pin" /></span>
                 <p className="mt-3 text-sm text-[var(--text-secondary)]"><LocalizedText text={"Chưa có tin nhắn nào được ghim."} /></p>
+              </div>
+            )}
+          </section>
+        ) : null}
+
+        {rightPanelView === "bookmarks" ? (
+          <section aria-label={translateCurrentUiText("Tin nhắn đã đánh dấu")} className="right-panel-view space-y-1 pb-4">
+            {bookmarkedMessages.length > 0 ? bookmarkedMessages.map((bookmark) => {
+              const message = messagesById.get(bookmark.message_id) ?? bookmark.message;
+              const senderId = message?.sender_id ?? null;
+              const sender = senderId ? searchProfiles.get(senderId) ?? null : null;
+              const folderName = message?.attachments?.find((attachment) => attachment.folder_name)?.folder_name;
+              const preview = message?.recalled_at
+                ? translateCurrentUiText("Tin nhắn đã được thu hồi")
+                : message?.is_view_once
+                  ? translateCurrentUiText("Tin nhắn đọc 1 lần")
+                  : message?.is_spoiler && !message?.spoiler_revealed
+                    ? translateCurrentUiText("Tin nhắn che mờ")
+                    : folderName
+                      ? `${translateCurrentUiText("Thư mục")}: ${folderName}`
+                      : message?.body?.trim() || message?.attachments?.[0]?.file_name || translateCurrentUiText("Tệp đính kèm");
+              return (
+                <div className="flex min-w-0 items-center gap-2 rounded-xl px-2 py-2 transition-colors hover:bg-[var(--surface-elevated)]" key={bookmark.message_id}>
+                  <button className="flex min-w-0 flex-1 items-center gap-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => onNavigateToMessage(bookmark.message_id)} type="button">
+                    {sender ? <ProfileAvatar className="size-10 shrink-0 text-xs" profile={sender} /> : <span className="grid size-10 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)]"><Icon className="size-4" name="account" /></span>}
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-xs font-semibold text-[var(--foreground)]">{message?.sender_id === currentUserId ? translateCurrentUiText("Bạn") : sender?.display_name ?? translateCurrentUiText("Thành viên")}</span>
+                      <span className="mt-0.5 block truncate text-sm text-[var(--foreground)]"><OpenMojiText text={preview} /></span>
+                      <time className="mt-0.5 block text-[11px] text-[var(--text-secondary)]" dateTime={bookmark.created_at}>{formatMessageTime(bookmark.created_at)}</time>
+                    </span>
+                  </button>
+                  {onRemoveBookmark ? (
+                    <button aria-label={translateCurrentUiText("Bỏ đánh dấu tin nhắn")} className="grid size-9 shrink-0 place-items-center rounded-full text-[var(--accent)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--status-error)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => void onRemoveBookmark(bookmark.message_id)} title={translateCurrentUiText("Bỏ đánh dấu")} type="button">
+                      <Icon className="size-4" name="bookmark-filled" />
+                    </button>
+                  ) : null}
+                </div>
+              );
+            }) : (
+              <div className="py-12 text-center">
+                <span className="mx-auto grid size-12 place-items-center rounded-full bg-[var(--surface-elevated)] text-[var(--text-secondary)]"><Icon className="size-5" name="bookmark" /></span>
+                <p className="mt-3 text-sm text-[var(--text-secondary)]"><LocalizedText text={"Chưa có tin nhắn nào được đánh dấu."} /></p>
               </div>
             )}
           </section>
@@ -1830,20 +1916,15 @@ export function ConversationDetailsPanel({
                   const presence = getPresenceForUser(presenceByUserId, presenceSynced, member.id);
                   const isCreatorMember = resolvedCreatedBy === member.id;
                   const isAdminMember = memberRolesById[member.id] === "admin";
-                  return (
-                    <div className="flex min-w-0 items-center gap-3 rounded-xl px-2.5 py-1.5" key={member.id}>
-                      {onOpenPeerProfile ? (
-                        <button
-                          aria-label={`${member.display_name}`}
-                          className="shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-                          onClick={() => onOpenPeerProfile(member)}
-                          type="button"
-                        >
-                          <ProfileAvatar className="size-9 text-xs" profile={member} />
-                        </button>
-                      ) : (
-                        <ProfileAvatar className="size-9 text-xs" profile={member} />
-                      )}
+                  const isSelf = member.id === currentUserId;
+                  const relationship = isSelf
+                    ? null
+                    : getFriendRelationship(friendships, currentUserId, member.id);
+                  const isBusyFriend = busyMemberFriendId === member.id;
+
+                  const memberIdentityContent = (
+                    <>
+                      <ProfileAvatar className="size-9 shrink-0 text-xs" profile={member} />
                       <span className="flex min-w-0 flex-1 flex-col justify-center">
                         <span className="block truncate text-sm font-medium text-[var(--foreground)]">{member.display_name}</span>
                         {isCreatorMember ? (
@@ -1860,8 +1941,85 @@ export function ConversationDetailsPanel({
                           </span>
                         ) : null}
                       </span>
-                      {member.id === currentUserId ? (
-                        <span className="shrink-0 text-xs text-[var(--text-secondary)]"><LocalizedText text={"Bạn"} /></span>
+                    </>
+                  );
+
+                  return (
+                    <div
+                      className="flex min-w-0 items-center gap-2.5 rounded-xl px-2.5 py-1.5 transition-colors hover:bg-[var(--surface-elevated)]/65"
+                      key={member.id}
+                    >
+                      {!isSelf && onOpenPeerProfile ? (
+                        <button
+                          aria-label={member.display_name}
+                          className="flex min-w-0 flex-1 items-center gap-3 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                          onClick={() => onOpenPeerProfile(member)}
+                          type="button"
+                        >
+                          {memberIdentityContent}
+                        </button>
+                      ) : (
+                        <div className="flex min-w-0 flex-1 items-center gap-3">
+                          {memberIdentityContent}
+                        </div>
+                      )}
+                      {isSelf ? (
+                        <span className="shrink-0 text-xs text-[var(--text-secondary)]">
+                          <LocalizedText text={"Bạn"} />
+                        </span>
+                      ) : relationship?.state === "friends" ? (
+                        <span className="shrink-0 text-xs text-[var(--text-muted)]">
+                          <LocalizedText text={"Bạn bè"} />
+                        </span>
+                      ) : relationship?.state === "outgoing_pending" ? (
+                        <button
+                          className="min-h-7 shrink-0 rounded-full bg-[var(--surface-elevated)] px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] opacity-85"
+                          disabled
+                          onClick={(event) => event.stopPropagation()}
+                          title={translateCurrentUiText("Đã gửi lời mời kết bạn")}
+                          type="button"
+                        >
+                          <LocalizedText text={"Đã gửi"} />
+                        </button>
+                      ) : relationship?.state === "incoming_pending" && relationship.record ? (
+                        <button
+                          className="min-h-7 shrink-0 rounded-full bg-[var(--accent-strong)] px-2.5 py-1 text-xs font-semibold text-[var(--accent-foreground)] transition-opacity hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-50"
+                          disabled={isBusyFriend || !onRespondFriendRequest}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            if (!onRespondFriendRequest || !relationship.record || isBusyFriend) return;
+                            setBusyMemberFriendId(member.id);
+                            setError(null);
+                            void onRespondFriendRequest(relationship.record.id, "accept")
+                              .then((res) => {
+                                if (res.error) setError(res.error);
+                              })
+                              .finally(() => setBusyMemberFriendId((cur) => (cur === member.id ? null : cur)));
+                          }}
+                          type="button"
+                        >
+                          {isBusyFriend ? "…" : translateCurrentUiText("Chấp nhận")}
+                        </button>
+                      ) : onSendFriendRequest ? (
+                        <button
+                          className="inline-flex min-h-7 shrink-0 items-center gap-1 rounded-full bg-[var(--accent)]/15 px-2.5 py-1 text-xs font-semibold text-[var(--accent)] transition-colors hover:bg-[var(--accent)]/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-50"
+                          disabled={isBusyFriend}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            if (isBusyFriend) return;
+                            setBusyMemberFriendId(member.id);
+                            setError(null);
+                            void onSendFriendRequest(member.id)
+                              .then((res) => {
+                                if (res.error) setError(res.error);
+                              })
+                              .finally(() => setBusyMemberFriendId((cur) => (cur === member.id ? null : cur)));
+                          }}
+                          type="button"
+                        >
+                          <Icon className="size-3.5 shrink-0" name="user-plus" />
+                          <span>{isBusyFriend ? "…" : translateCurrentUiText("Kết bạn")}</span>
+                        </button>
                       ) : null}
                     </div>
                   );
@@ -1957,6 +2115,60 @@ export function ConversationDetailsPanel({
 
           {rightPanelView === "privacy" ? (
             <section className="right-panel-view space-y-1 pb-4">
+              {onSetDisappearingTimer && !isGroupDissolved ? (
+                <div className="rounded-xl bg-[var(--surface-elevated)]/45 p-3">
+                  <div className="flex items-center gap-2.5">
+                    <span className="grid size-8 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)] text-[var(--accent)]">
+                      <Icon className="size-4" name="timer" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-medium text-[var(--foreground)]">
+                        <LocalizedText text={"Tin nhắn tự hủy"} />
+                      </p>
+                      <p className="text-xs text-[var(--text-secondary)]">
+                        <LocalizedText text={"Tin nhắn mới tự động xóa sau thời hạn"} />
+                      </p>
+                    </div>
+                  </div>
+                  <div className="mt-2.5 grid grid-cols-3 gap-1.5">
+                    {([
+                      { label: "Tắt", value: null },
+                      { label: "24 giờ", value: 86400 },
+                      { label: "7 ngày", value: 604800 },
+                    ] as const).map((opt) => {
+                      const activeTimer = (conversation.disappearing_seconds ?? null) === opt.value;
+                      const cannotEditTimer = isGroup && !isGroupAdmin && !isGroupCreator;
+                      return (
+                        <button
+                          aria-pressed={activeTimer}
+                          className={`min-h-8 rounded-lg px-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-50 ${
+                            activeTimer
+                              ? "bg-[var(--accent)] text-[var(--accent-foreground)]"
+                              : "bg-[var(--surface-elevated)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+                          }`}
+                          disabled={isSavingDisappearing || cannotEditTimer || activeTimer}
+                          key={String(opt.value)}
+                          onClick={() => {
+                            if (isSavingDisappearing || cannotEditTimer || activeTimer) return;
+                            setIsSavingDisappearing(true);
+                            setError(null);
+                            setNotice(null);
+                            void onSetDisappearingTimer(conversation.id, opt.value)
+                              .then((res) => {
+                                if (res.error) setError(res.error);
+                              })
+                              .finally(() => setIsSavingDisappearing(false));
+                          }}
+                          title={cannotEditTimer ? translateCurrentUiText("Chỉ quản trị viên mới có thể thay đổi") : undefined}
+                          type="button"
+                        >
+                          <LocalizedText text={opt.label} />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
               <button
                 className="flex min-h-11 w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60"
                 disabled={isSavingMute}
@@ -1975,7 +2187,7 @@ export function ConversationDetailsPanel({
                   </span>
                 </span>
               </button>
-              {!isGroup ? (
+              {!isGroup && !isSavedConversation ? (
                 <button
                   className="flex min-h-11 w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left text-sm font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-50"
                   disabled={isUpdatingBlock}
@@ -2218,6 +2430,33 @@ export function ConversationDetailsPanel({
             onConfirm={(croppedFile) => applyCroppedWallpaper(croppedFile)}
             targetAspectRatio={wallpaperStageMetrics.aspectRatio}
             targetDimensions={wallpaperStageMetrics.dimensions}
+          />
+        ) : null}
+        {isGroup ? (
+          <AddGroupMembersDialog
+            conversationId={conversation.id}
+            conversationTitle={displayName}
+            currentUserId={currentUserId}
+            existingMemberIds={members.map((member) => member.id)}
+            isOpen={isAddMembersOpen}
+            onAdded={(addedProfiles, systemMessage) => {
+              if (addedProfiles.length > 0) {
+                setMemberState((prev) => {
+                  const baseProfiles = prev.conversationId === conversation.id ? prev.profiles : members;
+                  const seenIds = new Set(baseProfiles.map((m) => m.id));
+                  const merged = [...baseProfiles, ...addedProfiles.filter((p) => !seenIds.has(p.id))]
+                    .sort((a, b) => a.display_name.localeCompare(b.display_name, "vi"));
+                  const nextRoles = { ...(prev.conversationId === conversation.id ? prev.rolesById : {}) };
+                  for (const added of addedProfiles) {
+                    if (!nextRoles[added.id]) nextRoles[added.id] = "member";
+                  }
+                  return { conversationId: conversation.id, profiles: merged, rolesById: nextRoles };
+                });
+              }
+              onMembersAdded?.(conversation.id, addedProfiles, systemMessage);
+            }}
+            onClose={() => setIsAddMembersOpen(false)}
+            recentContacts={recentContacts}
           />
         ) : null}
       </div>

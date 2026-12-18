@@ -389,12 +389,62 @@ function renderSegmentWithEmoji(text: string, emojiScale: number, prefix: string
   });
 }
 
+function escapeMentionRegExp(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function renderTextWithMentions(
+  text: string,
+  emojiScale: number,
+  prefix: string,
+  mentionNames?: string[],
+  onSentBubble?: boolean,
+) {
+  if (!mentionNames || mentionNames.length === 0) {
+    return renderSegmentWithEmoji(text, emojiScale, prefix);
+  }
+  const sortedNames = [...new Set(mentionNames.filter(Boolean))].sort((a, b) => b.length - a.length);
+  if (sortedNames.length === 0) {
+    return renderSegmentWithEmoji(text, emojiScale, prefix);
+  }
+  const mentionRegex = new RegExp(
+    `(@(?:${sortedNames.map(escapeMentionRegExp).join("|")}))(?=$|[\\s.,!?:;\\)\\]}\"'\\n])`,
+    "giu",
+  );
+  const parts = text.split(mentionRegex);
+  if (parts.length <= 1) {
+    return renderSegmentWithEmoji(text, emojiScale, prefix);
+  }
+  return parts.map((part, idx) => {
+    if (!part) return null;
+    if (part.startsWith("@") && sortedNames.some((n) => part.slice(1).toLowerCase() === n.toLowerCase())) {
+      return (
+        <span
+          className={`inline rounded px-1 py-px font-semibold ${
+            onSentBubble
+              ? "bg-white/20 text-[var(--bubble-sent-text)]"
+              : "bg-[var(--accent)]/15 text-[var(--accent)]"
+          }`}
+          key={`${prefix}:m:${idx}`}
+        >
+          {part}
+        </span>
+      );
+    }
+    return <span key={`${prefix}:s:${idx}`}>{renderSegmentWithEmoji(part, emojiScale, `${prefix}:${idx}`)}</span>;
+  });
+}
+
 export const OpenMojiText = memo(function OpenMojiText({
   text,
   enlargeEmojiOnly = false,
+  mentionNames,
+  onSentBubble = false,
 }: {
   text: string;
   enlargeEmojiOnly?: boolean;
+  mentionNames?: string[];
+  onSentBubble?: boolean;
 }) {
   const isEmojiOnly = isEmojiOnlyText(text);
   const emojiScale = enlargeEmojiOnly
@@ -412,7 +462,7 @@ export const OpenMojiText = memo(function OpenMojiText({
       const plainText = text.slice(lastIndex, match.index);
       elements.push(
         <span key={`txt-${lastIndex}`}>
-          {renderSegmentWithEmoji(plainText, emojiScale, `t-${lastIndex}`)}
+          {renderTextWithMentions(plainText, emojiScale, `t-${lastIndex}`, mentionNames, onSentBubble)}
         </span>,
       );
     }
@@ -441,7 +491,7 @@ export const OpenMojiText = memo(function OpenMojiText({
     const trailingText = text.slice(lastIndex);
     elements.push(
       <span key={`txt-${lastIndex}`}>
-        {renderSegmentWithEmoji(trailingText, emojiScale, `t-${lastIndex}`)}
+        {renderTextWithMentions(trailingText, emojiScale, `t-${lastIndex}`, mentionNames, onSentBubble)}
       </span>,
     );
   }

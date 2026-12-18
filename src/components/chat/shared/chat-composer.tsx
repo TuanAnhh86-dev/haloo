@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode, RefObject } from "react";
 import { Icon, type IconName } from "@/components/chat/shared/chat-icons";
 import { ScheduleMessageDialog } from "@/components/chat/shared/schedule-message-dialog";
+import { ProfileAvatar } from "@/components/chat/shared/user-avatar";
 import { LocalizedText } from "@/components/common/localized-text";
 import { OpenMojiComposerInput } from "@/components/chat/messages/openmoji-text";
 import { ReactionEmoji } from "@/components/chat/messages/reaction-emoji";
@@ -11,9 +12,10 @@ import { EMOJI_CATALOG } from "@/lib/chat/reaction-emoji-catalog";
 import { formatMediaDuration } from "@/lib/chat/chat-utils";
 import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
 import type { VoicePreviewDraft } from "@/hooks/chat/use-voice-recorder";
+import type { UserProfile } from "@/types/chat";
 
 type SlashCommandOption = {
-  id: "spoiler" | "once" | "silent" | "schedule";
+  id: "spoiler" | "once" | "silent" | "schedule" | "poll";
   command: string;
   label: string;
   description: string;
@@ -168,6 +170,10 @@ type ChatComposerProps = {
   className?: string;
   innerClassName?: string;
   compactEmojiGrid?: boolean;
+  onOpenPollCreator?: () => void;
+  mentionMembers?: UserProfile[];
+  currentUserId?: string | null;
+  onTypingActivity?: (kind: "typing" | "recording" | "idle") => void;
 };
 
 export function ChatComposer({
@@ -203,6 +209,10 @@ export function ChatComposer({
   className = "",
   innerClassName = "",
   compactEmojiGrid = false,
+  onOpenPollCreator,
+  mentionMembers = [],
+  currentUserId = null,
+  onTypingActivity,
 }: ChatComposerProps) {
   const [openPopover, setOpenPopover] = useState<{
     kind: "attachment" | "emoji" | "silent-send" | "schedule";
@@ -212,6 +222,7 @@ export function ChatComposer({
     Record<string, { spoiler: boolean; viewOnce: boolean }>
   >({});
   const [slashSelectedIndex, setSlashSelectedIndex] = useState(0);
+  const [mentionSelectedIndex, setMentionSelectedIndex] = useState(0);
   const [scheduleInitialBody, setScheduleInitialBody] = useState("");
   const [scheduleInitialSilent, setScheduleInitialSilent] = useState(false);
 
@@ -304,17 +315,54 @@ export function ChatComposer({
             },
           ]
         : []),
+      ...(onOpenPollCreator
+        ? [
+            {
+              id: "poll" as const,
+              command: "/poll",
+              label: "Bình chọn nhóm",
+              description: "Tạo câu hỏi bình chọn nhanh",
+              icon: "poll" as const,
+            },
+          ]
+        : []),
     ];
     return items.filter(
       (item) =>
         item.id.includes(slashQuery) ||
         item.command.slice(1).includes(slashQuery),
     );
-  }, [onScheduleMessage, slashQuery]);
+  }, [onOpenPollCreator, onScheduleMessage, slashQuery]);
 
   const isSlashMenuOpen = !isDisabled && slashQuery !== null && slashCommands.length > 0;
   const clampedSlashIndex = isSlashMenuOpen
     ? Math.min(slashSelectedIndex, slashCommands.length - 1)
+    : 0;
+
+  const mentionMatch = useMemo(() => {
+    if (isDisabled || isSlashMenuOpen || mentionMembers.length === 0) return null;
+    const match = /(?:^|[\s(\[{])@([^\s@\n]{0,24})$/.exec(draft);
+    if (!match) return null;
+    const query = match[1].toLocaleLowerCase("vi");
+    const candidates = mentionMembers.filter((member) => {
+      if (!member.id || member.id === currentUserId) return false;
+      if (!query) return true;
+      return (
+        member.display_name.toLocaleLowerCase("vi").includes(query) ||
+        Boolean(member.username?.toLocaleLowerCase("vi").includes(query))
+      );
+    });
+    if (candidates.length === 0) return null;
+    return {
+      query,
+      tokenLength: match[1].length + 1,
+      candidates: candidates.slice(0, 8),
+    };
+  }, [currentUserId, draft, isDisabled, isSlashMenuOpen, mentionMembers]);
+
+  const isMentionMenuOpen = Boolean(mentionMatch);
+  const clampedMentionIndex = isMentionMenuOpen && mentionMatch
+    ? Math.min(mentionSelectedIndex, mentionMatch.candidates.length - 1)
     : 0;
 
   const setConversationSlashFlag = useCallback(
@@ -361,7 +409,7 @@ export function ChatComposer({
   }, [activeInputRef]);
 
   const executeSlashCommand = useCallback(
-    (commandId: "spoiler" | "once" | "silent" | "schedule") => {
+    (commandId: "spoiler" | "once" | "silent" | "schedule" | "poll") => {
       setSlashSelectedIndex(0);
       if (commandId === "spoiler") {
         onDraftChange("");
@@ -377,10 +425,37 @@ export function ChatComposer({
       } else if (commandId === "schedule") {
         onDraftChange("");
         openSchedulePicker("", false);
+      } else if (commandId === "poll") {
+        onDraftChange("");
+        onOpenPollCreator?.();
       }
     },
-    [activeInputRef, focusInputAtEnd, onDraftChange, openSchedulePicker, setConversationSlashFlag],
+    [activeInputRef, focusInputAtEnd, onDraftChange, onOpenPollCreator, openSchedulePicker, setConversationSlashFlag],
   );
+
+  const insertMentionCandidate = useCallback(
+    (member: UserProfile) => {
+      if (!mentionMatch) return;
+      const prefix = draft.slice(0, draft.length - mentionMatch.tokenLength);
+      onDraftChange(`${prefix}@${member.display_name} `);
+      setMentionSelectedIndex(0);
+      focusInputAtEnd();
+    },
+    [draft, focusInputAtEnd, mentionMatch, onDraftChange],
+  );
+
+  useEffect(() => {
+    if (!onTypingActivity || isDisabled) return;
+    if (isRecordingVoice) {
+      onTypingActivity("recording");
+      return;
+    }
+    if (draft.trim().length > 0 && !draft.trimStart().startsWith("/")) {
+      onTypingActivity("typing");
+    } else {
+      onTypingActivity("idle");
+    }
+  }, [draft, isDisabled, isRecordingVoice, onTypingActivity]);
 
   const clearActiveConversationFlags = useCallback(() => {
     if (!conversationId) return;
@@ -532,6 +607,7 @@ export function ChatComposer({
               isViewOnce: isViewOnceActive,
               overrideBody: parsedSilent.isSilentCommand ? parsedSilent.cleanBody : undefined,
             });
+            onTypingActivity?.("idle");
             if (conversationId) {
               setSlashFlagsByConv((prev) => {
                 if (!prev[conversationId]) return prev;
@@ -544,6 +620,46 @@ export function ChatComposer({
           }}
           ref={formRef}
         >
+          {isMentionMenuOpen && mentionMatch ? (
+            <div
+              aria-label={translateCurrentUiText("Nhắc tên thành viên")}
+              className="absolute bottom-[calc(100%+0.5rem)] left-0 z-50 w-[min(20rem,100%)] overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)]/98 p-1 shadow-xl backdrop-blur-md"
+              role="listbox"
+            >
+              {mentionMatch.candidates.map((member, idx) => {
+                const isSelected = idx === clampedMentionIndex;
+                return (
+                  <button
+                    aria-selected={isSelected}
+                    className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors ${
+                      isSelected
+                        ? "bg-[var(--active-surface)] text-[var(--foreground)]"
+                        : "text-[var(--foreground)] hover:bg-[var(--surface-hover)]"
+                    }`}
+                    key={member.id}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onMouseEnter={() => setMentionSelectedIndex(idx)}
+                    onClick={() => insertMentionCandidate(member)}
+                    role="option"
+                    type="button"
+                  >
+                    <ProfileAvatar className="size-7 shrink-0 text-[10px]" profile={member} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-xs font-semibold text-[var(--foreground)]">
+                        {member.display_name}
+                      </span>
+                      {member.username ? (
+                        <span className="block truncate text-[11px] text-[var(--text-secondary)]">
+                          @{member.username}
+                        </span>
+                      ) : null}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+
           {isSlashMenuOpen ? (
             <div
               aria-label={translateCurrentUiText("Lệnh nhanh")}
@@ -1042,6 +1158,32 @@ export function ChatComposer({
                     disabled={isDisabled}
                     draft={draft}
                     onBeforeKeyDown={(event: ReactKeyboardEvent<HTMLDivElement>) => {
+                      if (isMentionMenuOpen && mentionMatch && !event.nativeEvent.isComposing) {
+                        if (event.key === "ArrowDown") {
+                          event.preventDefault();
+                          setMentionSelectedIndex((prev) => (prev + 1) % mentionMatch.candidates.length);
+                          return true;
+                        }
+                        if (event.key === "ArrowUp") {
+                          event.preventDefault();
+                          setMentionSelectedIndex(
+                            (prev) => (prev - 1 + mentionMatch.candidates.length) % mentionMatch.candidates.length,
+                          );
+                          return true;
+                        }
+                        if (event.key === "Enter" || event.key === "Tab") {
+                          event.preventDefault();
+                          const chosen = mentionMatch.candidates[clampedMentionIndex];
+                          if (chosen) insertMentionCandidate(chosen);
+                          return true;
+                        }
+                        if (event.key === "Escape") {
+                          event.preventDefault();
+                          onDraftChange(draft.slice(0, Math.max(0, draft.length - mentionMatch.tokenLength)));
+                          setMentionSelectedIndex(0);
+                          return true;
+                        }
+                      }
                       if (!isSlashMenuOpen || event.nativeEvent.isComposing) return false;
                       if (event.key === "ArrowDown") {
                         event.preventDefault();

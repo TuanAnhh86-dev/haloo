@@ -72,6 +72,7 @@ export async function dispatchConversationWebPush({
   conversationId,
   isCall,
   targetUserId,
+  mentionedUserIds,
   payload,
   urgency = "normal",
   ttl = 86400,
@@ -80,6 +81,7 @@ export async function dispatchConversationWebPush({
   conversationId: string;
   isCall: boolean;
   targetUserId?: string | null;
+  mentionedUserIds?: string[] | null;
   payload: WebPushPayload;
   urgency?: "very-low" | "low" | "normal" | "high";
   ttl?: number;
@@ -88,11 +90,23 @@ export async function dispatchConversationWebPush({
     return { sent: 0, failed: 0 };
   }
 
-  const { data, error } = await supabase.rpc("get_push_targets_for_conversation", {
+  let { data, error } = await supabase.rpc("get_push_targets_for_conversation", {
     p_conversation_id: conversationId,
     p_is_call: isCall,
     p_target_user_id: targetUserId ?? null,
+    p_mentioned_user_ids:
+      Array.isArray(mentionedUserIds) && mentionedUserIds.length > 0 ? mentionedUserIds : null,
   });
+
+  if (error && (error.code === "42883" || error.code === "PGRST202")) {
+    const legacy = await supabase.rpc("get_push_targets_for_conversation", {
+      p_conversation_id: conversationId,
+      p_is_call: isCall,
+      p_target_user_id: targetUserId ?? null,
+    });
+    data = legacy.data;
+    error = legacy.error;
+  }
 
   if (error || !Array.isArray(data) || data.length === 0) {
     return { sent: 0, failed: 0 };

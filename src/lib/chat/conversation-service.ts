@@ -180,6 +180,76 @@ export async function acceptMessageRequest(
   return { error: null };
 }
 
+export function sortConversationsWithPins(list: Conversation[]) {
+  return [...list].sort((a, b) => {
+    const aPinned = a.pinnedAt ?? "";
+    const bPinned = b.pinnedAt ?? "";
+    if (Boolean(aPinned) !== Boolean(bPinned)) {
+      return aPinned ? -1 : 1;
+    }
+    if (aPinned && bPinned && aPinned !== bPinned) {
+      return bPinned.localeCompare(aPinned);
+    }
+    const aTime = a.lastMessageAt ?? "";
+    const bTime = b.lastMessageAt ?? "";
+    return bTime.localeCompare(aTime);
+  });
+}
+
+export async function setConversationPinned(
+  supabase: SupabaseBrowserClient,
+  conversationId: string,
+  userId: string,
+  pinned: boolean,
+): Promise<{ pinnedAt: string | null; error: string | null }> {
+  const pinnedAt = pinned ? new Date().toISOString() : null;
+  const { error } = await supabase
+    .from("conversation_preferences")
+    .upsert(
+      {
+        conversation_id: conversationId,
+        user_id: userId,
+        pinned_at: pinnedAt,
+      },
+      { onConflict: "conversation_id,user_id" },
+    );
+  if (error) {
+    if (error.code === "42703" || error.code === "PGRST204") {
+      return {
+        pinnedAt: null,
+        error: "Cơ sở dữ liệu chưa cập nhật tính năng ghim hội thoại. Hãy chạy migration mới.",
+      };
+    }
+    return {
+      pinnedAt: null,
+      error: describeSupabaseError(error) || "Không thể cập nhật ghim đoạn chat.",
+    };
+  }
+  return { pinnedAt, error: null };
+}
+
+export async function getOrCreateSavedConversation(
+  supabase: SupabaseBrowserClient,
+): Promise<{ conversationId: string | null; error: string | null }> {
+  const { data, error } = await supabase.rpc("get_or_create_saved_conversation");
+  if (error) {
+    if (error.code === "42883" || error.code === "PGRST202") {
+      return {
+        conversationId: null,
+        error: "Cơ sở dữ liệu chưa cập nhật tính năng Tin nhắn đã lưu. Hãy chạy migration mới.",
+      };
+    }
+    return {
+      conversationId: null,
+      error: describeSupabaseError(error) || "Không thể mở Tin nhắn đã lưu.",
+    };
+  }
+  return {
+    conversationId: typeof data === "string" ? data : null,
+    error: null,
+  };
+}
+
 export async function setConversationArchived(
   supabase: SupabaseBrowserClient,
   conversationId: string,
@@ -299,7 +369,7 @@ export async function loadDirectConversations(
 
   const conversationResult = await supabase
     .from("conversations")
-    .select("id, kind, created_by, inbox_status, request_initiator_id, request_message_count, title, avatar_url, avatar_path, created_at, last_message_at, dissolved_at, dissolved_by, messages(body, sender_id, created_at, recalled_at)")
+    .select("id, kind, created_by, inbox_status, request_initiator_id, request_message_count, title, avatar_url, avatar_path, created_at, last_message_at, dissolved_at, dissolved_by, disappearing_seconds, messages(body, sender_id, created_at, recalled_at)")
     .in("id", conversationIds)
     .order("created_at", { ascending: false, referencedTable: "messages" })
     .limit(1, { referencedTable: "messages" });
@@ -318,6 +388,7 @@ export async function loadDirectConversations(
     last_message_at: string | null;
     dissolved_at?: string | null;
     dissolved_by?: string | null;
+    disappearing_seconds?: number | null;
     messages?: Array<{
       body: string;
       sender_id: string | null;
@@ -326,23 +397,33 @@ export async function loadDirectConversations(
     }>;
   }>;
   if (conversationResult.error) {
-    const legacyConversationResult = await supabase
+    const preSuiteResult = await supabase
       .from("conversations")
-      .select("id, kind, created_by, title, avatar_url, avatar_path, created_at, last_message_at, dissolved_at, dissolved_by, messages(body, sender_id, created_at, recalled_at)")
+      .select("id, kind, created_by, inbox_status, request_initiator_id, request_message_count, title, avatar_url, avatar_path, created_at, last_message_at, dissolved_at, dissolved_by, messages(body, sender_id, created_at, recalled_at)")
       .in("id", conversationIds)
       .order("created_at", { ascending: false, referencedTable: "messages" })
       .limit(1, { referencedTable: "messages" });
-    if (legacyConversationResult.error) {
-      const oldestConversationResult = await supabase
+    if (!preSuiteResult.error) {
+      conversationData = preSuiteResult.data ?? [];
+    } else {
+      const legacyConversationResult = await supabase
         .from("conversations")
-        .select("id, kind, created_by, title, avatar_url, created_at, last_message_at, messages(body, sender_id, created_at, recalled_at)")
+        .select("id, kind, created_by, title, avatar_url, avatar_path, created_at, last_message_at, dissolved_at, dissolved_by, messages(body, sender_id, created_at, recalled_at)")
         .in("id", conversationIds)
         .order("created_at", { ascending: false, referencedTable: "messages" })
         .limit(1, { referencedTable: "messages" });
-      if (oldestConversationResult.error) return { conversations: [], error: true };
-      conversationData = oldestConversationResult.data ?? [];
-    } else {
-      conversationData = legacyConversationResult.data ?? [];
+      if (legacyConversationResult.error) {
+        const oldestConversationResult = await supabase
+          .from("conversations")
+          .select("id, kind, created_by, title, avatar_url, created_at, last_message_at, messages(body, sender_id, created_at, recalled_at)")
+          .in("id", conversationIds)
+          .order("created_at", { ascending: false, referencedTable: "messages" })
+          .limit(1, { referencedTable: "messages" });
+        if (oldestConversationResult.error) return { conversations: [], error: true };
+        conversationData = oldestConversationResult.data ?? [];
+      } else {
+        conversationData = legacyConversationResult.data ?? [];
+      }
     }
   } else {
     conversationData = conversationResult.data ?? [];
@@ -413,20 +494,36 @@ export async function loadDirectConversations(
   const loadPreferences = async () => {
     const primary = await supabase
       .from("conversation_preferences")
-      .select("conversation_id, theme, emoji, nickname, muted, avatar_path, wallpaper_path")
+      .select("conversation_id, theme, emoji, nickname, muted, avatar_path, wallpaper_path, pinned_at")
       .eq("user_id", currentUserId)
       .in("conversation_id", conversationIds);
     if (
       primary.error &&
       (primary.error.code === "42703" || primary.error.code === "PGRST204")
     ) {
+      const withoutPinned = await supabase
+        .from("conversation_preferences")
+        .select("conversation_id, theme, emoji, nickname, muted, avatar_path, wallpaper_path")
+        .eq("user_id", currentUserId)
+        .in("conversation_id", conversationIds);
+      if (!withoutPinned.error) {
+        return {
+          data: (withoutPinned.data ?? []).map((row) => ({ ...row, pinned_at: null as string | null })),
+          error: withoutPinned.error,
+          hasWallpaperColumn: true,
+        };
+      }
       const legacy = await supabase
         .from("conversation_preferences")
         .select("conversation_id, theme, emoji, nickname, muted, avatar_path")
         .eq("user_id", currentUserId)
         .in("conversation_id", conversationIds);
       return {
-        data: (legacy.data ?? []).map((row) => ({ ...row, wallpaper_path: null as string | null })),
+        data: (legacy.data ?? []).map((row) => ({
+          ...row,
+          wallpaper_path: null as string | null,
+          pinned_at: null as string | null,
+        })),
         error: legacy.error,
         hasWallpaperColumn: false,
       };
@@ -440,6 +537,7 @@ export async function loadDirectConversations(
         muted: unknown;
         avatar_path: unknown;
         wallpaper_path?: unknown;
+        pinned_at?: unknown;
       }>,
       error: primary.error,
       hasWallpaperColumn: true,
@@ -478,6 +576,7 @@ export async function loadDirectConversations(
         avatar_path: preference.avatar_path as string | null,
         wallpaper_path:
           fallbackWallpaperPath !== undefined ? fallbackWallpaperPath : dbWallpaperPath,
+        pinned_at: typeof preference.pinned_at === "string" ? preference.pinned_at : null,
       });
     }
     if (!preferencesResult.hasWallpaperColumn) {
@@ -585,7 +684,7 @@ export async function loadDirectConversations(
     }
     // Hide uninitiated 0-message request threads from recipient until initiator sends message #1
     if (
-      row.kind !== "group" &&
+      row.kind === "direct" &&
       row.inbox_status === "request" &&
       row.request_initiator_id &&
       row.request_initiator_id !== currentUserId &&
@@ -612,10 +711,46 @@ export async function loadDirectConversations(
       ? latestMessage.recalled_at
         ? "Tin nhắn đã thu hồi"
         : latestMessage.body.trim() || "Tệp đính kèm"
-      : "Nhấn để chat";
-    const lastMessageAt = latestMessage?.created_at ?? row.last_message_at ?? (row.kind === "group" ? row.created_at : null);
-    const unreadMessageCount = unreadCountByConversation.get(row.id) ?? 0;
+      : row.kind === "saved"
+        ? "Ghi chú cá nhân & tệp đã lưu"
+        : "Nhấn để chat";
+    const lastMessageAt =
+      latestMessage?.created_at ??
+      row.last_message_at ??
+      (row.kind === "group" || row.kind === "saved" ? row.created_at : null);
+    const unreadMessageCount = row.kind === "saved" ? 0 : unreadCountByConversation.get(row.id) ?? 0;
     const hasUnreadMessage = unreadMessageCount > 0;
+    const pinnedAt = rawPreference?.pinned_at ?? null;
+    if (row.kind === "saved") {
+      const savedTitle = isEnglish ? "Saved Messages" : "Tin nhắn đã lưu";
+      return [{
+        id: row.id,
+        kind: "saved",
+        created_by: row.created_by ?? null,
+        disappearing_seconds: row.disappearing_seconds ?? null,
+        inbox_status: "normal",
+        request_initiator_id: null,
+        request_message_count: 0,
+        title: savedTitle,
+        avatar_url: null,
+        preferences: resolvedPreferences,
+        mutedUntil: null,
+        archivedAt,
+        clearedAt,
+        pinnedAt,
+        participant: {
+          id: row.id,
+          username: null,
+          display_name: savedTitle,
+          avatar_url: null,
+        },
+        lastMessage,
+        lastMessageAt,
+        lastMessageSenderId: latestMessage?.sender_id ?? null,
+        hasUnreadMessage: false,
+        unreadMessageCount: 0,
+      }];
+    }
     if (row.kind === "group") {
       const groupTitle = row.title?.trim() || (isEnglish ? "Group chat" : "Nhóm trò chuyện");
       const avatarUrl = row.avatar_path
@@ -633,6 +768,7 @@ export async function loadDirectConversations(
         created_by: row.created_by ?? null,
         dissolved_at: row.dissolved_at ?? null,
         dissolved_by: row.dissolved_by ?? null,
+        disappearing_seconds: row.disappearing_seconds ?? null,
         inbox_status: "normal",
         request_initiator_id: null,
         request_message_count: 0,
@@ -645,6 +781,7 @@ export async function loadDirectConversations(
         mutedUntil,
         archivedAt,
         clearedAt,
+        pinnedAt,
         participant: {
           id: row.id,
           username: null,
@@ -667,6 +804,7 @@ export async function loadDirectConversations(
       id: row.id,
       kind: "direct",
       created_by: row.created_by ?? null,
+      disappearing_seconds: row.disappearing_seconds ?? null,
       inbox_status: row.inbox_status,
       request_initiator_id: row.request_initiator_id,
       request_message_count: row.request_message_count,
@@ -676,6 +814,7 @@ export async function loadDirectConversations(
       mutedUntil,
       archivedAt,
       clearedAt,
+      pinnedAt,
       participant: {
         ...participant,
         display_name: rawPreference?.nickname?.trim() || participant.display_name,
@@ -688,11 +827,7 @@ export async function loadDirectConversations(
     }];
   });
 
-  conversations.sort((a, b) => {
-    const aTime = a.lastMessageAt ?? "";
-    const bTime = b.lastMessageAt ?? "";
-    return bTime.localeCompare(aTime);
-  });
+  const sortedConversations = sortConversationsWithPins(conversations);
 
-  return { conversations, error: false };
+  return { conversations: sortedConversations, error: false };
 }

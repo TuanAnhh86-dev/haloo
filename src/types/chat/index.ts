@@ -9,10 +9,11 @@ export type UserProfile = {
 
 export type Conversation = {
   id: string;
-  kind?: "direct" | "group";
+  kind?: "direct" | "group" | "saved";
   created_by?: string | null;
   dissolved_at?: string | null;
   dissolved_by?: string | null;
+  disappearing_seconds?: number | null;
   inbox_status?: "normal" | "request";
   request_initiator_id?: string | null;
   request_message_count?: number;
@@ -25,6 +26,7 @@ export type Conversation = {
   mutedUntil?: string | null;
   archivedAt?: string | null;
   clearedAt?: string | null;
+  pinnedAt?: string | null;
   participant: UserProfile;
   lastMessage: string;
   lastMessageAt: string | null;
@@ -42,6 +44,7 @@ export type ConversationPreferences = {
   avatar_url?: string | null;
   wallpaper_path?: string | null;
   wallpaper_url?: string | null;
+  pinned_at?: string | null;
 };
 
 export type AttachmentKind = "image" | "video" | "audio" | "document" | "file";
@@ -70,6 +73,49 @@ export type ChatAttachment = {
   local_error?: string;
 };
 
+export type PollOption = {
+  id: string;
+  text: string;
+};
+
+export type PollVoterProfile = {
+  id: string;
+  display_name: string;
+  avatar_url: string | null;
+};
+
+export type PollSummary = {
+  id: string;
+  conversation_id: string;
+  message_id: string;
+  created_by: string;
+  question: string;
+  options: PollOption[];
+  allow_multiple: boolean;
+  is_anonymous: boolean;
+  closed_at: string | null;
+  created_at: string;
+  updated_at?: string;
+  total_voters: number;
+  counts: Record<string, number>;
+  my_option_ids: string[];
+  voters: Record<string, PollVoterProfile[]> | null;
+};
+
+export type MessageBookmarkRecord = {
+  user_id: string;
+  message_id: string;
+  conversation_id: string;
+  created_at: string;
+  message?: Partial<ChatMessage> | null;
+};
+
+export type TypingActivityState = {
+  userId: string;
+  kind: "typing" | "recording";
+  expiresAt: number;
+};
+
 export type ChatMessage = {
   id: string;
   conversation_id: string;
@@ -77,6 +123,9 @@ export type ChatMessage = {
   client_message_id: string | null;
   body: string;
   created_at: string;
+  edited_at?: string | null;
+  expires_at?: string | null;
+  mentions?: string[] | null;
   reply_to_message_id?: string | null;
   forwarded_from_message_id?: string | null;
   recalled_at?: string | null;
@@ -86,6 +135,7 @@ export type ChatMessage = {
   spoiler_revealed?: boolean;
   view_once_consumed?: boolean;
   view_once_media_kind?: "text" | "image" | "video" | "audio" | "file";
+  poll?: PollSummary | null;
   attachments?: ChatAttachment[];
   local_send_state?: "sending" | "failed";
   local_error?: string;

@@ -34,6 +34,11 @@ import {
   stopMediaStreamTracks,
 } from "@/lib/webrtc/media-constraints";
 import {
+  createVideoBackgroundBlurProcessor,
+  supportsVideoBackgroundBlur,
+  type VideoBackgroundBlurProcessor,
+} from "@/lib/webrtc/background-blur";
+import {
   CallAudioLevelMonitor,
   pickWorstNetworkQuality,
   samplePeerNetworkMetrics,
@@ -168,6 +173,12 @@ export function useWebRtcCall({
   const [selectedCameraId, setSelectedCameraId] = useState<string>("");
   const [canSwitchCamera, setCanSwitchCamera] = useState<boolean>(false);
   const canShareScreen = useSyncExternalStore(subscribeNoop, getCanShareScreen, () => false);
+  const isBackgroundBlurSupported = useSyncExternalStore(
+    subscribeNoop,
+    supportsVideoBackgroundBlur,
+    () => false,
+  );
+  const [isBackgroundBlurEnabled, setIsBackgroundBlurEnabled] = useState(false);
   const [isSinkIdSupported] = useState<boolean>(() => supportsAudioOutputSelection());
 
   const statusRef = useRef<CallLifecycleStatus>("idle");
@@ -180,6 +191,10 @@ export function useWebRtcCall({
   const elapsedSecondsRef = useRef(0);
 
   const localStreamRef = useRef<MediaStream | null>(null);
+  const rawCameraTrackRef = useRef<MediaStreamTrack | null>(null);
+  const blurProcessorRef = useRef<VideoBackgroundBlurProcessor | null>(null);
+  const isBackgroundBlurEnabledRef = useRef(false);
+  const isTogglingBlurRef = useRef(false);
   const screenStreamRef = useRef<MediaStream | null>(null);
   const screenAudioSendersRef = useRef<Map<string, RTCRtpSender>>(new Map());
   const peersRef = useRef<Map<string, PeerRuntime>>(new Map());
@@ -416,7 +431,9 @@ export function useWebRtcCall({
         }
       }
       if (videoInputs.length > 0) {
-        const activeCamId = localStreamRef.current?.getVideoTracks()[0]?.getSettings().deviceId;
+        const activeCamId = (
+          rawCameraTrackRef.current ?? localStreamRef.current?.getVideoTracks()[0]
+        )?.getSettings().deviceId;
         if (activeCamId && videoInputs.some((item) => item.deviceId === activeCamId)) {
           selectedCameraIdRef.current = activeCamId;
           setSelectedCameraId(activeCamId);
@@ -455,6 +472,17 @@ export function useWebRtcCall({
     stopMediaStreamTracks(localStreamRef.current);
     localStreamRef.current = null;
 
+    const blurProcessor = blurProcessorRef.current;
+    blurProcessorRef.current = null;
+    blurProcessor?.dispose();
+
+    const rawCamTrack = rawCameraTrackRef.current;
+    rawCameraTrackRef.current = null;
+    if (rawCamTrack) {
+      rawCamTrack.enabled = false;
+      rawCamTrack.stop();
+    }
+
     stopMediaStreamTracks(screenStreamRef.current);
     screenStreamRef.current = null;
     screenAudioSendersRef.current.clear();
@@ -481,6 +509,8 @@ export function useWebRtcCall({
     setLocalStream(null);
     setScreenStream(null);
     setIsScreenSharing(false);
+    isBackgroundBlurEnabledRef.current = false;
+    setIsBackgroundBlurEnabled(false);
     setAudioLevels({});
     setNetworkQuality("good");
     setNetworkMetrics({ rttMs: null, jitterMs: null, packetLossPct: null });
@@ -717,6 +747,20 @@ export function useWebRtcCall({
         if (callEndedRef.current) {
           stopMediaStreamTracks(acquired);
           return null;
+        }
+
+        const rawCamTrack = hasVideo ? acquired.getVideoTracks()[0] ?? null : null;
+        rawCameraTrackRef.current = rawCamTrack;
+        if (rawCamTrack && isBackgroundBlurEnabledRef.current && supportsVideoBackgroundBlur()) {
+          try {
+            const processor = createVideoBackgroundBlurProcessor(rawCamTrack);
+            blurProcessorRef.current = processor;
+            acquired.removeTrack(rawCamTrack);
+            acquired.addTrack(processor.outputTrack);
+          } catch {
+            isBackgroundBlurEnabledRef.current = false;
+            setIsBackgroundBlurEnabled(false);
+          }
         }
 
         localStreamRef.current = acquired;
@@ -1089,6 +1133,17 @@ export function useWebRtcCall({
     try {
       if (!isCameraOff) {
         // Truly release and stop video tracks so browser camera hardware LED turns off 100%.
+        const blurProcessor = blurProcessorRef.current;
+        blurProcessorRef.current = null;
+        blurProcessor?.dispose();
+
+        const rawCamTrack = rawCameraTrackRef.current;
+        rawCameraTrackRef.current = null;
+        if (rawCamTrack) {
+          rawCamTrack.enabled = false;
+          rawCamTrack.stop();
+        }
+
         for (const track of stream.getVideoTracks()) {
           track.enabled = false;
           track.stop();
@@ -1122,20 +1177,33 @@ export function useWebRtcCall({
         return;
       }
 
-      stream.addTrack(camTrack);
-      setLocalStream(new MediaStream(stream.getTracks()));
       const actualDeviceId = camTrack.getSettings().deviceId;
+      const actualFacing = camTrack.getSettings().facingMode;
+      rawCameraTrackRef.current = camTrack;
+      let outgoingTrack: MediaStreamTrack = camTrack;
+      if (isBackgroundBlurEnabledRef.current && supportsVideoBackgroundBlur()) {
+        try {
+          const processor = createVideoBackgroundBlurProcessor(camTrack);
+          blurProcessorRef.current = processor;
+          outgoingTrack = processor.outputTrack;
+        } catch {
+          isBackgroundBlurEnabledRef.current = false;
+          setIsBackgroundBlurEnabled(false);
+        }
+      }
+
+      stream.addTrack(outgoingTrack);
+      setLocalStream(new MediaStream(stream.getTracks()));
       if (actualDeviceId) {
         selectedCameraIdRef.current = actualDeviceId;
         setSelectedCameraId(actualDeviceId);
       }
-      const actualFacing = camTrack.getSettings().facingMode;
       if (actualFacing === "user" || actualFacing === "environment") {
         facingModeRef.current = actualFacing;
         setFacingMode(actualFacing);
       }
       updateEffectiveCallType("video");
-      await syncTrackToPeers("video", camTrack, stream);
+      await syncTrackToPeers("video", outgoingTrack, stream);
       setIsCameraOff(false);
       localMediaStateRef.current.videoEnabled = true;
       localMediaStateRef.current.callType = "video";
@@ -1168,6 +1236,88 @@ export function useWebRtcCall({
     await toggleCamera();
   }, [isCameraOff, toggleCamera]);
 
+  const toggleBackgroundBlur = useCallback(async () => {
+    if (isTogglingBlurRef.current || !supportsVideoBackgroundBlur()) return;
+    const stream = localStreamRef.current;
+    if (!stream || isCameraOff || isScreenSharing) {
+      showToast("Hãy bật camera để dùng làm mờ nền.", "camera");
+      return;
+    }
+
+    isTogglingBlurRef.current = true;
+    try {
+      const nextEnabled = !isBackgroundBlurEnabledRef.current;
+      if (nextEnabled) {
+        const rawTrack = rawCameraTrackRef.current ?? stream.getVideoTracks()[0] ?? null;
+        if (!rawTrack || rawTrack.readyState === "ended") {
+          showToast("Không tìm thấy nguồn camera để làm mờ nền.", "video-off", true);
+          return;
+        }
+        rawCameraTrackRef.current = rawTrack;
+
+        const prevProcessor = blurProcessorRef.current;
+        blurProcessorRef.current = null;
+        prevProcessor?.dispose();
+
+        const processor = createVideoBackgroundBlurProcessor(rawTrack);
+        blurProcessorRef.current = processor;
+
+        for (const existingVideo of stream.getVideoTracks()) {
+          stream.removeTrack(existingVideo);
+          if (existingVideo !== rawTrack) {
+            existingVideo.enabled = false;
+            existingVideo.stop();
+          }
+        }
+        stream.addTrack(processor.outputTrack);
+        setLocalStream(new MediaStream(stream.getTracks()));
+        await syncTrackToPeers("video", processor.outputTrack, stream);
+        isBackgroundBlurEnabledRef.current = true;
+        setIsBackgroundBlurEnabled(true);
+      } else {
+        const processor = blurProcessorRef.current;
+        blurProcessorRef.current = null;
+        const outputTrack = processor?.outputTrack ?? null;
+        processor?.dispose();
+
+        const rawTrack = rawCameraTrackRef.current;
+        for (const existingVideo of stream.getVideoTracks()) {
+          stream.removeTrack(existingVideo);
+          if (existingVideo !== rawTrack && existingVideo !== outputTrack) {
+            existingVideo.enabled = false;
+            existingVideo.stop();
+          }
+        }
+
+        if (rawTrack && rawTrack.readyState === "live") {
+          stream.addTrack(rawTrack);
+          setLocalStream(new MediaStream(stream.getTracks()));
+          await syncTrackToPeers("video", rawTrack, stream);
+        } else {
+          const fallbackStream = await navigator.mediaDevices.getUserMedia({
+            video: buildVideoConstraints(facingModeRef.current, selectedCameraIdRef.current || null),
+          });
+          const nextRaw = fallbackStream.getVideoTracks()[0];
+          if (nextRaw && !callEndedRef.current) {
+            rawCameraTrackRef.current = nextRaw;
+            stream.addTrack(nextRaw);
+            setLocalStream(new MediaStream(stream.getTracks()));
+            await syncTrackToPeers("video", nextRaw, stream);
+          } else {
+            stopMediaStreamTracks(fallbackStream);
+          }
+        }
+
+        isBackgroundBlurEnabledRef.current = false;
+        setIsBackgroundBlurEnabled(false);
+      }
+    } catch {
+      showToast("Không thể chuyển chế độ làm mờ nền.", "video-off", true);
+    } finally {
+      isTogglingBlurRef.current = false;
+    }
+  }, [isCameraOff, isScreenSharing, showToast, syncTrackToPeers]);
+
   const replaceLocalCameraTrack = useCallback(
     async ({
       targetFacing,
@@ -1181,12 +1331,23 @@ export function useWebRtcCall({
 
       isSwitchingCameraRef.current = true;
       const prevFacing = facingModeRef.current;
-      const currentTrack = stream.getVideoTracks()[0];
+      const currentTrack = rawCameraTrackRef.current ?? stream.getVideoTracks()[0];
       const prevDeviceId =
         currentTrack?.getSettings().deviceId ?? selectedCameraIdRef.current ?? "";
 
       // Step 1: Release current video tracks BEFORE requesting the target camera so Android/mobile
       // hardware locks are freed cleanly without triggering NotReadableError.
+      const prevBlur = blurProcessorRef.current;
+      blurProcessorRef.current = null;
+      prevBlur?.dispose();
+
+      const prevRawTrack = rawCameraTrackRef.current;
+      rawCameraTrackRef.current = null;
+      if (prevRawTrack) {
+        prevRawTrack.enabled = false;
+        prevRawTrack.stop();
+      }
+
       for (const oldTrack of stream.getVideoTracks()) {
         oldTrack.enabled = false;
         oldTrack.stop();
@@ -1256,11 +1417,24 @@ export function useWebRtcCall({
           throw lastError ?? new DOMException("Unable to open camera", "NotFoundError");
         }
 
-        stream.addTrack(nextTrack);
-        setLocalStream(new MediaStream(stream.getTracks()));
-        await syncTrackToPeers("video", nextTrack, stream);
-
         const settings = nextTrack.getSettings();
+        rawCameraTrackRef.current = nextTrack;
+        let outgoingTrack: MediaStreamTrack = nextTrack;
+        if (isBackgroundBlurEnabledRef.current && supportsVideoBackgroundBlur()) {
+          try {
+            const processor = createVideoBackgroundBlurProcessor(nextTrack);
+            blurProcessorRef.current = processor;
+            outgoingTrack = processor.outputTrack;
+          } catch {
+            isBackgroundBlurEnabledRef.current = false;
+            setIsBackgroundBlurEnabled(false);
+          }
+        }
+
+        stream.addTrack(outgoingTrack);
+        setLocalStream(new MediaStream(stream.getTracks()));
+        await syncTrackToPeers("video", outgoingTrack, stream);
+
         const resolvedFacing: "user" | "environment" =
           settings.facingMode === "environment" || settings.facingMode === "user"
             ? settings.facingMode
@@ -1285,9 +1459,21 @@ export function useWebRtcCall({
             const fallbackStream = await tryOpenVideo(constraint, false);
             const fallbackTrack = fallbackStream.getVideoTracks()[0];
             if (fallbackTrack) {
-              stream.addTrack(fallbackTrack);
+              rawCameraTrackRef.current = fallbackTrack;
+              let outgoingFallback: MediaStreamTrack = fallbackTrack;
+              if (isBackgroundBlurEnabledRef.current && supportsVideoBackgroundBlur()) {
+                try {
+                  const processor = createVideoBackgroundBlurProcessor(fallbackTrack);
+                  blurProcessorRef.current = processor;
+                  outgoingFallback = processor.outputTrack;
+                } catch {
+                  isBackgroundBlurEnabledRef.current = false;
+                  setIsBackgroundBlurEnabled(false);
+                }
+              }
+              stream.addTrack(outgoingFallback);
               setLocalStream(new MediaStream(stream.getTracks()));
-              await syncTrackToPeers("video", fallbackTrack, stream);
+              await syncTrackToPeers("video", outgoingFallback, stream);
               restored = true;
               break;
             }
@@ -1417,10 +1603,22 @@ export function useWebRtcCall({
         }
         const camTrack = camStream.getVideoTracks()[0];
         if (camTrack) {
-          stream.addTrack(camTrack);
+          rawCameraTrackRef.current = camTrack;
+          let outgoingTrack: MediaStreamTrack = camTrack;
+          if (isBackgroundBlurEnabledRef.current && supportsVideoBackgroundBlur()) {
+            try {
+              const processor = createVideoBackgroundBlurProcessor(camTrack);
+              blurProcessorRef.current = processor;
+              outgoingTrack = processor.outputTrack;
+            } catch {
+              isBackgroundBlurEnabledRef.current = false;
+              setIsBackgroundBlurEnabled(false);
+            }
+          }
+          stream.addTrack(outgoingTrack);
           setLocalStream(new MediaStream(stream.getTracks()));
           removeScreenAudioSenders();
-          await syncTrackToPeers("video", camTrack, stream);
+          await syncTrackToPeers("video", outgoingTrack, stream);
           setIsCameraOff(false);
           localMediaStateRef.current.videoEnabled = true;
         } else {
@@ -1485,6 +1683,17 @@ export function useWebRtcCall({
 
       wasCameraOnBeforeShareRef.current = !isCameraOff;
       if (!isCameraOff && localStreamRef.current) {
+        const prevBlur = blurProcessorRef.current;
+        blurProcessorRef.current = null;
+        prevBlur?.dispose();
+
+        const prevRaw = rawCameraTrackRef.current;
+        rawCameraTrackRef.current = null;
+        if (prevRaw) {
+          prevRaw.enabled = false;
+          prevRaw.stop();
+        }
+
         for (const camTrack of localStreamRef.current.getVideoTracks()) {
           camTrack.enabled = false;
           camTrack.stop();
@@ -2393,6 +2602,8 @@ export function useWebRtcCall({
     facingMode,
     canSwitchCamera,
     canShareScreen,
+    isBackgroundBlurEnabled: session ? isBackgroundBlurEnabled : false,
+    isBackgroundBlurSupported,
     toasts: session ? toasts : [],
     networkQuality: session ? networkQuality : "good",
     networkMetrics: session ? networkMetrics : { rttMs: null, jitterMs: null, packetLossPct: null },
@@ -2406,6 +2617,7 @@ export function useWebRtcCall({
     isSinkIdSupported,
     toggleMic,
     toggleCamera,
+    toggleBackgroundBlur,
     upgradeToVideoCall,
     switchCamera,
     selectCamera,
