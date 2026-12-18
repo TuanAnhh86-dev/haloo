@@ -6038,6 +6038,7 @@ export function useChatController(options?: {
       options: string[];
       allowMultiple: boolean;
       isAnonymous: boolean;
+      expiresAt: string | null;
     }) => {
       if (!activeId || !currentUserId) {
         throw new Error("Chưa chọn cuộc trò chuyện.");
@@ -6051,6 +6052,7 @@ export function useChatController(options?: {
         payload.options,
         payload.allowMultiple,
         payload.isAnonymous,
+        payload.expiresAt,
       );
       loadedMessagesRef.current = mergeConversationMessages(
         loadedMessagesRef.current ?? [],

@@ -108,21 +108,55 @@ export function useVoiceRecorder({
   const voicePreviewAudioRef = useRef<HTMLAudioElement | null>(null);
   const voicePreviewUrlsRef = useRef(new Map<string, string>());
   const liveSpeechRecognitionRef = useRef<RecorderSpeechRecognition | null>(null);
+  const liveSpeechEndResolveRef = useRef<(() => void) | null>(null);
   const liveTranscriptRef = useRef("");
 
-  const stopLiveSpeechRecognition = useCallback((abortImmediately = false) => {
+  const stopLiveSpeechRecognition = useCallback(async (abortImmediately = false) => {
     const recognition = liveSpeechRecognitionRef.current;
-    liveSpeechRecognitionRef.current = null;
     if (!recognition) return;
-    recognition.onresult = null;
-    recognition.onerror = null;
-    recognition.onend = null;
-    try {
-      if (abortImmediately) recognition.abort();
-      else recognition.stop();
-    } catch {
-      // Ignore speech cleanup errors
+
+    if (abortImmediately) {
+      liveSpeechRecognitionRef.current = null;
+      const resolver = liveSpeechEndResolveRef.current;
+      liveSpeechEndResolveRef.current = null;
+      recognition.onresult = null;
+      recognition.onerror = null;
+      recognition.onend = null;
+      try {
+        recognition.abort();
+      } catch {
+        // Ignore speech cleanup errors
+      }
+      resolver?.();
+      return;
     }
+
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timerId);
+        if (liveSpeechEndResolveRef.current === finish) {
+          liveSpeechEndResolveRef.current = null;
+        }
+        if (liveSpeechRecognitionRef.current === recognition) {
+          liveSpeechRecognitionRef.current = null;
+        }
+        recognition.onresult = null;
+        recognition.onerror = null;
+        recognition.onend = null;
+        resolve();
+      };
+
+      const timerId = window.setTimeout(finish, 650);
+      liveSpeechEndResolveRef.current = finish;
+      try {
+        recognition.stop();
+      } catch {
+        finish();
+      }
+    });
   }, []);
 
   useEffect(() => {
@@ -350,22 +384,9 @@ export function useVoiceRecorder({
       };
 
       recorder.onstop = () => {
-        stopLiveSpeechRecognition(false);
-        const capturedTranscript = liveTranscriptRef.current.trim() || null;
-        liveTranscriptRef.current = "";
         stream?.getTracks().forEach((track) => track.stop());
         voiceStreamRef.current = null;
         voiceRecorderRef.current = null;
-        if (!isMountedRef.current) return;
-        setVoiceStream(null);
-        setIsRecordingVoice(false);
-        if (shouldDiscardVoiceRef.current) {
-          shouldDiscardVoiceRef.current = false;
-          shouldSendOnRecordStopRef.current = false;
-          voiceChunksRef.current = [];
-          voiceStartedAtRef.current = null;
-          return;
-        }
         const duration =
           voiceStartedAtRef.current === null
             ? 0
@@ -375,7 +396,22 @@ export function useVoiceRecorder({
         voiceChunksRef.current = [];
         const shouldSend = shouldSendOnRecordStopRef.current;
         shouldSendOnRecordStopRef.current = false;
+
+        if (!isMountedRef.current) {
+          void stopLiveSpeechRecognition(true);
+          return;
+        }
+        setVoiceStream(null);
+        setIsRecordingVoice(false);
+        if (shouldDiscardVoiceRef.current) {
+          shouldDiscardVoiceRef.current = false;
+          liveTranscriptRef.current = "";
+          void stopLiveSpeechRecognition(true);
+          return;
+        }
         if (recording.size === 0) {
+          liveTranscriptRef.current = "";
+          void stopLiveSpeechRecognition(true);
           if (shouldSend) setVoiceError(translateCurrentUiText("Chưa ghi được âm thanh. Hãy thử lại."));
           return;
         }
@@ -385,32 +421,38 @@ export function useVoiceRecorder({
           type: mimeType,
         });
 
-        if (shouldSend) {
-          void Promise.resolve(
-            onSendVoiceRef.current(file, duration, targetConversationId, capturedTranscript),
-          ).then((sendError) => {
-            if (sendError && isMountedRef.current) {
-              setVoiceError(sendError);
-            }
-          });
-          return;
-        }
+        void stopLiveSpeechRecognition(false).then(() => {
+          const capturedTranscript = liveTranscriptRef.current.trim() || null;
+          liveTranscriptRef.current = "";
+          if (!isMountedRef.current) return;
 
-        setVoicePreviewsByConversation((current) => ({
-          ...current,
-          [targetConversationId]: {
-            file,
-            url: URL.createObjectURL(recording),
-            duration,
-            currentTime: 0,
-            isPlaying: false,
-            transcript: capturedTranscript,
-          },
-        }));
+          if (shouldSend) {
+            void Promise.resolve(
+              onSendVoiceRef.current(file, duration, targetConversationId, capturedTranscript),
+            ).then((sendError) => {
+              if (sendError && isMountedRef.current) {
+                setVoiceError(sendError);
+              }
+            });
+            return;
+          }
+
+          setVoicePreviewsByConversation((current) => ({
+            ...current,
+            [targetConversationId]: {
+              file,
+              url: URL.createObjectURL(recording),
+              duration,
+              currentTime: 0,
+              isPlaying: false,
+              transcript: capturedTranscript,
+            },
+          }));
+        });
       };
 
       liveTranscriptRef.current = "";
-      stopLiveSpeechRecognition(true);
+      void stopLiveSpeechRecognition(true);
       const SpeechCtor = getRecorderSpeechRecognitionCtor();
       if (SpeechCtor) {
         try {
@@ -426,11 +468,14 @@ export function useVoiceRecorder({
             }
             liveTranscriptRef.current = parts.join(" ").trim();
           };
-          speech.onerror = () => {};
+          speech.onerror = () => {
+            liveSpeechEndResolveRef.current?.();
+          };
           speech.onend = () => {
             if (liveSpeechRecognitionRef.current === speech) {
               liveSpeechRecognitionRef.current = null;
             }
+            liveSpeechEndResolveRef.current?.();
           };
           liveSpeechRecognitionRef.current = speech;
           speech.start();

@@ -29,7 +29,7 @@ function FormFrame({
   children: ReactNode;
 }) {
   return (
-    <main className="chat-canvas-surface flex flex-1 items-center justify-center px-6 py-16">
+    <main className="chat-canvas-surface flex h-full w-full items-center justify-center overflow-y-auto px-6 py-10">
       <section className="motion-auth-panel motion-card w-full max-w-md rounded-3xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-8 shadow-[var(--shadow-soft)] sm:p-10">
         <div className="flex flex-col items-center text-center">
           <Link aria-label="Haloo - trang chủ" className="inline-block shrink-0" href="/">

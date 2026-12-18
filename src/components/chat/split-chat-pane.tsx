@@ -1841,6 +1841,7 @@ export function SplitChatPane({
             payload.options,
             payload.allowMultiple,
             payload.isAnonymous,
+            payload.expiresAt,
           );
           setMessages((cur) => mergeConversationMessages(cur, [createdMsg], conversation.id));
           onMessageSent?.(conversation.id, createdMsg);

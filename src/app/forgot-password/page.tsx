@@ -12,7 +12,7 @@ export default function ForgotPasswordPage({ searchParams }: ForgotPasswordPageP
       fallback={
         <main
           aria-busy="true"
-          className="flex min-h-dvh items-center justify-center bg-[var(--background)] text-sm text-[var(--text-secondary)]"
+          className="flex h-full items-center justify-center bg-[var(--background)] text-sm text-[var(--text-secondary)]"
         >
           <LocalizedText text={"Đang tải…"} /></main>
       }

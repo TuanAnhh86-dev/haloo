@@ -303,7 +303,7 @@ export function AuthForm({
 
   if (isSignup && pendingConfirmationEmail) {
     return (
-      <main className="chat-canvas-surface flex min-h-dvh w-full items-center justify-center px-4 py-6">
+      <main className="chat-canvas-surface flex h-full w-full items-center justify-center overflow-y-auto px-4 py-6">
         <section className="motion-auth-panel motion-card login-auth-panel w-full max-w-md rounded-3xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-7 shadow-[var(--shadow-soft)] sm:p-8">
           <div className="flex flex-col items-center text-center">
             <Link aria-label="Haloo - trang chủ" className="inline-block shrink-0" href="/">
@@ -380,7 +380,7 @@ export function AuthForm({
   }
 
   return (
-    <main className="chat-canvas-surface flex min-h-dvh w-full items-center justify-center px-4 py-5">
+    <main className="chat-canvas-surface flex h-full w-full items-center justify-center overflow-y-auto px-4 py-5">
       <section className={`motion-auth-panel motion-card login-auth-panel w-full max-w-md rounded-3xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] shadow-[var(--shadow-soft)] ${isSignup ? "p-6 sm:p-7" : "p-7 sm:p-9"}`}>
         <div className="flex flex-col items-center text-center">
           <Link aria-label="Haloo - trang chủ" className="inline-block shrink-0" href="/">

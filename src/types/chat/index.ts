@@ -97,6 +97,7 @@ export type PollSummary = {
   allow_multiple: boolean;
   is_anonymous: boolean;
   closed_at: string | null;
+  expires_at?: string | null;
   created_at: string;
   updated_at?: string;
   total_voters: number;

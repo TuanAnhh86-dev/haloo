@@ -8,7 +8,7 @@ type SignupPageProps = {
 
 export default function SignupPage({ searchParams }: SignupPageProps) {
   return (
-    <Suspense fallback={<main aria-busy="true" className="flex min-h-dvh items-center justify-center bg-[var(--background)] text-sm text-[var(--text-secondary)]"><LocalizedText text={"Đang tải…"} /></main>}>
+    <Suspense fallback={<main aria-busy="true" className="flex h-full items-center justify-center bg-[var(--background)] text-sm text-[var(--text-secondary)]"><LocalizedText text={"Đang tải…"} /></main>}>
       <SignupForm searchParams={searchParams} />
     </Suspense>
   );

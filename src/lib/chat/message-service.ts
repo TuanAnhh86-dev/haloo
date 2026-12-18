@@ -729,3 +729,22 @@ export async function openViewOnceMessageClient(
     error: null,
   };
 }
+
+export async function saveAttachmentTranscript(
+  supabase: SupabaseBrowserClient,
+  attachmentId: string,
+  transcript: string,
+): Promise<string | null> {
+  const clean = transcript.trim();
+  if (!attachmentId || attachmentId.startsWith("pending:") || !clean) {
+    return null;
+  }
+  const { data, error } = await supabase.rpc("save_attachment_transcript", {
+    p_attachment_id: attachmentId,
+    p_transcript: clean,
+  });
+  if (error) {
+    return null;
+  }
+  return typeof data === "string" && data.trim() ? data.trim() : clean;
+}

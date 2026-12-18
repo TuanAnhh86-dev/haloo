@@ -9,6 +9,49 @@ import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
 
 const MAX_POLL_OPTIONS = 10;
 
+type ExpiryPresetId = "none" | "1h" | "6h" | "24h" | "3d" | "7d" | "custom";
+
+const EXPIRY_PRESETS: Array<{ id: ExpiryPresetId; label: string; durationMs?: number }> = [
+  { id: "none", label: "Không giới hạn" },
+  { id: "1h", label: "1 giờ", durationMs: 60 * 60_000 },
+  { id: "6h", label: "6 giờ", durationMs: 6 * 60 * 60_000 },
+  { id: "24h", label: "24 giờ", durationMs: 24 * 60 * 60_000 },
+  { id: "3d", label: "3 ngày", durationMs: 3 * 24 * 60 * 60_000 },
+  { id: "7d", label: "7 ngày", durationMs: 7 * 24 * 60 * 60_000 },
+  { id: "custom", label: "Tùy chỉnh" },
+];
+
+function formatLocalDate(date: Date) {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function formatLocalTime(date: Date) {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function parseLocalDateAndTime(dateValue: string, timeValue: string): Date | null {
+  const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateValue);
+  const t = /^(\d{1,2}):(\d{2})$/.exec(timeValue.trim());
+  if (!d || !t) return null;
+  const year = Number(d[1]);
+  const month = Number(d[2]);
+  const day = Number(d[3]);
+  const hours = Number(t[1]);
+  const minutes = Number(t[2]);
+  if (hours > 23 || minutes > 59) return null;
+  const result = new Date(year, month - 1, day, hours, minutes);
+  if (
+    result.getFullYear() !== year ||
+    result.getMonth() !== month - 1 ||
+    result.getDate() !== day
+  ) {
+    return null;
+  }
+  return result;
+}
+
 export function PollCreatorDialog({
   isOpen,
   onClose,
@@ -21,12 +64,16 @@ export function PollCreatorDialog({
     options: string[];
     allowMultiple: boolean;
     isAnonymous: boolean;
+    expiresAt: string | null;
   }) => Promise<void>;
 }) {
   const [question, setQuestion] = useState("");
   const [options, setOptions] = useState<string[]>(["", ""]);
   const [allowMultiple, setAllowMultiple] = useState(true);
   const [isAnonymous, setIsAnonymous] = useState(false);
+  const [expiryPreset, setExpiryPreset] = useState<ExpiryPresetId>("none");
+  const [customDate, setCustomDate] = useState("");
+  const [customTime, setCustomTime] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -35,6 +82,9 @@ export function PollCreatorDialog({
     setOptions(["", ""]);
     setAllowMultiple(true);
     setIsAnonymous(false);
+    setExpiryPreset("none");
+    setCustomDate("");
+    setCustomTime("");
     setError(null);
   }, []);
 
@@ -62,9 +112,44 @@ export function PollCreatorDialog({
   const validOptions = options.map((opt) => opt.trim()).filter(Boolean);
   const canSubmit = trimmedQuestion.length > 0 && validOptions.length >= 2 && !isSubmitting;
 
+  function resolveExpiresAt(): { expiresAt: string | null; validationError: string | null } {
+    if (expiryPreset === "none") {
+      return { expiresAt: null, validationError: null };
+    }
+    if (expiryPreset === "custom") {
+      const target = parseLocalDateAndTime(customDate, customTime);
+      if (!target || target.getTime() <= Date.now() + 60_000) {
+        return {
+          expiresAt: null,
+          validationError: translateCurrentUiText("Thời gian hết hạn bình chọn phải lớn hơn hiện tại."),
+        };
+      }
+      if (target.getTime() > Date.now() + 365 * 24 * 60 * 60_000) {
+        return {
+          expiresAt: null,
+          validationError: translateCurrentUiText("Thời hạn bình chọn tối đa là 365 ngày."),
+        };
+      }
+      return { expiresAt: target.toISOString(), validationError: null };
+    }
+    const preset = EXPIRY_PRESETS.find((item) => item.id === expiryPreset);
+    if (!preset?.durationMs) {
+      return { expiresAt: null, validationError: null };
+    }
+    return {
+      expiresAt: new Date(Date.now() + preset.durationMs).toISOString(),
+      validationError: null,
+    };
+  }
+
   async function handleFormSubmit(event: React.FormEvent) {
     event.preventDefault();
     if (!canSubmit) return;
+    const { expiresAt, validationError } = resolveExpiresAt();
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
     setIsSubmitting(true);
     setError(null);
     try {
@@ -73,6 +158,7 @@ export function PollCreatorDialog({
         options: validOptions,
         allowMultiple,
         isAnonymous,
+        expiresAt,
       });
       handleClose();
     } catch (caught) {
@@ -96,7 +182,7 @@ export function PollCreatorDialog({
       <section
         aria-labelledby="create-poll-title"
         aria-modal="true"
-        className="flex max-h-[min(90dvh,640px)] w-full max-w-[440px] flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--foreground)] shadow-[var(--shadow-card)]"
+        className="flex max-h-[min(90dvh,680px)] w-full max-w-[440px] flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--foreground)] shadow-[var(--shadow-card)]"
         data-motion-closing={isClosing || undefined}
         role="dialog"
       >
@@ -182,6 +268,65 @@ export function PollCreatorDialog({
             </div>
 
             <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
+              <p className="text-xs font-semibold text-[var(--text-secondary)]">
+                <LocalizedText text={"Thời hạn bình chọn"} />
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {EXPIRY_PRESETS.map((preset) => {
+                  const active = expiryPreset === preset.id;
+                  return (
+                    <button
+                      aria-pressed={active}
+                      className={`rounded-full px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
+                        active
+                          ? "bg-[var(--accent)] text-[var(--accent-foreground)]"
+                          : "border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-secondary)] hover:text-[var(--foreground)]"
+                      }`}
+                      key={preset.id}
+                      onClick={() => {
+                        setExpiryPreset(preset.id);
+                        setError(null);
+                        if (preset.id === "custom" && (!customDate || !customTime)) {
+                          const defaultCustom = new Date(Date.now() + 2 * 60 * 60_000);
+                          setCustomDate(formatLocalDate(defaultCustom));
+                          setCustomTime(formatLocalTime(defaultCustom));
+                        }
+                      }}
+                      type="button"
+                    >
+                      <LocalizedText text={preset.label} />
+                    </button>
+                  );
+                })}
+              </div>
+              {expiryPreset === "custom" ? (
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <input
+                    aria-label={translateCurrentUiText("Ngày hết hạn")}
+                    className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-input)] px-3 py-2 text-xs text-[var(--foreground)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                    min={formatLocalDate(new Date())}
+                    onChange={(e) => {
+                      setCustomDate(e.target.value);
+                      setError(null);
+                    }}
+                    type="date"
+                    value={customDate}
+                  />
+                  <input
+                    aria-label={translateCurrentUiText("Giờ hết hạn")}
+                    className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-input)] px-3 py-2 text-xs text-[var(--foreground)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                    onChange={(e) => {
+                      setCustomTime(e.target.value);
+                      setError(null);
+                    }}
+                    type="time"
+                    value={customTime}
+                  />
+                </div>
+              ) : null}
+            </div>
+
+            <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-3">
               <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl px-2 py-1.5 hover:bg-[var(--surface-elevated)]/60">
                 <span className="text-sm text-[var(--foreground)]">
                   <LocalizedText text={"Cho phép chọn nhiều phương án"} />
@@ -195,7 +340,7 @@ export function PollCreatorDialog({
               </label>
               <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl px-2 py-1.5 hover:bg-[var(--surface-elevated)]/60">
                 <span className="text-sm text-[var(--foreground)]">
-                  <LocalizedText text={"Bình chọn ẩn danh"} />
+                  <LocalizedText text={"Ẩn người bình chọn"} />
                 </span>
                 <input
                   checked={isAnonymous}

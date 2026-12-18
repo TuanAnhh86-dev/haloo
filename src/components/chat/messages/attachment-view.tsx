@@ -19,54 +19,17 @@ import {
   encodeAudioBufferToWavBlob,
   resolveAudioMimeTypeFromData,
 } from "@/lib/media/audio-wav-fallback";
+import { transcribeAudioWithBrowserWhisper } from "@/lib/media/whisper-browser-stt";
 import { useGlobalMedia } from "@/lib/media/global-media-context";
+import { saveAttachmentTranscript } from "@/lib/chat/message-service";
 import { createClient } from "@/lib/supabase/client";
 import type { ChatAttachment } from "@/types/chat";
 import { LocalizedText } from "@/components/common/localized-text";
 import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
 
 const signedUrlCache = new Map<string, { url: string; expiresAt: number }>();
+const resolvedVoiceTranscriptCache = new Map<string, string>();
 const CLOUDINARY_PROCESSING_RETRY_DELAYS_MS = [3_000, 6_000, 10_000, 16_000] as const;
-
-interface BrowserSpeechRecognitionAlternative {
-  transcript: string;
-}
-
-interface BrowserSpeechRecognitionResult {
-  isFinal: boolean;
-  0: BrowserSpeechRecognitionAlternative;
-}
-
-interface BrowserSpeechRecognitionEvent extends Event {
-  results: ArrayLike<BrowserSpeechRecognitionResult>;
-}
-
-interface BrowserSpeechRecognitionErrorEvent extends Event {
-  error: string;
-}
-
-interface BrowserSpeechRecognition extends EventTarget {
-  lang: string;
-  continuous: boolean;
-  interimResults: boolean;
-  onresult: ((event: BrowserSpeechRecognitionEvent) => void) | null;
-  onerror: ((event: BrowserSpeechRecognitionErrorEvent) => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-  abort: () => void;
-}
-
-type BrowserSpeechRecognitionCtor = new () => BrowserSpeechRecognition;
-
-function getSpeechRecognitionConstructor(): BrowserSpeechRecognitionCtor | null {
-  if (typeof window === "undefined") return null;
-  const win = window as unknown as {
-    SpeechRecognition?: BrowserSpeechRecognitionCtor;
-    webkitSpeechRecognition?: BrowserSpeechRecognitionCtor;
-  };
-  return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null;
-}
 
 function getCachedSignedUrl(path: string): string | null {
   const cached = signedUrlCache.get(path);
@@ -1279,18 +1242,15 @@ export function ChatAttachmentView({
   const { language } = useAppSettings();
   const globalMedia = useGlobalMedia();
   const audioRef = useRef<HTMLAudioElement>(null);
-  const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
-  const sttAttemptActiveRef = useRef(false);
-  const sttTranscriptRef = useRef("");
-  const sttErrorRef = useRef(false);
-  const wasPlayingForSttRef = useRef(false);
-  const sttTimeoutRef = useRef<number | null>(null);
   const sttAbortControllerRef = useRef<AbortController | null>(null);
+  const sttRunIdRef = useRef(0);
   const [isTranscriptOpen, setIsTranscriptOpen] = useState(false);
   const [isTranscribing, setIsTranscribing] = useState(false);
+  const [transcriptStatusText, setTranscriptStatusText] = useState<string | null>(null);
   const [transcriptText, setTranscriptText] = useState("");
   const [transcriptNotice, setTranscriptNotice] = useState<string | null>(null);
-  const savedAttachmentTranscript = attachment.transcript?.trim() ?? "";
+  const savedAttachmentTranscript =
+    attachment.transcript?.trim() || resolvedVoiceTranscriptCache.get(attachment.id) || "";
   const effectiveTranscriptText = transcriptText.trim() || savedAttachmentTranscript;
   const voiceTrackRef = useRef<HTMLDivElement>(null);
   const scrubPointerIdRef = useRef<number | null>(null);
@@ -1355,57 +1315,16 @@ export function ChatAttachmentView({
   }, []);
 
   const stopVoiceTranscription = useCallback(() => {
-    sttAttemptActiveRef.current = false;
-    wasPlayingForSttRef.current = false;
-    if (sttTimeoutRef.current !== null) {
-      window.clearTimeout(sttTimeoutRef.current);
-      sttTimeoutRef.current = null;
-    }
+    sttRunIdRef.current += 1;
     if (sttAbortControllerRef.current) {
       sttAbortControllerRef.current.abort();
       sttAbortControllerRef.current = null;
     }
-    const recognition = recognitionRef.current;
-    recognitionRef.current = null;
-    if (recognition) {
-      recognition.onresult = null;
-      recognition.onerror = null;
-      recognition.onend = null;
-      try {
-        recognition.abort();
-      } catch {
-        // Ignore abort cleanup errors
-      }
-    }
     setIsTranscribing(false);
+    setTranscriptStatusText(null);
   }, []);
 
   useEffect(() => stopVoiceTranscription, [stopVoiceTranscription]);
-
-  const sttShouldListenPlaying =
-    isAudio &&
-    (globalMedia.activeAudio?.attachmentId === attachment.id
-      ? globalMedia.isAudioPlaying
-      : isAudioPlaying);
-
-  useEffect(() => {
-    if (!isTranscribing) {
-      wasPlayingForSttRef.current = false;
-      return;
-    }
-    if (sttShouldListenPlaying) {
-      wasPlayingForSttRef.current = true;
-      return;
-    }
-    if (wasPlayingForSttRef.current && recognitionRef.current) {
-      wasPlayingForSttRef.current = false;
-      try {
-        recognitionRef.current.stop();
-      } catch {
-        // Ignore stop errors when audio finishes
-      }
-    }
-  }, [isTranscribing, sttShouldListenPlaying]);
 
   const startVoiceTranscription = useCallback(async (forceRetry = false) => {
     if (!resolvedAudioSrc || isPending || isRecalled) return;
@@ -1415,209 +1334,129 @@ export function ChatAttachmentView({
       setIsTranscriptOpen(true);
       setTranscriptText(savedAttachmentTranscript);
       setTranscriptNotice(null);
+      setTranscriptStatusText(null);
       setIsTranscribing(false);
       return;
     }
 
-    sttTranscriptRef.current = "";
-    sttErrorRef.current = false;
-    sttAttemptActiveRef.current = true;
+    const currentRunId = sttRunIdRef.current;
+    const controller = new AbortController();
+    sttAbortControllerRef.current = controller;
+
+    const persistResolvedTranscript = (text: string) => {
+      resolvedVoiceTranscriptCache.set(attachment.id, text);
+      const client = createClient();
+      if (client) {
+        void saveAttachmentTranscript(client, attachment.id, text);
+      }
+    };
+
     setIsTranscriptOpen(true);
     setTranscriptText("");
     setTranscriptNotice(null);
+    setTranscriptStatusText(translateCurrentUiText("Đang chuẩn bị âm thanh…"));
     setIsTranscribing(true);
 
-    // 1. Try server Speech-to-Text API first if configured (OPENAI_API_KEY / GEMINI_API_KEY)
     try {
-      const controller = new AbortController();
-      sttAbortControllerRef.current = controller;
-      const audioRes = await fetch(resolvedAudioSrc, { signal: controller.signal });
-      if (audioRes.ok && sttAttemptActiveRef.current) {
-        const audioBlob = await audioRes.blob();
-        const formData = new FormData();
-        formData.append("file", audioBlob, attachment.file_name || "voice.webm");
-        formData.append("language", language === "en" ? "en" : "vi");
+      // 1. Try fast server Speech-to-Text API when a provider key is configured
+      try {
+        const audioRes = await fetch(resolvedAudioSrc, { signal: controller.signal });
+        if (audioRes.ok && sttRunIdRef.current === currentRunId) {
+          const audioBlob = await audioRes.blob();
+          const formData = new FormData();
+          formData.append("file", audioBlob, attachment.file_name || "voice.webm");
+          formData.append("language", language === "en" ? "en" : "vi");
 
-        const sttRes = await fetch("/api/voice/transcribe", {
-          method: "POST",
-          body: formData,
-          signal: controller.signal,
-        });
-        if (sttRes.ok && sttAttemptActiveRef.current) {
-          const sttData = (await sttRes.json()) as { transcript?: unknown };
-          const text = typeof sttData.transcript === "string" ? sttData.transcript.trim() : "";
-          sttAttemptActiveRef.current = false;
-          sttAbortControllerRef.current = null;
-          setIsTranscribing(false);
-          if (text) {
-            setTranscriptText(text);
-            setTranscriptNotice(null);
-          } else {
-            setTranscriptNotice(translateCurrentUiText("Không nhận diện được lời nói trong bản ghi âm."));
+          const sttRes = await fetch("/api/voice/transcribe", {
+            method: "POST",
+            body: formData,
+            signal: controller.signal,
+          });
+          if (sttRes.ok && sttRunIdRef.current === currentRunId) {
+            const sttData = (await sttRes.json()) as { transcript?: unknown };
+            const text = typeof sttData.transcript === "string" ? sttData.transcript.trim() : "";
+            setIsTranscribing(false);
+            setTranscriptStatusText(null);
+            if (text) {
+              setTranscriptText(text);
+              setTranscriptNotice(null);
+              persistResolvedTranscript(text);
+            } else {
+              setTranscriptNotice(translateCurrentUiText("Không nhận diện được lời nói trong bản ghi âm."));
+            }
+            return;
           }
+        }
+      } catch (caught) {
+        if (caught instanceof DOMException && caught.name === "AbortError") {
           return;
         }
+        // Server STT unavailable -> fall through seamlessly to local in-browser Whisper Worker
+      }
+
+      if (sttRunIdRef.current !== currentRunId || controller.signal.aborted) return;
+
+      // 2. Decode raw audio directly and transcribe locally inside Whisper Web Worker (no speaker/mic needed)
+      const localTranscript = await transcribeAudioWithBrowserWhisper({
+        audioSourceUrl: resolvedAudioSrc,
+        language: language === "en" ? "en" : "vi",
+        signal: controller.signal,
+        onProgress: (state) => {
+          if (sttRunIdRef.current !== currentRunId) return;
+          if (state.stage === "decoding") {
+            setTranscriptStatusText(translateCurrentUiText("Đang chuẩn bị âm thanh…"));
+          } else if (state.stage === "loading") {
+            const pct = typeof state.progress === "number" ? ` ${state.progress}%` : "";
+            setTranscriptStatusText(
+              `${translateCurrentUiText("Đang tải mô hình nhận diện (lần đầu)…")}${pct}`,
+            );
+          } else {
+            setTranscriptStatusText(translateCurrentUiText("Đang chuyển giọng nói thành văn bản…"));
+          }
+        },
+      });
+
+      if (sttRunIdRef.current !== currentRunId) return;
+      const cleanTranscript = localTranscript.trim();
+      setIsTranscribing(false);
+      setTranscriptStatusText(null);
+      if (cleanTranscript) {
+        setTranscriptText(cleanTranscript);
+        setTranscriptNotice(null);
+        persistResolvedTranscript(cleanTranscript);
+      } else {
+        setTranscriptNotice(translateCurrentUiText("Không nhận diện được lời nói trong bản ghi âm."));
       }
     } catch (caught) {
       if (caught instanceof DOMException && caught.name === "AbortError") {
         return;
       }
-      // Fall through cleanly to browser SpeechRecognition + strict timeout when server STT is unavailable
+      if (sttRunIdRef.current !== currentRunId) return;
+      setIsTranscribing(false);
+      setTranscriptStatusText(null);
+      const errMessage = caught instanceof Error ? caught.message : "";
+      if (errMessage.includes("AudioContext") || errMessage.includes("decode")) {
+        setTranscriptNotice(
+          translateCurrentUiText("Không thể giải mã tệp âm thanh để nhận diện giọng nói."),
+        );
+      } else {
+        setTranscriptNotice(
+          translateCurrentUiText("Không thể chuyển giọng nói thành văn bản lúc này."),
+        );
+      }
     } finally {
-      sttAbortControllerRef.current = null;
-    }
-
-    if (!sttAttemptActiveRef.current) return;
-
-    // 2. Fallback to browser Web Speech API with strict 12s timeout so UI never hangs
-    const SpeechRecognitionCtor = getSpeechRecognitionConstructor();
-    if (!SpeechRecognitionCtor) {
-      sttAttemptActiveRef.current = false;
-      setIsTranscribing(false);
-      setTranscriptNotice(
-        translateCurrentUiText("Trình duyệt chưa hỗ trợ nhận diện giọng nói trực tiếp."),
-      );
-      return;
-    }
-
-    const recognition = new SpeechRecognitionCtor();
-    recognition.lang = language === "en" ? "en-US" : "vi-VN";
-    recognition.continuous = true;
-    recognition.interimResults = true;
-
-    const clearSttTimeout = () => {
-      if (sttTimeoutRef.current !== null) {
-        window.clearTimeout(sttTimeoutRef.current);
-        sttTimeoutRef.current = null;
+      if (sttAbortControllerRef.current === controller) {
+        sttAbortControllerRef.current = null;
       }
-    };
-
-    sttTimeoutRef.current = window.setTimeout(() => {
-      sttTimeoutRef.current = null;
-      if (!sttAttemptActiveRef.current) return;
-      sttAttemptActiveRef.current = false;
-      sttErrorRef.current = true;
-      if (recognitionRef.current === recognition) {
-        recognitionRef.current = null;
-      }
-      try {
-        recognition.abort();
-      } catch {
-        // Ignore abort errors on timeout
-      }
-      setIsTranscribing(false);
-      if (!sttTranscriptRef.current.trim()) {
-        setTranscriptNotice(
-          translateCurrentUiText(
-            "Hết thời gian nhận diện giọng nói. Bản ghi chưa có sẵn văn bản và trình duyệt không thu được âm thanh rõ từ loa.",
-          ),
-        );
-      }
-    }, 12_000);
-
-    recognition.onresult = (event) => {
-      const parts: string[] = [];
-      for (let idx = 0; idx < event.results.length; idx += 1) {
-        const piece = event.results[idx]?.[0]?.transcript ?? "";
-        if (piece.trim()) {
-          parts.push(piece.trim());
-        }
-      }
-      const nextTranscript = parts.join(" ").trim();
-      sttTranscriptRef.current = nextTranscript;
-      if (nextTranscript) {
-        setTranscriptText(nextTranscript);
-        setTranscriptNotice(null);
-      }
-    };
-
-    recognition.onerror = (event) => {
-      clearSttTimeout();
-      sttErrorRef.current = true;
-      if (recognitionRef.current === recognition) {
-        recognitionRef.current = null;
-      }
-      setIsTranscribing(false);
-      sttAttemptActiveRef.current = false;
-      if (event.error === "not-allowed" || event.error === "service-not-allowed") {
-        setTranscriptNotice(
-          translateCurrentUiText("Cần cấp quyền micro để nhận diện giọng nói từ loa."),
-        );
-      } else if (event.error === "network") {
-        setTranscriptNotice(translateCurrentUiText("Lỗi kết nối dịch vụ nhận diện giọng nói."));
-      } else if (!sttTranscriptRef.current.trim()) {
-        setTranscriptNotice(
-          translateCurrentUiText(
-            "Không nhận diện được giọng nói rõ ràng (hãy bật loa ngoài và cho phép micro).",
-          ),
-        );
-      }
-    };
-
-    recognition.onend = () => {
-      clearSttTimeout();
-      if (recognitionRef.current === recognition) {
-        recognitionRef.current = null;
-      }
-      setIsTranscribing(false);
-      if (sttAttemptActiveRef.current && !sttTranscriptRef.current.trim() && !sttErrorRef.current) {
-        setTranscriptNotice(
-          translateCurrentUiText(
-            "Không nhận diện được giọng nói rõ ràng (hãy bật loa ngoài và cho phép micro).",
-          ),
-        );
-      }
-      sttAttemptActiveRef.current = false;
-    };
-
-    recognitionRef.current = recognition;
-    try {
-      recognition.start();
-    } catch {
-      clearSttTimeout();
-      recognitionRef.current = null;
-      sttAttemptActiveRef.current = false;
-      setIsTranscribing(false);
-      setTranscriptNotice(
-        translateCurrentUiText("Không thể khởi động trình nhận diện giọng nói."),
-      );
-      return;
-    }
-
-    const total = audioDuration > 0 ? audioDuration : 0;
-    if (globalMedia.activeAudio?.attachmentId === attachment.id) {
-      if (!globalMedia.isAudioPlaying) {
-        globalMedia.toggleVoicePlayPause();
-      }
-    } else {
-      globalMedia.playVoice(
-        {
-          attachmentId: attachment.id,
-          messageId: attachment.message_id ?? null,
-          conversationId: attachment.conversation_id,
-          senderName: senderName?.trim() || translateCurrentUiText("Tin nhắn thoại"),
-          fileName: attachment.file_name,
-          mimeType: attachment.mime_type,
-          src: resolvedAudioSrc,
-          duration: total,
-        },
-        0,
-      );
     }
   }, [
-    attachment.conversation_id,
     attachment.file_name,
     attachment.id,
-    attachment.message_id,
-    attachment.mime_type,
-    audioDuration,
-    globalMedia,
     isPending,
     isRecalled,
     language,
     resolvedAudioSrc,
     savedAttachmentTranscript,
-    senderName,
     stopVoiceTranscription,
   ]);
   const [isDownloading, setIsDownloading] = useState(false);
@@ -2467,14 +2306,13 @@ export function ChatAttachmentView({
                   </p>
                 ) : isTranscribing ? (
                   <p className="text-[var(--text-secondary)]">
-                    <LocalizedText text={"Đang lắng nghe âm thanh để chép văn bản…"} />
+                    {transcriptStatusText ??
+                      translateCurrentUiText("Đang chuyển giọng nói thành văn bản…")}
                   </p>
                 ) : (
                   <p className="text-[var(--text-secondary)]">
                     {transcriptNotice ??
-                      translateCurrentUiText(
-                        "Không nhận diện được giọng nói rõ ràng (hãy bật loa ngoài và cho phép micro).",
-                      )}
+                      translateCurrentUiText("Không nhận diện được lời nói trong bản ghi âm.")}
                   </p>
                 )}
               </div>

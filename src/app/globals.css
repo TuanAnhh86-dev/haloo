@@ -265,6 +265,8 @@ button.motion-card {
     zoom: 1;
     width: auto;
     height: calc(var(--chat-mobile-viewport-height, 100dvh) - 16px);
+    border-radius: 18px;
+    overflow: hidden;
   }
 
   .chat-ui-scale[data-font-size="small"] {
