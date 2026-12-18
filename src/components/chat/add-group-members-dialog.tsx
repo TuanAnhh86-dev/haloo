@@ -59,7 +59,7 @@ export function AddGroupMembersDialog({
     onClose();
   }, [onClose, resetDialogState]);
 
-  const { isClosing, closeWithAnimation: handleClose } = useAnimatedClose(handleCloseAfterFinish);
+  const { isClosing, closeWithAnimation: handleClose } = useAnimatedClose(handleCloseAfterFinish, isOpen);
 
   useEffect(() => {
     if (!isOpen || !currentUserId) return;

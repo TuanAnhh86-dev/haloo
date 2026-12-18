@@ -5657,11 +5657,9 @@ export function useChatController(options?: {
         .filter((ms) => Number.isFinite(ms))
         .sort((a, b) => a - b)[0];
       if (typeof earliestMs !== "number") return;
-      if (earliestMs <= 0) {
-        void runDispatch();
-        return;
-      }
-      const waitMs = Math.min(earliestMs + 250, 60_000);
+      // Keep retrying a due item at a bounded cadence when the dispatch RPC is
+      // temporarily unavailable; an immediate loop can otherwise hammer the API.
+      const waitMs = earliestMs <= 0 ? 60_000 : Math.min(earliestMs + 250, 60_000);
       timeoutId = window.setTimeout(() => {
         if (!active) return;
         const remainingMs = pendingItems

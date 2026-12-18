@@ -60,6 +60,9 @@ export function ConversationKeywordEffectsSection({
         onConfigUpdated(result.config);
       }
       return true;
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : "KhÃ´ng thá»ƒ lÆ°u thay Ä‘á»•i.");
+      return false;
     } finally {
       setIsSaving(false);
     }

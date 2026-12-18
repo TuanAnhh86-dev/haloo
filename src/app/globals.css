@@ -259,11 +259,12 @@ button.motion-card {
   .chat-ui-scale {
     --chat-message-font-size: 0.875rem;
     position: fixed;
-    inset-inline: 0;
-    top: var(--chat-mobile-viewport-offset-top, 0px);
+    left: 8px;
+    right: 8px;
+    top: calc(var(--chat-mobile-viewport-offset-top, 0px) + 8px);
     zoom: 1;
-    width: 100%;
-    height: var(--chat-mobile-viewport-height, 100dvh);
+    width: auto;
+    height: calc(var(--chat-mobile-viewport-height, 100dvh) - 16px);
   }
 
   .chat-ui-scale[data-font-size="small"] {

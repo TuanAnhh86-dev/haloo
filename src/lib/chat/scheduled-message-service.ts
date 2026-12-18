@@ -64,7 +64,7 @@ export async function createScheduledMessage(
     return { record: null, error: "Nội dung tin nhắn không được để trống." };
   }
   const targetMs = Date.parse(params.scheduledForIso);
-  if (Number.isNaN(targetMs) || targetMs <= Date.now()) {
+  if (Number.isNaN(targetMs) || targetMs <= Date.now() + 30_000) {
     return { record: null, error: "Thời gian hẹn gửi phải lớn hơn hiện tại." };
   }
 
@@ -124,7 +124,7 @@ export async function updateScheduledMessageRecord(
     return { record: null, error: "Nội dung tin nhắn không được để trống." };
   }
   const targetMs = Date.parse(updates.scheduledForIso);
-  if (Number.isNaN(targetMs) || targetMs <= Date.now()) {
+  if (Number.isNaN(targetMs) || targetMs <= Date.now() + 30_000) {
     return { record: null, error: "Thời gian hẹn gửi phải lớn hơn hiện tại." };
   }
 

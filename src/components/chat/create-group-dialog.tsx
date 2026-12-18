@@ -41,7 +41,7 @@ export function CreateGroupDialog({
   const [error, setError] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const { isClosing, closeWithAnimation } = useAnimatedClose(onClose);
+  const { isClosing, closeWithAnimation } = useAnimatedClose(onClose, isOpen);
 
   // Extract recent contacts from direct conversations
   const recentContacts = useMemo(() => {

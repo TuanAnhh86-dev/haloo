@@ -438,8 +438,10 @@ export function ChatComposer({
         onDraftChange("/silent ");
         focusInputAtEnd();
       } else if (commandId === "schedule") {
-        onDraftChange("");
-        openSchedulePicker("", false);
+        const initial = slashQuery === null
+          ? draft.replace(/^\/schedule\b\s*/i, "").trim()
+          : "";
+        openSchedulePicker(initial, false);
       } else if (commandId === "poll") {
         onDraftChange("");
         onOpenPollCreator?.();
@@ -449,7 +451,7 @@ export function ChatComposer({
         activeInputRef.current?.focus({ preventScroll: true });
       }
     },
-    [activeInputRef, focusInputAtEnd, onDraftChange, onOpenPollCreator, onTogglePrivacyBlur, openSchedulePicker, setConversationSlashFlag],
+    [activeInputRef, draft, focusInputAtEnd, onDraftChange, onOpenPollCreator, onTogglePrivacyBlur, openSchedulePicker, setConversationSlashFlag, slashQuery],
   );
 
   const insertMentionCandidate = useCallback(
@@ -632,6 +634,12 @@ export function ChatComposer({
               onSendVoicePreview();
               return;
             }
+            const scheduleCommand = /^\/schedule(?:\s+([\s\S]*))?$/i.exec(draft.trim());
+            if (scheduleCommand && onScheduleMessage) {
+              event.preventDefault();
+              openSchedulePicker(scheduleCommand[1]?.trim() ?? "", false);
+              return;
+            }
             if (parsedSilent.isSilentCommand && !parsedSilent.cleanBody.trim() && !hasAttachments) {
               event.preventDefault();
               focusInputAtEnd();
@@ -766,6 +774,7 @@ export function ChatComposer({
                 const res = await onScheduleMessage(payload);
                 if (!res.error) {
                   clearActiveConversationFlags();
+                  onDraftChange("");
                 }
                 return res;
               }}
@@ -1283,7 +1292,6 @@ export function ChatComposer({
                             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)]"
                             onClick={() => {
                               const initial = parsedSilent.cleanBody.trim();
-                              onDraftChange("");
                               openSchedulePicker(initial, parsedSilent.isSilentCommand);
                             }}
                             role="menuitem"

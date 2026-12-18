@@ -43,7 +43,7 @@ export function PollCreatorDialog({
     onClose();
   }, [onClose, resetState]);
 
-  const { isClosing, closeWithAnimation: handleClose } = useAnimatedClose(handleCloseAfterFinish);
+  const { isClosing, closeWithAnimation: handleClose } = useAnimatedClose(handleCloseAfterFinish, isOpen);
 
   useEffect(() => {
     if (!isOpen) return;
