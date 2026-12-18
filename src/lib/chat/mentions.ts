@@ -1,10 +1,12 @@
 import type { UserProfile } from "@/types/chat";
 
+type MentionCandidate = Pick<UserProfile, "id" | "display_name" | "username">;
+
 function escapeRegExp(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function getCandidateMentionLabels(member: UserProfile): string[] {
+function getCandidateMentionLabels(member: MentionCandidate): string[] {
   const labels: string[] = [];
   const displayName = member.display_name?.trim();
   if (displayName) labels.push(displayName);
@@ -21,7 +23,7 @@ function getCandidateMentionLabels(member: UserProfile): string[] {
  */
 export function resolveMentionedUserIds(
   body: string,
-  members: UserProfile[],
+  members: MentionCandidate[],
   excludeUserId?: string | null,
 ): string[] {
   if (!body || members.length === 0) return [];

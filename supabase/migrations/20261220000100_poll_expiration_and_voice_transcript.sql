@@ -146,15 +146,6 @@ begin
     raise exception 'Poll question must be between 1 and 200 characters' using errcode = '22023';
   end if;
 
-  if p_expires_at is not null then
-    if p_expires_at <= pg_catalog.now() then
-      raise exception 'Poll expiration time must be in the future' using errcode = '22023';
-    end if;
-    if p_expires_at > pg_catalog.now() + interval '365 days' then
-      raise exception 'Poll expiration time cannot exceed 365 days' using errcode = '22023';
-    end if;
-  end if;
-
   select * into target_conv
   from public.conversations
   where id = p_conversation_id;
@@ -222,6 +213,15 @@ begin
       'message', pg_catalog.to_jsonb(message_row),
       'poll', case when poll_row.id is not null then private.build_poll_summary_json(poll_row, current_user_id) else null end
     );
+  end if;
+
+  if p_expires_at is not null then
+    if p_expires_at <= pg_catalog.now() then
+      raise exception 'Poll expiration time must be in the future' using errcode = '22023';
+    end if;
+    if p_expires_at > pg_catalog.now() + interval '365 days' then
+      raise exception 'Poll expiration time cannot exceed 365 days' using errcode = '22023';
+    end if;
   end if;
 
   insert into public.polls (
@@ -387,7 +387,8 @@ begin
     raise exception 'Voice attachment not found' using errcode = '22023';
   end if;
 
-  if target_att.file_kind <> 'audio' and target_att.mime_type not like 'audio/%' then
+  if target_att.file_kind is distinct from 'audio'
+    and coalesce(target_att.mime_type, '') not like 'audio/%' then
     raise exception 'Transcripts are only supported for audio attachments' using errcode = '22023';
   end if;
 

@@ -2,6 +2,26 @@ import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 
 const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PROVIDER_TIMEOUT_MS = 30_000;
+
+async function fetchProvider(
+  request: Request,
+  url: string,
+  init: RequestInit,
+): Promise<Response | null> {
+  try {
+    return await fetch(url, {
+      ...init,
+      signal: AbortSignal.any([
+        request.signal,
+        AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
+      ]),
+    });
+  } catch {
+    return null;
+  }
+}
 
 export async function POST(request: Request) {
   const supabase = await createClient();
@@ -38,8 +58,31 @@ export async function POST(request: Request) {
   }
 
   const file = formData.get("file");
+  const attachmentId = formData.get("attachmentId");
   const languageRaw = formData.get("language");
   const language = typeof languageRaw === "string" && languageRaw === "en" ? "en" : "vi";
+
+  if (typeof attachmentId !== "string" || !UUID_PATTERN.test(attachmentId)) {
+    return NextResponse.json({ error: "Invalid audio attachment" }, { status: 400 });
+  }
+
+  const { data: attachment, error: attachmentError } = await supabase
+    .from("message_attachments")
+    .select("id, file_kind, mime_type, recalled_at")
+    .eq("id", attachmentId)
+    .maybeSingle();
+  if (attachmentError) {
+    return NextResponse.json({ error: "Could not verify audio attachment" }, { status: 500 });
+  }
+  if (!attachment || attachment.recalled_at !== null) {
+    return NextResponse.json({ error: "Audio attachment not found" }, { status: 404 });
+  }
+  if (
+    attachment.file_kind !== "audio" &&
+    !attachment.mime_type.toLowerCase().startsWith("audio/")
+  ) {
+    return NextResponse.json({ error: "Transcription is only supported for audio" }, { status: 400 });
+  }
 
   if (!(file instanceof File) || file.size < 1 || file.size > MAX_AUDIO_BYTES) {
     return NextResponse.json({ error: "Invalid audio file" }, { status: 400 });
@@ -52,7 +95,7 @@ export async function POST(request: Request) {
     upstreamForm.append("language", language);
     upstreamForm.append("temperature", "0");
 
-    const groqRes = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", {
+    const groqRes = await fetchProvider(request, "https://api.groq.com/openai/v1/audio/transcriptions", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${groqKey}`,
@@ -60,7 +103,7 @@ export async function POST(request: Request) {
       body: upstreamForm,
     });
 
-    if (groqRes.ok) {
+    if (groqRes?.ok) {
       const json = (await groqRes.json()) as { text?: unknown };
       const transcript = typeof json.text === "string" ? json.text.trim() : "";
       return NextResponse.json(
@@ -82,7 +125,7 @@ export async function POST(request: Request) {
     upstreamForm.append("model", "whisper-1");
     upstreamForm.append("language", language);
 
-    const openAiRes = await fetch("https://api.openai.com/v1/audio/transcriptions", {
+    const openAiRes = await fetchProvider(request, "https://api.openai.com/v1/audio/transcriptions", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${openAiKey}`,
@@ -90,7 +133,7 @@ export async function POST(request: Request) {
       body: upstreamForm,
     });
 
-    if (openAiRes.ok) {
+    if (openAiRes?.ok) {
       const json = (await openAiRes.json()) as { text?: unknown };
       const transcript = typeof json.text === "string" ? json.text.trim() : "";
       return NextResponse.json(
@@ -111,7 +154,8 @@ export async function POST(request: Request) {
     const base64Audio = Buffer.from(arrayBuffer).toString("base64");
     const mimeType = (file.type || "audio/webm").split(";")[0];
 
-    const geminiRes = await fetch(
+    const geminiRes = await fetchProvider(
+      request,
       `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
       {
         method: "POST",
@@ -136,7 +180,7 @@ export async function POST(request: Request) {
       },
     );
 
-    if (geminiRes.ok) {
+    if (geminiRes?.ok) {
       const geminiJson = (await geminiRes.json()) as {
         candidates?: Array<{ content?: { parts?: Array<{ text?: unknown }> } }>;
       };
@@ -161,7 +205,8 @@ export async function POST(request: Request) {
 
   const audioBuffer = await file.arrayBuffer();
   const mimeType = (file.type || "audio/webm").split(";")[0];
-  const deepgramRes = await fetch(
+  const deepgramRes = await fetchProvider(
+    request,
     `https://api.deepgram.com/v1/listen?model=nova-2&language=${language}&smart_format=true`,
     {
       method: "POST",
@@ -173,7 +218,7 @@ export async function POST(request: Request) {
     },
   );
 
-  if (!deepgramRes.ok) {
+  if (!deepgramRes?.ok) {
     return NextResponse.json(
       { error: "Deepgram transcription request failed" },
       { status: 502, headers: { "Cache-Control": "private, no-store" } },

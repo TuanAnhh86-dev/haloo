@@ -61,34 +61,32 @@ export async function POST(request: Request) {
     return jsonError("Cần đăng nhập để tải video lên.", 401);
   }
 
-  const rawBody = await request.text().catch(() => "");
-  if (rawBody.trim()) {
-    let parsedBody: unknown = null;
-    try {
-      parsedBody = JSON.parse(rawBody);
-    } catch {
-      return jsonError("Dữ liệu yêu cầu chữ ký không hợp lệ.", 400);
-    }
-    if (parsedBody && typeof parsedBody === "object") {
-      const { conversationId } = parsedBody as Record<string, unknown>;
-      if (conversationId !== undefined) {
-        if (typeof conversationId !== "string" || !UUID_PATTERN.test(conversationId)) {
-          return jsonError("Mã cuộc trò chuyện không hợp lệ.", 400);
-        }
-        const { data: membership, error: membershipError } = await supabase
-          .from("conversation_members")
-          .select("conversation_id")
-          .eq("conversation_id", conversationId)
-          .eq("user_id", user.id)
-          .maybeSingle();
-        if (membershipError) {
-          return jsonError("Không thể xác minh thành viên cuộc trò chuyện.", 500);
-        }
-        if (!membership) {
-          return jsonError("Không có quyền tải video lên cuộc trò chuyện này.", 403);
-        }
-      }
-    }
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonError("Dữ liệu yêu cầu chữ ký không hợp lệ.", 400);
+  }
+
+  const conversationId =
+    body && typeof body === "object" && "conversationId" in body
+      ? (body as Record<string, unknown>).conversationId
+      : null;
+  if (typeof conversationId !== "string" || !UUID_PATTERN.test(conversationId)) {
+    return jsonError("Mã cuộc trò chuyện không hợp lệ.", 400);
+  }
+
+  const { data: membership, error: membershipError } = await supabase
+    .from("conversation_members")
+    .select("conversation_id")
+    .eq("conversation_id", conversationId)
+    .eq("user_id", user.id)
+    .maybeSingle();
+  if (membershipError) {
+    return jsonError("Không thể xác minh thành viên cuộc trò chuyện.", 500);
+  }
+  if (!membership) {
+    return jsonError("Không có quyền tải video lên cuộc trò chuyện này.", 403);
   }
 
   const timestamp = Math.floor(Date.now() / 1000);

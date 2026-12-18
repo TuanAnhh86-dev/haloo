@@ -311,7 +311,7 @@ begin
       end if;
     end loop;
 
-    if pg_catalog.coalesce(pg_catalog.cardinality(added_ids), 0) = 0 then
+    if coalesce(pg_catalog.cardinality(added_ids), 0) = 0 then
       if had_blocked_candidate then
         raise exception 'Cannot add a blocked user to the group' using errcode = '42501';
       end if;
@@ -423,8 +423,8 @@ begin
     end if;
   end loop;
 
-  if pg_catalog.coalesce(pg_catalog.cardinality(requested_ids), 0) = 0
-     and pg_catalog.coalesce(pg_catalog.cardinality(already_pending_ids), 0) = 0
+  if coalesce(pg_catalog.cardinality(requested_ids), 0) = 0
+     and coalesce(pg_catalog.cardinality(already_pending_ids), 0) = 0
      and had_blocked_candidate then
     raise exception 'Cannot add a blocked user to the group' using errcode = '42501';
   end if;

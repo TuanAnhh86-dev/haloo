@@ -97,7 +97,7 @@ export async function POST(request: Request) {
       await Promise.all(
         (sentRows ?? []).map((row) =>
           dispatchConversationWebPush({
-            supabase,
+            senderUserId: user.id,
             conversationId: row.conversation_id as string,
             isCall: false,
             targetUserId: null,

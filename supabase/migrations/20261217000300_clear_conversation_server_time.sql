@@ -22,7 +22,7 @@ begin
 
   update public.conversation_members
      set cleared_at = next_cleared_at,
-         last_read_at = pg_catalog.greatest(coalesce(last_read_at, next_cleared_at), next_cleared_at)
+         last_read_at = greatest(coalesce(last_read_at, next_cleared_at), next_cleared_at)
    where conversation_id = p_conversation_id
      and user_id = current_uid
    returning conversation_id into updated_id;

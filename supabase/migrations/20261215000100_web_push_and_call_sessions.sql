@@ -208,7 +208,9 @@ create index if not exists call_sessions_caller_idx
 
 alter table public.call_sessions enable row level security;
 revoke all on table public.call_sessions from anon, authenticated;
-grant select, insert, update on table public.call_sessions to authenticated;
+grant select, insert on table public.call_sessions to authenticated;
+grant update (status, offer_sdp, answer_sdp, ended_at)
+  on table public.call_sessions to authenticated;
 
 drop policy if exists call_sessions_select_participants on public.call_sessions;
 create policy call_sessions_select_participants
@@ -233,6 +235,22 @@ create policy call_sessions_insert_caller
     caller_id = (select auth.uid())
     and private.is_conversation_member(conversation_id)
     and public.can_start_conversation_call(conversation_id)
+    and exists (
+      select 1
+      from public.conversations as c
+      where c.id = call_sessions.conversation_id
+        and c.dissolved_at is null
+        and (
+          (c.kind = 'group' and call_sessions.callee_id is null)
+          or (
+            c.kind = 'direct'
+            and call_sessions.callee_id = case
+              when call_sessions.caller_id = c.direct_user_low then c.direct_user_high
+              else c.direct_user_low
+            end
+          )
+        )
+    )
     and (
       callee_id is null
       or (

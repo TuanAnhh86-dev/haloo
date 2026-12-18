@@ -795,7 +795,6 @@ export function VideoAttachmentPlayer({
           const mediaError = event.currentTarget.error;
           if (process.env.NODE_ENV === "development") {
             console.error("[Haloo][VideoPlayer] Lỗi phát video:", {
-              playUrl: mediaSrc,
               errorCode: mediaError?.code ?? null,
               errorMessage: mediaError?.message ?? null,
               retryAttempt: cloudinaryRetryCount,
@@ -1365,6 +1364,7 @@ export function ChatAttachmentView({
           const audioBlob = await audioRes.blob();
           const formData = new FormData();
           formData.append("file", audioBlob, attachment.file_name || "voice.webm");
+          formData.append("attachmentId", attachment.id);
           formData.append("language", language === "en" ? "en" : "vi");
 
           const sttRes = await fetch("/api/voice/transcribe", {

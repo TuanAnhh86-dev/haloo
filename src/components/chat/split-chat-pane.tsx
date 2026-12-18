@@ -51,7 +51,6 @@ import {
   formatFileSize,
   formatMessageTime,
   getAttachmentKind,
-  getMessagePreview,
   getMessageTimelineMarker,
   groupFolderAttachments,
   isGroupDissolvedMessage,
@@ -736,10 +735,6 @@ export function SplitChatPane({
       );
       onMessageSent?.(conversation.id, confirmed);
       if (!confirmed.is_silent) {
-        const mentioned =
-          conversation.kind === "group" && conversation.members?.length
-            ? resolveMentionedUserIds(body, conversation.members, currentUserId)
-            : [];
         void fetch("/api/push/send", {
           method: "POST",
           credentials: "include",
@@ -748,9 +743,7 @@ export function SplitChatPane({
           body: JSON.stringify({
             type: "message",
             conversationId: conversation.id,
-            preview: getMessagePreview(confirmed),
-            isSilent: false,
-            ...(mentioned.length > 0 ? { mentionedUserIds: mentioned } : {}),
+            messageId: confirmed.id,
           }),
         }).catch(() => {});
       }
@@ -935,8 +928,7 @@ export function SplitChatPane({
             body: JSON.stringify({
               type: "message",
               conversationId: conversation.id,
-              preview: getMessagePreview(confirmed),
-              isSilent: false,
+              messageId: confirmed.id,
             }),
           }).catch(() => {});
         }

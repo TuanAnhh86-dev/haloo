@@ -125,7 +125,7 @@ export async function POST(request: Request) {
       "Haloo";
 
     await dispatchConversationWebPush({
-      supabase,
+      senderUserId: user.id,
       conversationId: sessionRow.conversation_id as string,
       isCall: true,
       targetUserId: (sessionRow.callee_id as string | null) ?? null,

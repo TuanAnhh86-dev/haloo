@@ -132,7 +132,7 @@ export function getCloudinaryVideoUrls(rawUrl: string): CloudinaryVideoUrls {
 }
 
 async function fetchCloudinarySignature(
-  conversationId?: string,
+  conversationId: string,
   signal?: AbortSignal,
 ): Promise<CloudinarySignaturePayload> {
   const response = await fetch("/api/upload/cloudinary-signature", {
@@ -329,7 +329,7 @@ export async function uploadVideoToCloudinaryWithProgress({
   signal,
 }: {
   file: File;
-  conversationId?: string;
+  conversationId: string;
   onProgress: (percent: number) => void;
   signal?: AbortSignal;
 }): Promise<string> {

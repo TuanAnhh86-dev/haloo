@@ -1,5 +1,5 @@
 import { sendNotification, setVapidDetails } from "web-push";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import { createServiceRoleClient } from "@/lib/supabase/service-role";
 
 export type WebPushPayload =
   | {
@@ -68,7 +68,7 @@ type PushTargetRow = {
 };
 
 export async function dispatchConversationWebPush({
-  supabase,
+  senderUserId,
   conversationId,
   isCall,
   targetUserId,
@@ -77,7 +77,7 @@ export async function dispatchConversationWebPush({
   urgency = "normal",
   ttl = 86400,
 }: {
-  supabase: SupabaseClient;
+  senderUserId: string;
   conversationId: string;
   isCall: boolean;
   targetUserId?: string | null;
@@ -90,23 +90,17 @@ export async function dispatchConversationWebPush({
     return { sent: 0, failed: 0 };
   }
 
-  let { data, error } = await supabase.rpc("get_push_targets_for_conversation", {
+  const supabase = createServiceRoleClient();
+  if (!supabase) return { sent: 0, failed: 0 };
+
+  const { data, error } = await supabase.rpc("get_push_targets_for_conversation", {
     p_conversation_id: conversationId,
     p_is_call: isCall,
     p_target_user_id: targetUserId ?? null,
+    p_sender_user_id: senderUserId,
     p_mentioned_user_ids:
       Array.isArray(mentionedUserIds) && mentionedUserIds.length > 0 ? mentionedUserIds : null,
   });
-
-  if (error && (error.code === "42883" || error.code === "PGRST202")) {
-    const legacy = await supabase.rpc("get_push_targets_for_conversation", {
-      p_conversation_id: conversationId,
-      p_is_call: isCall,
-      p_target_user_id: targetUserId ?? null,
-    });
-    data = legacy.data;
-    error = legacy.error;
-  }
 
   if (error || !Array.isArray(data) || data.length === 0) {
     return { sent: 0, failed: 0 };
@@ -163,11 +157,11 @@ export async function dispatchConversationWebPush({
 }
 
 export async function dispatchFriendWebPush({
-  supabase,
+  senderUserId,
   targetUserId,
   payload,
 }: {
-  supabase: SupabaseClient;
+  senderUserId: string;
   targetUserId: string;
   payload: Extract<WebPushPayload, { type: "friend-request" | "friend-accepted" }>;
 }): Promise<{ sent: number; failed: number }> {
@@ -175,7 +169,11 @@ export async function dispatchFriendWebPush({
     return { sent: 0, failed: 0 };
   }
 
+  const supabase = createServiceRoleClient();
+  if (!supabase) return { sent: 0, failed: 0 };
+
   const { data, error } = await supabase.rpc("get_friend_push_targets", {
+    p_sender_user_id: senderUserId,
     p_target_user_id: targetUserId,
   });
 

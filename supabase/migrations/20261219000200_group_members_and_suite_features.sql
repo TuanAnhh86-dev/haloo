@@ -208,7 +208,7 @@ begin
     end if;
   end loop;
 
-  if pg_catalog.coalesce(pg_catalog.cardinality(added_ids), 0) = 0 then
+  if coalesce(pg_catalog.cardinality(added_ids), 0) = 0 then
     if had_blocked_candidate then
       raise exception 'Cannot add a blocked user to the group' using errcode = '42501';
     end if;

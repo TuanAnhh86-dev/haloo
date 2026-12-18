@@ -3234,9 +3234,7 @@ export function useChatController(options?: {
           body: JSON.stringify({
             type: "message",
             conversationId: confirmedMessage.conversation_id,
-            preview: getMessagePreview(confirmedMessage),
-            isSilent: false,
-            ...(currentMessage.mentions?.length ? { mentionedUserIds: currentMessage.mentions } : {}),
+            messageId: confirmedMessage.id,
           }),
         }).catch(() => {});
       }
@@ -3604,9 +3602,7 @@ export function useChatController(options?: {
         body: JSON.stringify({
           type: "message",
           conversationId: confirmedMessage.conversation_id,
-          preview: getMessagePreview(confirmedMessage),
-          isSilent: false,
-          ...(message.mentions?.length ? { mentionedUserIds: message.mentions } : {}),
+          messageId: confirmedMessage.id,
         }),
       }).catch(() => {});
     }
@@ -6115,8 +6111,7 @@ export function useChatController(options?: {
         body: JSON.stringify({
           type: "message",
           conversationId: activeId,
-          preview: getMessagePreview(createdMsg),
-          isSilent: false,
+          messageId: createdMsg.id,
         }),
       }).catch(() => {});
     },
