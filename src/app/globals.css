@@ -76,9 +76,16 @@
   letter-spacing: -0.015em;
 }
 
+html,
+body {
+  width: 100%;
+  height: 100dvh;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
 body {
   margin: 0;
-  min-height: 100dvh;
   background: #000;
   color: var(--foreground);
   font-family: var(--font-sans-family), "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, Arial, sans-serif;
@@ -93,8 +100,7 @@ body {
   height: calc(100dvh - 16px);
   margin: 8px;
   min-height: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
+  overflow: hidden;
   border-radius: 18px;
   background: var(--background);
   clip-path: inset(0 round 18px);
@@ -104,8 +110,8 @@ body {
 .chat-ui-scale {
   --chat-message-font-size: 1rem;
   zoom: 0.9;
-  width: 111.111111vw;
-  height: 111.111111dvh;
+  width: calc(111.111111vw - 17.777778px);
+  height: calc(111.111111dvh - 17.777778px);
 }
 
 .chat-ui-scale[data-font-size="small"] {
@@ -927,9 +933,9 @@ button.motion-card {
 }
 
 .chat-header-bar {
-  height: 3.125rem;
-  padding-left: 0.5rem;
-  padding-right: 0.5rem;
+  min-height: 4.25rem;
+  padding-left: 1rem;
+  padding-right: 1rem;
 }
 
 .chat-header-avatar {
@@ -964,7 +970,7 @@ button.motion-card {
 
 @container (min-width: 470px) {
   .chat-header-bar {
-    height: 5.5rem;
+    min-height: 5.5rem;
     padding-left: 1.25rem;
     padding-right: 1.25rem;
   }

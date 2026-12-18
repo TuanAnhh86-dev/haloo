@@ -978,7 +978,7 @@ export function SplitChatPane({
       onPointerDown={() => onFocusPane?.()}
     >
       <header
-        className={`chat-header-shell relative z-20 flex h-[52px] shrink-0 items-center justify-between gap-1 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2 ${
+        className={`chat-header-shell relative z-20 flex h-[68px] min-h-[68px] shrink-0 items-center justify-between gap-1 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2 ${
           mode === "floating" ? "cursor-grab select-none active:cursor-grabbing touch-none" : ""
         }`}
         data-floating-drag-handle={mode === "floating" ? "true" : undefined}

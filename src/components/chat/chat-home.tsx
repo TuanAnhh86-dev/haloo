@@ -814,11 +814,18 @@ export function ChatHome() {
   const callContext = useOptionalHalooCall();
   const syncChatCallState = callContext?.syncChatCallState;
   const activeCallBanner = callContext?.activeCallBanner ?? null;
+  const joinableGroupCall = callContext?.joinableGroupCall ?? null;
+  const joinGroupCall = callContext?.joinGroupCall;
   const returnToCall = callContext?.returnToCall;
   const endOrDeclineCurrentCall = callContext?.endOrDeclineCurrentCall;
   useEffect(() => {
-    syncChatCallState?.({ currentUserId, currentProfile, conversations });
-  }, [conversations, currentProfile, currentUserId, syncChatCallState]);
+    syncChatCallState?.({
+      currentUserId,
+      currentProfile,
+      conversations,
+      activeConversationId: activeConversation?.id ?? null,
+    });
+  }, [activeConversation?.id, conversations, currentProfile, currentUserId, syncChatCallState]);
 
   const renderReturnToCallBanner = () => {
     if (
@@ -4032,7 +4039,7 @@ export function ChatHome() {
         >
           <header
             className={`chat-header-shell relative z-40 flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] ${
-              layoutCount > 1 ? "h-[52px] gap-1 px-2" : "chat-header-bar gap-2"
+              layoutCount > 1 ? "h-[68px] min-h-[68px] gap-1 px-2" : "chat-header-bar gap-2"
             }`}
           >
             <div className={`flex min-w-0 flex-1 items-center ${layoutCount > 1 ? "gap-1.5" : "gap-2 md:gap-3"}`}>
@@ -4314,6 +4321,35 @@ export function ChatHome() {
           ) : null}
 
           {renderReturnToCallBanner()}
+
+          {activeConversation?.kind === "group" &&
+          !activeConversation.dissolved_at &&
+          !callContext?.isInCall &&
+          joinableGroupCall?.conversationId === activeConversation.id &&
+          joinableGroupCall.callId !== activeCallBanner?.callId &&
+          joinGroupCall ? (
+            <div
+              className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--status-success-solid)]/12 px-3 py-2 text-xs md:px-5"
+              role="region"
+              aria-label={translateCurrentUiText("Cuộc gọi nhóm đang diễn ra")}
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="grid size-7 shrink-0 place-items-center rounded-full bg-[var(--status-success-solid)]/15 text-[var(--status-success-solid)]">
+                  <Icon className="size-4" name={joinableGroupCall.callType === "video" ? "video" : "phone"} />
+                </span>
+                <span className="min-w-0 truncate font-medium text-[var(--foreground)]">
+                  <LocalizedText text={"Cuộc gọi nhóm đang diễn ra"} />
+                </span>
+              </div>
+              <button
+                className="shrink-0 rounded-lg bg-[var(--status-success-solid)] px-3 py-1.5 text-[11px] font-semibold text-[var(--status-success-solid-fg)] transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                onClick={() => void joinGroupCall(joinableGroupCall.callId)}
+                type="button"
+              >
+                <LocalizedText text={"Tham gia"} />
+              </button>
+            </div>
+          ) : null}
 
           {activeConversationView?.kind === "group" &&
           !activeConversationView.dissolved_at &&

@@ -43,17 +43,41 @@ function StreamAudioPlayer({
 
   useEffect(() => {
     const el = audioRef.current;
-    if (!el || !stream) return;
-    if (el.srcObject !== stream) {
-      el.srcObject = stream;
-    }
-    el.muted = muted;
-    el.volume = Math.max(0, Math.min(1, volume));
-    void el.play().catch((err: unknown) => {
-      if (err instanceof DOMException && err.name === "NotAllowedError") {
-        onAutoplayBlocked();
+    return () => {
+      if (!el) return;
+      el.pause();
+      el.srcObject = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const el = audioRef.current;
+    if (!el) return;
+
+    const syncAndPlay = () => {
+      if (!stream) {
+        el.pause();
+        el.srcObject = null;
+        return;
       }
-    });
+      if (el.srcObject !== stream) el.srcObject = stream;
+      el.muted = muted;
+      el.volume = Math.max(0, Math.min(1, volume));
+      if (!stream?.getAudioTracks().some((track) => track.readyState === "live")) return;
+      void el.play().catch(() => onAutoplayBlocked());
+    };
+
+    syncAndPlay();
+    if (!stream) return;
+    stream.addEventListener("addtrack", syncAndPlay);
+    stream.addEventListener("removetrack", syncAndPlay);
+    const audioTracks = stream.getAudioTracks();
+    for (const track of audioTracks) track.addEventListener("unmute", syncAndPlay);
+    return () => {
+      stream.removeEventListener("addtrack", syncAndPlay);
+      stream.removeEventListener("removetrack", syncAndPlay);
+      for (const track of audioTracks) track.removeEventListener("unmute", syncAndPlay);
+    };
   }, [muted, onAutoplayBlocked, playbackNonce, stream, volume]);
 
   useEffect(() => {
@@ -117,6 +141,93 @@ function hasLiveVideo(stream: MediaStream | null, videoEnabled: boolean, screenS
   if (!stream) return false;
   if (!videoEnabled && !screenSharing) return false;
   return stream.getVideoTracks().some((track) => track.readyState === "live" && track.enabled);
+}
+
+function GroupParticipantTile({
+  participantId,
+  displayName,
+  avatarUrl,
+  stream,
+  videoEnabled,
+  screenSharing,
+  audioEnabled,
+  audioLevel,
+  isSelf,
+  isSelfMuted = false,
+  facingMode = "user",
+  objectContain = false,
+}: {
+  participantId: string;
+  displayName: string;
+  avatarUrl: string | null;
+  stream: MediaStream | null;
+  videoEnabled: boolean;
+  screenSharing: boolean;
+  audioEnabled: boolean;
+  audioLevel: number;
+  isSelf: boolean;
+  isSelfMuted?: boolean;
+  facingMode?: "user" | "environment";
+  objectContain?: boolean;
+}) {
+  const showVideo = hasLiveVideo(stream, videoEnabled, screenSharing);
+  const isSpeaking = audioEnabled && audioLevel > 0.04;
+
+  return (
+    <div
+      aria-label={displayName}
+      className="relative flex min-h-0 min-w-0 items-center justify-center overflow-hidden rounded-2xl border bg-[var(--call-stage-surface)] transition-[border-color,box-shadow] duration-150 motion-reduce:transition-none"
+      style={{
+        borderColor: isSpeaking ? "var(--call-stage-accent)" : "var(--call-stage-border)",
+        boxShadow: isSpeaking
+          ? "0 0 0 2px var(--call-stage-accent), 0 0 20px color-mix(in srgb, var(--call-stage-accent) 52%, transparent)"
+          : undefined,
+      }}
+    >
+      {showVideo ? (
+        <StreamVideoPlayer
+          muted
+          mirrored={isSelf && facingMode === "user" && !screenSharing}
+          objectContain={objectContain || screenSharing}
+          stream={stream}
+          className="absolute inset-0 h-full w-full"
+        />
+      ) : (
+        <div className="flex flex-col items-center gap-2 px-3 text-center">
+          <VoiceWaveRing isRinging={false} level={audioEnabled ? audioLevel : 0}>
+            <ProfileAvatar
+              className="relative size-16 text-xl sm:size-20"
+              profile={{
+                id: participantId,
+                username: null,
+                display_name: displayName,
+                avatar_url: avatarUrl,
+              }}
+            />
+          </VoiceWaveRing>
+          {!videoEnabled && !screenSharing ? (
+            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--call-stage-control)] px-2.5 py-0.5 text-[11px] text-[var(--call-stage-muted)]">
+              <Icon className="size-3" name="video-off" />
+              <LocalizedText text={"Camera đang tắt"} />
+            </span>
+          ) : null}
+        </div>
+      )}
+      <div className="absolute bottom-2 left-2 right-2 flex items-center justify-between gap-2 sm:bottom-2.5 sm:left-2.5 sm:right-2.5">
+        <span className="min-w-0 truncate rounded-full bg-black/65 px-2.5 py-1 text-[11px] font-medium text-white backdrop-blur-sm sm:text-xs">
+          {displayName}{isSelf ? ` (${translateCurrentUiText("Bạn")})` : ""}
+        </span>
+        {!audioEnabled || isSelfMuted ? (
+          <span
+            className="grid size-7 shrink-0 place-items-center rounded-full bg-[#ea4335] text-white"
+            title={translateCurrentUiText("Đã tắt micro")}
+          >
+            <Icon className="size-3.5" name="mic-off" />
+          </span>
+        ) : null}
+      </div>
+    </div>
+  );
 }
 
 function formatCallStatusText(status: CallLifecycleStatus, elapsedSeconds: number): string {
@@ -749,10 +860,10 @@ export function ActiveCallOverlay({
 
   const statusText = statusNotice || formatCallStatusText(status, elapsedSeconds);
   const gridClass =
-    remotePeers.length <= 1
+    remotePeers.length === 0
       ? "grid-cols-1"
-      : remotePeers.length === 2
-        ? "grid-cols-1 sm:grid-cols-2"
+      : remotePeers.length === 1
+        ? "grid-cols-2"
         : "grid-cols-2 lg:grid-cols-3";
   const isRingingOrCalling = status === "calling" || status === "ringing";
   const showChrome = !isVideoMode || isControlsVisible;
@@ -762,17 +873,22 @@ export function ActiveCallOverlay({
   return (
     <>
       {/* Always keep audio elements mounted regardless of minimized/video state */}
-      {remotePeers.map((peer) => (
-        <StreamAudioPlayer
-          key={`audio-${peer.peerId}`}
-          muted={isSpeakerMuted}
-          onAutoplayBlocked={handleAutoplayBlocked}
-          playbackNonce={playbackNonce}
-          speakerDeviceId={selectedSpeakerId}
-          stream={peer.stream}
-          volume={speakerVolume}
-        />
-      ))}
+      {session.participants
+        .filter((participant) => participant.id !== session.currentUserId)
+        .map((participant) => {
+          const peer = remotePeers.find((item) => item.peerId === participant.id);
+          return (
+            <StreamAudioPlayer
+              key={`audio-${participant.id}`}
+              muted={isSpeakerMuted}
+              onAutoplayBlocked={handleAutoplayBlocked}
+              playbackNonce={playbackNonce}
+              speakerDeviceId={selectedSpeakerId}
+              stream={peer?.stream ?? null}
+              volume={speakerVolume}
+            />
+          );
+        })}
 
       {isMinimized ? (
         !effectiveMiniDismissed ? (
@@ -1248,7 +1364,7 @@ export function ActiveCallOverlay({
             </div>
 
             {/* Audio Call Stage OR Remote Camera Off / Connecting */}
-            {!isVideoMode || remotePeers.length === 0 || (!session.isGroup && !anyRemoteHasVideo) ? (
+            {!session.isGroup && (!isVideoMode || remotePeers.length === 0 || !anyRemoteHasVideo) ? (
               <div className="flex flex-col items-center px-6 text-center">
                 <VoiceWaveRing isRinging={isRingingOrCalling} level={activeSpeakerLevel}>
                   <ProfileAvatar
@@ -1314,9 +1430,22 @@ export function ActiveCallOverlay({
             ) : (
               /* Group WebRTC Mesh Grid */
               <div
-                className={`grid h-full w-full gap-3 p-3 pb-24 sm:p-4 sm:pb-28 ${gridClass}`}
+                className={`grid h-full min-h-0 w-full auto-rows-fr gap-2 overflow-y-auto p-2 pb-24 sm:gap-3 sm:p-4 sm:pb-28 ${gridClass}`}
                 style={{ paddingTop: "max(64px, calc(env(safe-area-inset-top) + 54px))" }}
               >
+                <GroupParticipantTile
+                  participantId={session.currentUserId}
+                  displayName={session.currentUserName}
+                  avatarUrl={session.currentUserAvatar}
+                  stream={isScreenSharing ? screenStream : localStream}
+                  videoEnabled={!isCameraOff || isScreenSharing}
+                  screenSharing={isScreenSharing}
+                  audioEnabled={!isMicMuted}
+                  audioLevel={audioLevels.local ?? 0}
+                  isSelf
+                  isSelfMuted={isMicMuted}
+                  facingMode={facingMode}
+                />
                 {remotePeers.map((peer) => {
                   const showVideo = hasLiveVideo(
                     peer.stream,
@@ -1324,12 +1453,22 @@ export function ActiveCallOverlay({
                     peer.mediaState.screenSharing,
                   );
                   const peerLevel = audioLevels[peer.peerId] ?? 0;
+                  const peerIsSpeaking = peer.mediaState.audioEnabled && peerLevel > 0.04;
                   return (
                     <div
                       key={peer.peerId}
-                      className={`relative flex min-h-48 items-center justify-center overflow-hidden border border-[var(--call-stage-border)] bg-[var(--call-stage-surface)] ${
+                      className={`relative flex min-h-0 min-w-0 items-center justify-center overflow-hidden border border-[var(--call-stage-border)] bg-[var(--call-stage-surface)] ${
                         isFullscreen ? "rounded-none" : "rounded-2xl"
                       }`}
+                      style={
+                        peerIsSpeaking
+                          ? {
+                              borderColor: "var(--call-stage-accent)",
+                              boxShadow:
+                                "0 0 0 2px var(--call-stage-accent), 0 0 20px color-mix(in srgb, var(--call-stage-accent) 52%, transparent)",
+                            }
+                          : undefined
+                      }
                     >
                       {showVideo ? (
                         <StreamVideoPlayer
@@ -1376,7 +1515,7 @@ export function ActiveCallOverlay({
             )}
 
             {/* Draggable Snap-to-Corner Self Preview (PiP) */}
-            {isVideoMode && !isMinimized && (localHasActiveCamera || isScreenSharing) ? (
+            {isVideoMode && !session.isGroup && !isMinimized && (localHasActiveCamera || isScreenSharing) ? (
               isLocalPipCollapsed ? (
                 <button
                   aria-label={translateCurrentUiText("Hiện khung hình")}
@@ -1797,34 +1936,30 @@ export function ActiveCallOverlay({
                 />
               </button>
 
-              {/* 3. Share Screen (hidden cleanly when browser/mobile lacks getDisplayMedia support) */}
-              {canShareScreen ? (
-                <button
-                  aria-pressed={isScreenSharing}
-                  aria-label={translateCurrentUiText(
-                    isScreenSharing
-                      ? "Dừng chia sẻ màn hình"
-                      : "Chia sẻ màn hình",
-                  )}
-                  className={`relative grid size-12 place-items-center transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
-                    isScreenSharing
-                      ? "rounded-2xl bg-[var(--call-stage-accent)] text-[var(--call-stage-accent-fg)]"
-                      : "rounded-full bg-[var(--call-stage-control)] text-[var(--call-stage-text)] hover:bg-[var(--call-stage-control-hover)]"
-                  }`}
-                  data-tooltip={translateCurrentUiText(
-                    isScreenSharing
-                      ? "Dừng chia sẻ màn hình"
-                      : "Chia sẻ màn hình",
-                  )}
-                  data-tooltip-pos="top"
-                  onClick={() => {
-                    void onToggleScreenShare();
-                  }}
-                  type="button"
-                >
-                  <Icon className="size-5" name="screen-share" />
-                </button>
-              ) : null}
+              {/* Keep this control visible so unsupported mobile browsers can show a recovery hint. */}
+              <button
+                aria-pressed={isScreenSharing}
+                data-share-supported={canShareScreen ? "true" : "false"}
+                aria-label={translateCurrentUiText(
+                  isScreenSharing ? "Dừng chia sẻ màn hình" : "Chia sẻ màn hình",
+                )}
+                className={`relative grid size-12 place-items-center transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
+                  isScreenSharing
+                    ? "rounded-2xl bg-[var(--call-stage-accent)] text-[var(--call-stage-accent-fg)]"
+                    : "rounded-full bg-[var(--call-stage-control)] text-[var(--call-stage-text)] hover:bg-[var(--call-stage-control-hover)]"
+                }`}
+                data-tooltip={translateCurrentUiText(
+                  isScreenSharing ? "Dừng chia sẻ màn hình" : "Chia sẻ màn hình",
+                )}
+                data-tooltip-pos="top"
+                title={!canShareScreen ? "Trình duyệt không hỗ trợ chia sẻ màn hình" : undefined}
+                onClick={() => {
+                  void onToggleScreenShare();
+                }}
+                type="button"
+              >
+                <Icon className="size-5" name="screen-share" />
+              </button>
 
               {/* 4. Hangup pill button */}
               <button

@@ -19,6 +19,13 @@ export type SyncedCallChatState = {
   currentUserId: string | null;
   currentProfile: UserProfile | null;
   conversations: Conversation[];
+  activeConversationId: string | null;
+};
+
+export type JoinableGroupCallState = {
+  callId: string;
+  conversationId: string;
+  callType: CallMedia;
 };
 
 export type ActiveCallBannerState = {
@@ -38,7 +45,9 @@ type CallContextValue = {
   isInCall: boolean;
   activeCallConversationId: string | null;
   activeCallBanner: ActiveCallBannerState | null;
+  joinableGroupCall: JoinableGroupCallState | null;
   returnToCall: () => void;
+  joinGroupCall: (callId: string) => Promise<void>;
   endOrDeclineCurrentCall: () => void;
   syncChatCallState: (state: SyncedCallChatState) => void;
 };

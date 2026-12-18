@@ -55,7 +55,7 @@ export default function RootLayout({
       className={`${plusJakartaSans.variable} ${lora.variable} h-full antialiased`}
       suppressHydrationWarning
     >
-      <body className="min-h-dvh overflow-hidden bg-black">
+      <body className="h-dvh w-screen overflow-hidden overscroll-none bg-black">
         <Script id="haloo-theme-init" strategy="beforeInteractive">
           {`try {
             var THEMES = {

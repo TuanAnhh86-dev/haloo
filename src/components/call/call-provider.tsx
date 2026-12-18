@@ -16,6 +16,7 @@ import {
   HalooCallContext,
   registerInAppCallLauncher,
   type ActiveCallBannerState,
+  type JoinableGroupCallState,
   type StartInAppCallInput,
   type SyncedCallChatState,
 } from "@/lib/call/call-context";
@@ -107,8 +108,21 @@ export function HalooCallProvider({
   const effectiveProfile = propProfile ?? syncedChatState?.currentProfile ?? fetchedProfile;
   const effectiveConversations =
     propConversations ?? syncedChatState?.conversations ?? EMPTY_CONVERSATIONS;
+  const activeGroupConversationId = effectiveConversations.find(
+    (conversation) =>
+      conversation.id === syncedChatState?.activeConversationId &&
+      conversation.kind === "group" &&
+      !conversation.dissolved_at,
+  )?.id ?? null;
 
   const [activeSession, setActiveSession] = useState<ActiveCallSession | null>(null);
+  const [joinableGroupCall, setJoinableGroupCall] = useState<JoinableGroupCallState | null>(null);
+  const visibleJoinableGroupCall =
+    effectiveUserId &&
+    activeGroupConversationId &&
+    joinableGroupCall?.conversationId === activeGroupConversationId
+      ? joinableGroupCall
+      : null;
   const [incomingInvite, setIncomingInvite] = useState<IncomingCallInvite | null>(null);
   const [isMinimized, setIsMinimized] = useState(false);
   const [isMiniWindowDismissed, setIsMiniWindowDismissed] = useState(false);
@@ -1007,15 +1021,19 @@ export function HalooCallProvider({
       to: invite.fromUserId,
     };
 
-    await Promise.allSettled([
+    const declineTasks: Promise<unknown>[] = [
       sendOneOffBroadcast(supabase, `chat-call:${invite.conversationId}`, "call-signal", rejectPayload),
       sendOneOffBroadcast(supabase, `user-call:${invite.fromUserId}`, "call-signal", rejectPayload),
-      fetch("/api/calls/respond", {
+    ];
+    // A group member declining should not mark the shared call session declined for everyone.
+    if (!invite.isGroup) {
+      declineTasks.push(fetch("/api/calls/respond", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ callId: invite.callId, action: "decline" }),
-      }),
-    ]);
+      }));
+    }
+    await Promise.allSettled(declineTasks);
   }, [clearIncomingState, effectiveUserId, supabase]);
 
   const acceptIncomingCall = useCallback(
@@ -1207,6 +1225,34 @@ export function HalooCallProvider({
     [acceptIncomingCall, clearIncomingState, effectiveUserId, showAlertBanner, supabase],
   );
 
+  const joinGroupCall = useCallback(
+    async (callId: string) => {
+      const activeCall = activeSessionRef.current;
+      if (activeCall) {
+        if (activeCall.callId === callId) {
+          setIsMinimized(false);
+          return;
+        }
+        showAlertBanner("Bạn đang ở trong một cuộc gọi khác.");
+        return;
+      }
+      if (incomingInviteRef.current?.callId === callId) {
+        acceptIncomingCall();
+        return;
+      }
+      if (incomingInviteRef.current) {
+        showAlertBanner("Hãy xử lý cuộc gọi đến trước khi tham gia cuộc gọi nhóm.");
+        return;
+      }
+      try {
+        await answerCallById(callId);
+      } catch {
+        showAlertBanner("Không thể tham gia cuộc gọi nhóm. Hãy thử lại.");
+      }
+    },
+    [acceptIncomingCall, answerCallById, showAlertBanner],
+  );
+
   useEffect(() => {
     acceptIncomingCallRef.current = acceptIncomingCall;
     answerCallByIdRef.current = answerCallById;
@@ -1313,6 +1359,59 @@ export function HalooCallProvider({
     supabase,
     onFinished: handleCallFinished,
   });
+
+  useEffect(() => {
+    if (!effectiveUserId || !supabase || !activeGroupConversationId) return;
+
+    let active = true;
+    const refreshJoinableGroupCall = async () => {
+      const { data, error } = await supabase
+        .from("call_sessions")
+        .select("id, conversation_id, call_type")
+        .eq("conversation_id", activeGroupConversationId)
+        .is("callee_id", null)
+        .eq("status", "accepted")
+        .order("created_at", { ascending: false })
+        .limit(1);
+      if (!active || error) return;
+
+      const row = data?.[0];
+      const nextCall = row
+        ? {
+            callId: row.id,
+            conversationId: row.conversation_id,
+            callType: row.call_type === "video" ? ("video" as const) : ("audio" as const),
+          }
+        : null;
+      setJoinableGroupCall((current) =>
+        current?.callId === nextCall?.callId && current?.callType === nextCall?.callType
+          ? current
+          : nextCall,
+      );
+    };
+
+    const lobbyChannel = supabase
+      .channel(`group-call-lobby:${activeGroupConversationId}:${effectiveUserId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "call_sessions",
+          filter: `conversation_id=eq.${activeGroupConversationId}`,
+        },
+        () => void refreshJoinableGroupCall(),
+      )
+      .subscribe();
+    const refreshTimer = window.setInterval(() => void refreshJoinableGroupCall(), 15_000);
+    void refreshJoinableGroupCall();
+
+    return () => {
+      active = false;
+      window.clearInterval(refreshTimer);
+      void supabase.removeChannel(lobbyChannel);
+    };
+  }, [activeGroupConversationId, effectiveUserId, supabase]);
 
   // Restore ongoing / ringing call after a page reload instead of turning it into a missed call
   useEffect(() => {
@@ -1496,7 +1595,9 @@ export function HalooCallProvider({
       isInCall: Boolean(activeSession),
       activeCallConversationId: activeSession?.conversationId ?? null,
       activeCallBanner,
+      joinableGroupCall: visibleJoinableGroupCall,
       returnToCall,
+      joinGroupCall,
       endOrDeclineCurrentCall,
       syncChatCallState,
     }),
@@ -1504,6 +1605,8 @@ export function HalooCallProvider({
       activeCallBanner,
       activeSession,
       endOrDeclineCurrentCall,
+      joinGroupCall,
+      visibleJoinableGroupCall,
       returnToCall,
       startCall,
       syncChatCallState,

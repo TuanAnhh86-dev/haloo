@@ -102,6 +102,14 @@ function getCanShareScreen(): boolean {
   );
 }
 
+function isMobileCallDevice(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return (
+    /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+  );
+}
+
 function delayMs(ms: number): Promise<void> {
   return new Promise((resolve) => {
     window.setTimeout(resolve, ms);
@@ -618,7 +626,10 @@ export function useWebRtcCall({
           callType: callTypeSnapshot,
         });
 
-        if (reason === "cancelled" || reason === "missed" || reason === "ended") {
+        if (
+          (reason === "cancelled" || reason === "missed" || reason === "ended") &&
+          (!active.isGroup || active.role === "caller")
+        ) {
           const respondAction =
             !wasConnected && reason === "missed" ? "missed" : "ended";
           void fetch("/api/calls/respond", {
@@ -748,6 +759,8 @@ export function useWebRtcCall({
           stopMediaStreamTracks(acquired);
           return null;
         }
+
+        for (const track of acquired.getAudioTracks()) track.enabled = true;
 
         const rawCamTrack = hasVideo ? acquired.getVideoTracks()[0] ?? null : null;
         rawCameraTrackRef.current = rawCamTrack;
@@ -1649,25 +1662,38 @@ export function useWebRtcCall({
         return;
       }
 
+      const isMobileDevice = isMobileCallDevice();
       if (!getCanShareScreen()) {
+        showToast(
+          isMobileDevice
+            ? "Trình duyệt trên điện thoại này không hỗ trợ chia sẻ màn hình. Hãy bật camera và chuyển sang Camera sau để quay thay thế."
+            : "Trình duyệt này không hỗ trợ chia sẻ màn hình.",
+          "screen-share",
+          true,
+        );
         return;
       }
 
       let displayStream: MediaStream;
-      try {
-        displayStream = await navigator.mediaDevices.getDisplayMedia({
-          video: true,
-          audio: true,
-        });
-      } catch (audioShareErr) {
-        const name = audioShareErr instanceof DOMException ? audioShareErr.name : "";
-        if (name === "NotAllowedError" || name === "AbortError") {
-          throw audioShareErr;
+      if (isMobileDevice) {
+        displayStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+      } else {
+        try {
+          displayStream = await navigator.mediaDevices.getDisplayMedia({
+            video: true,
+            audio: true,
+          });
+        } catch (audioShareErr) {
+          const name = audioShareErr instanceof DOMException ? audioShareErr.name : "";
+          if (name === "NotAllowedError" || name === "AbortError") {
+            throw audioShareErr;
+          }
+          // Fallback if OS / browser declines display-audio capture.
+          displayStream = await navigator.mediaDevices.getDisplayMedia({
+            video: true,
+            audio: false,
+          });
         }
-        // Fallback if OS / browser declines display-audio capture.
-        displayStream = await navigator.mediaDevices.getDisplayMedia({
-          video: true,
-        });
       }
 
       if (callEndedRef.current) {
@@ -1731,6 +1757,18 @@ export function useWebRtcCall({
         void stopScreenShare();
       };
     } catch (err) {
+      const errorName = err instanceof DOMException ? err.name : err instanceof Error ? err.name : "";
+      if (
+        isMobileCallDevice() &&
+        (errorName === "NotSupportedError" || errorName === "TypeError" || errorName === "InvalidStateError")
+      ) {
+        showToast(
+          "Trình duyệt trên điện thoại này không hỗ trợ chia sẻ màn hình. Hãy bật camera và chuyển sang Camera sau để quay thay thế.",
+          "screen-share",
+          true,
+        );
+        return;
+      }
       const aborted =
         err instanceof DOMException &&
         (err.name === "AbortError" || err.name === "NotAllowedError");
@@ -1776,6 +1814,14 @@ export function useWebRtcCall({
     ];
     audioLevelMonitorRef.current.syncStreams(targets);
   }, [isMicMuted, localStream, remotePeers, session, status]);
+
+  useEffect(
+    () => () => {
+      audioLevelMonitorRef.current?.dispose();
+      audioLevelMonitorRef.current = null;
+    },
+    [],
+  );
 
   // Monitor device additions/removals cleanly while in call
   useEffect(() => {
