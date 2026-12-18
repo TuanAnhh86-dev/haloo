@@ -77,12 +77,27 @@
 }
 
 body {
-  background: var(--background);
+  margin: 0;
+  min-height: 100dvh;
+  background: #000;
   color: var(--foreground);
   font-family: var(--font-sans-family), "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, Arial, sans-serif;
   transition:
     background-color var(--motion-slow) var(--motion-ease-standard),
     color var(--motion-slow) var(--motion-ease-standard);
+}
+
+.haloo-screen-frame {
+  position: relative;
+  width: 100%;
+  height: 100dvh;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  border-radius: 18px;
+  background: var(--background);
+  clip-path: inset(0 round 18px);
+  isolation: isolate;
 }
 
 .chat-ui-scale {

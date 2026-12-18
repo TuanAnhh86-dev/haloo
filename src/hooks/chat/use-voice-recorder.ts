@@ -48,9 +48,10 @@ function getRecorderSpeechRecognitionCtor(): RecorderSpeechRecognitionCtor | nul
 }
 
 const PREFERRED_VOICE_MIME_TYPES = [
+  "audio/mp4;codecs=mp4a.40.2",
+  "audio/mp4",
   "audio/webm;codecs=opus",
   "audio/webm",
-  "audio/mp4",
   "audio/ogg;codecs=opus",
   "audio/ogg",
   "audio/wav",
@@ -304,9 +305,13 @@ export function useVoiceRecorder({
     let stream: MediaStream | null = null;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const preferredMimeType = PREFERRED_VOICE_MIME_TYPES.find((candidate) =>
+      const audioProbe = document.createElement("audio");
+      const supportedTypes = PREFERRED_VOICE_MIME_TYPES.filter((candidate) =>
         MediaRecorder.isTypeSupported(candidate),
       );
+      const preferredMimeType =
+        supportedTypes.find((candidate) => audioProbe.canPlayType(candidate.split(";")[0]) !== "") ??
+        supportedTypes[0];
       const recorder = new MediaRecorder(
         stream,
         preferredMimeType ? { mimeType: preferredMimeType } : undefined,

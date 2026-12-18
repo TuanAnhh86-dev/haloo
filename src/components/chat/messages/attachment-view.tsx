@@ -15,7 +15,10 @@ import { getCloudinaryVideoUrls, isCloudinaryVideoUrl } from "@/lib/chat/cloudin
 import { downloadFolderArchive } from "@/lib/chat/folder-archive";
 import { useAnimatedClose } from "@/hooks/use-animated-close";
 import { useAppSettings } from "@/hooks/use-app-settings";
-import { encodeAudioBufferToWavBlob } from "@/lib/media/audio-wav-fallback";
+import {
+  encodeAudioBufferToWavBlob,
+  resolveAudioMimeTypeFromData,
+} from "@/lib/media/audio-wav-fallback";
 import { useGlobalMedia } from "@/lib/media/global-media-context";
 import { createClient } from "@/lib/supabase/client";
 import type { ChatAttachment } from "@/types/chat";
@@ -2090,7 +2093,12 @@ export function ChatAttachmentView({
                       return response.arrayBuffer();
                     })
                     .then((buffer) => {
-                      const typedBlob = new Blob([buffer], { type: normalizedMime || "audio/webm" });
+                      const detectedMime = resolveAudioMimeTypeFromData(
+                        buffer,
+                        attachment.file_name,
+                        normalizedMime,
+                      );
+                      const typedBlob = new Blob([buffer], { type: detectedMime });
                       const blobUrl = URL.createObjectURL(typedBlob);
                       audioFallbackObjectUrlsRef.current.push(blobUrl);
                       setAudioPlaybackError(false);
@@ -2194,7 +2202,13 @@ export function ChatAttachmentView({
               src={resolvedAudioSrc}
             />
             <button
-              aria-label={translateCurrentUiText(effectiveAudioPlaying ? "Tạm dừng tin nhắn thoại" : "Phát tin nhắn thoại")}
+              aria-label={translateCurrentUiText(
+                effectiveAudioPlaybackError
+                  ? "Thử phát lại tin nhắn thoại"
+                  : effectiveAudioPlaying
+                    ? "Tạm dừng tin nhắn thoại"
+                    : "Phát tin nhắn thoại",
+              )}
               className="grid size-8 shrink-0 place-items-center rounded-full bg-transparent text-[var(--bubble-sent-text)] transition-colors hover:bg-black/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--bubble-sent-text)]"
               data-static-button="true"
               onClick={() => {

@@ -227,10 +227,6 @@ export function getAttachmentKind(mimeType: string): AttachmentKind {
 }
 
 export function resolveAttachmentMimeType(file: File) {
-  if (file.name.toLowerCase().startsWith("tin-nhan-thoai-")) {
-    return "audio/webm";
-  }
-
   const suppliedType = file.type.split(";")[0].trim().toLowerCase();
   const normalizedSuppliedType =
     suppliedType === "image/jpg" ? "image/jpeg" :
@@ -242,11 +238,26 @@ export function resolveAttachmentMimeType(file: File) {
     suppliedType === "application/x-zip-compressed" ? "application/zip" :
     suppliedType;
 
+  const extension = file.name.split(".").pop()?.toLowerCase();
+  if (normalizedSuppliedType === "application/octet-stream") {
+    const audioMimeByExtension: Record<string, string> = {
+      m4a: "audio/mp4",
+      mp3: "audio/mpeg",
+      mpga: "audio/mpeg",
+      oga: "audio/ogg",
+      ogg: "audio/ogg",
+      opus: "audio/ogg",
+      wav: "audio/wav",
+      weba: "audio/webm",
+      webm: "audio/webm",
+    };
+    if (extension && audioMimeByExtension[extension]) return audioMimeByExtension[extension];
+  }
+
   if (normalizedSuppliedType && ATTACHMENT_MIME_TYPES.has(normalizedSuppliedType)) {
     return normalizedSuppliedType;
   }
 
-  const extension = file.name.split(".").pop()?.toLowerCase();
   const mimeByExtension: Record<string, string> = {
     avif: "image/avif", avi: "video/x-msvideo", csv: "text/csv",
     doc: "application/msword",
@@ -270,6 +281,10 @@ export function resolveAttachmentMimeType(file: File) {
 
   if (extension && mimeByExtension[extension]) {
     return mimeByExtension[extension];
+  }
+
+  if (file.name.toLowerCase().startsWith("tin-nhan-thoai-")) {
+    return "audio/webm";
   }
 
   // Chấp nhận mọi định dạng tệp khác (mã nguồn .php, .js, .py, tệp nhị phân...) dưới dạng dữ liệu chung

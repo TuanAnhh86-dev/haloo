@@ -55,7 +55,7 @@ export default function RootLayout({
       className={`${plusJakartaSans.variable} ${lora.variable} h-full antialiased`}
       suppressHydrationWarning
     >
-      <body className="min-h-full flex flex-col">
+      <body className="min-h-dvh overflow-hidden bg-black">
         <Script id="haloo-theme-init" strategy="beforeInteractive">
           {`try {
             var THEMES = {
@@ -87,13 +87,15 @@ export default function RootLayout({
             if (tc) tc.setAttribute("content", meta.color);
           } catch {}`}
         </Script>
-        <ThemeProvider>
-          <AuthSessionVault />
-          <GlobalMediaProvider>
-            <HalooCallProvider>{children}</HalooCallProvider>
-            <GlobalMediaDock />
-          </GlobalMediaProvider>
-        </ThemeProvider>
+        <div className="haloo-screen-frame">
+          <ThemeProvider>
+            <AuthSessionVault />
+            <GlobalMediaProvider>
+              <HalooCallProvider>{children}</HalooCallProvider>
+              <GlobalMediaDock />
+            </GlobalMediaProvider>
+          </ThemeProvider>
+        </div>
       </body>
     </html>
   );

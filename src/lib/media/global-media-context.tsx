@@ -11,7 +11,10 @@ import {
   type ReactNode,
 } from "react";
 import { resolveSafeAudioDuration } from "@/lib/chat/chat-utils";
-import { encodeAudioBufferToWavBlob } from "@/lib/media/audio-wav-fallback";
+import {
+  encodeAudioBufferToWavBlob,
+  resolveAudioMimeTypeFromData,
+} from "@/lib/media/audio-wav-fallback";
 
 export type VoicePlaybackRate = 1 | 1.5 | 2;
 
@@ -197,6 +200,18 @@ export function GlobalMediaProvider({ children }: { children: ReactNode }) {
     if (isAudioPlaying) {
       audio.pause();
     } else {
+      if (audioError) {
+        fallbackAttemptRef.current = {
+          key: `${activeAudio.attachmentId}:${activeAudio.src}`,
+          blobTried: false,
+          wavTried: false,
+        };
+        revokeObjectUrls();
+        setResolvedSrc(activeAudio.src);
+        setAudioError(false);
+        audio.src = activeAudio.src;
+        audio.load();
+      }
       const safeReported = resolveSafeAudioDuration(
         audio.duration,
         activeAudio.storedDuration ?? activeAudio.duration,
@@ -217,7 +232,7 @@ export function GlobalMediaProvider({ children }: { children: ReactNode }) {
         setIsAudioPlaying(false);
       });
     }
-  }, [activeAudio, audioDuration, audioPlaybackRate, isAudioPlaying]);
+  }, [activeAudio, audioDuration, audioError, audioPlaybackRate, isAudioPlaying, revokeObjectUrls]);
 
   const seekVoice = useCallback(
     (targetTime: number) => {
@@ -281,15 +296,20 @@ export function GlobalMediaProvider({ children }: { children: ReactNode }) {
 
     if (!stage.blobTried) {
       stage.blobTried = true;
-      const normalizedMime = (activeAudio.mimeType || "audio/webm").split(";")[0].trim();
+      const reportedMime = activeAudio.mimeType || "audio/webm";
       void fetch(rawUrl)
         .then((res) => {
           if (!res.ok) throw new Error("fetch failed");
           return res.arrayBuffer();
         })
         .then((buffer) => {
+          const normalizedMime = resolveAudioMimeTypeFromData(
+            buffer,
+            activeAudio.fileName,
+            reportedMime,
+          );
           const blobUrl = URL.createObjectURL(
-            new Blob([buffer], { type: normalizedMime || "audio/webm" }),
+            new Blob([buffer], { type: normalizedMime }),
           );
           objectUrlsRef.current.push(blobUrl);
           setAudioError(false);
