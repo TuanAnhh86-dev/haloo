@@ -278,7 +278,7 @@ function MessageTimelineMarker({
   const isSaved = conversation.kind === "saved";
   return (
     <div
-      className={`group/conv-row motion-card relative flex min-h-[72px] w-full min-w-0 items-center gap-1 rounded-lg px-2 transition-colors ${
+      className={`group/conv-row motion-card relative flex min-h-[72px] w-full min-w-0 items-center gap-1 rounded-lg py-0 pl-2 pr-0 sm:pr-1.5 transition-colors ${
         active ? "bg-[var(--active-surface)]" : "hover:bg-[var(--surface-elevated)]"
       }`}
     >
@@ -371,10 +371,10 @@ function MessageTimelineMarker({
         <button
           aria-label={translateCurrentUiText(isPinned ? "Bỏ ghim hội thoại" : "Ghim hội thoại")}
           aria-pressed={isPinned}
-          className={`grid size-7 shrink-0 place-items-center rounded-full border border-transparent transition-opacity focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
+          className={`conversation-pin-action absolute bottom-1 right-1 z-10 grid size-7 shrink-0 place-items-center rounded-full border border-transparent transition-opacity group-hover/conv-row:opacity-100 group-focus-within/conv-row:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
             isPinned
-              ? "border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--accent)] opacity-100 hover:bg-[var(--surface-hover)]"
-              : "text-[var(--text-secondary)] opacity-0 group-hover/conv-row:opacity-100 hover:border-[var(--border-subtle)] hover:bg-[var(--surface-panel)] hover:text-[var(--accent)]"
+            ? "border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--accent)] opacity-0 hover:bg-[var(--surface-hover)]"
+            : "text-[var(--text-secondary)] opacity-0 hover:border-[var(--border-subtle)] hover:bg-[var(--surface-panel)] hover:text-[var(--accent)]"
           }`}
           onClick={(event) => {
             event.stopPropagation();

@@ -673,6 +673,10 @@ button.motion-card {
   [data-tooltip]::after {
     display: none !important;
   }
+
+  .conversation-pin-action {
+    opacity: 1;
+  }
 }
 
 @media (max-width: 767px) {
