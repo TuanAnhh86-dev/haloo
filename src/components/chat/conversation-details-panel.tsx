@@ -44,7 +44,6 @@ import type {
   FriendRelationshipState,
   FriendshipRecord,
   GroupJoinRequest,
-  MessageBookmarkRecord,
   UserProfile,
 } from "@/types/chat";
 import { LocalizedText } from "@/components/common/localized-text";
@@ -61,7 +60,7 @@ const DEFAULT_PREFERENCES: ConversationPreferences = {
 };
 
 type SharedTab = "media" | "files" | "links";
-type RightPanelView = "main" | "search" | "pinned" | "bookmarks" | "customize" | "members" | "join-requests" | "media" | "privacy";
+type RightPanelView = "main" | "search" | "pinned" | "customize" | "members" | "join-requests" | "media" | "privacy";
 
 type MessageSearchResult = {
   message: Pick<ChatMessage, "id" | "conversation_id" | "sender_id" | "body" | "created_at" | "is_spoiler" | "is_view_once">;
@@ -186,8 +185,6 @@ export function ConversationDetailsPanel({
   friendships = [],
   recentContacts = [],
   onMembersAdded,
-  bookmarkedMessages = [],
-  onRemoveBookmark,
   onSetDisappearingTimer,
   requestedPanelView = null,
   pendingJoinRequests = [],
@@ -231,8 +228,6 @@ export function ConversationDetailsPanel({
   friendships?: FriendshipRecord[];
   recentContacts?: UserProfile[];
   onMembersAdded?: (conversationId: string, addedMembers: UserProfile[], systemMessage?: ChatMessage | null) => void;
-  bookmarkedMessages?: MessageBookmarkRecord[];
-  onRemoveBookmark?: (messageId: string) => void | Promise<void>;
   onSetDisappearingTimer?: (conversationId: string, seconds: number | null) => Promise<{ error: string | null }>;
   requestedPanelView?: { view: RightPanelView; seq: number } | null;
   pendingJoinRequests?: GroupJoinRequest[];
@@ -1237,7 +1232,6 @@ export function ConversationDetailsPanel({
     main: "Thông tin đoạn chat",
     search: "Tìm kiếm",
     pinned: "Tin nhắn đã ghim",
-    bookmarks: "Tin nhắn đã đánh dấu",
     customize: "Tùy chỉnh đoạn chat",
     members: `Thành viên (${members.length})`,
     "join-requests": `Yêu cầu tham gia (${pendingJoinRequests.length})`,
@@ -1530,12 +1524,6 @@ export function ConversationDetailsPanel({
                 <span className="text-xs tabular-nums text-[var(--text-secondary)]">{pinnedMessages.length}</span>
                 <Icon className="size-4 shrink-0 text-[var(--text-secondary)]" name="chevron" />
               </button>
-              <button className="flex min-h-12 w-full items-center gap-3 rounded-xl px-2.5 text-left transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => setRightPanelView("bookmarks")} type="button">
-                <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)]"><Icon className="size-4" name="bookmark" /></span>
-                <span className="min-w-0 flex-1 text-sm font-medium text-[var(--foreground)]"><LocalizedText text={"Tin nhắn đã đánh dấu"} /></span>
-                <span className="text-xs tabular-nums text-[var(--text-secondary)]">{bookmarkedMessages.length}</span>
-                <Icon className="size-4 shrink-0 text-[var(--text-secondary)]" name="chevron" />
-              </button>
               <button className="flex min-h-12 w-full items-center gap-3 rounded-xl px-2.5 text-left transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => setRightPanelView("customize")} type="button">
                 <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)]"><Icon className="size-4" name="appearance" /></span>
                 <span className="min-w-0 flex-1 text-sm font-medium text-[var(--foreground)]"><LocalizedText text={"Tùy chỉnh đoạn chat"} /></span>
@@ -1794,48 +1782,6 @@ export function ConversationDetailsPanel({
               <div className="py-12 text-center">
                 <span className="mx-auto grid size-12 place-items-center rounded-full bg-[var(--surface-elevated)] text-[var(--text-secondary)]"><Icon className="size-5" name="pin" /></span>
                 <p className="mt-3 text-sm text-[var(--text-secondary)]"><LocalizedText text={"Chưa có tin nhắn nào được ghim."} /></p>
-              </div>
-            )}
-          </section>
-        ) : null}
-
-        {rightPanelView === "bookmarks" ? (
-          <section aria-label={translateCurrentUiText("Tin nhắn đã đánh dấu")} className="right-panel-view space-y-1 pb-4">
-            {bookmarkedMessages.length > 0 ? bookmarkedMessages.map((bookmark) => {
-              const message = messagesById.get(bookmark.message_id) ?? bookmark.message;
-              const senderId = message?.sender_id ?? null;
-              const sender = senderId ? searchProfiles.get(senderId) ?? null : null;
-              const folderName = message?.attachments?.find((attachment) => attachment.folder_name)?.folder_name;
-              const preview = message?.recalled_at
-                ? translateCurrentUiText("Tin nhắn đã được thu hồi")
-                : message?.is_view_once
-                  ? translateCurrentUiText("Tin nhắn đọc 1 lần")
-                  : message?.is_spoiler && !message?.spoiler_revealed
-                    ? translateCurrentUiText("Tin nhắn che mờ")
-                    : folderName
-                      ? `${translateCurrentUiText("Thư mục")}: ${folderName}`
-                      : message?.body?.trim() || message?.attachments?.[0]?.file_name || translateCurrentUiText("Tệp đính kèm");
-              return (
-                <div className="flex min-w-0 items-center gap-2 rounded-xl px-2 py-2 transition-colors hover:bg-[var(--surface-elevated)]" key={bookmark.message_id}>
-                  <button className="flex min-w-0 flex-1 items-center gap-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => onNavigateToMessage(bookmark.message_id)} type="button">
-                    {sender ? <ProfileAvatar className="size-10 shrink-0 text-xs" profile={sender} /> : <span className="grid size-10 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)]"><Icon className="size-4" name="account" /></span>}
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-xs font-semibold text-[var(--foreground)]">{message?.sender_id === currentUserId ? translateCurrentUiText("Bạn") : sender?.display_name ?? translateCurrentUiText("Thành viên")}</span>
-                      <span className="mt-0.5 block truncate text-sm text-[var(--foreground)]"><OpenMojiText text={preview} /></span>
-                      <time className="mt-0.5 block text-[11px] text-[var(--text-secondary)]" dateTime={bookmark.created_at}>{formatMessageTime(bookmark.created_at)}</time>
-                    </span>
-                  </button>
-                  {onRemoveBookmark ? (
-                    <button aria-label={translateCurrentUiText("Bỏ đánh dấu tin nhắn")} className="grid size-9 shrink-0 place-items-center rounded-full text-[var(--accent)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--status-error)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => void onRemoveBookmark(bookmark.message_id)} title={translateCurrentUiText("Bỏ đánh dấu")} type="button">
-                      <Icon className="size-4" name="bookmark-filled" />
-                    </button>
-                  ) : null}
-                </div>
-              );
-            }) : (
-              <div className="py-12 text-center">
-                <span className="mx-auto grid size-12 place-items-center rounded-full bg-[var(--surface-elevated)] text-[var(--text-secondary)]"><Icon className="size-5" name="bookmark" /></span>
-                <p className="mt-3 text-sm text-[var(--text-secondary)]"><LocalizedText text={"Chưa có tin nhắn nào được đánh dấu."} /></p>
               </div>
             )}
           </section>

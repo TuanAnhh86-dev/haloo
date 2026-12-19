@@ -106,14 +106,6 @@ export type PollSummary = {
   voters: Record<string, PollVoterProfile[]> | null;
 };
 
-export type MessageBookmarkRecord = {
-  user_id: string;
-  message_id: string;
-  conversation_id: string;
-  created_at: string;
-  message?: Partial<ChatMessage> | null;
-};
-
 export type TypingActivityState = {
   userId: string;
   kind: "typing" | "recording";
@@ -160,7 +152,7 @@ export type ChatMessage = {
   local_error?: string;
 };
 
-export type KeywordEffectType = "confetti" | "snow" | "hearts" | "sparkles";
+export type KeywordEffectType = "confetti" | "snow";
 
 export type KeywordEffectRule = {
   id: string;

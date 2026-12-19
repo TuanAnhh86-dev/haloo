@@ -18,6 +18,7 @@ import { useAppSettings } from "@/hooks/use-app-settings";
 import { EMOJI_CATALOG } from "@/lib/chat/reaction-emoji-catalog";
 import { getOpenMojiCode, normalizeEmoji } from "@/lib/chat/openmoji";
 import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
+import type { KeywordEffectRule } from "@/types/chat";
 
 const catalogByEmoji = new Map(
   EMOJI_CATALOG.map((entry) => [normalizeEmoji(entry.emoji), entry]),
@@ -393,19 +394,108 @@ function escapeMentionRegExp(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+function renderSegmentWithKeywords(
+  text: string,
+  emojiScale: number,
+  prefix: string,
+  keywordRules?: KeywordEffectRule[],
+  onTriggerKeywordEffect?: (
+    rule: KeywordEffectRule,
+    origin: { clientX: number; clientY: number },
+  ) => void,
+  onSentBubble?: boolean,
+) {
+  if (!keywordRules || keywordRules.length === 0 || !onTriggerKeywordEffect) {
+    return renderSegmentWithEmoji(text, emojiScale, prefix);
+  }
+
+  const ruleByLower = new Map<string, KeywordEffectRule>();
+  const uniqueKeywords: string[] = [];
+  for (const rule of keywordRules) {
+    const trimmed = rule.keyword.trim();
+    if (!trimmed) continue;
+    const lower = trimmed.toLocaleLowerCase("vi");
+    if (ruleByLower.has(lower)) continue;
+    ruleByLower.set(lower, rule);
+    uniqueKeywords.push(trimmed);
+  }
+  if (uniqueKeywords.length === 0) {
+    return renderSegmentWithEmoji(text, emojiScale, prefix);
+  }
+
+  uniqueKeywords.sort((a, b) => b.length - a.length);
+  const keywordRegex = new RegExp(
+    `(${uniqueKeywords.map(escapeMentionRegExp).join("|")})`,
+    "giu",
+  );
+  const parts = text.split(keywordRegex);
+  if (parts.length <= 1) {
+    return renderSegmentWithEmoji(text, emojiScale, prefix);
+  }
+
+  return parts.map((part, idx) => {
+    if (!part) return null;
+    const matchedRule = ruleByLower.get(part.toLocaleLowerCase("vi"));
+    if (matchedRule) {
+      return (
+        <button
+          className={`inline cursor-pointer rounded px-0.5 font-semibold underline decoration-dotted underline-offset-2 transition hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
+            onSentBubble
+              ? "text-[var(--bubble-sent-text)] decoration-white/60"
+              : "text-[var(--accent)] decoration-[var(--accent)]/60"
+          }`}
+          key={`${prefix}:kw:${idx}`}
+          onClick={(event) => {
+            event.stopPropagation();
+            const rect = event.currentTarget.getBoundingClientRect();
+            onTriggerKeywordEffect(matchedRule, {
+              clientX: rect.left + rect.width / 2,
+              clientY: rect.top + rect.height / 2,
+            });
+          }}
+          title={translateCurrentUiText("Nhấn để phát hiệu ứng")}
+          type="button"
+        >
+          {renderSegmentWithEmoji(part, emojiScale, `${prefix}:kw:${idx}`)}
+        </button>
+      );
+    }
+    return renderSegmentWithEmoji(part, emojiScale, `${prefix}:p:${idx}`);
+  });
+}
+
 function renderTextWithMentions(
   text: string,
   emojiScale: number,
   prefix: string,
   mentionNames?: string[],
   onSentBubble?: boolean,
+  keywordRules?: KeywordEffectRule[],
+  onTriggerKeywordEffect?: (
+    rule: KeywordEffectRule,
+    origin: { clientX: number; clientY: number },
+  ) => void,
 ) {
   if (!mentionNames || mentionNames.length === 0) {
-    return renderSegmentWithEmoji(text, emojiScale, prefix);
+    return renderSegmentWithKeywords(
+      text,
+      emojiScale,
+      prefix,
+      keywordRules,
+      onTriggerKeywordEffect,
+      onSentBubble,
+    );
   }
   const sortedNames = [...new Set(mentionNames.filter(Boolean))].sort((a, b) => b.length - a.length);
   if (sortedNames.length === 0) {
-    return renderSegmentWithEmoji(text, emojiScale, prefix);
+    return renderSegmentWithKeywords(
+      text,
+      emojiScale,
+      prefix,
+      keywordRules,
+      onTriggerKeywordEffect,
+      onSentBubble,
+    );
   }
   const mentionRegex = new RegExp(
     `(@(?:${sortedNames.map(escapeMentionRegExp).join("|")}))(?=$|[\\s.,!?:;\\)\\]}\"'\\n])`,
@@ -413,7 +503,14 @@ function renderTextWithMentions(
   );
   const parts = text.split(mentionRegex);
   if (parts.length <= 1) {
-    return renderSegmentWithEmoji(text, emojiScale, prefix);
+    return renderSegmentWithKeywords(
+      text,
+      emojiScale,
+      prefix,
+      keywordRules,
+      onTriggerKeywordEffect,
+      onSentBubble,
+    );
   }
   return parts.map((part, idx) => {
     if (!part) return null;
@@ -431,7 +528,18 @@ function renderTextWithMentions(
         </span>
       );
     }
-    return <span key={`${prefix}:s:${idx}`}>{renderSegmentWithEmoji(part, emojiScale, `${prefix}:${idx}`)}</span>;
+    return (
+      <span key={`${prefix}:s:${idx}`}>
+        {renderSegmentWithKeywords(
+          part,
+          emojiScale,
+          `${prefix}:${idx}`,
+          keywordRules,
+          onTriggerKeywordEffect,
+          onSentBubble,
+        )}
+      </span>
+    );
   });
 }
 
@@ -440,11 +548,18 @@ export const OpenMojiText = memo(function OpenMojiText({
   enlargeEmojiOnly = false,
   mentionNames,
   onSentBubble = false,
+  keywordRules,
+  onTriggerKeywordEffect,
 }: {
   text: string;
   enlargeEmojiOnly?: boolean;
   mentionNames?: string[];
   onSentBubble?: boolean;
+  keywordRules?: KeywordEffectRule[];
+  onTriggerKeywordEffect?: (
+    rule: KeywordEffectRule,
+    origin: { clientX: number; clientY: number },
+  ) => void;
 }) {
   const isEmojiOnly = isEmojiOnlyText(text);
   const emojiScale = enlargeEmojiOnly
@@ -462,7 +577,15 @@ export const OpenMojiText = memo(function OpenMojiText({
       const plainText = text.slice(lastIndex, match.index);
       elements.push(
         <span key={`txt-${lastIndex}`}>
-          {renderTextWithMentions(plainText, emojiScale, `t-${lastIndex}`, mentionNames, onSentBubble)}
+          {renderTextWithMentions(
+            plainText,
+            emojiScale,
+            `t-${lastIndex}`,
+            mentionNames,
+            onSentBubble,
+            keywordRules,
+            onTriggerKeywordEffect,
+          )}
         </span>,
       );
     }
@@ -491,7 +614,15 @@ export const OpenMojiText = memo(function OpenMojiText({
     const trailingText = text.slice(lastIndex);
     elements.push(
       <span key={`txt-${lastIndex}`}>
-        {renderTextWithMentions(trailingText, emojiScale, `t-${lastIndex}`, mentionNames, onSentBubble)}
+        {renderTextWithMentions(
+          trailingText,
+          emojiScale,
+          `t-${lastIndex}`,
+          mentionNames,
+          onSentBubble,
+          keywordRules,
+          onTriggerKeywordEffect,
+        )}
       </span>,
     );
   }

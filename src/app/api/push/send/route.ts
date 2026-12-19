@@ -114,21 +114,37 @@ export async function POST(request: Request) {
     return jsonError("Cuộc trò chuyện không hợp lệ.", 400);
   }
 
-  const { data: membership, error: membershipError } = await supabase
-    .from("conversation_members")
-    .select("conversation_id")
-    .eq("conversation_id", conversationId)
-    .eq("user_id", user.id)
-    .maybeSingle();
-  if (membershipError) return jsonError("Không thể xác minh thành viên.", 500);
-  if (!membership) return jsonError("Không có quyền gửi thông báo.", 403);
+  const [membershipRes, profileRes, callSessionRes, canCallRes] = await Promise.all([
+    supabase
+      .from("conversation_members")
+      .select("conversation_id")
+      .eq("conversation_id", conversationId)
+      .eq("user_id", user.id)
+      .maybeSingle(),
+    supabase
+      .from("profiles")
+      .select("display_name, username, avatar_url")
+      .eq("id", user.id)
+      .maybeSingle(),
+    type === "call-invite" || type === "call-cancelled"
+      ? supabase
+          .from("call_sessions")
+          .select("id, conversation_id, caller_id, callee_id, call_type, status")
+          .eq("id", typeof data.callId === "string" ? data.callId : "")
+          .eq("conversation_id", conversationId)
+          .maybeSingle()
+      : Promise.resolve({ data: null, error: null }),
+    type === "call-invite"
+      ? supabase.rpc("can_start_conversation_call", {
+          target_conversation_id: conversationId,
+        })
+      : Promise.resolve({ data: true, error: null }),
+  ]);
 
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("display_name, username, avatar_url")
-    .eq("id", user.id)
-    .maybeSingle();
+  if (membershipRes.error) return jsonError("Không thể xác minh thành viên.", 500);
+  if (!membershipRes.data) return jsonError("Không có quyền gửi thông báo.", 403);
 
+  const profile = profileRes.data;
   const resolvedName =
     (typeof profile?.display_name === "string" && profile.display_name.trim()) ||
     (typeof profile?.username === "string" && profile.username.trim()) ||
@@ -142,13 +158,8 @@ export async function POST(request: Request) {
       return jsonError("Mã cuộc gọi không hợp lệ.", 400);
     }
 
-    const { data: callSession, error: callSessionError } = await supabase
-      .from("call_sessions")
-      .select("id, conversation_id, caller_id, callee_id, call_type, status")
-      .eq("id", callId)
-      .eq("conversation_id", conversationId)
-      .maybeSingle();
-    if (callSessionError) return jsonError("Không thể xác minh cuộc gọi.", 500);
+    if (callSessionRes.error) return jsonError("Không thể xác minh cuộc gọi.", 500);
+    const callSession = callSessionRes.data;
     if (!callSession || callSession.caller_id !== user.id) {
       return jsonError("Không có quyền gửi thông báo cho cuộc gọi này.", 403);
     }
@@ -173,14 +184,8 @@ export async function POST(request: Request) {
       if (!targetMembership) return jsonError("Người nhận không thuộc nhóm này.", 403);
     }
 
-    if (type === "call-invite") {
-      const { data: canCall, error: canCallError } = await supabase.rpc(
-        "can_start_conversation_call",
-        { target_conversation_id: conversationId },
-      );
-      if (canCallError || canCall !== true) {
-        return jsonError("Không thể thực hiện cuộc gọi trong cuộc trò chuyện này.", 403);
-      }
+    if (type === "call-invite" && (canCallRes.error || canCallRes.data !== true)) {
+      return jsonError("Không thể thực hiện cuộc gọi trong cuộc trò chuyện này.", 403);
     }
     const callType = callSession.call_type === "video" ? "video" : "audio";
     const pushPayload: WebPushPayload =

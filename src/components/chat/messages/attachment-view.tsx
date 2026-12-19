@@ -29,6 +29,7 @@ import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
 
 const signedUrlCache = new Map<string, { url: string; expiresAt: number }>();
 const resolvedVoiceTranscriptCache = new Map<string, string>();
+let serverSttConfigured: boolean | null = null;
 const CLOUDINARY_PROCESSING_RETRY_DELAYS_MS = [3_000, 6_000, 10_000, 16_000] as const;
 
 function getCachedSignedUrl(path: string): string | null {
@@ -1341,6 +1342,8 @@ export function ChatAttachmentView({
     const currentRunId = sttRunIdRef.current;
     const controller = new AbortController();
     sttAbortControllerRef.current = controller;
+    let downloadedAudioBlob: Blob | null = null;
+    let fallbackAudioObjectUrl: string | null = null;
 
     const persistResolvedTranscript = (text: string) => {
       resolvedVoiceTranscriptCache.set(attachment.id, text);
@@ -1358,47 +1361,56 @@ export function ChatAttachmentView({
 
     try {
       // 1. Try fast server Speech-to-Text API when a provider key is configured
-      try {
-        const audioRes = await fetch(resolvedAudioSrc, { signal: controller.signal });
-        if (audioRes.ok && sttRunIdRef.current === currentRunId) {
-          const audioBlob = await audioRes.blob();
-          const formData = new FormData();
-          formData.append("file", audioBlob, attachment.file_name || "voice.webm");
-          formData.append("attachmentId", attachment.id);
-          formData.append("language", language === "en" ? "en" : "vi");
+      if (serverSttConfigured !== false) {
+        try {
+          const audioRes = await fetch(resolvedAudioSrc, { signal: controller.signal });
+          if (audioRes.ok && sttRunIdRef.current === currentRunId) {
+            const audioBlob = await audioRes.blob();
+            downloadedAudioBlob = audioBlob;
+            const formData = new FormData();
+            formData.append("file", audioBlob, attachment.file_name || "voice.webm");
+            formData.append("attachmentId", attachment.id);
+            formData.append("language", language === "en" ? "en" : "vi");
 
-          const sttRes = await fetch("/api/voice/transcribe", {
-            method: "POST",
-            body: formData,
-            signal: controller.signal,
-          });
-          if (sttRes.ok && sttRunIdRef.current === currentRunId) {
-            const sttData = (await sttRes.json()) as { transcript?: unknown };
-            const text = typeof sttData.transcript === "string" ? sttData.transcript.trim() : "";
-            setIsTranscribing(false);
-            setTranscriptStatusText(null);
-            if (text) {
-              setTranscriptText(text);
-              setTranscriptNotice(null);
-              persistResolvedTranscript(text);
-            } else {
-              setTranscriptNotice(translateCurrentUiText("Không nhận diện được lời nói trong bản ghi âm."));
+            const sttRes = await fetch("/api/voice/transcribe", {
+              method: "POST",
+              body: formData,
+              signal: AbortSignal.any([controller.signal, AbortSignal.timeout(18_000)]),
+            });
+            if (sttRes.status === 501) {
+              serverSttConfigured = false;
+            } else if (sttRes.ok && sttRunIdRef.current === currentRunId) {
+              serverSttConfigured = true;
+              const sttData = (await sttRes.json()) as { transcript?: unknown };
+              const text = typeof sttData.transcript === "string" ? sttData.transcript.trim() : "";
+              setIsTranscribing(false);
+              setTranscriptStatusText(null);
+              if (text) {
+                setTranscriptText(text);
+                setTranscriptNotice(null);
+                persistResolvedTranscript(text);
+              } else {
+                setTranscriptNotice(translateCurrentUiText("Không nhận diện được lời nói trong bản ghi âm."));
+              }
+              return;
             }
+          }
+        } catch {
+          if (controller.signal.aborted) {
             return;
           }
+          // Server STT unavailable -> fall through seamlessly to local in-browser Whisper Worker
         }
-      } catch (caught) {
-        if (caught instanceof DOMException && caught.name === "AbortError") {
-          return;
-        }
-        // Server STT unavailable -> fall through seamlessly to local in-browser Whisper Worker
       }
 
       if (sttRunIdRef.current !== currentRunId || controller.signal.aborted) return;
 
       // 2. Decode raw audio directly and transcribe locally inside Whisper Web Worker (no speaker/mic needed)
+      fallbackAudioObjectUrl = downloadedAudioBlob
+        ? URL.createObjectURL(downloadedAudioBlob)
+        : null;
       const localTranscript = await transcribeAudioWithBrowserWhisper({
-        audioSourceUrl: resolvedAudioSrc,
+        audioSourceUrl: fallbackAudioObjectUrl ?? resolvedAudioSrc,
         language: language === "en" ? "en" : "vi",
         signal: controller.signal,
         onProgress: (state) => {
@@ -1445,6 +1457,7 @@ export function ChatAttachmentView({
         );
       }
     } finally {
+      if (fallbackAudioObjectUrl) URL.revokeObjectURL(fallbackAudioObjectUrl);
       if (sttAbortControllerRef.current === controller) {
         sttAbortControllerRef.current = null;
       }

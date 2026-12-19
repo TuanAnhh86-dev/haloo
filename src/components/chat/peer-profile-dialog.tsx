@@ -57,6 +57,13 @@ export function PeerProfileDialog({
   const [privateDetails, setPrivateDetails] = useState<PeerPrivateDetails | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
+  const [prevPeerId, setPrevPeerId] = useState(peer.id);
+  if (prevPeerId !== peer.id) {
+    setPrevPeerId(peer.id);
+    setFetchedPeer(null);
+    setPrivateDetails(null);
+    setFeedbackError(null);
+  }
 
   const fullPeer =
     fetchedPeer && fetchedPeer.id === peer.id
@@ -286,12 +293,16 @@ export function PeerProfileDialog({
             <p className="mt-3 w-full rounded-xl bg-[var(--surface-elevated)] px-3 py-2.5 text-left text-xs text-[var(--text-secondary)]">
               <LocalizedText text="Hồ sơ cá nhân đang ở chế độ riêng tư." />
             </p>
-          ) : privateDetails ? (
+          ) : privateDetails &&
+            (privateDetails.bio ||
+              privateDetails.birth_date ||
+              privateDetails.phone_number ||
+              privateDetails.gender) ? (
             <div className="mt-3 w-full space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)]/65 p-3 text-left text-xs">
               {privateDetails.bio ? <ProfileDetail label="Giới thiệu" value={privateDetails.bio} /> : null}
               {privateDetails.birth_date ? <ProfileDetail label="Ngày sinh" value={new Intl.DateTimeFormat(appSettings.language === "en" ? "en-US" : "vi-VN", { dateStyle: "long", timeZone: "UTC" }).format(new Date(`${privateDetails.birth_date}T00:00:00Z`))} /> : null}
               {privateDetails.phone_number ? <ProfileDetail label="Điện thoại" value={privateDetails.phone_number} /> : null}
-              {privateDetails.gender ? <ProfileDetail label="Giới tính" value={privateDetails.gender} /> : null}
+              {privateDetails.gender ? <ProfileDetail label="Giới tính" value={translateCurrentUiText(privateDetails.gender)} /> : null}
             </div>
           ) : null}
 

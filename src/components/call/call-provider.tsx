@@ -40,6 +40,7 @@ import {
   sendOneOffBroadcast,
   subscribeCrossTabCallEvents,
 } from "@/lib/call/realtime-helpers";
+import { prewarmIceServers } from "@/lib/call/ice-config";
 import { isBlockedBetweenUsers } from "@/lib/chat/block-service";
 import { isConversationMuted } from "@/lib/chat/mute-and-notification";
 import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
@@ -357,6 +358,7 @@ export function HalooCallProvider({
         }
       }
 
+      prewarmIceServers(conversationId);
       const [blockState, allowedResult] = await Promise.all([
         !isGroup && participant.id !== callerUserId
           ? isBlockedBetweenUsers(client, callerUserId, participant.id)
@@ -487,7 +489,16 @@ export function HalooCallProvider({
         return;
       }
       if (dismissedCallIdsRef.current.has(nextInvite.callId)) return;
-      if (incomingInviteRef.current?.callId === nextInvite.callId) return;
+      if (incomingInviteRef.current?.callId === nextInvite.callId) {
+        if (!incomingInviteRef.current.offerSdp && nextInvite.offerSdp) {
+          setIncomingInvite((current) =>
+            current && current.callId === nextInvite.callId
+              ? { ...current, offerSdp: nextInvite.offerSdp }
+              : current,
+          );
+        }
+        return;
+      }
       if (activeSessionRef.current?.callId === nextInvite.callId) return;
 
       const busyElsewhere =
@@ -848,7 +859,8 @@ export function HalooCallProvider({
     const { data: rows } = await supabase
       .from("call_sessions")
       .select("id, conversation_id, caller_id, callee_id, call_type, status, offer_sdp, created_at")
-      .eq("callee_id", effectiveUserId)
+      .or(`callee_id.eq.${effectiveUserId},callee_id.is.null`)
+      .neq("caller_id", effectiveUserId)
       .eq("status", "ringing")
       .gte("created_at", cutoffIso)
       .order("created_at", { ascending: false })

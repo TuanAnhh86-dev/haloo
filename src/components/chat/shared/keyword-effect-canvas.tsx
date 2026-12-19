@@ -4,6 +4,7 @@ import { useEffect, useRef } from "react";
 import type { KeywordEffectType } from "@/types/chat";
 
 type Particle = {
+  kind: "confetti" | "snow";
   x: number;
   y: number;
   vx: number;
@@ -12,29 +13,35 @@ type Particle = {
   rotation: number;
   vr: number;
   color: string;
-  alpha: number;
+  emoji: string | null;
+  ageMs: number;
+  maxAgeMs: number;
   swayOffset: number;
 };
 
-const PALETTES: Record<KeywordEffectType, string[]> = {
-  confetti: ["#D97757", "#EAB308", "#2D6A4F", "#3B82F6", "#EC4899", "#F59E0B"],
-  snow: ["#FFFFFF", "#E2E8F0", "#CBD5E1"],
-  hearts: ["#E11D48", "#FB7185", "#F43F5E", "#D97757"],
-  sparkles: ["#FBBF24", "#FDE68A", "#D97757", "#FFFFFF"],
-};
+const MAX_ACTIVE_PARTICLES = 64;
+const CONFETTI_COLORS = ["#D97757", "#EAB308", "#2D6A4F", "#3B82F6", "#EC4899", "#F59E0B"];
+const SNOW_COLORS = ["#FFFFFF", "#E2E8F0", "#CBD5E1"];
 
 export function KeywordEffectOverlay({
   effect,
   icon,
   triggerKey,
+  sourceMessageId,
+  originClientPoint,
   onComplete,
 }: {
   effect: KeywordEffectType | null;
   icon?: string;
   triggerKey: number;
+  sourceMessageId?: string | null;
+  originClientPoint?: { clientX: number; clientY: number } | null;
   onComplete?: () => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const particlesRef = useRef<Particle[]>([]);
+  const rafIdRef = useRef<number | null>(null);
+  const lastFrameTimeRef = useRef<number>(0);
   const onCompleteRef = useRef(onComplete);
   useEffect(() => {
     onCompleteRef.current = onComplete;
@@ -51,135 +58,186 @@ export function KeywordEffectOverlay({
       typeof window !== "undefined" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (prefersReducedMotion) {
-      const t = window.setTimeout(() => onCompleteRef.current?.(), 600);
+      const t = window.setTimeout(() => onCompleteRef.current?.(), 450);
       return () => window.clearTimeout(t);
     }
 
     const parent = canvas.parentElement;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const width = Math.max(240, parent?.clientWidth ?? window.innerWidth);
-    const height = Math.max(240, parent?.clientHeight ?? window.innerHeight);
-    canvas.width = Math.round(width * dpr);
-    canvas.height = Math.round(height * dpr);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const parentRect = parent?.getBoundingClientRect();
+    const width = Math.max(240, Math.round(parentRect?.width ?? parent?.clientWidth ?? window.innerWidth));
+    const height = Math.max(240, Math.round(parentRect?.height ?? parent?.clientHeight ?? window.innerHeight));
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
 
-    const colors = PALETTES[effect];
-    const count = effect === "snow" ? 42 : 48;
-    const particles: Particle[] = Array.from({ length: count }, (_, idx) => {
-      const isBurst = effect === "confetti" || effect === "sparkles";
+    const normalizedEffect: "confetti" | "snow" = effect === "snow" ? "snow" : "confetti";
+    const resolvedIcon = icon?.trim() || (normalizedEffect === "snow" ? "❄️" : "🎉");
+
+    let emitX = width * 0.78;
+    let emitY = height * 0.84;
+
+    if (normalizedEffect === "confetti" && parentRect) {
+      if (originClientPoint) {
+        emitX = Math.max(24, Math.min(width - 24, originClientPoint.clientX - parentRect.left));
+        emitY = Math.max(36, Math.min(height - 20, originClientPoint.clientY - parentRect.top));
+      } else if (sourceMessageId && parent) {
+        const messageNodes = parent.querySelectorAll<HTMLElement>("[data-message-id]");
+        let matchedNode: HTMLElement | null = null;
+        for (const node of messageNodes) {
+          if (node.dataset.messageId === sourceMessageId) {
+            matchedNode = node;
+            break;
+          }
+        }
+        if (matchedNode) {
+          const rect = matchedNode.getBoundingClientRect();
+          emitX = Math.max(28, Math.min(width - 28, rect.left + rect.width / 2 - parentRect.left));
+          emitY = Math.max(40, Math.min(height - 16, rect.top + Math.min(rect.height * 0.35, 24) - parentRect.top));
+        }
+      }
+    }
+
+    const burstCount = normalizedEffect === "snow" ? 16 : 18;
+    const spawned: Particle[] = Array.from({ length: burstCount }, (_, idx) => {
+      if (normalizedEffect === "confetti") {
+        // Firework fan erupting upward from the message together with the chosen icon
+        const angle = -Math.PI / 2 + (Math.random() - 0.5) * 1.15;
+        const speed = 5.4 + Math.random() * 4.4;
+        const showEmoji = idx % 2 === 0;
+        return {
+          kind: "confetti",
+          x: emitX + (Math.random() - 0.5) * 18,
+          y: emitY,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          size: showEmoji ? 17 + Math.random() * 5 : 6 + Math.random() * 4,
+          rotation: Math.random() * Math.PI * 2,
+          vr: (Math.random() - 0.5) * 0.16,
+          color: CONFETTI_COLORS[idx % CONFETTI_COLORS.length],
+          emoji: showEmoji ? resolvedIcon : null,
+          ageMs: 0,
+          maxAgeMs: 1250 + Math.random() * 350,
+          swayOffset: Math.random() * Math.PI * 2,
+        };
+      }
+
+      const showEmoji = idx % 3 !== 0;
       return {
+        kind: "snow",
         x: Math.random() * width,
-        y: isBurst ? -15 - Math.random() * (height * 0.25) : effect === "hearts" ? height + 10 + Math.random() * 60 : -20 - Math.random() * height * 0.4,
-        vx: (Math.random() - 0.5) * (effect === "snow" ? 0.9 : 2.8),
-        vy:
-          effect === "hearts"
-            ? -(1.6 + Math.random() * 2.1)
-            : effect === "snow"
-              ? 1.1 + Math.random() * 1.4
-              : 2.2 + Math.random() * 2.6,
-        size:
-          effect === "confetti"
-            ? 6 + Math.random() * 6
-            : effect === "hearts"
-              ? 9 + Math.random() * 7
-              : effect === "sparkles"
-                ? 5 + Math.random() * 6
-                : 3 + Math.random() * 4.5,
-        rotation: Math.random() * Math.PI * 2,
-        vr: (Math.random() - 0.5) * 0.14,
-        color: colors[idx % colors.length],
-        alpha: 0.95,
+        y: -14 - Math.random() * 80,
+        vx: (Math.random() - 0.5) * 0.5,
+        vy: 1.5 + Math.random() * 1.2,
+        size: showEmoji ? 15 + Math.random() * 5 : 3 + Math.random() * 2.5,
+        rotation: (Math.random() - 0.5) * 0.5,
+        vr: (Math.random() - 0.5) * 0.04,
+        color: SNOW_COLORS[idx % SNOW_COLORS.length],
+        emoji: showEmoji ? resolvedIcon : null,
+        ageMs: 0,
+        maxAgeMs: 2100 + Math.random() * 600,
         swayOffset: Math.random() * Math.PI * 2,
       };
     });
 
-    const DURATION_MS = 2700;
-    const startedAt = performance.now();
-    let frameId = 0;
-    let lastTime = startedAt;
+    const pool = particlesRef.current;
+    pool.push(...spawned);
+    if (pool.length > MAX_ACTIVE_PARTICLES) {
+      pool.splice(0, pool.length - MAX_ACTIVE_PARTICLES);
+    }
 
-    const drawHeart = (size: number) => {
-      const s = size * 0.55;
-      ctx.beginPath();
-      ctx.moveTo(0, s * 0.35);
-      ctx.bezierCurveTo(s, -s * 0.55, s * 1.5, s * 0.45, 0, s * 1.35);
-      ctx.bezierCurveTo(-s * 1.5, s * 0.45, -s, -s * 0.55, 0, s * 0.35);
-      ctx.fill();
-    };
+    if (rafIdRef.current !== null) {
+      return;
+    }
 
-    const drawSparkle = (size: number) => {
-      ctx.beginPath();
-      for (let i = 0; i < 4; i += 1) {
-        const angle = (i * Math.PI) / 2;
-        ctx.lineTo(Math.cos(angle) * size, Math.sin(angle) * size);
-        ctx.lineTo(Math.cos(angle + Math.PI / 4) * (size * 0.32), Math.sin(angle + Math.PI / 4) * (size * 0.32));
-      }
-      ctx.closePath();
-      ctx.fill();
-    };
+    lastFrameTimeRef.current = performance.now();
 
     const step = (now: number) => {
-      const elapsed = now - startedAt;
-      const dt = Math.min(32, Math.max(8, now - lastTime)) / 16.667;
-      lastTime = now;
-      ctx.clearRect(0, 0, width, height);
+      const frameDeltaMs = Math.min(34, Math.max(8, now - lastFrameTimeRef.current));
+      lastFrameTimeRef.current = now;
+      const dt = frameDeltaMs / 16.667;
 
-      const fadeProgress = elapsed > DURATION_MS - 600
-        ? Math.max(0, 1 - (elapsed - (DURATION_MS - 600)) / 600)
-        : 1;
+      const curWidth = canvas.width;
+      const curHeight = canvas.height;
+      ctx.clearRect(0, 0, curWidth, curHeight);
 
-      for (const p of particles) {
-        p.x += (p.vx + Math.sin(elapsed * 0.004 + p.swayOffset) * 0.45) * dt;
-        p.y += p.vy * dt;
-        p.rotation += p.vr * dt;
-        if (effect === "confetti") {
-          p.vy = Math.min(4.8, p.vy + 0.02 * dt);
-        }
+      const activePool = particlesRef.current;
+      let writeIdx = 0;
 
-        ctx.save();
-        ctx.globalAlpha = Math.max(0, p.alpha * fadeProgress);
-        ctx.translate(p.x, p.y);
-        ctx.rotate(p.rotation);
-        ctx.fillStyle = p.color;
-
-        if (icon) {
-          ctx.font = `${Math.max(16, p.size * 2.4)}px system-ui, sans-serif`;
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          ctx.fillText(icon, 0, 0);
-          ctx.restore();
+      for (let i = 0; i < activePool.length; i += 1) {
+        const p = activePool[i];
+        p.ageMs += frameDeltaMs;
+        if (p.ageMs >= p.maxAgeMs || p.y > curHeight + 36) {
           continue;
         }
 
-        if (effect === "confetti") {
+        if (p.kind === "confetti") {
+          p.vx *= Math.pow(0.985, dt);
+          p.vy = Math.min(4.8, p.vy + 0.19 * dt);
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+        } else {
+          p.x += (p.vx + Math.sin(p.ageMs * 0.004 + p.swayOffset) * 0.55) * dt;
+          p.y += p.vy * dt;
+        }
+        p.rotation += p.vr * dt;
+
+        const lifeRatio = p.ageMs / p.maxAgeMs;
+        const alpha = lifeRatio > 0.68 ? Math.max(0, 1 - (lifeRatio - 0.68) / 0.32) : 0.96;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rotation);
+
+        if (p.emoji) {
+          ctx.font = `${Math.round(p.size)}px system-ui, "Apple Color Emoji", "Segoe UI Emoji", sans-serif`;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(p.emoji, 0, 0);
+        } else if (p.kind === "confetti") {
+          ctx.fillStyle = p.color;
           ctx.fillRect(-p.size * 0.5, -p.size * 0.25, p.size, p.size * 0.5);
-        } else if (effect === "snow") {
+        } else {
+          ctx.fillStyle = p.color;
           ctx.beginPath();
           ctx.arc(0, 0, p.size, 0, Math.PI * 2);
           ctx.fill();
-        } else if (effect === "hearts") {
-          drawHeart(p.size);
-        } else {
-          drawSparkle(p.size);
         }
         ctx.restore();
+
+        activePool[writeIdx] = p;
+        writeIdx += 1;
       }
 
-      if (elapsed < DURATION_MS) {
-        frameId = window.requestAnimationFrame(step);
+      activePool.length = writeIdx;
+
+      if (activePool.length > 0) {
+        rafIdRef.current = window.requestAnimationFrame(step);
       } else {
-        ctx.clearRect(0, 0, width, height);
+        rafIdRef.current = null;
+        ctx.clearRect(0, 0, curWidth, curHeight);
         onCompleteRef.current?.();
       }
     };
 
-    frameId = window.requestAnimationFrame(step);
+    rafIdRef.current = window.requestAnimationFrame(step);
+  }, [effect, icon, originClientPoint, sourceMessageId, triggerKey]);
 
+  useEffect(() => {
+    const canvas = canvasRef.current;
     return () => {
-      window.cancelAnimationFrame(frameId);
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      if (rafIdRef.current !== null) {
+        window.cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
+      }
+      particlesRef.current = [];
+      if (canvas) {
+        const ctx = canvas.getContext("2d");
+        ctx?.clearRect(0, 0, canvas.width, canvas.height);
+      }
     };
-  }, [effect, icon, triggerKey]);
+  }, []);
 
   if (!effect || triggerKey <= 0) return null;
 

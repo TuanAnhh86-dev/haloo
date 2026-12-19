@@ -21,16 +21,22 @@ const MAX_BIO_LENGTH = 160;
 const MAX_PROFILE_IMAGE_SIZE = 5 * 1024 * 1024;
 
 function normalizeStoredPhoneNumber(value: string) {
-  let digits = value.replace(/\D/g, "");
-  if (value.trimStart().startsWith("+") && digits.startsWith("84") && digits.length === 11) {
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  let digits = trimmed.replace(/\D/g, "");
+  if (trimmed.startsWith("+") && digits.startsWith("84") && digits.length === 11) {
     digits = `0${digits.slice(2)}`;
+    return digits;
   }
-  return digits;
+  return trimmed;
 }
 
 function isValidPhoneNumber(value: string) {
-  if (!value.trim()) return true;
-  return /^(?:(?:03|05|07|08|09)\d{8}|\+84(?:3|5|7|8|9)\d{8})$/.test(value.trim());
+  const trimmed = value.trim();
+  if (!trimmed) return true;
+  if (!/^[+\d\s().-]+$/.test(trimmed)) return false;
+  const digits = trimmed.replace(/\D/g, "");
+  return digits.length >= 7 && digits.length <= 15;
 }
 
 function getDisplayNameError(value: string) {
@@ -53,13 +59,6 @@ function birthDateInputToIso(value: string) {
   return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
-function birthDateIsoToDisplay(value: string) {
-  const iso = birthDateInputToIso(value);
-  if (!iso) return value;
-  const [year, month, day] = iso.split("-");
-  return `${day}/${month}/${year}`;
-}
-
 function getBirthDateError(value: string, today: string) {
   if (!value) return null;
   const iso = birthDateInputToIso(value);
@@ -71,7 +70,7 @@ function getBirthDateError(value: string, today: string) {
   const day = Number(dayText);
   const parsed = new Date(Date.UTC(year, month - 1, day));
   const oldestAllowed = new Date(`${today}T00:00:00`);
-  oldestAllowed.setFullYear(oldestAllowed.getFullYear() - 120);
+  oldestAllowed.setFullYear(oldestAllowed.getFullYear() - 100);
   const oldestAllowedValue = `${oldestAllowed.getFullYear()}-${String(oldestAllowed.getMonth() + 1).padStart(2, "0")}-${String(oldestAllowed.getDate()).padStart(2, "0")}`;
   const youngestAllowed = new Date(`${today}T00:00:00`);
   youngestAllowed.setFullYear(youngestAllowed.getFullYear() - 13);
@@ -83,10 +82,10 @@ function getBirthDateError(value: string, today: string) {
     parsed.getUTCMonth() !== month - 1 ||
     parsed.getUTCDate() !== day
   ) {
-    return "Tuổi phải nằm trong khoảng từ 13 đến 120 tuổi.";
+    return "Tuổi phải nằm trong khoảng từ 13 đến 100 tuổi.";
   }
   if (iso > today) return "Ngày sinh không thể ở trong tương lai.";
-  if (iso > youngestAllowedValue) return "Tuổi phải nằm trong khoảng từ 13 đến 120 tuổi.";
+  if (iso > youngestAllowedValue) return "Tuổi phải nằm trong khoảng từ 13 đến 100 tuổi.";
   return null;
 }
 
@@ -105,7 +104,6 @@ export function AccountProfileDialog({
   const { language } = useAppSettings();
   const { isClosing, closeWithAnimation } = useAnimatedClose(onClose);
   const [details, setDetails] = useState(EMPTY_DETAILS);
-  const [birthDateDraft, setBirthDateDraft] = useState("");
   const [isLoadingDetails, setIsLoadingDetails] = useState(Boolean(profile));
   const [isEditing, setIsEditing] = useState(false);
   const [isEditingName, setIsEditingName] = useState(false);
@@ -123,9 +121,7 @@ export function AccountProfileDialog({
     ? `Tiểu sử không được vượt quá ${MAX_BIO_LENGTH} ký tự.`
     : null;
   const birthDateError = getBirthDateError(details.birth_date, today);
-  const phoneError = !isValidPhoneNumber(details.phone_number)
-    ? "Nhập 10 số bắt đầu bằng 0 hoặc số dạng +84 theo chuẩn Việt Nam."
-    : null;
+  const phoneError = !isValidPhoneNumber(details.phone_number) ? "Số điện thoại không hợp lệ." : null;
   const genderError = details.gender && !GENDER_OPTIONS.includes(details.gender as typeof GENDER_OPTIONS[number])
     ? "Chọn một giá trị giới tính trong danh sách."
     : null;
@@ -168,7 +164,6 @@ export function AccountProfileDialog({
             ? dataCoverUrl
             : current.cover_url,
         }));
-        setBirthDateDraft(birthDateIsoToDisplay(data.birth_date ?? ""));
       }
       if (loadError) {
         setError("Không tải được thông tin cá nhân. Hãy kiểm tra migration hồ sơ mới nhất.");
@@ -359,24 +354,10 @@ export function AccountProfileDialog({
                   {genderError ? <span className="mt-1 block text-xs font-normal text-[var(--status-error)]" id="profile-gender-error" role="alert"><LocalizedText text={genderError} /></span> : null}
                 </label>
 
-                <label className="block text-sm font-medium" htmlFor="profile-birth-date-text"><LocalizedText text={"Ngày sinh"} /><input
+                <label className="block text-sm font-medium" htmlFor="profile-birth-date"><LocalizedText text={"Ngày sinh"} /><input
                     aria-describedby={birthDateError ? "profile-birth-date-error" : undefined}
                     aria-invalid={Boolean(birthDateError)}
                     className="mt-1.5 min-h-11 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-input)] px-3 text-sm font-normal outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] aria-[invalid=true]:border-[var(--status-error)]"
-                    id="profile-birth-date-text"
-                    inputMode="numeric"
-                    onChange={(event) => {
-                      const draft = event.target.value;
-                      setBirthDateDraft(draft);
-                      setDetails((value) => ({ ...value, birth_date: birthDateInputToIso(draft) ?? draft }));
-                    }}
-                    placeholder="dd/MM/yyyy"
-                    type="text"
-                    value={birthDateDraft}
-                  />
-                  <input
-                    aria-label={translateCurrentUiText("Chọn ngày sinh từ lịch")}
-                    className="mt-2 min-h-10 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-input)] px-3 text-sm font-normal outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                     id="profile-birth-date"
                     max={(() => {
                       const youngestAllowed = new Date(`${today}T00:00:00`);
@@ -385,20 +366,15 @@ export function AccountProfileDialog({
                     })()}
                     min={(() => {
                       const oldestAllowed = new Date(`${today}T00:00:00`);
-                      oldestAllowed.setFullYear(oldestAllowed.getFullYear() - 120);
+                      oldestAllowed.setFullYear(oldestAllowed.getFullYear() - 100);
                       return `${oldestAllowed.getFullYear()}-${String(oldestAllowed.getMonth() + 1).padStart(2, "0")}-${String(oldestAllowed.getDate()).padStart(2, "0")}`;
                     })()}
-                    onChange={(event) => {
-                      const iso = event.target.value;
-                      setBirthDateDraft(birthDateIsoToDisplay(iso));
-                      setDetails((value) => ({ ...value, birth_date: iso }));
-                    }}
+                    onChange={(event) => setDetails((value) => ({ ...value, birth_date: event.target.value }))}
                     type="date"
                     value={normalizedBirthDate ?? ""}
                   />
                   {birthDateError ? <span className="mt-1 block text-xs font-normal text-[var(--status-error)]" id="profile-birth-date-error" role="alert"><LocalizedText text={birthDateError} /></span> : null}
                 </label>
-
                 <label className="block text-sm font-medium" htmlFor="profile-phone"><LocalizedText text={"Điện thoại"} /><input
                     aria-describedby={phoneError ? "profile-phone-error" : undefined}
                     aria-invalid={Boolean(phoneError)}
@@ -407,8 +383,7 @@ export function AccountProfileDialog({
                     id="profile-phone"
                     inputMode="tel"
                     onChange={(event) => setDetails((value) => ({ ...value, phone_number: event.target.value }))}
-                    pattern="(?:(?:03|05|07|08|09)[0-9]{8}|\+84(?:3|5|7|8|9)[0-9]{8})"
-                    placeholder="0912345678 hoặc +84912345678"
+                    placeholder={translateCurrentUiText("Số điện thoại")}
                     type="tel"
                     value={details.phone_number}
                   />

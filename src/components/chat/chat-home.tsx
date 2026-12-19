@@ -55,6 +55,7 @@ import { useOnlinePresence } from "@/hooks/chat/use-online-presence";
 import { useAppSettings } from "@/hooks/use-app-settings";
 import { PresenceLabel } from "@/components/chat/shared/presence-label";
 import { formatPresenceLabel, getPresenceForUser, isPresenceVisibleStatus } from "@/lib/chat/presence";
+import { getEffectiveKeywordRules } from "@/lib/chat/keyword-effects";
 import type { ChatAttachment, ChatMessage, Conversation, ConversationPreferences, UserNotificationRecord, UserProfile } from "@/types/chat";
 import type { UserPresence } from "@/lib/chat/presence";
 import {
@@ -637,8 +638,33 @@ export function ChatHome() {
     }
   }, [appSettings.browserNotificationsEnabled, appSettings.messageSoundEnabled, appSettings.showMessagePreview]);
 
+function getUserNotificationFallbackText(kind: UserNotificationRecord["kind"]) {
+  switch (kind) {
+    case "friend_accepted":
+      return "đã chấp nhận lời mời kết bạn";
+    case "message_request":
+      return "đã gửi tin nhắn chờ";
+    case "group_join_request":
+      return "có yêu cầu tham gia nhóm";
+    case "mention":
+      return "đã nhắc đến bạn trong đoạn chat";
+    case "missed_call":
+      return "cuộc gọi nhỡ";
+    default:
+      return "đã gửi lời mời kết bạn";
+  }
+}
+
   const handleIncomingUserNotification = useCallback((notification: UserNotificationRecord) => {
-    if (!appSettings.friendRequestNotificationsEnabled) return;
+    const isFriendKind =
+      notification.kind === "friend_request" || notification.kind === "friend_accepted";
+    if (isFriendKind && !appSettings.friendRequestNotificationsEnabled) return;
+    if (
+      notification.kind === "message_request" &&
+      !appSettings.messageRequestNotificationsEnabled
+    ) {
+      return;
+    }
     if (appSettings.messageSoundEnabled) playMessageNotificationChime();
 
     setIncomingUserToast(notification);
@@ -657,16 +683,26 @@ export function ChatHome() {
       Notification.permission === "granted"
     ) {
       const actorName = notification.actor?.display_name ?? translateCurrentUiText("Người dùng Haloo");
-      const title =
-        notification.kind === "friend_accepted"
-          ? `${actorName} ${translateCurrentUiText("đã chấp nhận lời mời kết bạn")}`
-          : `${actorName} ${translateCurrentUiText("đã gửi lời mời kết bạn")}`;
-      const body = notification.body?.trim() || undefined;
-      const openFriends = () => {
+      const fallbackAction = translateCurrentUiText(
+        getUserNotificationFallbackText(notification.kind),
+      );
+      const customBody = notification.body?.trim();
+      const title = actorName;
+      const body = customBody || fallbackAction;
+      const targetUrl = notification.conversation_id
+        ? `/?openConversation=${encodeURIComponent(notification.conversation_id)}`
+        : "/?openFriendRequests=1";
+      const openNotificationTarget = () => {
         window.focus();
-        setActiveNavView("friends");
-        setIsSidebarCollapsed(false);
-        setIsThreadOpenFromNotifRef.current(false);
+        if (notification.conversation_id) {
+          setActiveNavView(notification.kind === "message_request" ? "requests" : "chats");
+          setIsThreadOpenFromNotifRef.current(true);
+          openConversationFromNotifRef.current(notification.conversation_id);
+        } else {
+          setActiveNavView("friends");
+          setIsSidebarCollapsed(false);
+          setIsThreadOpenFromNotifRef.current(false);
+        }
       };
       void (async () => {
         if ("serviceWorker" in navigator) {
@@ -676,8 +712,11 @@ export function ChatHome() {
               await registration.showNotification(title, {
                 body,
                 icon: notification.actor?.avatar_url ?? undefined,
-                tag: `haloo-friend-${notification.id}`,
-                data: { url: "/?openFriendRequests=1" },
+                tag: `haloo-notif-${notification.id}`,
+                data: {
+                  url: targetUrl,
+                  conversationId: notification.conversation_id ?? undefined,
+                },
               });
               return;
             }
@@ -689,10 +728,10 @@ export function ChatHome() {
           const browserNotif = new Notification(title, {
             body,
             icon: notification.actor?.avatar_url ?? undefined,
-            tag: `haloo-friend-${notification.id}`,
+            tag: `haloo-notif-${notification.id}`,
           });
           browserNotif.onclick = () => {
-            openFriends();
+            openNotificationTarget();
             browserNotif.close();
           };
         } catch {
@@ -703,6 +742,7 @@ export function ChatHome() {
   }, [
     appSettings.browserNotificationsEnabled,
     appSettings.friendRequestNotificationsEnabled,
+    appSettings.messageRequestNotificationsEnabled,
     appSettings.messageSoundEnabled,
   ]);
 
@@ -719,7 +759,7 @@ export function ChatHome() {
     showJumpToLatest, activeConversation, normalizedSearch,
     selectedAttachments, setIsThreadOpen, setActiveMessageActionsId,
     quickReactionEmojis, isSavingQuickReactions, quickReactionPreferencesError,
-    conversationPins, bookmarkedMessages, replyTarget, forwardTarget, actionError, highlightedMessageId,
+    conversationPins, replyTarget, forwardTarget, actionError, highlightedMessageId,
     activeTypers, notifyTypingActivity,
     selectedForwardMessages, selectMessageForForward, startForwardSelectedMessages,
     setShowJumpToLatest, setLightboxAttachment,
@@ -739,12 +779,12 @@ export function ChatHome() {
     activeFriendRelationship, sendFriendRequest, respondFriendRequest, cancelFriendRequest,
     unfriendUser, acceptRequestConversation, setConversationArchive, markNotificationsReadByKind,
     keywordEffectsByConversation, activeKeywordEffect, setActiveKeywordEffect,
-    updateConversationKeywordEffects,
+    updateConversationKeywordEffects, triggerKeywordEffect,
     scheduledMessages, scheduleMessageForConversation, updateScheduledMessage,
     cancelScheduledMessage, sendScheduledMessageNow,
     userNotifications, isLoadingUserNotifications, markNotificationRead,
     revealSpoilerMessage, consumeViewOnceMessage,
-    editMessage, toggleBookmark, removeBookmarkById,
+    editMessage,
     setConversationPin, setConversationDisappearing, openSavedConversation,
     createGroupPoll, voteGroupPoll, closeGroupPoll, handleGroupMembersAdded,
     activeGroupJoinRequests, isActiveGroupAdmin,
@@ -756,12 +796,59 @@ export function ChatHome() {
 
   useEffect(() => {
     if (!callClient || !currentUserId) return;
-    return subscribeToPasswordChange(callClient, currentUserId, () => {
-      void (async () => {
-        await callClient.auth.signOut({ scope: "local" });
-        router.replace("/login?session=revoked");
-      })();
+    let active = true;
+    let lastCheckedAt = 0;
+
+    const kickRevokedSession = async () => {
+      if (!active) return;
+      await callClient.auth.signOut({ scope: "local" });
+      router.replace("/login?session=revoked");
+    };
+
+    const verifySessionIfDue = async () => {
+      if (!active) return;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+      const now = Date.now();
+      if (now - lastCheckedAt < 25_000) return;
+      lastCheckedAt = now;
+
+      try {
+        const { data, error } = await callClient.auth.getUser();
+        if (!active) return;
+        const code = (error as { code?: unknown } | null)?.code;
+        const status = (error as { status?: unknown } | null)?.status;
+        const isRevoked =
+          code === "session_not_found" ||
+          code === "user_not_found" ||
+          code === "bad_jwt" ||
+          status === 401 ||
+          status === 403 ||
+          (!error && !data.user);
+        if (isRevoked) {
+          await kickRevokedSession();
+        }
+      } catch {
+        // Ignore transient network failures when verifying session health.
+      }
+    };
+
+    const handleVisibilityOrFocus = () => {
+      void verifySessionIfDue();
+    };
+    window.addEventListener("focus", handleVisibilityOrFocus);
+    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
+
+    const unsubscribeBroadcast = subscribeToPasswordChange(callClient, currentUserId, () => {
+      void kickRevokedSession();
     });
+
+    return () => {
+      active = false;
+      window.removeEventListener("focus", handleVisibilityOrFocus);
+      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
+      unsubscribeBroadcast();
+    };
   }, [callClient, currentUserId, router]);
 
   const handleMobileThreadBack = useCallback(() => {
@@ -1226,6 +1313,13 @@ export function ChatHome() {
       window.clearTimeout(gesture.timer);
     }
   }, []);
+  const activeKeywordConfig = activeConversation
+    ? (keywordEffectsByConversation[activeConversation.id] ?? null)
+    : null;
+  const activeKeywordRules = useMemo(() => {
+    if (activeKeywordConfig && !activeKeywordConfig.enabled) return [];
+    return getEffectiveKeywordRules(activeKeywordConfig);
+  }, [activeKeywordConfig]);
   const activeConversationView = useMemo(
     () =>
       activeConversation
@@ -1989,7 +2083,6 @@ export function ChatHome() {
     hideAttachmentForMe,
     recallAttachment,
     buildSingleAttachmentForwardTarget,
-    toggleBookmark,
   });
   useEffect(() => {
     latestUiActionsRef.current = {
@@ -2016,7 +2109,6 @@ export function ChatHome() {
       hideAttachmentForMe,
       recallAttachment,
       buildSingleAttachmentForwardTarget,
-      toggleBookmark,
     };
   }, [
     openConversation,
@@ -2041,7 +2133,6 @@ export function ChatHome() {
     hideAttachmentForMe,
     recallAttachment,
     buildSingleAttachmentForwardTarget,
-    toggleBookmark,
   ]);
 
   const stableUiActions = useMemo(
@@ -2087,8 +2178,6 @@ export function ChatHome() {
         attachment: ChatAttachment,
         parentMessage?: ChatMessage,
       ) => latestUiActionsRef.current.buildSingleAttachmentForwardTarget(attachment, parentMessage),
-      toggleBookmark: (message: ChatMessage) =>
-        latestUiActionsRef.current.toggleBookmark(message),
     }),
     [],
   );
@@ -2587,8 +2676,15 @@ export function ChatHome() {
                 <p className="min-w-0 max-w-full whitespace-pre-wrap [overflow-wrap:anywhere] leading-[1.4] md:leading-relaxed" style={{ fontSize: "var(--chat-message-font-size, 1rem)" }}>
                   <OpenMojiText
                     enlargeEmojiOnly
+                    keywordRules={activeKeywordRules}
                     mentionNames={groupMentionNames}
                     onSentBubble={isOwnMessage}
+                    onTriggerKeywordEffect={
+                      activeConversation
+                        ? (rule, origin) =>
+                            triggerKeywordEffect(activeConversation.id, rule, origin, message.id)
+                        : undefined
+                    }
                     text={message.body}
                   />
                   {message.is_silent ? (
@@ -3117,6 +3213,7 @@ export function ChatHome() {
       activeBlockStatus,
       activeConversation,
       activeConversationView,
+      activeKeywordRules,
       activeMessageActionsId,
       activePreferences.emoji,
       activePreferences.wallpaper_url,
@@ -3146,6 +3243,7 @@ export function ChatHome() {
       selectedForwardIdSet,
       selectedForwardMessages.length,
       stableUiActions,
+      triggerKeywordEffect,
       voteGroupPoll,
     ],
   );
@@ -4601,6 +4699,8 @@ export function ChatHome() {
                 effect={activeKeywordEffect.effect}
                 icon={activeKeywordEffect.icon}
                 onComplete={() => setActiveKeywordEffect(null)}
+                originClientPoint={activeKeywordEffect.originClientPoint}
+                sourceMessageId={activeKeywordEffect.sourceMessageId}
                 triggerKey={activeKeywordEffect.key}
               />
             ) : null}
@@ -5804,8 +5904,6 @@ export function ChatHome() {
               setGroupToast(translateCurrentUiText("Đã gửi yêu cầu duyệt thành viên tới quản trị viên"));
               void refreshActiveGroupJoinRequests(convId);
             }}
-            bookmarkedMessages={bookmarkedMessages}
-            onRemoveBookmark={removeBookmarkById}
             onSetDisappearingTimer={setConversationDisappearing}
             onSendFriendRequest={sendFriendRequest}
             onRespondFriendRequest={respondFriendRequest}
@@ -6115,8 +6213,36 @@ export function ChatHome() {
           <button
             className="flex min-w-0 flex-1 items-start gap-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
             onClick={() => {
-              if (incomingUserToast.kind === "friend_accepted" && incomingUserToast.conversation_id) {
+              void markNotificationRead(incomingUserToast.id);
+              if (incomingUserToast.kind === "message_request" && incomingUserToast.conversation_id) {
+                setActiveNavView("requests");
+                setIsThreadOpen(true);
+                openConversation(incomingUserToast.conversation_id);
+              } else if (incomingUserToast.kind === "group_join_request" && incomingUserToast.conversation_id) {
                 setActiveNavView("chats");
+                setIsThreadOpen(true);
+                openConversation(incomingUserToast.conversation_id);
+                setDetailsRequestedView((current) => ({
+                  view: "join-requests",
+                  seq: (current?.seq ?? 0) + 1,
+                }));
+                setIsConversationDetailsOpen(true);
+              } else if (
+                (incomingUserToast.kind === "mention" || incomingUserToast.kind === "missed_call") &&
+                incomingUserToast.conversation_id
+              ) {
+                setActiveNavView("chats");
+                setIsThreadOpen(true);
+                if (incomingUserToast.kind === "mention" && incomingUserToast.reference_id) {
+                  pendingSearchTargetRef.current = {
+                    conversationId: incomingUserToast.conversation_id,
+                    messageId: incomingUserToast.reference_id,
+                  };
+                }
+                openConversation(incomingUserToast.conversation_id);
+              } else if (incomingUserToast.kind === "friend_accepted" && incomingUserToast.conversation_id) {
+                setActiveNavView("chats");
+                setIsThreadOpen(true);
                 openConversation(incomingUserToast.conversation_id);
               } else {
                 setActiveNavView("friends");
@@ -6144,18 +6270,14 @@ export function ChatHome() {
                 {incomingUserToast.actor?.display_name ?? translateCurrentUiText("Người dùng Haloo")}
               </span>
               <span className="mt-0.5 block truncate text-xs text-[var(--text-secondary)]">
-                <LocalizedText
-                  text={
-                    incomingUserToast.kind === "friend_accepted"
-                      ? "đã chấp nhận lời mời kết bạn"
-                      : "đã gửi lời mời kết bạn"
-                  }
-                />
+                {incomingUserToast.body?.trim() || (
+                  <LocalizedText text={getUserNotificationFallbackText(incomingUserToast.kind)} />
+                )}
               </span>
             </span>
           </button>
           <button
-            aria-label={translateCurrentUiText("Đóng thông báo kết bạn")}
+            aria-label={translateCurrentUiText("Đóng thông báo")}
             className="grid size-7 shrink-0 place-items-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)]"
             onClick={() => setIncomingUserToast(null)}
             type="button"

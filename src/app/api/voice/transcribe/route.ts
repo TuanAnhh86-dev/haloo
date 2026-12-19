@@ -3,7 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 
 const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const PROVIDER_TIMEOUT_MS = 30_000;
+const PROVIDER_TIMEOUT_MS = 12_000;
 
 async function fetchProvider(
   request: Request,
@@ -94,6 +94,12 @@ export async function POST(request: Request) {
     upstreamForm.append("model", "whisper-large-v3-turbo");
     upstreamForm.append("language", language);
     upstreamForm.append("temperature", "0");
+    upstreamForm.append(
+      "prompt",
+      language === "en"
+        ? "Transcribe the speech verbatim. Preserve names and short conversational phrases."
+        : "Chép nguyên văn tiếng Việt, giữ dấu và cách xưng hô tự nhiên. Không tự thêm từ không nghe rõ.",
+    );
 
     const groqRes = await fetchProvider(request, "https://api.groq.com/openai/v1/audio/transcriptions", {
       method: "POST",

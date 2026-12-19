@@ -102,14 +102,12 @@ import {
   editOwnMessage,
   hideAttachmentForUser,
   hideMessageForUser,
-  loadMessageBookmarks,
   loadMessageInteractions,
   recallAttachment as persistRecallAttachment,
   removeMessageReactions,
   recallMessage as persistRecallMessage,
   setConversationDisappearingTimer,
   toggleConversationPin,
-  toggleMessageBookmark,
   type ConversationPin,
 } from "@/lib/chat/message-action-service";
 import { getSupabaseConfig, SUPABASE_CONFIG_ERROR } from "@/lib/supabase/config";
@@ -132,7 +130,6 @@ import type {
   FriendshipRecord,
   GroupJoinRequest,
   KeywordEffectType,
-  MessageBookmarkRecord,
   PollSummary,
   ScheduledMessageRecord,
   UserNotificationRecord,
@@ -240,7 +237,6 @@ export function useChatController(options?: {
   const [isSavingQuickReactions, setIsSavingQuickReactions] = useState(false);
   const [quickReactionPreferencesError, setQuickReactionPreferencesError] = useState<string | null>(null);
   const [conversationPins, setConversationPins] = useState<ConversationPin[]>([]);
-  const [bookmarkedMessages, setBookmarkedMessages] = useState<MessageBookmarkRecord[]>([]);
   const [replyTarget, setReplyTargetState] = useState<ChatMessage | null>(null);
   const [replyTargetsByConversation, setReplyTargetsByConversation] = useState<
     Record<string, ChatMessage>
@@ -287,6 +283,8 @@ export function useChatController(options?: {
     effect: KeywordEffectType;
     icon?: string;
     key: number;
+    sourceMessageId?: string | null;
+    originClientPoint?: { clientX: number; clientY: number } | null;
   } | null>(null);
   const triggeredKeywordClientIdsRef = useRef(new Set<string>());
   const [scheduledMessages, setScheduledMessages] = useState<ScheduledMessageRecord[]>([]);
@@ -304,8 +302,33 @@ export function useChatController(options?: {
   const refreshGroupJoinRequestsRef = useRef<(targetConversationId?: string | null) => Promise<void>>(
     async () => {},
   );
+  const triggerKeywordEffect = useCallback(
+    (
+      conversationId: string,
+      rule: { effect: KeywordEffectType; icon?: string },
+      originClientPoint?: { clientX: number; clientY: number } | null,
+      sourceMessageId?: string | null,
+    ) => {
+      if (!conversationId) return;
+      setActiveKeywordEffect({
+        conversationId,
+        effect: rule.effect,
+        icon: rule.icon,
+        key: Date.now() + Math.random(),
+        sourceMessageId: sourceMessageId ?? null,
+        originClientPoint: originClientPoint ?? null,
+      });
+    },
+    [],
+  );
+
   const triggerKeywordEffectIfMatched = useCallback(
-    (conversationId: string, body: string, dedupKey?: string | null) => {
+    (
+      conversationId: string,
+      body: string,
+      dedupKey?: string | null,
+      sourceMessageId?: string | null,
+    ) => {
       if (!conversationId || !body.trim()) return;
       if (dedupKey) {
         if (triggeredKeywordClientIdsRef.current.has(dedupKey)) return;
@@ -317,7 +340,14 @@ export function useChatController(options?: {
       }
       const rule = matchKeywordEffectRule(body, keywordEffectsRef.current[conversationId] ?? null);
       if (rule) {
-        setActiveKeywordEffect({ conversationId, effect: rule.effect, icon: rule.icon, key: Date.now() + Math.random() });
+        setActiveKeywordEffect({
+          conversationId,
+          effect: rule.effect,
+          icon: rule.icon,
+          key: Date.now() + Math.random(),
+          sourceMessageId: sourceMessageId ?? null,
+          originClientPoint: null,
+        });
       }
     },
     [],
@@ -635,12 +665,7 @@ export function useChatController(options?: {
     interactionLoadSequenceRef.current.set(conversationId, sequence);
     const clearedAt =
       conversationsRef.current.find((conversation) => conversation.id === conversationId)?.clearedAt ?? null;
-    const [interactionsRes, bookmarksRes] = await Promise.all([
-      loadMessageInteractions(client, conversationId, clearedAt),
-      currentUserId
-        ? loadMessageBookmarks(client, conversationId, currentUserId).catch(() => [] as MessageBookmarkRecord[])
-        : Promise.resolve([] as MessageBookmarkRecord[]),
-    ]);
+    const interactionsRes = await loadMessageInteractions(client, conversationId, clearedAt);
     const { reactions, pins, error } = interactionsRes;
     if (activeIdRef.current !== conversationId || interactionLoadSequenceRef.current.get(conversationId) !== sequence) return;
     if (error) {
@@ -659,8 +684,7 @@ export function useChatController(options?: {
       });
       return same ? current : pins;
     });
-    setBookmarkedMessages(bookmarksRes);
-  }, [activeId, currentUserId]);
+  }, [activeId]);
 
   function beginReactionWrite(messageId: string, conversationId: string) {
     const pending = pendingReactionWritesRef.current.get(messageId);
@@ -1073,7 +1097,9 @@ export function useChatController(options?: {
               const allowToast =
                 matched.kind === "message_request"
                   ? messageRequestNotificationsEnabledRef.current
-                  : friendRequestNotificationsEnabledRef.current;
+                  : matched.kind === "friend_request" || matched.kind === "friend_accepted"
+                    ? friendRequestNotificationsEnabledRef.current
+                    : true;
               if (allowToast) {
                 onIncomingUserNotificationRef.current?.(matched);
               }
@@ -2056,6 +2082,7 @@ export function useChatController(options?: {
               conversationId,
               incomingMessage.body,
               incomingMessage.client_message_id ?? incomingMessage.id,
+              incomingMessage.id,
             );
           }
 
@@ -2212,7 +2239,6 @@ export function useChatController(options?: {
           ));
           if (updated.recalled_at) {
             setConversationPins((current) => current.filter((pin) => pin.message_id !== row.id));
-            setBookmarkedMessages((current) => current.filter((b) => b.message_id !== row.id));
           }
           const currentLoaded = loadedMessagesRef.current ?? [];
           const editedLatest = currentLoaded.at(-1);
@@ -2245,18 +2271,6 @@ export function useChatController(options?: {
                   return updatedPoll ? { ...item, poll: updatedPoll } : item;
                 }),
               );
-            })
-            .catch(() => {});
-        },
-      )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "message_bookmarks", filter: `conversation_id=eq.${conversationId}` },
-        () => {
-          if (!isActive) return;
-          void loadMessageBookmarks(client, conversationId, userId)
-            .then((rows) => {
-              if (isActive) setBookmarkedMessages(rows);
             })
             .catch(() => {});
         },
@@ -2731,7 +2745,6 @@ export function useChatController(options?: {
     setActiveMessageActionsId(null);
     setReplyTargetState(replyTargetsByConversation[id] ?? null);
     setSelectedForwardMessages([]);
-    setBookmarkedMessages([]);
     setShowJumpToLatest(false);
     setActiveId(id);
     loadedMessagesRef.current = null;
@@ -5199,7 +5212,7 @@ export function useChatController(options?: {
     };
 
     if (body && !isViewOnce && !isSpoiler) {
-      triggerKeywordEffectIfMatched(activeId, body, clientMessageId);
+      triggerKeywordEffectIfMatched(activeId, body, clientMessageId, optimisticMessage.id);
     }
 
     setMessageError(null);
@@ -5947,45 +5960,6 @@ export function useChatController(options?: {
     [currentUserId],
   );
 
-  const toggleBookmark = useCallback(
-    async (message: ChatMessage) => {
-      if (!currentUserId || message.local_send_state || message.recalled_at || message.is_view_once) return;
-      const client = createClient();
-      if (!client) return;
-      const isCurrentlyBookmarked = bookmarkedMessages.some((b) => b.message_id === message.id);
-      setActionError(null);
-      try {
-        await toggleMessageBookmark(
-          client,
-          message.conversation_id,
-          message.id,
-          currentUserId,
-          isCurrentlyBookmarked,
-        );
-        const refreshed = await loadMessageBookmarks(client, message.conversation_id, currentUserId);
-        setBookmarkedMessages(refreshed);
-      } catch (caught) {
-        setActionError(describeSupabaseError(caught));
-      }
-    },
-    [bookmarkedMessages, currentUserId],
-  );
-
-  const removeBookmarkById = useCallback(
-    async (messageId: string) => {
-      if (!currentUserId || !activeId) return;
-      const client = createClient();
-      if (!client) return;
-      try {
-        await toggleMessageBookmark(client, activeId, messageId, currentUserId, true);
-        setBookmarkedMessages((current) => current.filter((b) => b.message_id !== messageId));
-      } catch (caught) {
-        setActionError(describeSupabaseError(caught));
-      }
-    },
-    [activeId, currentUserId],
-  );
-
   const setConversationPin = useCallback(
     async (conversationId: string, pinned: boolean): Promise<{ error: string | null }> => {
       if (!currentUserId) return { error: "Chưa đăng nhập." };
@@ -6343,7 +6317,7 @@ export function useChatController(options?: {
     conversations, isLoadingConversations, conversationListError,
     activeId, isThreadOpen, messages, activeMessageActionsId,
     quickReactionEmojis, isSavingQuickReactions, quickReactionPreferencesError,
-    conversationPins, bookmarkedMessages, replyTarget, forwardTarget, actionError,
+    conversationPins, replyTarget, forwardTarget, actionError,
     activeTypers, notifyTypingActivity,
     highlightedMessageId, selectedForwardMessages,
     copyStatus, isLoadingMessages, messageError, isMessageLoadError,
@@ -6353,12 +6327,12 @@ export function useChatController(options?: {
     pendingSendCount, search, searchResults, isSearching,
     searchError, openingUserId, conversationError,
     keywordEffectsByConversation, activeKeywordEffect, setActiveKeywordEffect,
-    updateConversationKeywordEffects, triggerKeywordEffectIfMatched,
+    updateConversationKeywordEffects, triggerKeywordEffect, triggerKeywordEffectIfMatched,
     scheduledMessages, scheduleMessageForConversation, updateScheduledMessage,
     cancelScheduledMessage, sendScheduledMessageNow,
     userNotifications, isLoadingUserNotifications, markNotificationRead,
     revealSpoilerMessage, consumeViewOnceMessage,
-    editMessage, toggleBookmark, removeBookmarkById,
+    editMessage,
     setConversationPin, setConversationDisappearing, openSavedConversation,
     createGroupPoll, voteGroupPoll, closeGroupPoll, handleGroupMembersAdded,
     activeGroupJoinRequests, isActiveGroupAdmin,

@@ -11,8 +11,6 @@ export const KEYWORD_EFFECT_OPTIONS: Array<{
 }> = [
   { type: "confetti", label: "Pháo giấy" },
   { type: "snow", label: "Tuyết rơi" },
-  { type: "hearts", label: "Trái tim" },
-  { type: "sparkles", label: "Lấp lánh" },
 ];
 
 export const DEFAULT_KEYWORD_RULES: KeywordEffectRule[] = [
@@ -24,8 +22,6 @@ export const DEFAULT_KEYWORD_RULES: KeywordEffectRule[] = [
 const DEFAULT_ICON_BY_EFFECT: Record<KeywordEffectType, string> = {
   confetti: "🎉",
   snow: "❄️",
-  hearts: "💖",
-  sparkles: "✨",
 };
 
 export function getEffectiveKeywordRules(
@@ -50,16 +46,13 @@ export function matchKeywordEffectRule(
 
 function normalizeRules(raw: unknown): KeywordEffectRule[] {
   if (!Array.isArray(raw)) return [];
-  const validEffects = new Set<KeywordEffectType>(["confetti", "snow", "hearts", "sparkles"]);
   const seen = new Set<string>();
   const out: KeywordEffectRule[] = [];
   for (const item of raw) {
     if (!item || typeof item !== "object") continue;
     const row = item as Record<string, unknown>;
     const keyword = typeof row.keyword === "string" ? row.keyword.trim() : "";
-    const effect = typeof row.effect === "string" && validEffects.has(row.effect as KeywordEffectType)
-      ? (row.effect as KeywordEffectType)
-      : "confetti";
+    const effect: KeywordEffectType = row.effect === "snow" ? "snow" : "confetti";
     if (!keyword) continue;
     const keyLower = keyword.toLocaleLowerCase("vi");
     if (seen.has(keyLower)) continue;

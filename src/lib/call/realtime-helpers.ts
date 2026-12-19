@@ -3,16 +3,42 @@ import type { ActiveCallSession, IncomingCallInvite } from "@/lib/call/call-type
 
 type RealtimeBroadcastChannel = ReturnType<SupabaseBrowserClient["channel"]>;
 
+type RealtimeAuthState = {
+  inFlight: Promise<void> | null;
+  syncedAtMs: number;
+};
+
+const realtimeAuthCache = new WeakMap<SupabaseBrowserClient, RealtimeAuthState>();
+const REALTIME_AUTH_CACHE_TTL_MS = 20_000;
+
 export async function ensureRealtimeAuth(client: SupabaseBrowserClient): Promise<void> {
-  try {
-    const { data } = await client.auth.getSession();
-    const token = data.session?.access_token;
-    if (token) {
-      await client.realtime.setAuth(token);
+  const existing = realtimeAuthCache.get(client);
+  if (existing) {
+    if (existing.inFlight) return existing.inFlight;
+    if (Date.now() - existing.syncedAtMs < REALTIME_AUTH_CACHE_TTL_MS) {
+      return;
     }
-  } catch {
-    // Keep existing realtime auth state when session retrieval fails transiently.
   }
+
+  const state: RealtimeAuthState = existing ?? { inFlight: null, syncedAtMs: 0 };
+  if (!existing) realtimeAuthCache.set(client, state);
+
+  state.inFlight = (async () => {
+    try {
+      const { data } = await client.auth.getSession();
+      const token = data.session?.access_token;
+      if (token) {
+        await client.realtime.setAuth(token);
+      }
+      state.syncedAtMs = Date.now();
+    } catch {
+      // Keep existing realtime auth state when session retrieval fails transiently.
+    } finally {
+      state.inFlight = null;
+    }
+  })();
+
+  return state.inFlight;
 }
 
 async function subscribeBroadcastChannel(

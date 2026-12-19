@@ -25,8 +25,8 @@ function toDateDisplayValue(value: string) {
 
 function parseDateDisplayValue(value: string): string | null {
   const text = value.trim();
-  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
-  const local = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(text);
+  const iso = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(text);
+  const local = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/.exec(text);
   const year = Number(iso?.[1] ?? local?.[3]);
   const month = Number(iso?.[2] ?? local?.[2]);
   const day = Number(iso?.[3] ?? local?.[1]);
@@ -43,7 +43,8 @@ function toTimeInputValue(date: Date) {
 
 function parseLocalDateTime(dateValue: string, timeValue: string): Date | null {
   const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateValue);
-  const timeMatch = /^(\d{1,2}):(\d{2})(?:\s*(AM|PM|SA|CH))?$/i.exec(timeValue.trim());
+  const normalizedTime = timeValue.trim().replace(/\s+/g, " ");
+  const timeMatch = /^(\d{1,2})(?::|h|\.|：)(\d{2})(?:\s*(AM|PM|SA|CH))?$/i.exec(normalizedTime);
   if (!dateMatch || !timeMatch) return null;
   const [, yearText, monthText, dayText] = dateMatch;
   let hours = Number(timeMatch[1]);
@@ -54,7 +55,7 @@ function parseLocalDateTime(dateValue: string, timeValue: string): Date | null {
     if (hours < 1 || hours > 12) return null;
     hours = period === "PM" || period === "CH" ? (hours % 12) + 12 : hours % 12;
   } else if (hours > 23) return null;
-  const target = new Date(Number(yearText), Number(monthText) - 1, Number(dayText), hours, minutes);
+  const target = new Date(Number(yearText), Number(monthText) - 1, Number(dayText), hours, minutes, 0, 0);
   if (target.getFullYear() !== Number(yearText) || target.getMonth() !== Number(monthText) - 1 || target.getDate() !== Number(dayText)) return null;
   return target;
 }
@@ -84,13 +85,9 @@ export function ScheduleMessageDialog({
   const [dateValue, setDateValue] = useState("");
   const [dateText, setDateText] = useState("");
   const [timeValue, setTimeValue] = useState("");
-  const [minDateValue, setMinDateValue] = useState("");
   const [isBusy, setIsBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [nowMs, setNowMs] = useState(0);
   const datePickerRef = useRef<HTMLInputElement>(null);
-  const targetDate = parseLocalDateTime(dateValue, timeValue);
-  const isTargetTooSoon = !targetDate || targetDate.getTime() <= nowMs + 30_000;
 
   const [prevOpenKey, setPrevOpenKey] = useState<string | null>(null);
   const currentOpenKey = open
@@ -99,12 +96,10 @@ export function ScheduleMessageDialog({
   if (open && currentOpenKey !== prevOpenKey) {
     setPrevOpenKey(currentOpenKey);
     const now = new Date();
-    setNowMs(now.getTime());
     const initialDate =
       initialScheduledForIso && !Number.isNaN(Date.parse(initialScheduledForIso))
         ? new Date(initialScheduledForIso)
         : new Date(now.getTime() + 15 * 60_000);
-    setMinDateValue(toDateInputValue(now));
     setBody(initialBody);
     setDateValue(toDateInputValue(initialDate));
     setDateText(toDateDisplayValue(toDateInputValue(initialDate)));
@@ -130,12 +125,31 @@ export function ScheduleMessageDialog({
   if (!open) return null;
 
   const applyDate = (date: Date) => {
-    setNowMs(Date.now());
     const nextDateValue = toDateInputValue(date);
     setDateValue(nextDateValue);
     setDateText(toDateDisplayValue(nextDateValue));
     setTimeValue(toTimeInputValue(date));
     setError(null);
+  };
+
+  const getBaseDate = () => {
+    const resolvedIsoDate = parseDateDisplayValue(dateText) ?? dateValue;
+    const current = parseLocalDateTime(resolvedIsoDate, timeValue);
+    if (current && current.getTime() > Date.now()) {
+      return new Date(current.getTime());
+    }
+    return new Date();
+  };
+
+  const advanceByMinutes = (minutesToAdd: number) => {
+    const base = getBaseDate();
+    applyDate(new Date(base.getTime() + minutesToAdd * 60_000));
+  };
+
+  const advanceByDays = (daysToAdd: number) => {
+    const base = getBaseDate();
+    base.setDate(base.getDate() + daysToAdd);
+    applyDate(base);
   };
 
   const handleConfirm = async () => {
@@ -144,8 +158,9 @@ export function ScheduleMessageDialog({
       setError(translateCurrentUiText("Vui lòng nhập nội dung tin nhắn."));
       return;
     }
-    const target = parseLocalDateTime(dateValue, timeValue);
-    if (!target || target.getTime() <= Date.now() + 30_000) {
+    const resolvedIsoDate = parseDateDisplayValue(dateText) ?? dateValue;
+    const target = parseLocalDateTime(resolvedIsoDate, timeValue);
+    if (!target || target.getTime() <= Date.now()) {
       setError(translateCurrentUiText("Thời gian hẹn gửi phải lớn hơn hiện tại."));
       return;
     }
@@ -207,32 +222,34 @@ export function ScheduleMessageDialog({
             value={body}
           />
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               className="rounded-lg bg-[var(--surface-elevated)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--foreground)]"
-              onClick={() => applyDate(new Date(Date.now() + 15 * 60_000))}
+              onClick={() => advanceByMinutes(15)}
               type="button"
             >
               <LocalizedText text="+15 phút" />
             </button>
             <button
               className="rounded-lg bg-[var(--surface-elevated)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--foreground)]"
-              onClick={() => applyDate(new Date(Date.now() + 60 * 60_000))}
+              onClick={() => advanceByMinutes(60)}
               type="button"
             >
               <LocalizedText text="+1 giờ" />
             </button>
             <button
               className="rounded-lg bg-[var(--surface-elevated)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--foreground)]"
-              onClick={() => {
-                const target = new Date();
-                target.setDate(target.getDate() + 1);
-                target.setHours(8, 0, 0, 0);
-                applyDate(target);
-              }}
+              onClick={() => advanceByMinutes(6 * 60)}
               type="button"
             >
-              <LocalizedText text="Sáng mai 08:00" />
+              <LocalizedText text="+6 giờ" />
+            </button>
+            <button
+              className="rounded-lg bg-[var(--surface-elevated)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--foreground)]"
+              onClick={() => advanceByDays(1)}
+              type="button"
+            >
+              <LocalizedText text="+1 ngày" />
             </button>
           </div>
 
@@ -246,7 +263,6 @@ export function ScheduleMessageDialog({
                   const nextText = event.target.value;
                   setDateText(nextText);
                   setDateValue(parseDateDisplayValue(nextText) ?? "");
-                  setNowMs(Date.now());
                   setError(null);
                 }}
                 placeholder="dd/MM/yyyy"
@@ -268,12 +284,10 @@ export function ScheduleMessageDialog({
               <input
                 aria-label={translateCurrentUiText("Chọn ngày từ lịch")}
                 className="pointer-events-none absolute size-px opacity-0"
-                min={minDateValue}
                 onChange={(event) => {
                   const value = event.target.value;
                   setDateValue(value);
                   setDateText(toDateDisplayValue(value));
-                  setNowMs(Date.now());
                   setError(null);
                 }}
                 ref={datePickerRef}
@@ -287,7 +301,6 @@ export function ScheduleMessageDialog({
               className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-input)] px-2.5 py-1.5 text-xs text-[var(--foreground)] outline-none focus-visible:border-[var(--border-strong)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
               inputMode="numeric"
               onChange={(event) => {
-                setNowMs(Date.now());
                 setTimeValue(event.target.value);
                 setError(null);
               }}
@@ -315,7 +328,7 @@ export function ScheduleMessageDialog({
           </button>
           <button
             className="rounded-xl bg-[var(--accent-strong)] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-foreground)] hover:brightness-110 disabled:opacity-50"
-            disabled={isBusy || !body.trim() || isTargetTooSoon}
+            disabled={isBusy || !body.trim()}
             onClick={() => void handleConfirm()}
             type="button"
           >

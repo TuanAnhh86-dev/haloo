@@ -5,7 +5,9 @@ import {
   type ProgressInfo,
 } from "@huggingface/transformers";
 
-const WHISPER_MODEL_ID = "Xenova/whisper-base";
+const WHISPER_WEBGPU_MODEL_ID = "onnx-community/whisper-small";
+const WHISPER_WASM_MODEL_ID = "Xenova/whisper-small";
+const SINGLE_PASS_MAX_SAMPLES = 28 * 16_000;
 
 env.allowRemoteModels = true;
 env.allowLocalModels = false;
@@ -50,21 +52,66 @@ function reportProgress(id: number, info: ProgressInfo) {
 
 let activeProgressListener: ((info: ProgressInfo) => void) | null = null;
 
+async function detectWebGpuCapabilities(): Promise<{ supported: boolean; hasShaderF16: boolean }> {
+  const nav = self.navigator as Navigator & {
+    gpu?: { requestAdapter?: () => Promise<{ features?: Set<string> } | null> };
+  };
+  if (!nav?.gpu || typeof nav.gpu.requestAdapter !== "function") {
+    return { supported: false, hasShaderF16: false };
+  }
+  try {
+    const adapter = await nav.gpu.requestAdapter();
+    if (!adapter) return { supported: false, hasShaderF16: false };
+    return {
+      supported: true,
+      hasShaderF16: Boolean(adapter.features?.has("shader-f16")),
+    };
+  } catch {
+    return { supported: false, hasShaderF16: false };
+  }
+}
+
+function cleanWhisperArtifacts(text: string): string {
+  return text
+    .replace(/\[(?:BLANK_AUDIO|Music|Noise|Silence|Inaudible|Laughter|Applause)\]/gi, " ")
+    .replace(/\((?:Music|Inaudible|Background noise)\)/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 async function getTranscriber(id: number): Promise<AsrCallable> {
   if (!pipelinePromise) {
-    pipelinePromise = (
-      pipeline as unknown as (
-        task: "automatic-speech-recognition",
-        model: string,
-        options: Record<string, unknown>,
-      ) => Promise<AsrCallable>
-    )("automatic-speech-recognition", WHISPER_MODEL_ID, {
-      dtype: "q8",
-      device: "wasm",
-      progress_callback: (info: ProgressInfo) => {
+    const createPipeline = pipeline as unknown as (
+      task: "automatic-speech-recognition",
+      model: string,
+      options: Record<string, unknown>,
+    ) => Promise<AsrCallable>;
+
+    pipelinePromise = (async () => {
+      const progress_callback = (info: ProgressInfo) => {
         activeProgressListener?.(info);
-      },
-    }).catch((err) => {
+      };
+      const gpuCaps = await detectWebGpuCapabilities();
+      if (gpuCaps.supported) {
+        try {
+          return await createPipeline("automatic-speech-recognition", WHISPER_WEBGPU_MODEL_ID, {
+            dtype: {
+              encoder_model: gpuCaps.hasShaderF16 ? "fp16" : "q4",
+              decoder_model_merged: "q4",
+            },
+            device: "webgpu",
+            progress_callback,
+          });
+        } catch {
+          // Fall back seamlessly to quantized WASM if WebGPU backend/shader fails on device.
+        }
+      }
+      return await createPipeline("automatic-speech-recognition", WHISPER_WASM_MODEL_ID, {
+        dtype: "q8",
+        device: "wasm",
+        progress_callback,
+      });
+    })().catch((err) => {
       pipelinePromise = null;
       throw err;
     });
@@ -76,16 +123,24 @@ async function getTranscriber(id: number): Promise<AsrCallable> {
 self.addEventListener("message", async (event: MessageEvent<WorkerTranscribeRequest>) => {
   const { id, audio, language } = event.data;
   try {
+    if (!audio || audio.length === 0) {
+      self.postMessage({ id, type: "result", transcript: "" });
+      return;
+    }
+
     self.postMessage({ id, type: "status", stage: "loading" });
     const transcriber = await getTranscriber(id);
     self.postMessage({ id, type: "status", stage: "transcribing" });
 
+    const useChunking = audio.length > SINGLE_PASS_MAX_SAMPLES;
     const output = await transcriber(audio, {
       language: language === "en" ? "english" : "vietnamese",
       task: "transcribe",
-      chunk_length_s: 30,
-      stride_length_s: 5,
       return_timestamps: false,
+      condition_on_previous_text: false,
+      no_repeat_ngram_size: 3,
+      repetition_penalty: 1.15,
+      ...(useChunking ? { chunk_length_s: 28, stride_length_s: 4 } : {}),
     });
 
     const rawText = Array.isArray(output)
@@ -95,7 +150,7 @@ self.addEventListener("message", async (event: MessageEvent<WorkerTranscribeRequ
     self.postMessage({
       id,
       type: "result",
-      transcript: rawText.trim(),
+      transcript: cleanWhisperArtifacts(rawText),
     });
   } catch (err) {
     self.postMessage({

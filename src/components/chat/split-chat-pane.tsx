@@ -71,7 +71,11 @@ import {
   markSpoilerRevealedClient,
   openViewOnceMessageClient,
 } from "@/lib/chat/message-service";
-import { fetchConversationKeywordEffects, matchKeywordEffectRule } from "@/lib/chat/keyword-effects";
+import {
+  fetchConversationKeywordEffects,
+  getEffectiveKeywordRules,
+  matchKeywordEffectRule,
+} from "@/lib/chat/keyword-effects";
 import { getPresenceForUser, isPresenceVisibleStatus, type UserPresence } from "@/lib/chat/presence";
 import { uploadChatAttachmentWithProgress } from "@/lib/chat/resumable-upload";
 import { translateCurrentUiText, translateUiText } from "@/lib/i18n/ui-translations";
@@ -220,9 +224,15 @@ export function SplitChatPane({
     effect: KeywordEffectType;
     icon?: string;
     key: number;
+    sourceMessageId?: string | null;
+    originClientPoint?: { clientX: number; clientY: number } | null;
   } | null>(null);
   const triggeredKeywordIdsRef = useRef(new Set<string>());
   const resolvedKeywordConfig = keywordEffectsConfig ?? localKeywordConfig;
+  const activeKeywordRules = useMemo(() => {
+    if (resolvedKeywordConfig && !resolvedKeywordConfig.enabled) return [];
+    return getEffectiveKeywordRules(resolvedKeywordConfig);
+  }, [resolvedKeywordConfig]);
   const keywordConfigRef = useRef(resolvedKeywordConfig);
   useEffect(() => {
     keywordConfigRef.current = resolvedKeywordConfig;
@@ -437,7 +447,13 @@ export function SplitChatPane({
               triggeredKeywordIdsRef.current.add(dedupKey);
               const matchedRule = matchKeywordEffectRule(incoming.body, keywordConfigRef.current);
               if (matchedRule) {
-                setActiveKeywordEffect({ effect: matchedRule.effect, icon: matchedRule.icon, key: Date.now() + Math.random() });
+                setActiveKeywordEffect({
+                  effect: matchedRule.effect,
+                  icon: matchedRule.icon,
+                  key: Date.now() + Math.random(),
+                  sourceMessageId: incoming.id,
+                  originClientPoint: null,
+                });
               }
             }
           }
@@ -672,7 +688,13 @@ export function SplitChatPane({
       triggeredKeywordIdsRef.current.add(clientMessageId);
       const matchedRule = matchKeywordEffectRule(body, keywordConfigRef.current);
       if (matchedRule) {
-        setActiveKeywordEffect({ effect: matchedRule.effect, icon: matchedRule.icon, key: Date.now() + Math.random() });
+        setActiveKeywordEffect({
+          effect: matchedRule.effect,
+          icon: matchedRule.icon,
+          key: Date.now() + Math.random(),
+          sourceMessageId: optimistic.id,
+          originClientPoint: null,
+        });
       }
     }
     setDraft("");
@@ -1199,6 +1221,8 @@ export function SplitChatPane({
                 effect={activeKeywordEffect.effect}
                 icon={activeKeywordEffect.icon}
                 onComplete={() => setActiveKeywordEffect(null)}
+                originClientPoint={activeKeywordEffect.originClientPoint}
+                sourceMessageId={activeKeywordEffect.sourceMessageId}
                 triggerKey={activeKeywordEffect.key}
               />
             ) : null}
@@ -1326,7 +1350,7 @@ export function SplitChatPane({
                     );
                   }
                   return (
-                    <div className="flex min-w-0 flex-col gap-0.5" key={message.client_message_id ?? message.id}>
+                    <div className="flex min-w-0 flex-col gap-0.5" data-message-id={message.id} key={message.client_message_id ?? message.id}>
                       {timelineMarker ? (
                         <div className="my-1.5 flex justify-center text-[10px] font-medium">
                           <span
@@ -1580,8 +1604,18 @@ export function SplitChatPane({
                                 >
                                   <span className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">
                                     <OpenMojiText
+                                      keywordRules={activeKeywordRules}
                                       mentionNames={groupMentionNames}
                                       onSentBubble={isOwn}
+                                      onTriggerKeywordEffect={(rule, origin) =>
+                                        setActiveKeywordEffect({
+                                          effect: rule.effect,
+                                          icon: rule.icon,
+                                          key: Date.now() + Math.random(),
+                                          sourceMessageId: message.id,
+                                          originClientPoint: origin,
+                                        })
+                                      }
                                       text={message.body}
                                     />
                                   </span>

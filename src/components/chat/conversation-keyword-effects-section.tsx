@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/chat/shared/chat-icons";
 import { LocalizedText } from "@/components/common/localized-text";
 import {
@@ -9,6 +9,11 @@ import {
   getEffectiveKeywordRules,
   saveConversationKeywordEffects,
 } from "@/lib/chat/keyword-effects";
+import {
+  EMOJI_CATEGORIES,
+  searchEmojiCatalog,
+  type EmojiCategoryId,
+} from "@/lib/chat/reaction-emoji-catalog";
 import { translateCurrentUiText } from "@/lib/i18n/ui-translations";
 import { createClient } from "@/lib/supabase/client";
 import type {
@@ -32,8 +37,40 @@ export function ConversationKeywordEffectsSection({
   const [newEffect, setNewEffect] = useState<KeywordEffectType>("confetti");
   const [newIcon, setNewIcon] = useState("🎉");
   const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
+  const [isIconPickerOpen, setIsIconPickerOpen] = useState(false);
+  const [emojiSearch, setEmojiSearch] = useState("");
+  const [emojiCategory, setEmojiCategory] = useState<EmojiCategoryId | "All">("All");
+  const iconPickerContainerRef = useRef<HTMLDivElement>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+
+  const filteredEmojis = useMemo(
+    () => searchEmojiCatalog(emojiSearch, emojiCategory),
+    [emojiCategory, emojiSearch],
+  );
+
+  useEffect(() => {
+    if (!isIconPickerOpen) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (
+        iconPickerContainerRef.current &&
+        !iconPickerContainerRef.current.contains(event.target as Node)
+      ) {
+        setIsIconPickerOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setIsIconPickerOpen(false);
+      }
+    };
+    window.addEventListener("pointerdown", handlePointerDown);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", handlePointerDown);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isIconPickerOpen]);
 
   const isEnabled = config ? config.enabled : true;
   const rules = getEffectiveKeywordRules(config);
@@ -62,7 +99,7 @@ export function ConversationKeywordEffectsSection({
       }
       return true;
     } catch (error) {
-      setSaveError(error instanceof Error ? error.message : "KhÃ´ng thá»ƒ lÆ°u thay Ä‘á»•i.");
+      setSaveError(error instanceof Error ? error.message : translateCurrentUiText("Không thể lưu thay đổi."));
       return false;
     } finally {
       setIsSaving(false);
@@ -180,17 +217,87 @@ export function ConversationKeywordEffectsSection({
               </option>
             ))}
           </select>
-          <select
-            aria-label={translateCurrentUiText("Icon cho hiệu ứng")}
-            className="w-16 rounded-lg bg-[var(--surface-input)] px-2 py-1.5 text-center text-base text-[var(--foreground)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-            disabled={isSaving}
-            onChange={(event) => setNewIcon(event.target.value)}
-            value={newIcon}
-          >
-            {["🎉", "🎊", "✨", "💖", "🎂", "❄️", "🌟", "🔥", "🌸", "👍"].map((icon) => (
-              <option key={icon} value={icon}>{icon}</option>
-            ))}
-          </select>
+          <div className="relative shrink-0" ref={iconPickerContainerRef}>
+            <button
+              aria-expanded={isIconPickerOpen}
+              aria-label={translateCurrentUiText("Chọn biểu tượng cảm xúc")}
+              className="grid size-9 place-items-center rounded-lg bg-[var(--surface-input)] text-lg outline-none hover:bg-[var(--surface-hover)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-50"
+              disabled={isSaving}
+              onClick={() => setIsIconPickerOpen((value) => !value)}
+              type="button"
+            >
+              {newIcon}
+            </button>
+            {isIconPickerOpen ? (
+              <div
+                aria-label={translateCurrentUiText("Bảng biểu tượng cảm xúc")}
+                className="absolute right-0 top-full z-40 mt-1.5 w-64 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-2.5 shadow-2xl"
+                role="dialog"
+              >
+                <input
+                  aria-label={translateCurrentUiText("Tìm biểu tượng cảm xúc")}
+                  className="mb-2 w-full rounded-lg bg-[var(--surface-input)] px-2.5 py-1.5 text-xs text-[var(--foreground)] placeholder:text-[var(--text-muted)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                  onChange={(event) => setEmojiSearch(event.target.value)}
+                  placeholder={translateCurrentUiText("Tìm cảm xúc...")}
+                  type="search"
+                  value={emojiSearch}
+                />
+                <div className="chat-scrollbar mb-2 flex gap-1 overflow-x-auto pb-1">
+                  <button
+                    className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-medium transition-colors ${
+                      emojiCategory === "All"
+                        ? "bg-[var(--accent)] text-[var(--accent-foreground)]"
+                        : "bg-[var(--surface-elevated)] text-[var(--text-secondary)] hover:text-[var(--foreground)]"
+                    }`}
+                    onClick={() => setEmojiCategory("All")}
+                    type="button"
+                  >
+                    <LocalizedText text="Tất cả" />
+                  </button>
+                  {EMOJI_CATEGORIES.map((category) => (
+                    <button
+                      className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-medium transition-colors ${
+                        emojiCategory === category
+                          ? "bg-[var(--accent)] text-[var(--accent-foreground)]"
+                          : "bg-[var(--surface-elevated)] text-[var(--text-secondary)] hover:text-[var(--foreground)]"
+                      }`}
+                      key={category}
+                      onClick={() => setEmojiCategory(category)}
+                      type="button"
+                    >
+                      {translateCurrentUiText(category)}
+                    </button>
+                  ))}
+                </div>
+                <div className="chat-scrollbar grid max-h-44 grid-cols-7 gap-1 overflow-y-auto" role="group">
+                  {filteredEmojis.length === 0 ? (
+                    <p className="col-span-7 py-3 text-center text-[11px] text-[var(--text-muted)]">
+                      <LocalizedText text="Không tìm thấy biểu tượng phù hợp." />
+                    </p>
+                  ) : (
+                    filteredEmojis.map((entry) => (
+                      <button
+                        aria-label={entry.name}
+                        aria-pressed={newIcon === entry.emoji}
+                        className={`grid size-7 place-items-center rounded-md text-base transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
+                          newIcon === entry.emoji ? "bg-[var(--active-surface)] ring-1 ring-[var(--accent)]" : ""
+                        }`}
+                        key={`${entry.category}:${entry.emoji}`}
+                        onClick={() => {
+                          setNewIcon(entry.emoji);
+                          setIsIconPickerOpen(false);
+                        }}
+                        title={entry.name}
+                        type="button"
+                      >
+                        {entry.emoji}
+                      </button>
+                    ))
+                  )}
+                </div>
+              </div>
+            ) : null}
+          </div>
         </div>
 
         <div className="flex items-center justify-between gap-2">
@@ -252,8 +359,8 @@ export function ConversationKeywordEffectsSection({
                     onClick={() => {
                       setEditingRuleId(rule.id);
                       setNewKeyword(rule.keyword);
-                      setNewEffect(rule.effect);
-                      setNewIcon(rule.icon ?? "🎉");
+                      setNewEffect(rule.effect === "snow" ? "snow" : "confetti");
+                      setNewIcon(rule.icon ?? (rule.effect === "snow" ? "❄️" : "🎉"));
                     }}
                     title={translateCurrentUiText("Nhấn để sửa")}
                     type="button"
