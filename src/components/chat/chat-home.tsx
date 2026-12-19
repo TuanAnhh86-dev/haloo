@@ -27,7 +27,14 @@ import { ConversationSearch } from "@/components/chat/conversation-search";
 import { AttachmentFileBadge, ChatAttachmentView, AttachmentLightbox, FolderAttachmentView, ImageGrid, SelectedVideoAttachment, downloadChatAttachment, isAudioAttachment, isVideoAttachment } from "@/components/chat/messages/attachment-view";
 import { MessageDeliveryIcon } from "@/components/chat/messages/message-status";
 import { MessageActionMenu } from "@/components/chat/messages/message-action-menu";
+import {
+  MessageLongPressContextMenu,
+  type LongPressAnchorRect,
+  type MessageLongPressSubView,
+} from "@/components/chat/messages/message-long-press-menu";
 import { MessageReactionList } from "@/components/chat/messages/message-reaction-list";
+import { ReactionCustomizer } from "@/components/chat/messages/reaction-customizer";
+import { ReactionEmoji } from "@/components/chat/messages/reaction-emoji";
 import { SelectedImageAttachment } from "@/components/chat/messages/selected-image-attachment";
 import { MessageForwardDialog } from "@/components/chat/messages/message-forward-dialog";
 import { isEmojiOnlyText, OpenMojiText } from "@/components/chat/messages/openmoji-text";
@@ -567,9 +574,17 @@ export function ChatHome() {
   const touchMessageGestureRef = useRef<{
     pointerId: number;
     messageId: string;
+    bubbleEl: HTMLElement | null;
     startX: number;
     startY: number;
     timer: number | null;
+  } | null>(null);
+  const suppressLongPressClickUntilRef = useRef(0);
+  const [longPressMenuState, setLongPressMenuState] = useState<{
+    messageId: string;
+    anchorRect: LongPressAnchorRect;
+    subView: MessageLongPressSubView;
+    isReactionCustomizerOpen: boolean;
   } | null>(null);
   const mobileThreadEdgeTouchRef = useRef<{
     startX: number;
@@ -2397,6 +2412,10 @@ function getUserNotificationFallbackText(kind: UserNotificationRecord["kind"]) {
     ],
   );
 
+  const closeLongPressMenu = useCallback(() => {
+    setLongPressMenuState(null);
+  }, []);
+
   const handleTouchMessagePointerDown = useCallback(
     (
       event: ReactPointerEvent<HTMLDivElement>,
@@ -2404,14 +2423,16 @@ function getUserNotificationFallbackText(kind: UserNotificationRecord["kind"]) {
     ) => {
       if (
         event.pointerType !== "touch" ||
-        !window.matchMedia("(max-width: 767px)").matches
+        !window.matchMedia("(max-width: 767px)").matches ||
+        selectedForwardMessages.length > 0
       ) {
         return;
       }
       const targetEl = event.target as HTMLElement;
+      const bubbleEl = targetEl.closest<HTMLElement>("[data-message-bubble='true']");
       if (
-        !targetEl.closest("[data-message-bubble='true']") ||
-        targetEl.closest("button, a, input, video, [role='button'], [role='slider'], [data-video-player='true']")
+        !bubbleEl ||
+        targetEl.closest("input, textarea, select, [role='slider'], [data-video-player='true']")
       ) {
         return;
       }
@@ -2429,17 +2450,53 @@ function getUserNotificationFallbackText(kind: UserNotificationRecord["kind"]) {
       const gesture = {
         pointerId: event.pointerId,
         messageId: message.id,
+        bubbleEl,
         startX: event.clientX,
         startY: event.clientY,
         timer: null as number | null,
       };
       gesture.timer = window.setTimeout(() => {
         if (touchMessageGestureRef.current !== gesture) return;
-        stableUiActions.setActiveMessageActionsId(message.id);
-      }, 480);
+        const targetBubble = gesture.bubbleEl;
+        if (!targetBubble || !targetBubble.isConnected) return;
+        const rect = targetBubble.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+
+        suppressLongPressClickUntilRef.current = Date.now() + 650;
+        touchMessageGestureRef.current = null;
+        if (document.activeElement instanceof HTMLElement) {
+          document.activeElement.blur();
+        }
+        try {
+          window.getSelection()?.removeAllRanges();
+        } catch {
+          // Ignore selection clearing errors on restricted mobile webviews
+        }
+        try {
+          if (typeof navigator !== "undefined" && "vibrate" in navigator) {
+            navigator.vibrate(12);
+          }
+        } catch {
+          // Ignore unsupported vibration calls
+        }
+        stableUiActions.setActiveMessageActionsId(null);
+        setLongPressMenuState({
+          messageId: message.id,
+          anchorRect: {
+            left: rect.left,
+            top: rect.top,
+            right: rect.right,
+            bottom: rect.bottom,
+            width: rect.width,
+            height: rect.height,
+          },
+          subView: "bar",
+          isReactionCustomizerOpen: false,
+        });
+      }, 420);
       touchMessageGestureRef.current = gesture;
     },
-    [messagesById, stableUiActions],
+    [messagesById, selectedForwardMessages.length, stableUiActions],
   );
 
   const handleTouchMessagePointerMove = useCallback(
@@ -2448,10 +2505,9 @@ function getUserNotificationFallbackText(kind: UserNotificationRecord["kind"]) {
       if (!gesture || gesture.pointerId !== event.pointerId || event.pointerType !== "touch") return;
       const deltaX = event.clientX - gesture.startX;
       const deltaY = event.clientY - gesture.startY;
-      if (Math.abs(deltaY) > 18 && Math.abs(deltaY) > Math.abs(deltaX)) {
+      if (Math.abs(deltaY) > 12 || Math.abs(deltaX) > 14) {
         if (gesture.timer !== null) window.clearTimeout(gesture.timer);
         gesture.timer = null;
-        return;
       }
       if (deltaX < -72 && Math.abs(deltaY) < 56) {
         if (gesture.timer !== null) window.clearTimeout(gesture.timer);
@@ -2461,6 +2517,7 @@ function getUserNotificationFallbackText(kind: UserNotificationRecord["kind"]) {
           stableUiActions.setReplyTarget(message);
         }
         stableUiActions.setActiveMessageActionsId(null);
+        setLongPressMenuState(null);
         touchMessageGestureRef.current = null;
       }
     },
@@ -2880,6 +2937,13 @@ function getUserNotificationFallbackText(kind: UserNotificationRecord["kind"]) {
                 isRowActionsOpen ? "relative z-30" : ""
               } ${isRecentPop ? (isOwnMessage ? "animate-message-pop-own" : "animate-message-pop-incoming") : ""}`}
               onContextMenu={(event) => {
+                if (
+                  window.matchMedia("(max-width: 767px)").matches ||
+                  Date.now() < suppressLongPressClickUntilRef.current
+                ) {
+                  event.preventDefault();
+                  return;
+                }
                 if (message.local_send_state || message.recalled_at) return;
                 if ((event.target as HTMLElement).closest("button, a, input, video, [role='button'], [role='slider'], [data-video-player='true']")) return;
                 if (selectedForwardMessages.length > 0 && isBulkSelectable) {
@@ -2937,7 +3001,15 @@ function getUserNotificationFallbackText(kind: UserNotificationRecord["kind"]) {
                 <div className="relative w-fit min-w-0 max-w-full">
                 <div
                   data-message-bubble="true"
-                  className={`${isAttachmentOnly || isCallLog ? "bg-transparent p-0" : isEmojiOnlyMessage ? `bg-transparent py-1.5 text-[var(--foreground)] md:py-2.5 ${isOwnMessage ? "pl-3 pr-0 md:pl-4" : "px-3 md:px-4"}` : "min-w-0 max-w-full overflow-hidden px-3.5 py-2 text-[var(--foreground)] md:px-4 md:py-2.5"} ${
+                  className={`${
+                    longPressMenuState?.messageId === message.id &&
+                    !editingMessageId &&
+                    selectedForwardMessages.length === 0 &&
+                    !message.local_send_state &&
+                    !message.recalled_at
+                      ? "pointer-events-none opacity-0 "
+                      : ""
+                  }${isAttachmentOnly || isCallLog ? "bg-transparent p-0" : isEmojiOnlyMessage ? `bg-transparent py-1.5 text-[var(--foreground)] md:py-2.5 ${isOwnMessage ? "pl-3 pr-0 md:pl-4" : "px-3 md:px-4"}` : "min-w-0 max-w-full overflow-hidden px-3.5 py-2 text-[var(--foreground)] md:px-4 md:py-2.5"} ${
                     isAttachmentOnly || isEmojiOnlyMessage || isCallLog ? "" :
                     isOwnMessage
                       ? `rounded-[18px] bg-[var(--message-outgoing)] text-[var(--bubble-sent-text)] ${
@@ -3364,6 +3436,7 @@ function getUserNotificationFallbackText(kind: UserNotificationRecord["kind"]) {
       highlightedMessageId,
       isSavingEdit,
       isSavingQuickReactions,
+      longPressMenuState,
       membersById,
       messages,
       messagesById,
@@ -3380,6 +3453,41 @@ function getUserNotificationFallbackText(kind: UserNotificationRecord["kind"]) {
       voteGroupPoll,
     ],
   );
+
+  useEffect(() => {
+    const scrollEl = messagesScrollRef.current;
+    if (!scrollEl) return;
+    const cancelTouchHoldOnScroll = () => {
+      const gesture = touchMessageGestureRef.current;
+      if (gesture?.timer !== null && gesture?.timer !== undefined) {
+        window.clearTimeout(gesture.timer);
+        gesture.timer = null;
+      }
+    };
+    scrollEl.addEventListener("scroll", cancelTouchHoldOnScroll, { passive: true });
+    return () => {
+      scrollEl.removeEventListener("scroll", cancelTouchHoldOnScroll);
+    };
+  }, [activeConversation?.id, messagesScrollRef]);
+
+  const activeLongPressMessage =
+    longPressMenuState &&
+    activeConversation &&
+    !editingMessageId &&
+    selectedForwardMessages.length === 0
+      ? (() => {
+          const candidate = messagesById.get(longPressMenuState.messageId) ?? null;
+          if (
+            !candidate ||
+            candidate.conversation_id !== activeConversation.id ||
+            candidate.local_send_state ||
+            candidate.recalled_at
+          ) {
+            return null;
+          }
+          return candidate;
+        })()
+      : null;
 
   const getSidebarResizeBounds = useCallback(() => {
     const sidebar = conversationSidebarRef.current;
@@ -4883,6 +4991,12 @@ function getUserNotificationFallbackText(kind: UserNotificationRecord["kind"]) {
               className={`chat-scrollbar flex h-full min-h-0 flex-col overflow-y-auto px-2.5 py-2.5 transition-[filter] duration-150 md:px-6 md:py-6 ${
                 activePreferences.wallpaper_url ? "bg-transparent" : "chat-canvas-surface"
               }`}
+              onClickCapture={(event) => {
+                if (Date.now() < suppressLongPressClickUntilRef.current) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                }
+              }}
               onPointerDown={(event) => handleTouchMessagePointerDown(event, activeMessageActionsId)}
               onPointerMove={(event) => {
                 handleMessagePointerMove(event);
@@ -6440,6 +6554,406 @@ function getUserNotificationFallbackText(kind: UserNotificationRecord["kind"]) {
           </button>
         </div>
       ) : null}
+      {activeLongPressMessage && longPressMenuState ? (() => {
+        const isOwnLongPress = activeLongPressMessage.sender_id === currentUserId;
+        const pinEntry = pinsByMessageId.get(activeLongPressMessage.id);
+        const isPinned = Boolean(pinEntry);
+        const canUnpin = pinEntry?.pinned_by === currentUserId;
+        const isViewOnce = Boolean(activeLongPressMessage.is_view_once);
+        const isCallLog = Boolean(activeLongPressMessage.body?.startsWith("📞 Cuộc gọi "));
+        const isVideoCall = Boolean(activeLongPressMessage.body?.startsWith("📞 Cuộc gọi video"));
+        const isHiddenSpoiler = Boolean(
+          activeLongPressMessage.is_spoiler && !activeLongPressMessage.spoiler_revealed,
+        );
+        const isPoll = Boolean(activeLongPressMessage.poll);
+        const isBulkSelectable = canSelectForBulkActions(activeLongPressMessage);
+        const canEditLongPress =
+          isOwnLongPress &&
+          !isViewOnce &&
+          !isCallLog &&
+          !isPoll &&
+          !isHiddenSpoiler &&
+          Boolean(activeLongPressMessage.body?.trim());
+        const supportsForward = !isViewOnce && !isCallLog && !isPoll && !isHiddenSpoiler;
+        const supportsCopy =
+          !isViewOnce && !isCallLog && !isHiddenSpoiler && Boolean(activeLongPressMessage.body?.trim());
+        const supportsSave =
+          !isViewOnce &&
+          !isHiddenSpoiler &&
+          (activeLongPressMessage.attachments ?? []).some((att) => !att.recalled_at);
+        const supportsPin = !isViewOnce && !isCallLog && (!isPinned || canUnpin);
+        const canRecall = isOwnLongPress && !isCallLog;
+        const canReact = activeBlockStatus === "none";
+
+        const { folders, files } = groupFolderAttachments(activeLongPressMessage.attachments ?? []);
+        const images = files.filter((attachment) => attachment.file_kind === "image");
+        const otherFiles = files.filter((attachment) => attachment.file_kind !== "image");
+        const hasAudioAttachment = files.some((attachment) => isAudioAttachment(attachment));
+        const hasNonAudioAttachment =
+          folders.length > 0 ||
+          images.length > 0 ||
+          otherFiles.some((attachment) => !isAudioAttachment(attachment));
+        const isEmojiOnly =
+          !activeLongPressMessage.forwarded_from_message_id &&
+          !activeLongPressMessage.reply_to_message_id &&
+          !isViewOnce &&
+          !activeLongPressMessage.is_spoiler &&
+          !isPoll &&
+          !hasNonAudioAttachment &&
+          !hasAudioAttachment &&
+          !isCallLog &&
+          isEmojiOnlyText(activeLongPressMessage.body);
+        const isAttachmentOnly =
+          !activeLongPressMessage.body?.trim() &&
+          !activeLongPressMessage.reply_to_message_id &&
+          !activeLongPressMessage.forwarded_from_message_id &&
+          !isViewOnce &&
+          !isPoll &&
+          hasNonAudioAttachment;
+        const replyTargetMessage = activeLongPressMessage.reply_to_message_id
+          ? messagesById.get(activeLongPressMessage.reply_to_message_id)
+          : undefined;
+        const mergedQuickReactions = [
+          activePreferences.emoji,
+          ...quickReactionEmojis.filter((emoji) => emoji !== activePreferences.emoji),
+        ];
+
+        const focusedMessageNode = isPoll && activeLongPressMessage.poll ? (
+          <PollCard
+            canClose={false}
+            currentUserId={currentUserId}
+            isDisabled
+            onClosePoll={async () => {}}
+            onVote={async () => {}}
+            poll={activeLongPressMessage.poll}
+          />
+        ) : (
+          <div
+            className={`${
+              isAttachmentOnly || isCallLog
+                ? "bg-transparent p-0"
+                : isEmojiOnly
+                  ? `bg-transparent py-1.5 text-[var(--foreground)] ${isOwnLongPress ? "pl-3 pr-0" : "px-3"}`
+                  : isOwnLongPress
+                    ? "min-w-0 max-w-full overflow-hidden rounded-[18px] bg-[var(--message-outgoing)] px-3.5 py-2 text-[var(--bubble-sent-text)]"
+                    : "min-w-0 max-w-full overflow-hidden rounded-[18px] border border-[var(--border-subtle)] bg-[var(--message-incoming)] px-3.5 py-2 text-[var(--foreground)]"
+            }`}
+          >
+            {isViewOnce ? (
+              <ViewOnceMessageCard
+                isOwnMessage={isOwnLongPress}
+                message={activeLongPressMessage}
+                onOpen={() => {}}
+              />
+            ) : isCallLog ? (
+              <div className="flex items-center gap-2.5 rounded-[18px] border border-[var(--border-subtle)] bg-[var(--call-card-bg)] px-3.5 py-2.5 text-[var(--foreground)]">
+                <span className="grid size-8 shrink-0 place-items-center rounded-full bg-[var(--call-card-icon-bg)] text-[var(--bubble-sent-text)]">
+                  <Icon className="size-4" name={isVideoCall ? "video" : "phone"} />
+                </span>
+                <span className="min-w-0 flex-1 text-xs font-semibold">
+                  {activeLongPressMessage.body}
+                </span>
+              </div>
+            ) : (
+              <>
+                {activeLongPressMessage.forwarded_from_message_id ? (
+                  <p
+                    className={`mb-1 text-[10px] italic ${
+                      isOwnLongPress ? "text-[var(--bubble-sent-text)]/75" : "text-[var(--text-secondary)]"
+                    }`}
+                  >
+                    <LocalizedText text="Đã chuyển tiếp" />
+                  </p>
+                ) : null}
+                {replyTargetMessage && !replyTargetMessage.recalled_at ? (
+                  <div
+                    className={`mb-2 max-w-full rounded-xl px-3 py-2 text-left text-xs ${
+                      isOwnLongPress
+                        ? "bg-black/15 text-[var(--bubble-sent-text)]"
+                        : "bg-[var(--surface-elevated)]/75 text-[var(--foreground)]"
+                    }`}
+                  >
+                    <span className="block font-semibold">
+                      <LocalizedText text="Trả lời tin nhắn" />
+                    </span>
+                    <span
+                      className={`block truncate ${
+                        isOwnLongPress ? "text-[var(--bubble-sent-text)]/80" : "text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      <OpenMojiText text={getReplyPreviewText(replyTargetMessage)} />
+                    </span>
+                  </div>
+                ) : activeLongPressMessage.reply_to_message_id ? (
+                  <p
+                    className={`mb-2 text-xs italic ${
+                      isOwnLongPress ? "text-[var(--bubble-sent-text)]/75" : "text-[var(--text-secondary)]"
+                    }`}
+                  >
+                    <LocalizedText text="Tin nhắn gốc không còn hiển thị" />
+                  </p>
+                ) : null}
+                {!hasAudioAttachment && activeLongPressMessage.body ? (
+                  <SpoilerShield
+                    initialRevealed={Boolean(activeLongPressMessage.spoiler_revealed)}
+                    isSpoiler={activeLongPressMessage.is_spoiler}
+                    onReveal={() => {}}
+                    variant="bubble"
+                  >
+                    <p
+                      className="min-w-0 max-w-full whitespace-pre-wrap [overflow-wrap:anywhere] leading-[1.4]"
+                      style={{ fontSize: "var(--chat-message-font-size, 1rem)" }}
+                    >
+                      <OpenMojiText
+                        enlargeEmojiOnly
+                        keywordRules={activeKeywordRules}
+                        mentionNames={groupMentionNames}
+                        onSentBubble={isOwnLongPress}
+                        text={activeLongPressMessage.body}
+                      />
+                    </p>
+                  </SpoilerShield>
+                ) : null}
+                {folders.map(([folderName, folderFiles]) => (
+                  <FolderAttachmentView
+                    attachments={folderFiles}
+                    key={`lp-folder:${folderName}`}
+                    onOpenImage={() => {}}
+                  />
+                ))}
+                {images.length > 0 ? (
+                  <SpoilerShield
+                    initialRevealed={Boolean(activeLongPressMessage.spoiler_revealed)}
+                    isSpoiler={activeLongPressMessage.is_spoiler}
+                    onReveal={() => {}}
+                    variant="media"
+                  >
+                    <ImageGrid attachments={images} isPending={false} onOpenImage={() => {}} />
+                  </SpoilerShield>
+                ) : null}
+                {otherFiles.length > 0 ? (
+                  <div className={`flex w-full min-w-0 flex-col gap-1.5 ${isOwnLongPress ? "items-end" : "items-start"}`}>
+                    {otherFiles.map((attachment) => (
+                      <ChatAttachmentView
+                        attachment={attachment}
+                        fillWidth={Boolean(activeLongPressMessage.body) && isAudioAttachment(attachment)}
+                        isOwnMessage={isOwnLongPress}
+                        isPending={false}
+                        key={`lp-att:${attachment.id}`}
+                        onOpenImage={() => {}}
+                      />
+                    ))}
+                  </div>
+                ) : null}
+              </>
+            )}
+          </div>
+        );
+
+        const moreMenuNode = (
+          <div
+            aria-label={translateCurrentUiText("Thao tác tin nhắn")}
+            className="min-w-[184px] max-w-[min(240px,calc(100vw-28px))] rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-overlay)]/95 p-1.5 text-[var(--foreground)] shadow-2xl backdrop-blur-md"
+            role="menu"
+          >
+            <button
+              className="flex w-full items-center rounded-xl px-3 py-2 text-left text-[13px] font-medium hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+              onClick={() => {
+                setReplyTarget(activeLongPressMessage);
+                closeLongPressMenu();
+              }}
+              role="menuitem"
+              type="button"
+            >
+              <LocalizedText text="Trả lời tin nhắn" />
+            </button>
+            {supportsForward ? (
+              <button
+                className="flex w-full items-center rounded-xl px-3 py-2 text-left text-[13px] font-medium hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                onClick={() => {
+                  setForwardTarget([activeLongPressMessage]);
+                  closeLongPressMenu();
+                }}
+                role="menuitem"
+                type="button"
+              >
+                <LocalizedText text="Chuyển tiếp" />
+              </button>
+            ) : null}
+            {canEditLongPress ? (
+              <button
+                className="flex w-full items-center rounded-xl px-3 py-2 text-left text-[13px] font-medium hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                onClick={() => {
+                  setEditingMessageId(activeLongPressMessage.id);
+                  setEditingDraft(activeLongPressMessage.body);
+                  setEditingError(null);
+                  closeLongPressMenu();
+                }}
+                role="menuitem"
+                type="button"
+              >
+                <LocalizedText text="Chỉnh sửa" />
+              </button>
+            ) : null}
+            {supportsCopy ? (
+              <button
+                className="flex w-full items-center rounded-xl px-3 py-2 text-left text-[13px] font-medium hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                onClick={() => {
+                  void copyMessage(activeLongPressMessage);
+                  closeLongPressMenu();
+                }}
+                role="menuitem"
+                type="button"
+              >
+                <LocalizedText text="Sao chép" />
+              </button>
+            ) : null}
+            {supportsSave ? (
+              <button
+                className="flex w-full items-center rounded-xl px-3 py-2 text-left text-[13px] font-medium hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                onClick={() => {
+                  void saveMessageAttachments(activeLongPressMessage);
+                  closeLongPressMenu();
+                }}
+                role="menuitem"
+                type="button"
+              >
+                <LocalizedText text="Lưu về máy" />
+              </button>
+            ) : null}
+            {isBulkSelectable ? (
+              <button
+                className="flex w-full items-center rounded-xl px-3 py-2 text-left text-[13px] font-medium hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                onClick={() => {
+                  selectMessageForForward(activeLongPressMessage);
+                  closeLongPressMenu();
+                }}
+                role="menuitem"
+                type="button"
+              >
+                <LocalizedText text="Chọn nhiều tin nhắn" />
+              </button>
+            ) : null}
+            {supportsPin ? (
+              <button
+                className="flex w-full items-center rounded-xl px-3 py-2 text-left text-[13px] font-medium hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                onClick={() => {
+                  void togglePin(activeLongPressMessage);
+                  closeLongPressMenu();
+                }}
+                role="menuitem"
+                type="button"
+              >
+                <LocalizedText text={isPinned ? "Bỏ ghim tin nhắn" : "Ghim tin nhắn"} />
+              </button>
+            ) : null}
+            {canRecall ? (
+              <button
+                className="flex w-full items-center rounded-xl px-3 py-2 text-left text-[13px] font-medium text-[var(--status-error)] hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                onClick={() => {
+                  closeLongPressMenu();
+                  if (window.confirm(translateCurrentUiText("Thu hồi tin nhắn này với tất cả thành viên?"))) {
+                    void recallOwnMessage(activeLongPressMessage);
+                  }
+                }}
+                role="menuitem"
+                type="button"
+              >
+                <LocalizedText text="Thu hồi" />
+              </button>
+            ) : null}
+            <button
+              className="flex w-full items-center rounded-xl px-3 py-2 text-left text-[13px] font-medium hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+              onClick={() => {
+                void deleteMessageForMe(activeLongPressMessage);
+                closeLongPressMenu();
+              }}
+              role="menuitem"
+              type="button"
+            >
+              <LocalizedText text="Xóa ở phía bạn" />
+            </button>
+          </div>
+        );
+
+        const reactPickerNode = (
+          <div className="flex flex-col items-end gap-2">
+            <div className="flex max-w-[calc(100vw-28px)] items-center gap-1 rounded-full border border-[var(--border-strong)] bg-[var(--surface-overlay)]/95 px-2.5 py-1.5 shadow-2xl backdrop-blur-md">
+              {mergedQuickReactions.map((emoji) => (
+                <button
+                  aria-label={`${translateCurrentUiText("Bày tỏ cảm xúc")} ${emoji}`}
+                  className="grid size-9 shrink-0 place-items-center rounded-full transition-transform hover:scale-110 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                  key={emoji}
+                  onClick={() => {
+                    void addReactionToMessage(activeLongPressMessage, emoji);
+                    closeLongPressMenu();
+                  }}
+                  type="button"
+                >
+                  <ReactionEmoji emoji={emoji} size={24} />
+                </button>
+              ))}
+              <button
+                aria-expanded={longPressMenuState.isReactionCustomizerOpen}
+                aria-label={translateCurrentUiText("Tùy chỉnh cảm xúc")}
+                className="grid size-8 shrink-0 place-items-center rounded-full bg-[var(--surface-elevated)] text-base font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                onClick={() =>
+                  setLongPressMenuState((current) =>
+                    current
+                      ? { ...current, isReactionCustomizerOpen: !current.isReactionCustomizerOpen }
+                      : null,
+                  )
+                }
+                type="button"
+              >
+                +
+              </button>
+            </div>
+            {longPressMenuState.isReactionCustomizerOpen ? (
+              <div className="max-w-[calc(100vw-28px)]">
+                <ReactionCustomizer
+                  error={quickReactionPreferencesError}
+                  isSaving={isSavingQuickReactions}
+                  layout="popover"
+                  onChange={updateQuickReactionEmojis}
+                  onReset={resetQuickReactionEmojis}
+                  quickReactions={quickReactionEmojis}
+                />
+              </div>
+            ) : null}
+          </div>
+        );
+
+        return (
+          <MessageLongPressContextMenu
+            anchorRect={longPressMenuState.anchorRect}
+            canReact={canReact}
+            focusedMessage={focusedMessageNode}
+            isOwn={isOwnLongPress}
+            moreContent={moreMenuNode}
+            onClose={closeLongPressMenu}
+            onMore={() =>
+              setLongPressMenuState((current) =>
+                current ? { ...current, subView: "more" } : null,
+              )
+            }
+            onReact={() =>
+              setLongPressMenuState((current) =>
+                current
+                  ? { ...current, subView: "react", isReactionCustomizerOpen: false }
+                  : null,
+              )
+            }
+            onReply={() => {
+              setReplyTarget(activeLongPressMessage);
+              closeLongPressMenu();
+            }}
+            open
+            reactContent={reactPickerNode}
+            subView={longPressMenuState.subView}
+          />
+        );
+      })() : null}
       <PollCreatorDialog
         isOpen={isPollCreatorOpen}
         onClose={() => setIsPollCreatorOpen(false)}

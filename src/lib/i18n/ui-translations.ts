@@ -1164,6 +1164,7 @@ const englishUiText: Record<string, string> = {
   "Thời gian hết hạn bình chọn phải lớn hơn hiện tại.": "Poll deadline must be in the future.",
   "Thời hạn bình chọn tối đa là 365 ngày.": "Poll deadline cannot exceed 365 days.",
   "Cơ sở dữ liệu chưa cập nhật thời hạn bình chọn. Hãy chạy migration mới.": "Database has not updated poll deadlines yet. Please run the latest migration.",
+  "Thao tác nhanh tin nhắn": "Quick message actions",
 };
 
 export function translateUiText(text: string, language: UiLanguage) {

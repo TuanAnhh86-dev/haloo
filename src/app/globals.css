@@ -684,29 +684,12 @@ button.motion-card {
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }
 
-  [data-message-quick-reaction] {
-    opacity: 1 !important;
-    pointer-events: auto !important;
+  [data-message-bubble="true"] {
+    -webkit-touch-callout: none;
   }
 
   [data-message-action-toolbar] {
-    top: auto !important;
-    right: auto !important;
-    bottom: calc(100% + 0.5rem) !important;
-    left: 0 !important;
-    transform: none !important;
-    opacity: 0;
-    pointer-events: none;
-  }
-
-  [data-message-interaction][data-message-side="own"] [data-message-action-toolbar] {
-    right: 0 !important;
-    left: auto !important;
-  }
-
-  [data-message-interaction][data-actions-open="true"] [data-message-action-toolbar] {
-    opacity: 1 !important;
-    pointer-events: auto !important;
+    display: none !important;
   }
 
   [data-attachment-action-toolbar] {
@@ -1045,6 +1028,9 @@ button.motion-card {
   padding: 0.3125rem 0.375rem;
   font-size: 0.8125rem;
   line-height: 1.35;
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
 }
 
 .chat-composer-smile-btn,
@@ -1345,9 +1331,51 @@ select:-webkit-autofill:focus {
   animation: chatVideoDockReturn 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+@keyframes long-press-backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes long-press-bubble-in {
+  from {
+    opacity: 0.92;
+    transform: scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1.03);
+  }
+}
+
+@keyframes long-press-bar-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.88);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.long-press-backdrop-in {
+  animation: long-press-backdrop-in 160ms ease-out both;
+}
+
+.long-press-bubble-in {
+  animation: long-press-bubble-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.long-press-bar-in {
+  animation: long-press-bar-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .chat-mini-video-enter,
-  .chat-video-dock-return {
+  .chat-video-dock-return,
+  .long-press-backdrop-in,
+  .long-press-bubble-in,
+  .long-press-bar-in {
     animation: none;
   }
 }

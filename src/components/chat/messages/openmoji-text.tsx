@@ -158,6 +158,107 @@ function insertPlainText(element: HTMLDivElement, text: string) {
   selection?.addRange(range);
 }
 
+function mimeToExtension(mime: string): string {
+  const lower = mime.toLowerCase();
+  if (lower.includes("png")) return "png";
+  if (lower.includes("jpeg") || lower.includes("jpg")) return "jpg";
+  if (lower.includes("webp")) return "webp";
+  if (lower.includes("gif")) return "gif";
+  if (lower.includes("heic")) return "heic";
+  if (lower.includes("heif")) return "heif";
+  if (lower.includes("svg")) return "svg";
+  return "png";
+}
+
+function normalizeClipboardFile(file: File, index: number): File {
+  const hasExt = /\.[a-z0-9]{2,6}$/i.test(file.name);
+  if (file.name && hasExt) return file;
+  const mime = file.type || "image/png";
+  const ext = mimeToExtension(mime);
+  return new File([file], `clipboard-${Date.now()}-${index}.${ext}`, {
+    type: mime,
+    lastModified: file.lastModified || Date.now(),
+  });
+}
+
+function dataUrlToClipboardFile(dataUrl: string, index: number): File | null {
+  const match = /^data:(image\/[a-z0-9.+-]+);base64,([a-z0-9+/=\s]+)$/i.exec(dataUrl.trim());
+  if (!match) return null;
+  const mime = match[1].toLowerCase();
+  try {
+    const binary = atob(match[2].replace(/\s+/g, ""));
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    const ext = mimeToExtension(mime);
+    return new File([bytes], `clipboard-${Date.now()}-${index}.${ext}`, { type: mime });
+  } catch {
+    return null;
+  }
+}
+
+async function fetchImageUrlAsFile(url: string, index: number): Promise<File | null> {
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    if (!blob.size || (blob.type && !blob.type.startsWith("image/"))) return null;
+    const mime = blob.type || "image/png";
+    const ext = mimeToExtension(mime);
+    return new File([blob], `clipboard-${Date.now()}-${index}.${ext}`, { type: mime });
+  } catch {
+    return null;
+  }
+}
+
+function extractFilesFromDataTransfer(dataTransfer: DataTransfer | null | undefined): {
+  syncFiles: File[];
+  asyncImgUrls: string[];
+} {
+  const syncFiles: File[] = [];
+  const asyncImgUrls: string[] = [];
+  if (!dataTransfer) return { syncFiles, asyncImgUrls };
+
+  const seen = new Set<string>();
+  const addFile = (candidate: File | null) => {
+    if (!candidate || candidate.size === 0) return;
+    const normalized = normalizeClipboardFile(candidate, syncFiles.length);
+    const key = `${normalized.type}:${normalized.size}:${normalized.name}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    syncFiles.push(normalized);
+  };
+
+  for (const file of Array.from(dataTransfer.files ?? [])) {
+    addFile(file);
+  }
+  for (const item of Array.from(dataTransfer.items ?? [])) {
+    if (item.kind === "file") {
+      addFile(item.getAsFile());
+    }
+  }
+
+  if (syncFiles.length === 0) {
+    const html = dataTransfer.getData("text/html");
+    if (html) {
+      const imgSrcRegex = /<img[^>]+src=["']([^"']+)["']/gi;
+      let match: RegExpExecArray | null;
+      while ((match = imgSrcRegex.exec(html)) !== null) {
+        const src = match[1]?.trim() ?? "";
+        if (!src) continue;
+        if (src.startsWith("data:image/")) {
+          addFile(dataUrlToClipboardFile(src, syncFiles.length));
+        } else if (src.startsWith("blob:")) {
+          asyncImgUrls.push(src);
+        }
+      }
+    }
+  }
+
+  return { syncFiles, asyncImgUrls };
+}
+
 function limitMessageLength(text: string) {
   if (text.length <= MAX_MESSAGE_LENGTH) return text;
   let result = "";
@@ -203,8 +304,39 @@ export const OpenMojiComposerInput = forwardRef<
     else if (forwardedRef) forwardedRef.current = element;
   }, [forwardedRef]);
 
+  function flushInjectedNonEmojiImages(element: HTMLDivElement) {
+    if (!onPasteFiles) return;
+    const rawImgs = Array.from(element.querySelectorAll<HTMLImageElement>("img:not([data-emoji])"));
+    if (rawImgs.length === 0) return;
+
+    const syncFiles: File[] = [];
+    const asyncUrls: string[] = [];
+    rawImgs.forEach((img, index) => {
+      const src = img.getAttribute("src")?.trim() ?? "";
+      img.remove();
+      if (!src) return;
+      if (src.startsWith("data:image/")) {
+        const parsed = dataUrlToClipboardFile(src, index);
+        if (parsed) syncFiles.push(parsed);
+      } else if (src.startsWith("blob:")) {
+        asyncUrls.push(src);
+      }
+    });
+
+    if (syncFiles.length > 0) {
+      onPasteFiles(syncFiles);
+    }
+    if (asyncUrls.length > 0) {
+      void Promise.all(asyncUrls.map((url, idx) => fetchImageUrlAsFile(url, idx))).then((resolved) => {
+        const valid = resolved.filter((file): file is File => Boolean(file));
+        if (valid.length > 0) onPasteFiles(valid);
+      });
+    }
+  }
+
   function commitInput(event: SyntheticEvent<HTMLDivElement>) {
     const element = event.currentTarget;
+    flushInjectedNonEmojiImages(element);
     const rawText = getNodeText(element);
     const nextDraft = limitMessageLength(rawText);
     const hasEmoji = hasEmojiInText(nextDraft);
@@ -256,12 +388,42 @@ export const OpenMojiComposerInput = forwardRef<
     commitInput(event);
   }
 
-  function handlePaste(event: ClipboardEvent<HTMLDivElement>) {
-    const pastedFiles = Array.from(event.clipboardData.files ?? []);
-    if (pastedFiles.length > 0 && onPasteFiles) {
+  function handleBeforeInput(event: FormEvent<HTMLDivElement>) {
+    if (!onPasteFiles) return;
+    const native = event.nativeEvent as InputEvent & { dataTransfer?: DataTransfer | null };
+    const dt = native?.dataTransfer;
+    if (!dt) return;
+    const { syncFiles, asyncImgUrls } = extractFilesFromDataTransfer(dt);
+    if (syncFiles.length > 0 || asyncImgUrls.length > 0) {
       event.preventDefault();
-      onPasteFiles(pastedFiles);
-      const pastedText = event.clipboardData.getData("text/plain");
+      if (syncFiles.length > 0) onPasteFiles(syncFiles);
+      if (asyncImgUrls.length > 0) {
+        void Promise.all(asyncImgUrls.map((url, idx) => fetchImageUrlAsFile(url, idx))).then((resolved) => {
+          const valid = resolved.filter((file): file is File => Boolean(file));
+          if (valid.length > 0) onPasteFiles(valid);
+        });
+      }
+    }
+  }
+
+  function handlePaste(event: ClipboardEvent<HTMLDivElement>) {
+    const { syncFiles, asyncImgUrls } = extractFilesFromDataTransfer(event.clipboardData);
+    const pastedText = event.clipboardData.getData("text/plain");
+    if (syncFiles.length > 0 && onPasteFiles) {
+      event.preventDefault();
+      onPasteFiles(syncFiles);
+      if (pastedText) {
+        insertPlainText(event.currentTarget, pastedText);
+        commitInput(event);
+      }
+      return;
+    }
+    if (asyncImgUrls.length > 0 && onPasteFiles) {
+      event.preventDefault();
+      void Promise.all(asyncImgUrls.map((url, idx) => fetchImageUrlAsFile(url, idx))).then((resolved) => {
+        const valid = resolved.filter((file): file is File => Boolean(file));
+        if (valid.length > 0) onPasteFiles(valid);
+      });
       if (pastedText) {
         insertPlainText(event.currentTarget, pastedText);
         commitInput(event);
@@ -269,8 +431,28 @@ export const OpenMojiComposerInput = forwardRef<
       return;
     }
     event.preventDefault();
+    if (!pastedText && onPasteFiles && typeof navigator !== "undefined" && navigator.clipboard?.read) {
+      void navigator.clipboard
+        .read()
+        .then(async (clipboardItems) => {
+          const readFiles: File[] = [];
+          for (const item of clipboardItems) {
+            const imageType = item.types.find((type) => type.startsWith("image/"));
+            if (!imageType) continue;
+            const blob = await item.getType(imageType);
+            if (!blob.size) continue;
+            readFiles.push(
+              new File([blob], `clipboard-${Date.now()}-${readFiles.length}.${mimeToExtension(imageType)}`, {
+                type: imageType,
+              }),
+            );
+          }
+          if (readFiles.length > 0) onPasteFiles(readFiles);
+        })
+        .catch(() => {});
+    }
     const element = event.currentTarget;
-    insertPlainText(element, event.clipboardData.getData("text/plain"));
+    insertPlainText(element, pastedText);
     commitInput(event);
   }
 
@@ -311,6 +493,7 @@ export const OpenMojiComposerInput = forwardRef<
       className="composer-openmoji-input max-h-28 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words bg-transparent text-[var(--foreground)] outline-none empty:overflow-hidden empty:whitespace-nowrap empty:before:content-[attr(data-placeholder)] empty:before:text-[var(--text-secondary)]"
       contentEditable={!disabled}
       data-placeholder={translateCurrentUiText("Tin nhắn...")}
+      onBeforeInput={handleBeforeInput}
       onCompositionEnd={handleCompositionEnd}
       onCompositionStart={() => {
         isComposingRef.current = true;
