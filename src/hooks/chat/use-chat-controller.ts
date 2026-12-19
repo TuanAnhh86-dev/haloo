@@ -229,6 +229,7 @@ export function useChatController(options?: {
     supabaseConfigured ? null : SUPABASE_CONFIG_ERROR,
   );
   const [conversationReloadAttempt, setConversationReloadAttempt] = useState(0);
+  const [manualRefreshAttempt, setManualRefreshAttempt] = useState(0);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [isThreadOpen, setIsThreadOpen] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -920,7 +921,7 @@ export function useChatController(options?: {
       active = false;
       void client.removeChannel(privacyChannel);
     };
-  }, [currentUserId]);
+  }, [currentUserId, manualRefreshAttempt]);
 
   useEffect(() => {
     if (!currentUserId) return;
@@ -1025,7 +1026,7 @@ export function useChatController(options?: {
       isActive = false;
       void client.removeChannel(blockChannel);
     };
-  }, [currentUserId]);
+  }, [currentUserId, manualRefreshAttempt]);
 
   useEffect(() => {
     if (!currentUserId) return;
@@ -1113,7 +1114,7 @@ export function useChatController(options?: {
       isActive = false;
       void client.removeChannel(friendshipChannel);
     };
-  }, [currentUserId]);
+  }, [currentUserId, manualRefreshAttempt]);
 
   useEffect(() => {
     if (!currentUserId) return;
@@ -2780,6 +2781,25 @@ export function useChatController(options?: {
     setMessageError(null);
     setMessageReloadAttempt((attempt) => attempt + 1);
   }
+
+  const refreshCurrentView = useCallback(() => {
+    if (!currentUserId) return false;
+    setConversationListError(null);
+    setConversationReloadAttempt((attempt) => attempt + 1);
+    setIsLoadingConversations(true);
+    setIsLoadingFriendships(true);
+    setIsLoadingUserNotifications(true);
+    setManualRefreshAttempt((attempt) => attempt + 1);
+
+    if (activeIdRef.current && isThreadOpenRef.current) {
+      setMessageError(null);
+      setIsMessageLoadError(false);
+      setIsLoadingMessages(true);
+      setMessageReloadAttempt((attempt) => attempt + 1);
+    }
+
+    return true;
+  }, [currentUserId]);
 
   async function loadOlderMessages() {
     const conversationId = activeIdRef.current;
@@ -6346,7 +6366,7 @@ export function useChatController(options?: {
     setReplyTarget: updateReplyTarget, setForwardTarget,
     setSearch, setConversationError, setSearchResults, setSearchError,
     setIsSearching, setDraft: updateDraft, draftsByConversation,
-    openConversation, closeActiveConversation, retryConversationLoad,
+    openConversation, closeActiveConversation, retryConversationLoad, refreshCurrentView,
     retryMessageLoad, loadOlderMessages, copyMessage, enqueueMessage, retryAttachmentUpload, retryStagedAttachment,
     openDirectConversation, queueSelectedFiles, sendFilesDirectly, sendEditedImage, sendVoiceMessage, removeSelectedFile, removeSelectedFolder, handleSend,
     reactToMessage, addReactionToMessage, updateQuickReactionEmojis, resetQuickReactionEmojis,

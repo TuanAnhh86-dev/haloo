@@ -490,6 +490,16 @@ export function ChatHome() {
   const appSettings = useAppSettings();
   const callClient = useMemo(() => createClient(), []);
   const chatRootRef = useRef<HTMLElement>(null);
+  const pullToRefreshGestureRef = useRef<{
+    startX: number;
+    startY: number;
+    scrollElement: HTMLElement;
+    distance: number;
+  } | null>(null);
+  const isPullRefreshActiveRef = useRef(false);
+  const pullRefreshObservedLoadingRef = useRef(false);
+  const [pullToRefreshDistance, setPullToRefreshDistance] = useState(0);
+  const [isPullRefreshing, setIsPullRefreshing] = useState(false);
   const [isForwardingMessage, setIsForwardingMessage] = useState(false);
   const [forwardError, setForwardError] = useState<string | null>(null);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
@@ -765,7 +775,7 @@ function getUserNotificationFallbackText(kind: UserNotificationRecord["kind"]) {
     setShowJumpToLatest, setLightboxAttachment,
     setSearch, setConversationError, setSearchResults,
     setSearchError, setIsSearching, setDraft, draftsByConversation, openConversation, closeActiveConversation,
-    retryConversationLoad, retryMessageLoad, loadOlderMessages, copyMessage, enqueueMessage, retryAttachmentUpload, retryStagedAttachment,
+    retryConversationLoad, retryMessageLoad, refreshCurrentView, loadOlderMessages, copyMessage, enqueueMessage, retryAttachmentUpload, retryStagedAttachment,
     openDirectConversation, queueSelectedFiles, sendFilesDirectly, removeSelectedFile, removeSelectedFolder, handleSend,
     setReplyTarget, setForwardTarget, reactToMessage, addReactionToMessage, updateQuickReactionEmojis, resetQuickReactionEmojis,
     togglePin, recallOwnMessage,
@@ -793,6 +803,129 @@ function getUserNotificationFallbackText(kind: UserNotificationRecord["kind"]) {
     onIncomingMessageNotification: handleIncomingMessageNotification,
     onIncomingUserNotification: handleIncomingUserNotification,
   });
+
+  useEffect(() => {
+    const root = chatRootRef.current;
+    if (!root) return;
+
+    const findVerticalScrollElement = (target: EventTarget | null): HTMLElement | null => {
+      let element = target instanceof HTMLElement ? target : null;
+      while (element && element !== root) {
+        const overflowY = window.getComputedStyle(element).overflowY;
+        if (overflowY === "auto" || overflowY === "scroll") return element;
+        element = element.parentElement;
+      }
+      return null;
+    };
+
+    const clearGesture = () => {
+      pullToRefreshGestureRef.current = null;
+      setPullToRefreshDistance(0);
+    };
+
+    const handleTouchStart = (event: TouchEvent) => {
+      if (
+        !window.matchMedia("(max-width: 767px)").matches ||
+        isPullRefreshActiveRef.current ||
+        event.touches.length !== 1
+      ) {
+        clearGesture();
+        return;
+      }
+      const touch = event.touches[0];
+      const scrollElement = findVerticalScrollElement(event.target);
+      if (!touch || !scrollElement || scrollElement.scrollTop > 1) {
+        clearGesture();
+        return;
+      }
+      pullToRefreshGestureRef.current = {
+        startX: touch.clientX,
+        startY: touch.clientY,
+        scrollElement,
+        distance: 0,
+      };
+    };
+
+    const handleTouchMove = (event: TouchEvent) => {
+      const gesture = pullToRefreshGestureRef.current;
+      const touch = event.touches[0];
+      if (!gesture || !touch || event.touches.length !== 1) return;
+
+      const deltaX = touch.clientX - gesture.startX;
+      const deltaY = touch.clientY - gesture.startY;
+      if (Math.abs(deltaX) > 18 && Math.abs(deltaX) > Math.abs(deltaY)) {
+        clearGesture();
+        return;
+      }
+      if (deltaY < 0 || gesture.scrollElement.scrollTop > 1) {
+        clearGesture();
+        return;
+      }
+      if (deltaY < 8) return;
+
+      if (event.cancelable) event.preventDefault();
+      gesture.distance = Math.min(92, deltaY * 0.65);
+      setPullToRefreshDistance(gesture.distance);
+    };
+
+    const handleTouchEnd = () => {
+      const gesture = pullToRefreshGestureRef.current;
+      pullToRefreshGestureRef.current = null;
+      if (!gesture || gesture.distance < 68 || isPullRefreshActiveRef.current) {
+        setPullToRefreshDistance(0);
+        return;
+      }
+
+      if (!refreshCurrentView()) {
+        setPullToRefreshDistance(0);
+        return;
+      }
+      isPullRefreshActiveRef.current = true;
+      pullRefreshObservedLoadingRef.current = false;
+      setIsPullRefreshing(true);
+    };
+
+    const handleTouchCancel = () => clearGesture();
+    root.addEventListener("touchstart", handleTouchStart, { passive: true });
+    root.addEventListener("touchmove", handleTouchMove, { passive: false });
+    root.addEventListener("touchend", handleTouchEnd, { passive: true });
+    root.addEventListener("touchcancel", handleTouchCancel, { passive: true });
+    return () => {
+      root.removeEventListener("touchstart", handleTouchStart);
+      root.removeEventListener("touchmove", handleTouchMove);
+      root.removeEventListener("touchend", handleTouchEnd);
+      root.removeEventListener("touchcancel", handleTouchCancel);
+      pullToRefreshGestureRef.current = null;
+    };
+  }, [refreshCurrentView]);
+
+  useEffect(() => {
+    if (!isPullRefreshing) return;
+    const isRefreshPending =
+      isLoadingConversations ||
+      isLoadingFriendships ||
+      isLoadingUserNotifications ||
+      (Boolean(activeId && isThreadOpen) && isLoadingMessages);
+    if (isRefreshPending) {
+      pullRefreshObservedLoadingRef.current = true;
+      return;
+    }
+    if (!pullRefreshObservedLoadingRef.current) return;
+
+    isPullRefreshActiveRef.current = false;
+    pullRefreshObservedLoadingRef.current = false;
+    setIsPullRefreshing(false);
+    setPullToRefreshDistance(0);
+    playMessageNotificationChime();
+  }, [
+    activeId,
+    isLoadingConversations,
+    isLoadingFriendships,
+    isLoadingMessages,
+    isLoadingUserNotifications,
+    isPullRefreshing,
+    isThreadOpen,
+  ]);
 
   useEffect(() => {
     if (!callClient || !currentUserId) return;
@@ -3491,6 +3624,27 @@ function getUserNotificationFallbackText(kind: UserNotificationRecord["kind"]) {
       data-privacy-blur={isPrivacyBlurActive ? "true" : undefined}
       ref={chatRootRef}
     >
+      {pullToRefreshDistance > 0 || isPullRefreshing ? (
+        <div
+          aria-live="polite"
+          className="pointer-events-none absolute left-1/2 top-1 z-[100] flex items-center gap-2 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-panel)]/95 px-3 py-2 text-xs font-medium text-[var(--foreground)] shadow-lg backdrop-blur md:hidden"
+          role="status"
+          style={{
+            transform: `translate(-50%, ${isPullRefreshing ? 8 : pullToRefreshDistance}px)`,
+          }}
+        >
+          <Icon className={`size-4 ${isPullRefreshing ? "motion-safe:animate-spin" : ""}`} name="sync" />
+          <LocalizedText
+            text={
+              isPullRefreshing
+                ? "Đang làm mới…"
+                : pullToRefreshDistance >= 68
+                  ? "Thả để làm mới"
+                  : "Kéo xuống để làm mới"
+            }
+          />
+        </div>
+      ) : null}
       <div className="chat-mobile-stage relative flex h-full min-w-0 w-full">
         <aside className="hidden relative w-[68px] shrink-0 flex-col items-center justify-between border-r border-[var(--border-subtle)] bg-[var(--surface-panel)] py-4 md:flex">
           <nav aria-label={translateCurrentUiText("Điều hướng chính")} className="flex flex-col items-center gap-2.5">
